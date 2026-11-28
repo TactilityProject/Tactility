@@ -113,6 +113,7 @@ def get_jobs(font_size: int, bpp: int) -> list:
     text_fonts = [("small", scale(font_size, 0.75)), ("default", font_size), ("large", scale(font_size, 1.25))]
     for name, size in text_fonts:
         jobs.append((file_name("text_", name, size, text_version["TT_TEXT_FONT_VERSION"]), sans, size, None))
+        jobs.append((file_name("emoji_", name, size, text_version["TT_EMOJI_FONT_VERSION"]), os.path.join(FONTS, "NotoEmoji.ttf"), size, None))
     jobs.append((file_name("mono_", "mono", font_size, text_version["TT_MONO_FONT_VERSION"]), os.path.join(FONTS, "AdwaitaMono.ttf"), font_size, None))
 
     shared_size = scale_double(font_size, 1.25)

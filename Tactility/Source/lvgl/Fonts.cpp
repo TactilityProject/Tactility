@@ -29,6 +29,7 @@ constexpr auto* TAG = "Fonts";
 constexpr auto* TEXT_CACHE_PREFIX = "text_";
 constexpr auto* MONO_CACHE_PREFIX = "mono_";
 constexpr auto* ICON_CACHE_PREFIX = "material_symbols_";
+constexpr auto* EMOJI_CACHE_PREFIX = "emoji_";
 
 using CodepointProvider = std::function<std::vector<uint32_t>()>;
 
@@ -197,6 +198,18 @@ static FontRequest getTextRequest(const FontConfiguration& configuration, const 
     return { getCachedFontFileName(TEXT_CACHE_PREFIX, definition.name, size, bpp, source.version), source.ttf, size, bpp, source.getCodepoints };
 }
 
+/** The emoji font that is the fallback of a text font, at the same size */
+static FontRequest getEmojiRequest(const FontConfiguration& configuration, const TextFontDefinition& definition, uint8_t bpp) {
+    const uint16_t size = getTextFontSize(configuration.defaultSize, definition.id);
+    return {
+        getCachedFontFileName(EMOJI_CACHE_PREFIX, definition.name, size, bpp, TT_EMOJI_FONT_VERSION),
+        { "", asset_fonts_NotoEmoji_ttf, asset_fonts_NotoEmoji_ttf_size },
+        size,
+        bpp,
+        [] { return std::vector<uint32_t>(); }
+    };
+}
+
 static FontRequest getMonoRequest(const FontConfiguration& configuration, const FontSource& source, uint8_t bpp) {
     return { getCachedFontFileName(MONO_CACHE_PREFIX, "mono", configuration.defaultSize, bpp, source.version), source.ttf, configuration.defaultSize, bpp, source.getCodepoints };
 }
@@ -331,7 +344,10 @@ bool updateFontCache(const FontConfiguration& configuration) {
 
     const auto text_source = getTextSource(configuration);
     for (const auto& definition : TEXT_FONTS) {
-        if (isTextFontGenerated(definition.id) && !ensureCached(getTextRequest(configuration, text_source, definition, bpp))) {
+        if (!isTextFontGenerated(definition.id)) {
+            continue;
+        }
+        if (!ensureCached(getTextRequest(configuration, text_source, definition, bpp)) || !ensureCached(getEmojiRequest(configuration, definition, bpp))) {
             return false;
         }
     }
@@ -348,6 +364,7 @@ void loadFonts(const FontConfiguration& configuration) {
     const uint8_t bpp = getGeneratedFontBpp();
 
     std::vector<std::string> text_file_names;
+    std::vector<std::string> emoji_file_names;
     const auto text_source = getTextSource(configuration);
     for (const auto& definition : TEXT_FONTS) {
         if (!isTextFontGenerated(definition.id)) {
@@ -368,6 +385,14 @@ void loadFonts(const FontConfiguration& configuration) {
         if (lv_font != nullptr) {
             // Glyphs that the font lacks, such as LV_SYMBOL_*, come from LVGL's built-in font
             lv_font->fallback = getSymbolFont(request.size);
+            const auto emoji_request = getEmojiRequest(configuration, definition, bpp);
+            BinFont* emoji_font = load(emoji_request);
+            lv_font_t* lv_emoji_font = emoji_font != nullptr ? createLvglFont(emoji_font) : nullptr;
+            if (lv_emoji_font != nullptr) {
+                emoji_file_names.push_back(emoji_request.fileName);
+                lv_emoji_font->fallback = lv_font->fallback;
+                lv_font->fallback = lv_emoji_font;
+            }
             lvgl_set_text_font(definition.id, lv_font, request.size);
         }
     }
@@ -399,6 +424,7 @@ void loadFonts(const FontConfiguration& configuration) {
 
     deleteStaleCachedFonts(TEXT_CACHE_PREFIX, text_file_names);
     deleteStaleCachedFonts(ICON_CACHE_PREFIX, icon_file_names);
+    deleteStaleCachedFonts(EMOJI_CACHE_PREFIX, emoji_file_names);
     deleteStaleCachedFonts(MONO_CACHE_PREFIX, { getMonoRequest(configuration, getMonoSource(configuration), bpp).fileName });
 
     auto& mutex = getConfigurationMutex();

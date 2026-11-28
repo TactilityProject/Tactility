@@ -8,6 +8,14 @@ Website: https://github.com/GNOME/adwaita-fonts
 
 License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/GNOME/adwaita-fonts/refs/heads/main/LICENSE)
 
+### Noto Emoji
+
+The monochrome Noto Emoji font is used.
+
+Website: https://github.com/googlefonts/noto-emoji
+
+License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/OFL.txt)
+
 ### BreezyBox
 
 This project used code from the BreezyBox project.

@@ -43,6 +43,12 @@ typedef void (*WindowSelectionDialogResultFn)(int32_t item_index, void* user_dat
  */
 typedef void (*WindowFileDialogResultFn)(const char* const* paths, uint32_t path_count, void* user_data);
 
+/**
+ * @param[in] emoji the picked emoji as UTF-8, valid during the call. NULL when the dialog was dismissed.
+ * @param[in] user_data the value that was passed when the dialog was shown
+ */
+typedef void (*WindowEmojiDialogResultFn)(const char* emoji, void* user_data);
+
 /** Allows picking a path that doesn't exist yet, for "save as" flows */
 #define WINDOW_FILE_DIALOG_NEW_FILE (1U << 0)
 /** Allows picking a folder: the folder that is shown */
@@ -196,6 +202,20 @@ error_t window_manager_file_dialog(
     WindowFileDialogResultFn on_result,
     void* user_data
 );
+
+/**
+ * Shows a dialog to pick one of the emojis of lvgl_emoji_codepoints (<lvgl/emoji.h>).
+ * Doesn't block, so it can be called from any task, including LVGL event callbacks.
+ * @param[in] app_instance_id the app that the dialog is shown over. It must have a window that is topmost.
+ * @param[in] on_result called when the dialog is closed. May be NULL.
+ * @param[in] user_data passed to @a on_result
+ * @retval ERROR_NONE the dialog is being shown
+ * @retval ERROR_INVALID_ARGUMENT no app
+ * @retval ERROR_INVALID_STATE the app has no topmost window
+ * @retval ERROR_RESOURCE_BUSY a dialog is already shown
+ * @retval ERROR_OUT_OF_MEMORY there is no memory for the dialog or its task
+ */
+error_t window_manager_emoji_dialog(AppInstanceId app_instance_id, WindowEmojiDialogResultFn on_result, void* user_data);
 
 /**
  * Closes the dialog that is shown, as if it was dismissed. Does nothing when no dialog is shown.
