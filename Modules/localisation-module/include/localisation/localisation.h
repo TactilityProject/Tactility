@@ -59,6 +59,16 @@ const char* localisation_get(const struct L10nDomain* domain, const char* msgid)
 const char* localisation_get_ctx(const struct L10nDomain* domain, const char* msgctxt, const char* msgid);
 
 /**
+ * @brief Translates a text into a locale other than the current one, with the catalogs that were added to the domain with
+ * localisation_domain_add_catalog(), e.g. for a language that can't be the current locale yet.
+ * @param[in] domain the domain
+ * @param[in] locale the locale tag
+ * @param[in] msgid the English text, which is also the fallback
+ * @return the translation, or @a msgid when there is none. Never NULL. The result is valid while the added catalog is.
+ */
+const char* localisation_get_for_locale(const struct L10nDomain* domain, const char* locale, const char* msgid);
+
+/**
  * @brief Changes the locale, which reloads the catalogs of all domains. Setting the current locale again does nothing.
  * Reads files, so don't call it on the LVGL task.
  * @param[in] tag a language tag like "en-US" or "nl-NL" (at most 15 characters)

@@ -49,6 +49,14 @@ typedef void (*WindowFileDialogResultFn)(const char* const* paths, uint32_t path
  */
 typedef void (*WindowEmojiDialogResultFn)(const char* emoji, void* user_data);
 
+/**
+ * @param[in] user_data the value that was passed when the dialog was shown
+ */
+typedef void (*WindowProgressDialogCancelFn)(void* user_data);
+
+/** Identifies a progress dialog. 0 is never a valid id. */
+typedef uint32_t WindowProgressDialogId;
+
 /** Allows picking a path that doesn't exist yet, for "save as" flows */
 #define WINDOW_FILE_DIALOG_NEW_FILE (1U << 0)
 /** Allows picking a folder: the folder that is shown */
@@ -216,6 +224,57 @@ error_t window_manager_file_dialog(
  * @retval ERROR_OUT_OF_MEMORY there is no memory for the dialog or its task
  */
 error_t window_manager_emoji_dialog(AppInstanceId app_instance_id, WindowEmojiDialogResultFn on_result, void* user_data);
+
+/**
+ * Shows a dialog with a title, a spinner, an optional progress bar and an optional cancel button, for work that the app does
+ * meanwhile. The app updates it with window_manager_progress_dialog_set_*() and closes it with
+ * window_manager_progress_dialog_close() when the work is done. Clicking the backdrop doesn't close it.
+ * The calls with the id do nothing once the dialog is gone, so the app doesn't have to track whether it still is shown.
+ * Doesn't block, so it can be called from any task, including LVGL event callbacks.
+ * @param[in] app_instance_id the app that the dialog is shown over. It must have a window that is topmost.
+ * @param[in] title the title, e.g. what is being done. It is copied.
+ * @param[in] cancel_label the text of the cancel button, or NULL for none. It is copied.
+ * @param[in] on_cancel called when the cancel button or the Escape key was pressed, after the dialog is gone. Not called when
+ * the app closes the dialog or its window stops being topmost. May be NULL.
+ * @param[in] user_data passed to @a on_cancel
+ * @param[out] out_id the id of the dialog
+ * @retval ERROR_NONE the dialog is being shown
+ * @retval ERROR_INVALID_ARGUMENT no app or a missing text
+ * @retval ERROR_INVALID_STATE the app has no topmost window
+ * @retval ERROR_RESOURCE_BUSY a dialog is already shown
+ * @retval ERROR_OUT_OF_MEMORY there is no memory for the dialog or its task
+ */
+error_t window_manager_progress_dialog(
+    AppInstanceId app_instance_id,
+    const char* title,
+    const char* cancel_label,
+    WindowProgressDialogCancelFn on_cancel,
+    void* user_data,
+    WindowProgressDialogId* out_id
+);
+
+/**
+ * Sets the progress of a progress dialog.
+ * @param[in] id the dialog
+ * @param[in] percent the progress from 0 to 100, or a negative value to hide the progress bar, which is how the dialog starts
+ * @warning Only uses the LVGL lock, so it can be called from LVGL event callbacks.
+ */
+void window_manager_progress_dialog_set_progress(WindowProgressDialogId id, int32_t percent);
+
+/**
+ * Sets the title of a progress dialog, e.g. when the work moves to its next step.
+ * @param[in] id the dialog
+ * @param[in] title the title. It is copied.
+ * @warning Only uses the LVGL lock, so it can be called from LVGL event callbacks.
+ */
+void window_manager_progress_dialog_set_title(WindowProgressDialogId id, const char* title);
+
+/**
+ * Closes a progress dialog. Its cancel function isn't called.
+ * @param[in] id the dialog
+ * @warning Only uses the LVGL lock, so it can be called from LVGL event callbacks.
+ */
+void window_manager_progress_dialog_close(WindowProgressDialogId id);
 
 /**
  * Closes the dialog that is shown, as if it was dismissed. Does nothing when no dialog is shown.

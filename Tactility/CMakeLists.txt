@@ -252,14 +252,41 @@ target_include_directories(${COMPONENT_LIB} PRIVATE "${GENERATED_DIR}")
 add_dependencies(${COMPONENT_LIB} Generated)
 
 #
+# Languages: the parts of the language packs that the firmware embeds, see Buildscripts/language-setup.py
+#
+
+set(LANGUAGE_SETUP_DIR "${GENERATED_DIR}/language_system")
+file(GLOB LANGUAGE_SETUP_INPUTS CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Translations/*/*.po"
+    "${CMAKE_SOURCE_DIR}/Translations/packs/*/characters.txt"
+    "${CMAKE_SOURCE_DIR}/Tactility/Fonts/NotoSans*-Regular.ttf"
+)
+add_custom_command(
+    OUTPUT "${GENERATED_DIR}/language_system.stamp"
+    COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/language-setup.py" "${LANGUAGE_SETUP_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${GENERATED_DIR}/language_system.stamp"
+    DEPENDS "${CMAKE_SOURCE_DIR}/Buildscripts/language-setup.py" "${CMAKE_SOURCE_DIR}/Buildscripts/languages.py" ${LANGUAGE_SETUP_INPUTS}
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Generating language setup files..."
+)
+add_custom_target(GeneratedLanguageSetup ALL
+    DEPENDS "${GENERATED_DIR}/language_system.stamp"
+)
+
+#
 # Assets: Data/system embedded as C byte arrays
 #
 
 # Rewrites its outputs only when the content changes. The assets are the whole Data/system tree,
 # so no fixed DEPENDS list is kept. Files in the device's system/ folder replace the ones with the same path.
+# The files of Data/system_resources are downloaded from the CDN. The simulator embeds them too, as its default font size depends on its window.
+set(REMOTE_ASSET_ARGUMENTS --remote "${CMAKE_SOURCE_DIR}/Data/system_resources" --remote "${DEVICETREE_LOCATION}/system_resources")
+if (NOT DEFINED ENV{ESP_IDF_VERSION})
+    list(APPEND REMOTE_ASSET_ARGUMENTS --embed-remote)
+endif ()
 add_custom_target(GeneratedAssets ALL
-    COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/generate-assets.py"
-        "${CMAKE_SOURCE_DIR}/Data/system" "${GENERATED_DIR}" "${DEVICETREE_LOCATION}/system"
+    COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/generate-assets.py" ${REMOTE_ASSET_ARGUMENTS}
+        "${CMAKE_SOURCE_DIR}/Data/system" "${GENERATED_DIR}" "${DEVICETREE_LOCATION}/system" "${LANGUAGE_SETUP_DIR}"
     BYPRODUCTS "${GENERATED_DIR}/generated_assets.c" "${GENERATED_DIR}/generated_assets.h"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Generating asset source files..."
@@ -267,6 +294,7 @@ add_custom_target(GeneratedAssets ALL
 set_source_files_properties("${GENERATED_DIR}/generated_assets.c" PROPERTIES GENERATED TRUE)
 set_source_files_properties("${GENERATED_DIR}/generated_assets.h" PROPERTIES GENERATED TRUE)
 target_sources(${COMPONENT_LIB} PRIVATE "${GENERATED_DIR}/generated_assets.c")
+add_dependencies(GeneratedAssets GeneratedLanguageSetup)
 add_dependencies(${COMPONENT_LIB} GeneratedAssets)
 
 #
@@ -285,36 +313,10 @@ target_sources(${COMPONENT_LIB} PRIVATE "${GENERATED_DIR}/build_info.c")
 add_dependencies(${COMPONENT_LIB} GeneratedBuildInfo)
 
 #
-# Translations: the PO files of Translations/<domain> compiled to catalogs and embedded as C byte arrays
-#
-
-set(CATALOG_GENERATOR "${CMAKE_SOURCE_DIR}/Buildscripts/l10n/generate-catalogs.py")
-# Devices without CONFIG_TT_LANGUAGE_SELECTION only have English, so no catalogs are embedded
-set(CATALOG_ARGUMENTS "")
-if (DEFINED ENV{ESP_IDF_VERSION})
-    if (NOT CONFIG_TT_LANGUAGE_SELECTION)
-        set(CATALOG_ARGUMENTS "--english-only")
-    endif ()
-elseif (NOT TT_SIM_LANGUAGE_SELECTION)
-    set(CATALOG_ARGUMENTS "--english-only")
-endif ()
-# Runs on every build, so removing or adding a PO file is noticed. It rewrites its outputs only when the content changes.
-add_custom_target(GeneratedCatalogs ALL
-    COMMAND python "${CATALOG_GENERATOR}" ${CATALOG_ARGUMENTS} "${CMAKE_SOURCE_DIR}/Translations" "${GENERATED_DIR}"
-    BYPRODUCTS "${GENERATED_DIR}/generated_catalogs.c" "${GENERATED_DIR}/generated_catalogs.h"
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    COMMENT "Generating translation catalogs..."
-)
-set_source_files_properties("${GENERATED_DIR}/generated_catalogs.c" PROPERTIES GENERATED TRUE)
-set_source_files_properties("${GENERATED_DIR}/generated_catalogs.h" PROPERTIES GENERATED TRUE)
-target_sources(${COMPONENT_LIB} PRIVATE "${GENERATED_DIR}/generated_catalogs.c")
-add_dependencies(${COMPONENT_LIB} GeneratedCatalogs)
-
-#
 # Fonts: the binfont files of the device's default font size, embedded as C byte arrays
 #
 
-# The fonts are rasterized by a tool that is built with the host compiler. Without one the table stays empty.
+# The fonts are rasterized by a tool that is built with the host compiler, which the build requires.
 if (DEFINED ENV{ESP_IDF_VERSION})
     set(fonts_simulator 0)
 else ()
@@ -324,10 +326,13 @@ set(FONT_GENERATOR "${CMAKE_SOURCE_DIR}/Buildscripts/generate-fonts.py")
 # The generator reads the device DTS files, the font assets and the icon/version sources. Track
 # them so an incremental build picks up a changed TTF or codepoint list.
 file(GLOB DEVICE_FONT_INPUTS CONFIGURE_DEPENDS "${DEVICETREE_LOCATION}/*.dts")
+# The Setup fonts of the languages with a language pack
+list(APPEND DEVICE_FONT_INPUTS "${GENERATED_DIR}/language_system.stamp" "${CMAKE_SOURCE_DIR}/Buildscripts/languages.py")
 list(APPEND DEVICE_FONT_INPUTS
-    "${CMAKE_SOURCE_DIR}/Data/system/fonts/AdwaitaSans.ttf"
-    "${CMAKE_SOURCE_DIR}/Data/system/fonts/AdwaitaMono.ttf"
-    "${CMAKE_SOURCE_DIR}/Data/system/fonts/MaterialSymbolsRounded.ttf"
+    "${CMAKE_SOURCE_DIR}/Data/system_resources/fonts/AdwaitaSans.ttf"
+    "${CMAKE_SOURCE_DIR}/Data/system_resources/fonts/AdwaitaMono.ttf"
+    "${CMAKE_SOURCE_DIR}/Data/system_resources/fonts/NotoEmoji.ttf"
+    "${CMAKE_SOURCE_DIR}/Data/system_resources/fonts/MaterialSymbolsRounded.ttf"
     "${CMAKE_SOURCE_DIR}/Data/system/fonts/MaterialSymbolsRounded.codepoints"
     "${CMAKE_SOURCE_DIR}/Tactility/Private/Tactility/lvgl/FontVersions.h"
     "${CMAKE_SOURCE_DIR}/Modules/lvgl-module/source/icon_names.c"
@@ -346,7 +351,7 @@ file(GLOB_RECURSE BINFONT_TOOL_INPUTS CONFIGURE_DEPENDS
 add_custom_command(
     OUTPUT "${GENERATED_DIR}/generated_fonts.c" "${GENERATED_DIR}/generated_fonts.h"
     COMMAND python "${FONT_GENERATOR}"
-        "${DEVICETREE_LOCATION}" ${fonts_simulator} "${GENERATED_DIR}"
+        "${DEVICETREE_LOCATION}" ${fonts_simulator} "${GENERATED_DIR}" "${LANGUAGE_SETUP_DIR}/languages"
     DEPENDS "${FONT_GENERATOR}" "${DEVICETREE_LOCATION}/device.properties"
         ${DEVICE_FONT_INPUTS} ${BINFONT_TOOL_INPUTS}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"

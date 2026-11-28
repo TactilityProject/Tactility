@@ -5,7 +5,7 @@ Compiles a gettext PO file into a binary catalog (.tlc) for the localisation mod
 Usage: po2tlc.py <input.po> <output.tlc>
 
 The format is described in Modules/localisation-module/private/localisation/catalog.h.
-This file is shared by tt app build and Buildscripts/l10n/generate-catalogs.py.
+This file is shared by tt app build and Buildscripts/language-pack.py.
 Entries that are fuzzy, untranslated or plural are skipped: they fall back to the English text.
 """
 import struct

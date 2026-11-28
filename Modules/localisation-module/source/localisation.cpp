@@ -220,6 +220,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(localisation_domain_add_catalog),
     DEFINE_MODULE_SYMBOL(localisation_get),
     DEFINE_MODULE_SYMBOL(localisation_get_ctx),
+    DEFINE_MODULE_SYMBOL(localisation_get_for_locale),
     DEFINE_MODULE_SYMBOL(localisation_set_locale),
     DEFINE_MODULE_SYMBOL(localisation_get_locale),
     DEFINE_MODULE_SYMBOL(localisation_add_system_catalog),
@@ -319,6 +320,21 @@ const char* localisation_get_ctx(const struct L10nDomain* domain, const char* ms
     }
     if (result == nullptr && state->active_system.data != nullptr) {
         result = catalog_find(state->active_system.data, msgctxt, msgid);
+    }
+    mutex_unlock(&state->mutex);
+    return result != nullptr ? result : msgid;
+}
+
+const char* localisation_get_for_locale(const struct L10nDomain* domain, const char* locale, const char* msgid) {
+    if (state == nullptr || domain == nullptr || locale == nullptr) {
+        return msgid;
+    }
+    const char* result = nullptr;
+    mutex_lock(&state->mutex);
+    for (size_t i = 0; i < domain->added_count && result == nullptr; i++) {
+        if (strcmp(domain->added[i].locale, locale) == 0) {
+            result = catalog_find(domain->added[i].catalog.data, nullptr, msgid);
+        }
     }
     mutex_unlock(&state->mutex);
     return result != nullptr ? result : msgid;

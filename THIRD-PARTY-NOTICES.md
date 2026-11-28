@@ -16,6 +16,30 @@ Website: https://github.com/googlefonts/noto-emoji
 
 License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/OFL.txt)
 
+### Noto Sans SC
+
+The Simplified Chinese language pack uses a subset of the Noto Sans SC font. It isn't part of the firmware, except for the characters of the Setup texts.
+
+Website: https://github.com/notofonts/noto-cjk
+
+License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt)
+
+### Noto Sans TC
+
+The Traditional Chinese language pack uses a subset of the Noto Sans TC font. It isn't part of the firmware, except for the characters of the Setup texts.
+
+Website: https://github.com/notofonts/noto-cjk
+
+License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notosanstc/OFL.txt)
+
+### Table of General Standard Chinese Characters
+
+The character list of the Simplified Chinese language pack comes from this project.
+
+Website: https://github.com/jaywcjlove/table-of-general-standard-chinese-characters
+
+License: [MIT License](https://github.com/jaywcjlove/table-of-general-standard-chinese-characters/blob/main/LICENSE)
+
 ### BreezyBox
 
 This project used code from the BreezyBox project.

@@ -45,11 +45,11 @@ msgstr "Standortzugriff für Apps:"
 msgid "Time Zone"
 msgstr "Zeitzone"
 
-msgid "Time from GPS"
-msgstr "Zeit per GPS"
+msgid "Time from satellite"
+msgstr "Zeit per Satellit"
 
-msgid "Set time from GPS at boot?"
-msgstr "Zeit beim Start per GPS setzen?"
+msgid "Set time from satellite at boot?"
+msgstr "Zeit beim Start per Satellit setzen?"
 
 msgid "Enable Mesh?"
 msgstr "Mesh aktivieren?"

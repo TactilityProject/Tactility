@@ -11,6 +11,9 @@
 
 ## Medium Priority
 
+- Localize built-in app names.
+- Localize external apps.
+- Management for certificates (e.g. local/self-signed certificates)
 - Support for screenshots for apps. Ideally automated screenshot taking when apps update.
 - When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
 - Drop support for LilyGO T-Display
@@ -56,6 +59,8 @@
 - Default `gamma-curve` to 0 (the panel's own default) instead of 1 in the other display driver bindings
   (st7789-i8080, st7796, st7796-i8080, st7735, ili9341, jd9853). The st7789 one already does.
   Affects devices that don't set it: check them on hardware first and set `gamma-curve = <1>;` where the old look is needed.
+- Implement more languages: Japanese, Korean.
+- Make Midi Controller work on more screen sizes.
 
 ## Lower Priority
 

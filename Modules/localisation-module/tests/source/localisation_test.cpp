@@ -282,6 +282,23 @@ TEST_CASE("domain with added catalogs") {
     localisation_domain_close(domain);
 }
 
+TEST_CASE("localisation_get_for_locale uses the added catalogs of the locale, not the current one") {
+    ModuleScope scope;
+    const auto dutch = buildCatalog({ { "", "Hello", "Hallo" } });
+    const auto german = buildCatalog({ { "", "Hello", "Guten Tag" } });
+    L10nDomain* domain = nullptr;
+    REQUIRE(localisation_domain_open(nullptr, &domain) == ERROR_NONE);
+    REQUIRE(localisation_domain_add_catalog(domain, "nl-NL", dutch.data(), dutch.size()) == ERROR_NONE);
+    REQUIRE(localisation_domain_add_catalog(domain, "de-DE", german.data(), german.size()) == ERROR_NONE);
+    CHECK(std::string(localisation_get_for_locale(domain, "nl-NL", "Hello")) == "Hallo");
+    CHECK(std::string(localisation_get_for_locale(domain, "de-DE", "Hello")) == "Guten Tag");
+    CHECK(std::string(localisation_get_for_locale(domain, "fr-FR", "Hello")) == "Hello");
+    CHECK(std::string(localisation_get_for_locale(domain, "nl-NL", "Bye")) == "Bye");
+    // The current locale is still English
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
+    localisation_domain_close(domain);
+}
+
 TEST_CASE("setting the same locale again keeps the strings valid") {
     ModuleScope scope;
     const auto directory = makeTempDirectory();

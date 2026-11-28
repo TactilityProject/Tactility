@@ -4,6 +4,7 @@
 #include <sdkconfig.h>
 #endif
 
+#include <Tactility/i18n/LanguagePack.h>
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
 #include <service/manager.h>
@@ -77,6 +78,9 @@ namespace service {
     namespace buttonactions { extern const ::ServiceManifest manifest; }
     namespace firmwareupdate { extern const ::ServiceManifest manifest; }
     namespace gpstime { extern const ServiceManifest manifest; }
+#ifdef TT_LANGUAGE_PACKS
+    namespace languagepack { extern const ::ServiceManifest manifest; }
+#endif
 #ifdef ESP_PLATFORM
     namespace rtctime { extern const ServiceManifest manifest; }
 #endif
@@ -100,6 +104,9 @@ void registerAndStartServices() {
     check(module_ensure_started(&app_hub_module) == ERROR_NONE);
 #if !defined(ESP_PLATFORM) || defined(CONFIG_TT_APP_HUB_ONLINE)
     check(service_manager_add(&service::firmwareupdate::manifest, true) == ERROR_NONE);
+#endif
+#ifdef TT_LANGUAGE_PACKS
+    check(service_manager_add(&service::languagepack::manifest, true) == ERROR_NONE);
 #endif
     // Before the mesh service starts, as it needs the region to turn on the radio
     settings::radio::applyRegion();

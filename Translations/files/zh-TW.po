@@ -1,0 +1,106 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "\"{}\" already exists."
+msgstr "“{}”已存在。"
+
+msgid "\"{}\" can't be pasted into itself."
+msgstr "無法將“{}”貼上到其自身中。"
+
+msgid "\"{}\" changed while the dialog was open."
+msgstr "對話方塊開啟期間“{}”已更改。"
+
+msgid "\"{}\" could not be copied."
+msgstr "無法複製“{}”。"
+
+msgid "\"{}\" could not be moved."
+msgstr "無法移動“{}”。"
+
+msgid "\"{}\" is not an executable."
+msgstr "“{}”不是可執行檔案。"
+
+msgid "\"{}\" was copied but the original could not be removed."
+msgstr "已複製“{}”，但無法刪除原檔案。"
+
+msgid "Are you sure?"
+msgstr "確定嗎？"
+
+msgid "Copy"
+msgstr "複製"
+
+msgid "Could not eject \"{}\"."
+msgstr "無法彈出“{}”。"
+
+msgid "Could not remove \"{}\" before overwriting."
+msgstr "覆蓋前無法刪除“{}”。"
+
+msgid "Could not run \"{}\"."
+msgstr "無法執行“{}”。"
+
+msgid "Cut"
+msgstr "剪下"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Deselect all"
+msgstr "取消全選"
+
+msgid "Do you want to delete these {} items?"
+msgstr "要刪除這 {} 個專案嗎？"
+
+msgid "Do you want to delete this?\n{}"
+msgstr "要刪除此項嗎？\n{}"
+
+msgid "Do you want to install {}?"
+msgstr "要安裝 {} 嗎？"
+
+msgid "Eject"
+msgstr "彈出"
+
+msgid "Eject failed"
+msgstr "彈出失敗"
+
+msgid "Enter filename:"
+msgstr "輸入檔名："
+
+msgid "Enter folder name:"
+msgstr "輸入資料夾名稱："
+
+msgid "File exists"
+msgstr "檔案已存在"
+
+msgid "Install?"
+msgstr "安裝？"
+
+msgid "New File"
+msgstr "新建檔案"
+
+msgid "New Folder"
+msgstr "新建資料夾"
+
+msgid "Overwrite"
+msgstr "覆蓋"
+
+msgid "Overwrite \"{}\"?"
+msgstr "覆蓋“{}”？"
+
+msgid "Paste"
+msgstr "貼上"
+
+msgid "Paste failed"
+msgstr "貼上失敗"
+
+msgid "Rename"
+msgstr "重新命名"
+
+msgid "Rename failed"
+msgstr "重新命名失敗"
+
+msgid "Run failed"
+msgstr "執行失敗"
+
+msgid "{} selected"
+msgstr "已選擇 {} 項"

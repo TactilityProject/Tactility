@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 Generates the font resources:
-- Data/system/fonts/AdwaitaSans.ttf: text font TTF subset with the supported characters
-- Data/system/fonts/AdwaitaMono.ttf: monospace font TTF subset for the terminal (ASCII)
-- Data/system/fonts/NotoEmoji.ttf: monochrome emoji TTF subset with the emojis of Modules/lvgl-module/source/emoji.c
+- Data/system_resources/fonts/AdwaitaSans.ttf: text font TTF subset with the supported characters
+- Data/system_resources/fonts/AdwaitaMono.ttf: monospace font TTF subset for the terminal (ASCII)
+- Data/system_resources/fonts/NotoEmoji.ttf: monochrome emoji TTF subset with the emojis of Modules/lvgl-module/source/emoji.c
 - Tactility/Private/Tactility/lvgl/FontVersions.h: versions of the subsets, for font cache invalidation
 
 The fonts are rasterized from the TTF subsets on device. The text fonts include every character of
@@ -39,7 +39,7 @@ MONO_CODEPOINT_RANGES = [
 EMOJI_FORMAT_CODEPOINTS = [0xFE0F, 0x200D]
 
 base_dir = os.path.dirname(os.path.abspath(__file__))
-output_dir = os.path.join(base_dir, "..", "..", "Data", "system", "fonts")
+output_dir = os.path.join(base_dir, "..", "..", "Data", "system_resources", "fonts")
 emoji_list_path = os.path.join(base_dir, "..", "..", "Modules", "lvgl-module", "source", "emoji.c")
 version_header_path = os.path.join(base_dir, "..", "Private", "Tactility", "lvgl", "FontVersions.h")
 

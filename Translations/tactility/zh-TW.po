@@ -1,0 +1,217 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Approximate"
+msgstr "大致"
+
+msgid "Auto-connect"
+msgstr "自動連線"
+
+msgid "Brightness"
+msgstr "亮度"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Close"
+msgstr "關閉"
+
+msgid "Confirmation"
+msgstr "確認"
+
+msgid "Connect"
+msgstr "連線"
+
+msgid "Custom"
+msgstr "自定義"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Disconnect"
+msgstr "斷開連線"
+
+msgid "Enabled"
+msgstr "已啟用"
+
+msgid "Error"
+msgstr "錯誤"
+
+msgid "File not found"
+msgstr "找不到檔案"
+
+msgid "Forget"
+msgstr "忘記"
+
+msgid "Language"
+msgstr "語言"
+
+msgid "Loading..."
+msgstr "正在載入…"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "Never"
+msgstr "從不"
+
+msgid "No"
+msgstr "否"
+
+msgid "No networks found."
+msgstr "未找到網路。"
+
+msgid "None"
+msgstr "無"
+
+msgid "OK"
+msgstr "確定"
+
+msgid "Open"
+msgstr "開啟"
+
+msgid "Precise"
+msgstr "精確"
+
+msgid "Retry"
+msgstr "重試"
+
+msgid "Select"
+msgstr "選擇"
+
+msgid "Timeout"
+msgstr "超時"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "Clear"
+msgstr "清除"
+
+msgid "No notifications"
+msgstr "沒有通知"
+
+msgid "now"
+msgstr "剛剛"
+
+msgid "{} new message"
+msgstr "{} 條新訊息"
+
+msgid "{} new messages"
+msgstr "{} 條新訊息"
+
+msgid "Standby"
+msgstr "待機"
+
+msgid "Suspend"
+msgstr "休眠"
+
+msgid "Reboot"
+msgstr "重啟"
+
+msgid "Power off"
+msgstr "關機"
+
+msgid "Enter filename"
+msgstr "輸入檔名"
+
+msgid "Can't select this"
+msgstr "無法選擇此項"
+
+msgid "Failed to open the folder"
+msgstr "無法開啟資料夾"
+
+msgid "Add repository"
+msgstr "新增軟體來源"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Tactility 專案不會檢查第三方軟體來源中的應用。這些應用可能包含竊取資料或損壞裝置的有害軟體。請只新增您信任的軟體來源。"
+
+msgid "Continue"
+msgstr "繼續"
+
+msgid "The address must start with https://"
+msgstr "地址必須以 https:// 開頭"
+
+msgid "The address of the repository, starting with https://"
+msgstr "軟體來源地址，以 https:// 開頭"
+
+msgid "The change could not be saved."
+msgstr "無法儲存更改。"
+
+msgid "There is no room for more repositories."
+msgstr "無法新增更多軟體來源。"
+
+msgid "Third party apps"
+msgstr "第三方應用"
+
+msgid "This repository is in the list already."
+msgstr "此軟體來源已在列表中。"
+
+msgid "App Hub Repositories"
+msgstr "App Hub 軟體來源"
+
+msgid "Tactility update available"
+msgstr "Tactility 有可用更新"
+
+msgid "Version {} is ready to install"
+msgstr "版本 {} 可以安裝"
+
+msgid "Emoji"
+msgstr "表情"
+
+msgid "Search"
+msgstr "搜尋"
+
+msgid "Language pack"
+msgstr "語言套件"
+
+msgid "Download"
+msgstr "下載"
+
+msgid "Downloading..."
+msgstr "正在下載…"
+
+msgid "Preparing fonts..."
+msgstr "正在準備字型…"
+
+msgid "The language pack could not be downloaded."
+msgstr "無法下載語言套件。"
+
+msgid "The downloaded language pack is damaged."
+msgstr "下載的語言套件已損壞。"
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "儲存空間不足：需要 {} MB，可用 {} MB。"
+
+msgid "The fonts of the language could not be prepared."
+msgstr "無法準備該語言的字型。"
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} 需要語言套件。要下載嗎？"
+
+msgid "{} language pack"
+msgstr "{}語言套件"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "請連線 Wi-Fi 以下載語言套件。"
+
+msgid "Downloading the language pack: {}%"
+msgstr "正在下載語言套件：{}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "語言套件已更新。輕觸以重新啟動。"
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "無法下載語言套件。輕觸以重試。"

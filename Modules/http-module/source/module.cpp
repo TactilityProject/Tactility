@@ -63,6 +63,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(http_download_poll),
     DEFINE_MODULE_SYMBOL(http_download_start),
     DEFINE_MODULE_SYMBOL(http_download_cancel),
+    DEFINE_MODULE_SYMBOL(http_download_get_received),
     DEFINE_MODULE_SYMBOL(http_client_alloc),
     DEFINE_MODULE_SYMBOL(http_client_free),
     DEFINE_MODULE_SYMBOL(http_client_set_header),

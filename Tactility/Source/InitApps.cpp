@@ -3,6 +3,7 @@
 
 #include <tactility/filesystem/fs.h>
 #include <Tactility/TactilityPrivate.h>
+#include <Tactility/lvgl/Fonts.h>
 
 #ifdef ESP_PLATFORM
 #include <sdkconfig.h>
@@ -45,6 +46,7 @@ namespace app {
     namespace alertdialog { extern const ::AppManifest manifest; }
     namespace apphub { extern const ::AppManifest manifest; }
     namespace appearancesettings { extern const ::AppManifest manifest; }
+    namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
     namespace audiosettings { extern const ::AppManifest manifest; }
     namespace boot { extern const ::AppManifest manifest; }
@@ -123,6 +125,9 @@ static void registerInternalApps() {
     }
     if (device_exists_of_type(&DISPLAY_TYPE)) {
         app_manager_add(&app::appearancesettings::manifest);
+        if (lvgl::isFontChangeSupported()) {
+            app_manager_add(&app::fontsettings::manifest);
+        }
         app_manager_add(&app::display::manifest);
     }
     if (device_exists_of_type(&LED_STRIP_TYPE)) {

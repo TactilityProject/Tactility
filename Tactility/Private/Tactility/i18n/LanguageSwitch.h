@@ -1,0 +1,18 @@
+#pragma once
+
+#include <Tactility/settings/Language.h>
+
+namespace tt::i18n {
+
+/**
+ * Sets the language and loads its fonts: loads the catalogs of its language pack, saves the setting,
+ * generates the fonts that the language needs and restarts LVGL with them, which rebuilds the windows.
+ * @param[in] language the language
+ * @param[in] restartUi true to also restart LVGL when the fonts stay the same, so the windows show the texts of the language
+ * Generating fonts can take a while: it runs on a thread of its own and this function waits for it.
+ * Must not be called on the LVGL thread or with the LVGL lock held.
+ * @return false when the setting couldn't be saved or the fonts couldn't be made. The language stays as it was then.
+ */
+bool switchLanguage(settings::Language language, bool restartUi = false);
+
+}

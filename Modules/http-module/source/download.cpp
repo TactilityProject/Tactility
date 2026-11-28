@@ -174,6 +174,19 @@ error_t http_download_start(
     return ERROR_NONE;
 }
 
+error_t http_download_get_received(const HttpDownloadSubscription* sub, size_t* out_bytes) {
+    HttpDownloadLink* link = sub->internal.link;
+    if (link == nullptr) {
+        return ERROR_INVALID_STATE;
+    }
+
+    mutex_lock(&link->mutex);
+    *out_bytes = link->bytes_received;
+    mutex_unlock(&link->mutex);
+
+    return ERROR_NONE;
+}
+
 error_t http_download_cancel(HttpDownloadSubscription* sub) {
     HttpDownloadLink* link = sub->internal.link;
     if (link == nullptr) {

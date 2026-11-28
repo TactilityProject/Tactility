@@ -271,6 +271,20 @@ void renderCurrent(Context* ctx) {
             break;
     }
     renderLayout(ctx);
+    // A language pack is installed or the language is set
+    lv_obj_set_hidden(ctx->progressView, !ctx->busy);
+    lv_obj_set_hidden(ctx->progressBar, ctx->packProgress < 0);
+    if (ctx->packProgress >= 0) {
+        lv_bar_set_value(ctx->progressBar, ctx->packProgress, LV_ANIM_OFF);
+    }
+    if (ctx->busy) {
+        for (auto* button : { ctx->backButton, ctx->skipButton, ctx->continueButton }) {
+            lv_obj_add_state(button, LV_STATE_DISABLED);
+        }
+    } else {
+        lv_obj_remove_state(ctx->backButton, LV_STATE_DISABLED);
+        lv_obj_remove_state(ctx->skipButton, LV_STATE_DISABLED);
+    }
     // Without a touch screen, the picked choice has the focus, or the first one
     if (ctx->phase == Phase::StepChoice && !lvgl_indev_exists(LV_INDEV_TYPE_POINTER) && lv_obj_get_child_count(ctx->choiceChips) > 0) {
         const int32_t choice = ctx->steps[ctx->stepIndex].choice;
