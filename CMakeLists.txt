@@ -90,6 +90,10 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     # elf_loader's Xtensa relocation drops GLOB_DAT/JMP_SLOT addends. See Modules/app-esp32-module/source/elf_relocate.cpp.
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_elf_arch_relocate" APPEND)
 
+    # elf_loader maps pointers one past the end of a section to 0. See Modules/app-esp32-module/source/elf_relocate.cpp.
+    # TODO: Remove when issue is resolved: https://github.com/espressif/esp-iot-solution/issues/854
+    idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_elf_map_sym" APPEND)
+
     # Starting a netif twice asserts in lwip, and the co-processor can send the station start event more than once.
     # See Platforms/platform-esp32/source/drivers/esp32_wifi.cpp.
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_netif_action_start" APPEND)
