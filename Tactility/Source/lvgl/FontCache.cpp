@@ -5,6 +5,10 @@
 
 #include <generated_fonts.h>
 
+#ifdef ESP_PLATFORM
+#include <sdkconfig.h>
+#endif
+
 #include <binfont/binfont.h>
 #include <binfont/generator.h>
 #include <tactility/device.h>
@@ -57,6 +61,10 @@ bool findGeneratedFont(const std::string& fileName, const uint8_t*& data, size_t
 }
 
 uint8_t getGeneratedFontBpp() {
+#if defined(CONFIG_TT_FONT_BPP) && CONFIG_TT_FONT_BPP > 0
+    // The device knows what its displays show, which the build uses too
+    return CONFIG_TT_FONT_BPP;
+#endif
     Device* display = nullptr;
     if (device_get_first_by_type(&DISPLAY_TYPE, &display) == ERROR_NONE) {
         const bool monochrome = display_get_color_format(display) == DISPLAY_COLOR_FORMAT_MONOCHROME;

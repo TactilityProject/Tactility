@@ -33,6 +33,9 @@ Icons are provided by the **Material Symbols** font, divided into three usage-sp
 ## How to update the fonts
 
 All font sizes derive from one default text size: `font.defaultSize` in `device.properties` (`CONFIG_TT_FONT_DEFAULT_SIZE`, 14 on the simulator).
+The fonts are generated with 1 bit per pixel for a monochrome display, otherwise 4 with PSRAM and 2 without. A device whose display
+only shows 1 bit per pixel but reports more (e.g. an e-paper panel that takes 8-bit grayscale) sets `font.bitsPerPixel=1`
+(`CONFIG_TT_FONT_BPP`), which the build and the firmware both use.
 Tactility calculates the other text and icon sizes from it in `Tactility/Source/lvgl/FontSizes.cpp`.
 
 The fonts of the device's default size are generated at build time by `Buildscripts/generate-fonts.py` (using a host built tool, `Buildscripts/BinfontTool`) and embedded in the firmware as `generated_fonts.c`.

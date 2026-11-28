@@ -265,14 +265,27 @@ static bool getSetupLanguageRequest(const FontConfiguration& configuration, cons
         return false;
     }
     const uint16_t size = getLanguageFontSize(configuration.defaultSize, info.minFontSize, fontSize);
-    const auto fileName = getCachedFontFileName(SETUP_LANGUAGE_CACHE_PREFIX, language.locale, size, bpp, info.setupVersion);
+    auto fileName = getCachedFontFileName(SETUP_LANGUAGE_CACHE_PREFIX, language.locale, size, bpp, info.setupVersion);
     const uint8_t* data = nullptr;
     size_t dataSize = 0;
     TtfSource ttf;
     if (i18n::isLanguagePackUsable(language.locale)) {
         ttf = { i18n::getLanguagePackFontPath(language.locale) };
     } else if (!findGeneratedFont(fileName, data, dataSize)) {
-        return false;
+        // Without the source font, the font of the firmware is used at the bits per pixel that the build chose, which can
+        // differ from the display, e.g. on a device that finds out at runtime which display it has
+        bool found = false;
+        for (const uint8_t otherBpp : { 4, 2, 1 }) {
+            fileName = getCachedFontFileName(SETUP_LANGUAGE_CACHE_PREFIX, language.locale, size, otherBpp, info.setupVersion);
+            if (otherBpp != bpp && findGeneratedFont(fileName, data, dataSize)) {
+                bpp = otherBpp;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
     }
     const auto* properties = reinterpret_cast<const char*>(language.properties);
     request = { fileName, ttf, size, bpp, [properties] { return i18n::parseLanguagePackSetupCharacters(properties); } };

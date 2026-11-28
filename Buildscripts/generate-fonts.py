@@ -102,7 +102,11 @@ def get_device_settings(device_folder: str, simulator: bool) -> tuple:
         for name in os.listdir(device_folder) if name.endswith(".dts")
     )
     # Same choice as getGeneratedFontBpp()
-    bpp = 1 if monochrome else (4 if has_psram else 2)
+    bpp_text = properties.get("font.bitsPerPixel")
+    if bpp_text:
+        bpp = int(bpp_text)
+    else:
+        bpp = 1 if monochrome else (4 if has_psram else 2)
     return font_size, bpp, has_psram or simulator
 
 
