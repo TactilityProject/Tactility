@@ -122,6 +122,8 @@ struct Context {
     /** Set before the worker starts, read after it's joined */
     std::atomic<Job> job = Job::Apply;
     lvgl::FontConfiguration applyConfiguration;
+    /** The settings that applyConfiguration was made from, which are saved when it's applied */
+    settings::appearance::AppearanceSettings applySettings;
     bool workerSucceeded = false;
     error_t workerError = ERROR_NONE;
 
@@ -615,13 +617,16 @@ void startApply(Context* ctx) {
     }
     lvgl_lock();
     ctx->applyConfiguration = toFontConfiguration(ctx->pendingSettings);
+    ctx->applySettings = ctx->pendingSettings;
     ctx->applyFailed = false;
     lvgl_unlock();
     if (ctx->applyConfiguration.defaultSize != lvgl::getDefaultFontSize() && !ctx->systemFontsDownloaded) {
         showError(ctx, tr("Download the system fonts below to change the font size."));
         return;
     }
-    startWorker(ctx, Job::Apply);
+    if (!startWorker(ctx, Job::Apply)) {
+        showError(ctx, tr("The task could not be started. Try again."));
+    }
     lvgl_lock();
     updateWidgets(ctx);
     lvgl_unlock();
@@ -638,10 +643,11 @@ void finishApply(Context* ctx) {
     }
     // Other apps change the other appearance settings
     auto settings = settings::appearance::loadOrGetDefault();
+    // The settings of the fonts that are loaded, not the edits made while they were prepared
     lvgl_lock();
-    settings.fontSize = ctx->pendingSettings.fontSize;
-    settings.regularFontPath = ctx->pendingSettings.regularFontPath;
-    settings.monoFontPath = ctx->pendingSettings.monoFontPath;
+    settings.fontSize = ctx->applySettings.fontSize;
+    settings.regularFontPath = ctx->applySettings.regularFontPath;
+    settings.monoFontPath = ctx->applySettings.monoFontPath;
     lvgl_unlock();
     if (!settings::appearance::save(settings)) {
         // Fonts that aren't saved would revert on the next boot: keep the changes pending for a retry
@@ -653,7 +659,12 @@ void finishApply(Context* ctx) {
     }
     lvgl_lock();
     ctx->savedSettings = settings;
-    ctx->pendingSettings = settings;
+    // Edits made while the fonts were prepared stay pending
+    auto pending = settings;
+    pending.fontSize = ctx->pendingSettings.fontSize;
+    pending.regularFontPath = ctx->pendingSettings.regularFontPath;
+    pending.monoFontPath = ctx->pendingSettings.monoFontPath;
+    ctx->pendingSettings = pending;
     lvgl_unlock();
 
     // The window is rebuilt from the saved settings when LVGL starts again
@@ -683,6 +694,7 @@ void onDownloadButton(Context* ctx) {
         lvgl_lock();
         ctx->busyDownload = -1;
         lvgl_unlock();
+        showError(ctx, tr("The task could not be started. Try again."));
     }
     lvgl_lock();
     updateWidgets(ctx);

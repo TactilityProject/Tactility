@@ -713,7 +713,7 @@ int32_t dialog_main(void* context) {
         } else if (dialog->kind == DialogKind::Progress) {
             // Only the cancel button and the Escape key give 0
             if (dialog->result == 0 && dialog->onProgressCancel != nullptr) {
-                dialog->onProgressCancel(dialog->userData);
+                dialog->onProgressCancel(dialog->progressId, dialog->userData);
             }
         } else if (dialog->kind == DialogKind::Content) {
             dialog->content->deliver(dialog->confirmed);

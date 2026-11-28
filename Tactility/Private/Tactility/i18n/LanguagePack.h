@@ -176,15 +176,16 @@ void setLanguagePackInstalledListener(LanguagePackInstalledListener listener);
  */
 bool hasLanguagePackSpace(size_t archiveSize, size_t fontCacheSize, uint64_t& neededBytes, uint64_t& freeBytes);
 
-/** @return true when languages/<locale>.tar is on a mounted file system, e.g. an SD card. Reads files. */
+/** @return true when languages/<locale>.tar with the pack of this firmware's id is on a mounted file system, e.g. an SD card. Reads files. */
 bool isLanguagePackOnStorage(const char* locale);
 
 /**
- * Installs the pack: copies languages/<locale>.tar from a mounted file system, e.g. an SD card, or downloads <locale>-<id>.tar
+ * Installs the pack: copies languages/<locale>.tar from a mounted file system, e.g. an SD card, when it's the pack of this
+ * firmware's id, or downloads <locale>-<id>.tar
  * and checks its size and CRC32 (fetching its .json first). Extracts it, checks that its pack.properties is for the locale and
  * the id of this firmware, and deletes the archive. Replaces an installed version. Blocks. Only one pack is installed at a
  * time, and a pack that is installed when it's this call's turn isn't installed again.
- * @param[in] events the event group to wait on
+ * @param[in] events the event group to wait on, which a download needs: without it only a storage card is used
  * @param[in] stopBits bits of @a events that cancel the download. They stay signalled.
  * @param[in] onProgress called during the download or copy with the bytes that are done and the size of the archive, or nullptr
  * @retval ERROR_NONE on success
@@ -200,7 +201,8 @@ bool deleteLanguagePack(const char* locale);
 
 /**
  * Loads the system catalog of an installed pack (the "tactility" domain). Reads a file. The catalog stays in memory.
- * The catalogs of the apps are read when they start, see AppTranslations.h. Loading it again does nothing.
+ * The catalogs of the apps are read when they start, see AppTranslations.h. Loading it again does nothing, unless another
+ * version of the pack was installed since: its catalog then replaces the loaded one.
  */
 bool loadLanguagePackCatalogs(const char* locale);
 

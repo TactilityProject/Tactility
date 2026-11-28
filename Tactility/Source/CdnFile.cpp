@@ -5,6 +5,8 @@
 #include <generated_assets.h>
 
 #include <http/download.h>
+#include <tactility/filesystem/file.h>
+#include <tactility/filesystem/path.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 
@@ -17,6 +19,8 @@ constexpr auto* BASE_URL = "https://cdn.tactilityproject.org/";
 constexpr auto* PARTIAL_SUFFIX = ".part";
 /** How often the progress of a download is reported */
 constexpr TickType_t PROGRESS_INTERVAL = pdMS_TO_TICKS(250);
+/** How long a canceled download may take to stop writing its file */
+constexpr TickType_t CANCEL_TIMEOUT = pdMS_TO_TICKS(5000);
 
 error_t download(const ::std::string& cdnPath, const ::std::string& targetPath, TaskEventGroup* events, uint32_t stopBits, const ProgressFn& onProgress) {
     const ::std::string url = BASE_URL + cdnPath;
@@ -42,6 +46,10 @@ error_t download(const ::std::string& cdnPath, const ::std::string& targetPath, 
         }
         if (flags & stopBits) {
             http_download_cancel(&sub);
+            // The download only stops writing its file when it ends, which a new download of the file must wait for
+            if (!(flags & sub.bit) && task_event_group_wait(events, sub.bit, false, nullptr, CANCEL_TIMEOUT) != ERROR_NONE) {
+                LOG_W(TAG, "The download of %s didn't stop in time", url.c_str());
+            }
             http_download_unsubscribe(&sub);
             // The caller's own event loop handles them too
             task_event_group_signal(events, flags & stopBits);
@@ -59,6 +67,29 @@ error_t download(const ::std::string& cdnPath, const ::std::string& targetPath, 
     }
 }
 
+/**
+ * Moves the verified file onto the target. The target is moved aside first and restored when the move fails, as file systems
+ * differ in whether a move replaces an existing file.
+ */
+static bool commitPartial(const ::std::string& partialPath, const ::std::string& targetPath) {
+    if (!path_exists(targetPath.c_str())) {
+        return file_move(partialPath.c_str(), targetPath.c_str(), false) == ERROR_NONE;
+    }
+    const auto backupPath = targetPath + ".old";
+    if (path_exists(backupPath.c_str())) {
+        file_remove(backupPath.c_str());
+    }
+    if (file_move(targetPath.c_str(), backupPath.c_str(), false) != ERROR_NONE) {
+        return false;
+    }
+    if (file_move(partialPath.c_str(), targetPath.c_str(), false) != ERROR_NONE) {
+        file_move(backupPath.c_str(), targetPath.c_str(), false);
+        return false;
+    }
+    file_remove(backupPath.c_str());
+    return true;
+}
+
 error_t downloadVerified(const ::std::string& cdnPath, const ::std::string& targetPath, size_t size, uint32_t crc32, TaskEventGroup* events, uint32_t stopBits, const ProgressFn& onProgress) {
     const auto partialPath = targetPath + PARTIAL_SUFFIX;
     if (!file::findOrCreateParentDirectory(targetPath, 0777)) {
@@ -67,7 +98,7 @@ error_t downloadVerified(const ::std::string& cdnPath, const ::std::string& targ
     }
     const error_t error = download(cdnPath, partialPath, events, stopBits, onProgress);
     if (error != ERROR_NONE) {
-        file::deleteFile(partialPath);
+        file_remove(partialPath.c_str());
         return error;
     }
     if (onProgress) {
@@ -77,13 +108,12 @@ error_t downloadVerified(const ::std::string& cdnPath, const ::std::string& targ
     uint32_t downloadedCrc = 0;
     if (!getFileSize(partialPath, downloadedSize) || downloadedSize != size || !getFileCrc32(partialPath, downloadedCrc) || downloadedCrc != crc32) {
         LOG_E(TAG, "%s is damaged", cdnPath.c_str());
-        file::deleteFile(partialPath);
+        file_remove(partialPath.c_str());
         return ERROR_NOT_SUPPORTED;
     }
-    file::deleteFile(targetPath);
-    if (rename(partialPath.c_str(), targetPath.c_str()) != 0) {
+    if (!commitPartial(partialPath, targetPath)) {
         LOG_E(TAG, "Failed to move %s to %s", partialPath.c_str(), targetPath.c_str());
-        file::deleteFile(partialPath);
+        file_remove(partialPath.c_str());
         return ERROR_UNDEFINED;
     }
     return ERROR_NONE;
@@ -104,10 +134,12 @@ error_t copyVerified(const ::std::string& sourcePath, const ::std::string& targe
     auto* buffer = static_cast<uint8_t*>(memory_alloc(CHUNK_SIZE));
     bool ok = source != nullptr && target != nullptr && buffer != nullptr;
     uint32_t crc = 0;
+    size_t copied = 0;
     size_t read;
     while (ok && (read = fread(buffer, 1, CHUNK_SIZE, source)) > 0) {
         crc = updateCrc32(crc, buffer, read);
         ok = fwrite(buffer, 1, read, target) == read;
+        copied += read;
     }
     ok = ok && ferror(source) == 0;
     if (buffer != nullptr) {
@@ -121,17 +153,18 @@ error_t copyVerified(const ::std::string& sourcePath, const ::std::string& targe
     }
     if (!ok) {
         LOG_E(TAG, "Failed to copy %s", sourcePath.c_str());
-        file::deleteFile(partialPath);
+        file_remove(partialPath.c_str());
         return ERROR_UNDEFINED;
     }
-    if (crc != crc32) {
+    // The source can change after its size was checked
+    if (copied != size || crc != crc32) {
         LOG_E(TAG, "%s is damaged", sourcePath.c_str());
-        file::deleteFile(partialPath);
+        file_remove(partialPath.c_str());
         return ERROR_NOT_SUPPORTED;
     }
-    file::deleteFile(targetPath);
-    if (rename(partialPath.c_str(), targetPath.c_str()) != 0) {
-        file::deleteFile(partialPath);
+    if (!commitPartial(partialPath, targetPath)) {
+        LOG_E(TAG, "Failed to move %s to %s", partialPath.c_str(), targetPath.c_str());
+        file_remove(partialPath.c_str());
         return ERROR_UNDEFINED;
     }
     return ERROR_NONE;

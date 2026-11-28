@@ -215,3 +215,12 @@ msgstr "語言套件已更新。輕觸以重新啟動。"
 
 msgid "The language pack could not be downloaded. Tap to retry."
 msgstr "無法下載語言套件。輕觸以重試。"
+
+msgid "The task could not be started. Try again."
+msgstr "無法啟動工作。請重試。"
+
+msgid "The language could not be saved."
+msgstr "無法儲存語言。"
+
+msgid "The Fonts app could not be opened."
+msgstr "無法開啟「字型」應用程式。"

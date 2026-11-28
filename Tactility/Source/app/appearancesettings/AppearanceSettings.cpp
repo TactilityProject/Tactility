@@ -652,11 +652,16 @@ void startApply(Context* ctx) {
     if (ctx->applying) {
         return;
     }
+    // The Fonts app saves the font fields itself, and its result can arrive after this
+    const auto persisted = settings::appearance::loadOrGetDefault();
     lvgl_lock();
     ctx->applying = true;
     updateWidgets(ctx);
-    const auto applied_settings = ctx->pendingSettings;
+    auto applied_settings = ctx->pendingSettings;
     lvgl_unlock();
+    applied_settings.fontSize = persisted.fontSize;
+    applied_settings.regularFontPath = persisted.regularFontPath;
+    applied_settings.monoFontPath = persisted.monoFontPath;
 
     if (!settings::appearance::save(applied_settings)) {
         // Settings that aren't saved would revert on the next boot: keep the changes pending for a retry
@@ -748,10 +753,16 @@ int32_t appMain(int argc, char* argv[]) {
         if ((flags & ctx.fontsBit) && !ctx.applying) {
             // Its result tells that the font settings may have changed
             AppStartContext context {};
+            bool started = false;
             if (app_start_context_from_id("tactility.fontsettings", &context) == ERROR_NONE) {
                 app_start_context_set_parent(&context, ctx.appInstanceId);
                 AppInstanceId fontsInstanceId = 0;
-                app_start_with_context(&context, &fontsInstanceId);
+                started = app_start_with_context(&context, &fontsInstanceId) == ERROR_NONE;
+            }
+            if (!started) {
+                LOG_E(TAG, "Failed to start the Fonts app");
+                const char* buttons[] = { tr("OK") };
+                window_manager_alert_dialog(ctx.appInstanceId, tr("Appearance"), tr("The Fonts app could not be opened."), buttons, 1, nullptr, nullptr);
             }
         }
 

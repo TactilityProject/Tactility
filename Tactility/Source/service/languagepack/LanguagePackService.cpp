@@ -72,6 +72,8 @@ struct State {
     bool workerRunning = false;
     TaskEventGroup events {};
     uint32_t cancelBit = 0;
+    /** Set when the service stops, after which no worker starts */
+    bool stopping = false;
 };
 
 struct GlobalMutex {
@@ -183,6 +185,24 @@ void onProgress(size_t done, size_t total) {
     unlock();
 }
 
+/** @return whether @a language is still the saved one, which the user can change while the pack is downloaded */
+bool isSavedLanguage(settings::Language language) {
+    settings::SystemSettings settings;
+    return settings::loadSystemSettings(settings) && settings.language == language;
+}
+
+/** The user picked another language: the pack stays installed, but the notification is no longer needed */
+void endForOtherLanguage() {
+    LOG_I(TAG, "Another language was picked");
+    lock();
+    if (state != nullptr) {
+        dismissNotificationLocked();
+        state->phase = Phase::Done;
+        state->workerRunning = false;
+    }
+    unlock();
+}
+
 /** Downloads and installs the pack, and prepares its fonts, so the next start shows the language at once */
 int32_t workerMain(void* /*context*/) {
     lock();
@@ -193,9 +213,12 @@ int32_t workerMain(void* /*context*/) {
     memcpy(locale, current->locale, sizeof(locale));
     TaskEventGroup* events = &current->events;
     const uint32_t cancelBit = current->cancelBit;
-    current->phase = Phase::Downloading;
-    updateNotificationLocked(0);
     unlock();
+    if (!isSavedLanguage(language)) {
+        endForOtherLanguage();
+        return 0;
+    }
+    setPhase(Phase::Downloading);
 
     error_t error = i18n::fetchLanguagePackDownload(locale, events, cancelBit);
     i18n::LanguagePackInfo info;
@@ -236,6 +259,10 @@ int32_t workerMain(void* /*context*/) {
         return 0;
     }
 
+    if (!isSavedLanguage(language)) {
+        endForOtherLanguage();
+        return 0;
+    }
     setPhase(Phase::PreparingFonts);
     auto fonts = lvgl::getFontConfiguration();
     lvgl::setLanguageFont(fonts, language);
@@ -246,15 +273,24 @@ int32_t workerMain(void* /*context*/) {
     lock();
     const bool hadUsablePack = state != nullptr && state->hadUsablePack;
     unlock();
-    if (hadUsablePack) {
+    if (hadUsablePack && isSavedLanguage(language)) {
         // The catalogs of the outdated pack stay loaded until a restart
         setPhase(Phase::Done);
-    } else if (i18n::switchLanguage(language, true)) {
+    } else if (hadUsablePack) {
+        endForOtherLanguage();
+        return 0;
+    } else if (i18n::switchLanguage(language, true, true)) {
+        // Saved again only when the user didn't pick another language meanwhile, which can't happen in between.
+        // Done without a restart prompt, so a later connection doesn't start the job again.
         lock();
         if (state != nullptr) {
             dismissNotificationLocked();
+            state->phase = Phase::Done;
         }
         unlock();
+    } else if (!isSavedLanguage(language)) {
+        endForOtherLanguage();
+        return 0;
     } else {
         setPhase(Phase::Done);
     }
@@ -269,7 +305,7 @@ int32_t workerMain(void* /*context*/) {
 /** Starts the download, unless it runs or is done */
 void requestDownload() {
     lock();
-    if (state == nullptr || state->workerRunning || state->phase == Phase::Done) {
+    if (state == nullptr || state->stopping || state->workerRunning || state->phase == Phase::Done) {
         unlock();
         return;
     }
@@ -405,12 +441,14 @@ void onStop(::ServiceInstance* /*instance*/, void* /*data*/) {
     }
     system_event_callback_remove(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected);
     i18n::setLanguagePackInstalledListener(nullptr);
-    // A download stops, font generation finishes first
-    task_event_group_signal(&current->events, current->cancelBit);
+    // A notification action can still request a download, which must not start a worker that outlives the state
     lock();
+    current->stopping = true;
     Thread* worker = current->worker;
     current->worker = nullptr;
     unlock();
+    // A download stops, font generation finishes first
+    task_event_group_signal(&current->events, current->cancelBit);
     if (worker != nullptr) {
         thread_join(worker, portMAX_DELAY, pdMS_TO_TICKS(10));
         thread_free(worker);

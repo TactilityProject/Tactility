@@ -11,6 +11,9 @@
 
 ## Medium Priority
 
+- Setup: when bumping setup version and setup shows again, show a different text than "It's time to set up your {}!", something like "Let's update some settings for your {}". Consider versioning each step of the setup and only show the steps that you haven't gone through in the latest version of that step.
+- OTA 5 taps for "up to date" and "channel" should also work with keyboard return key (make labels selectable)
+- Make it possible to override boot logo.
 - Localize built-in app names.
 - Localize external apps.
 - Management for certificates (e.g. local/self-signed certificates)

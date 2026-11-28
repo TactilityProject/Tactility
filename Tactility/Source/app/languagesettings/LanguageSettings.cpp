@@ -16,6 +16,7 @@
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/log.h>
@@ -62,12 +63,20 @@ struct Context {
     std::atomic<int32_t> requested = -1;
     /** The button that was pressed in the download dialog */
     std::atomic<int32_t> dialogResult = WINDOW_DIALOG_DISMISSED;
+    /** Counts the picked languages, used by the app task only */
+    uint32_t selection = 0;
+    /** The selection that the download dialog asked about, so its answer doesn't apply to a language picked after it */
+    uint32_t confirmedSelection = 0;
 
     // Used with the LVGL lock held
     lv_obj_t* list = nullptr;
 
     /** The dialog that shows the work of the worker, 0 without one */
     std::atomic<WindowProgressDialogId> progressDialog = 0;
+    /** The cancelable dialog of the job that runs, 0 without one. Guarded by cancelMutex. */
+    WindowProgressDialogId cancelableDialog = 0;
+    /** Makes a cancel and the start of the next job happen one after the other */
+    Mutex cancelMutex {};
 
     // The work of the worker: set before it starts, read after it's joined
     Thread* worker = nullptr;
@@ -105,22 +114,33 @@ void populateList(Context* ctx) {
     lvgl_list_hide_last_divider(ctx->list);
 }
 
-void onProgressCanceled(void* userData) {
+/** Runs on the task of the dialog, which can be after the job of the dialog ended and the next one started */
+void onProgressCanceled(WindowProgressDialogId id, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
-    task_event_group_signal(ctx->eventGroup, ctx->cancelBit);
+    mutex_lock(&ctx->cancelMutex);
+    if (id == ctx->cancelableDialog) {
+        task_event_group_signal(ctx->eventGroup, ctx->cancelBit);
+    }
+    mutex_unlock(&ctx->cancelMutex);
 }
 
 /** Replaces the progress dialog, which has a cancel button when the work can be canceled */
 void showProgress(Context* ctx, const char* title, bool cancelable) {
     window_manager_progress_dialog_close(ctx->progressDialog.exchange(0));
     WindowProgressDialogId id = 0;
+    mutex_lock(&ctx->cancelMutex);
     if (window_manager_progress_dialog(ctx->appInstanceId, title, cancelable ? tr("Cancel") : nullptr, onProgressCanceled, ctx, &id) != ERROR_NONE) {
         LOG_E(TAG, "Failed to show the progress dialog");
     }
     ctx->progressDialog = id;
+    ctx->cancelableDialog = cancelable ? id : 0;
+    mutex_unlock(&ctx->cancelMutex);
 }
 
 void hideProgress(Context* ctx) {
+    mutex_lock(&ctx->cancelMutex);
+    ctx->cancelableDialog = 0;
+    mutex_unlock(&ctx->cancelMutex);
     window_manager_progress_dialog_close(ctx->progressDialog.exchange(0));
 }
 
@@ -218,10 +238,15 @@ void startJob(Context* ctx, Job job, const char* status, bool cancelable) {
     ctx->worker = thread_alloc();
     if (ctx->worker == nullptr) {
         LOG_E(TAG, "Failed to create thread");
+        showError(ctx, tr("The task could not be started. Try again."));
         return;
     }
-    // A cancel of an earlier job is signalled again by the download, so it would cancel this one
+    // A cancel of an earlier job is signalled again by the download, so it would cancel this one. A cancel of its dialog
+    // that comes later is ignored, as the dialog of this job replaces it.
+    mutex_lock(&ctx->cancelMutex);
+    ctx->cancelableDialog = 0;
     task_event_group_wait(ctx->eventGroup, ctx->cancelBit, false, nullptr, 0);
+    mutex_unlock(&ctx->cancelMutex);
     showProgress(ctx, status, cancelable);
     thread_set_name(ctx->worker, "language_pack");
     thread_set_stack_size(ctx->worker, WORKER_STACK_SIZE);
@@ -231,6 +256,7 @@ void startJob(Context* ctx, Job job, const char* status, bool cancelable) {
         thread_free(ctx->worker);
         ctx->worker = nullptr;
         hideProgress(ctx);
+        showError(ctx, tr("The task could not be started. Try again."));
     }
 }
 
@@ -262,12 +288,15 @@ void applyLanguage(Context* ctx) {
         populateList(ctx);
     }
     lvgl_unlock();
-    if (saved) {
-        LOG_I(TAG, "Restarting LVGL with the language");
-        lvgl::stop();
-        lvgl::loadFonts(ctx->targetFonts);
-        lvgl::start();
+    if (!saved) {
+        // The language that was set stays
+        showError(ctx, tr("The language could not be saved."));
+        return;
     }
+    LOG_I(TAG, "Restarting LVGL with the language");
+    lvgl::stop();
+    lvgl::loadFonts(ctx->targetFonts);
+    lvgl::start();
 }
 
 void onDialogResult(int32_t buttonIndex, void* userData) {
@@ -281,6 +310,7 @@ void confirmDownload(Context* ctx);
 #endif
 
 void onLanguageSelected(Context* ctx, settings::Language language) {
+    ctx->selection++;
     if (language == ctx->current) {
         return;
     }
@@ -318,6 +348,7 @@ void confirmDownload(Context* ctx) {
     lvgl_unlock();
     const auto message = i18n::format(tr("{} needs a language pack. Download it?"), { name });
     const char* buttons[] = { tr("Download"), tr("Cancel") };
+    ctx->confirmedSelection = ctx->selection;
     if (window_manager_alert_dialog(ctx->appInstanceId, tr("Language pack"), message.c_str(), buttons, 2, onDialogResult, ctx) != ERROR_NONE) {
         LOG_E(TAG, "Failed to show the download dialog");
     }
@@ -350,6 +381,7 @@ void onWorkerDone(Context* ctx) {
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
+    mutex_construct(&ctx.cancelMutex);
     ctx.appInstanceId = appInstanceId;
     ctx.current = settings::getLanguage();
     for (int32_t i = 0; i < static_cast<int32_t>(settings::Language::count); i++) {
@@ -388,7 +420,9 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.workerDoneBit) {
             onWorkerDone(&ctx);
         }
-        if ((flags & ctx.dialogBit) && ctx.dialogResult.exchange(WINDOW_DIALOG_DISMISSED) == 0 && ctx.worker == nullptr) {
+        // Only for the language that the dialog asked about
+        if ((flags & ctx.dialogBit) && ctx.dialogResult.exchange(WINDOW_DIALOG_DISMISSED) == 0 && ctx.worker == nullptr &&
+            ctx.confirmedSelection == ctx.selection) {
             startJob(&ctx, Job::Install, tr("Downloading..."), true);
         }
 #endif
@@ -410,6 +444,8 @@ int32_t appMain(int argc, char* argv[]) {
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
+    // The cancel of a dialog has finished, as removing the window waits for it
+    mutex_destruct(&ctx.cancelMutex);
 
     return 0;
 }

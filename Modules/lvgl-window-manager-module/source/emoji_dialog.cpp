@@ -16,6 +16,7 @@
 #include <cctype>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -69,6 +70,8 @@ class EmojiDialog final : public DialogContent {
     lv_color_t circleColor = {};
     /** The index in lvgl_emoji_codepoints of the picked emoji */
     size_t picked = 0;
+    /** The text of the search field in lower case, made when it changes */
+    std::string query;
 
     static void onClosePressed(lv_event_t* event) {
         dialog_content_close_locked(static_cast<EmojiDialog*>(lv_event_get_user_data(event))->handle, false);
@@ -82,14 +85,14 @@ class EmojiDialog final : public DialogContent {
     }
 
     bool matchesQuery(size_t index) const {
-        std::string query = lv_textarea_get_text(search);
-        std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) { return std::tolower(c); });
-        return std::string(lvgl_emoji_names[index]).find(query) != std::string::npos;
+        return std::string_view(lvgl_emoji_names[index]).find(query) != std::string_view::npos;
     }
 
     /** Shows the emojis whose name contains the query */
     static void onQueryChanged(lv_event_t* event) {
         auto* self = static_cast<EmojiDialog*>(lv_event_get_user_data(event));
+        self->query = lv_textarea_get_text(self->search);
+        std::transform(self->query.begin(), self->query.end(), self->query.begin(), [](unsigned char c) { return std::tolower(c); });
         for (size_t i = 0; i < self->loaded; i++) {
             lv_obj_set_hidden(lv_obj_get_child(self->grid, static_cast<int32_t>(i)), !self->matchesQuery(i));
         }

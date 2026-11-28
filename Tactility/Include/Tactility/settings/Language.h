@@ -19,12 +19,19 @@ enum class Language {
 /** Saves the language and makes it the active locale. Neither changes when the settings can't be saved. @return true on success */
 bool setLanguage(Language language);
 
+/**
+ * Like setLanguage(), but only when the saved language is still @a expected, e.g. because the user may have picked another
+ * one meanwhile. The check and the save can't be interleaved with another change of the language.
+ * @return true when the language was saved and set
+ */
+bool compareAndSetLanguage(Language expected, Language language);
+
 /** The saved language. A language that this device can't show (see isLanguageAvailable()) is the default language. */
 Language getLanguage();
 
 /**
  * Whether the device can show the language. A language other than English needs its language pack, and a pack with a font
- * also needs external RAM.
+ * also needs a device that can change fonts (see lvgl::isFontChangeSupported()) with external RAM.
  * @param[in] requirePack false to also accept a language whose pack isn't installed yet. An outdated pack that the firmware
  * can use counts as installed. Reads files.
  */

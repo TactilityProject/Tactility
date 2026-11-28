@@ -139,6 +139,10 @@ void showEndOfStep(Context* ctx, size_t index) {
 
 void onBackClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // The work of a step runs, e.g. the install of a language pack
+    if (ctx->busy) {
+        return;
+    }
     switch (ctx->phase) {
         case Phase::Language:
             break;
@@ -172,6 +176,10 @@ void onBackClicked(lv_event_t* event) {
 
 void onSkipClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // The work of a step runs, e.g. the install of a language pack
+    if (ctx->busy) {
+        return;
+    }
     if (ctx->phase == Phase::StepIntro || ctx->phase == Phase::StepChoice || ctx->phase == Phase::WifiSetup) {
         advanceTo(ctx, ctx->stepIndex + 1);
     }
@@ -179,6 +187,10 @@ void onSkipClicked(lv_event_t* event) {
 
 void onContinueClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // The work of a step runs, e.g. the install of a language pack
+    if (ctx->busy) {
+        return;
+    }
     switch (ctx->phase) {
         case Phase::Language:
             ctx->phase = Phase::Welcome;
@@ -435,10 +447,10 @@ bool applyLanguage(Context* ctx, settings::Language language) {
 void showSetupInLanguage(Context* ctx, settings::Language language) {
     const char* locale = i18n::getLanguagePackLocale(language);
     i18n::loadLanguageSetupCatalogs(locale);
+    // Adds the Setup catalogs to the domains, which reads no files
+    i18n::reopenAppDomains();
     lvgl_lock();
     ctx->pendingPackLanguage = static_cast<int32_t>(language);
-    // A domain only gets the Setup catalogs that are loaded when it's opened
-    i18n::reopenAppDomains();
     lvgl_unlock();
     localisation_set_locale(locale);
     renderAgain(ctx);
@@ -450,20 +462,8 @@ std::string formatMegabytes(uint64_t bytes) {
     return text;
 }
 
-/** Downloads the pack of the pending language and sets the language. Runs on the app task. */
-void installPendingPack(Context* ctx) {
-    lvgl_lock();
-    const int32_t pending = ctx->pendingPackLanguage;
-    lvgl_unlock();
-    if (pending < 0) {
-        return;
-    }
-    const auto language = static_cast<settings::Language>(pending);
-    const char* locale = i18n::getLanguagePackLocale(language);
-    i18n::LanguagePackInfo info;
-    if (locale == nullptr || !i18n::getLanguagePackInfo(locale, info)) {
-        return;
-    }
+/** Downloads and installs the pack, showing the progress. Runs on the app task. @return false when it failed, which is shown */
+bool downloadPack(Context* ctx, const char* locale, const i18n::LanguagePackInfo& info) {
     const auto fonts = lvgl::getFontConfiguration();
     const auto sizes = lvgl::getLanguageFontSizes(fonts.defaultSize, info.minFontSize, info.largeFont);
     setPackStatus(ctx, tr("Downloading..."), true);
@@ -473,7 +473,7 @@ void installPendingPack(Context* ctx) {
         i18n::LanguagePackDownload download;
         if (i18n::fetchLanguagePackDownload(locale, ctx->eventGroup, 0) != ERROR_NONE || !i18n::getLanguagePackDownload(locale, download)) {
             setPackStatus(ctx, tr("The language pack could not be downloaded."), false);
-            return;
+            return false;
         }
         archiveSize = download.size;
     }
@@ -481,7 +481,7 @@ void installPendingPack(Context* ctx) {
     uint64_t available = 0;
     if (!i18n::hasLanguagePackSpace(archiveSize, i18n::estimateLanguagePackFontCacheSize(info.glyphs, sizes, lvgl::getGeneratedFontBpp()), needed, available)) {
         setPackStatus(ctx, i18n::format(tr("Not enough storage: {} MB is needed and {} MB is free."), { formatMegabytes(needed), formatMegabytes(available) }).c_str(), false);
-        return;
+        return false;
     }
     lvgl_lock();
     ctx->packProgress = 0;
@@ -502,17 +502,45 @@ void installPendingPack(Context* ctx) {
     lvgl_unlock();
     if (error != ERROR_NONE) {
         setPackStatus(ctx, error == ERROR_NOT_SUPPORTED ? tr("The downloaded language pack is damaged.") : tr("The language pack could not be downloaded."), false);
+        return false;
+    }
+    return true;
+}
+
+/** Downloads the pack of the pending language and sets the language. Runs on the app task. */
+void installPendingPack(Context* ctx) {
+    lvgl_lock();
+    const int32_t pending = ctx->pendingPackLanguage;
+    lvgl_unlock();
+    if (pending < 0) {
+        setPackStatus(ctx, "", false);
+        return;
+    }
+    const auto language = static_cast<settings::Language>(pending);
+    const char* locale = i18n::getLanguagePackLocale(language);
+    i18n::LanguagePackInfo info;
+    if (locale == nullptr || !i18n::getLanguagePackInfo(locale, info)) {
+        setPackStatus(ctx, "", false);
+        return;
+    }
+    // A retry after the language couldn't be set uses the pack that was installed
+    if (!i18n::isLanguagePackInstalled(locale) && !downloadPack(ctx, locale, info)) {
         return;
     }
     setPackStatus(ctx, tr("Preparing fonts..."), true);
+    // The Setup shows the locale already, so setting it doesn't read the catalogs of the pack that was just installed
+    i18n::refreshAppDomains();
+    if (!applyLanguage(ctx, language)) {
+        // The step stays, so it can be retried or skipped, which keeps the saved language
+        LOG_E(TAG, "Failed to set the language after installing its pack");
+        setPackStatus(ctx, tr("The fonts of the language could not be prepared."), false);
+        return;
+    }
     // The step is removed with the pending language, so the step after it becomes the current one
     lvgl_lock();
     ctx->pendingPackLanguage = -1;
     ctx->packStatus.clear();
     lvgl_unlock();
-    if (!applyLanguage(ctx, language)) {
-        LOG_E(TAG, "Failed to set the language after installing its pack");
-    }
     ctx->rebuildSteps();
     advanceTo(ctx, ctx->stepIndex);
 }
@@ -584,6 +612,9 @@ int32_t appMain(int argc, char* argv[]) {
                 .title = tr("Language pack"),
                 .description = packStatus.empty() ? tt::std::string(question.c_str()) : packStatus,
                 .run = [&ctx] {
+                    // Runs on the LVGL thread. The step is busy before the install is queued, so it can't be left meanwhile.
+                    ctx.busy = true;
+                    renderCurrent(&ctx);
                     // Downloads and makes fonts, which block
                     runOnAppTask(&ctx, [&ctx] { installPendingPack(&ctx); });
                 }
@@ -721,6 +752,8 @@ int32_t appMain(int argc, char* argv[]) {
                     showSetupInLanguage(&ctx, language);
                     return;
                 }
+                // The locale can be shown already, from an earlier pick
+                i18n::refreshAppDomains();
             }
 #endif
             applyLanguage(&ctx, language);

@@ -210,3 +210,12 @@ msgstr "Le pack de langue a été mis à jour. Touchez pour redémarrer."
 
 msgid "The language pack could not be downloaded. Tap to retry."
 msgstr "Le pack de langue n'a pas pu être téléchargé. Touchez pour réessayer."
+
+msgid "The task could not be started. Try again."
+msgstr "La tâche n'a pas pu démarrer. Réessayez."
+
+msgid "The language could not be saved."
+msgstr "La langue n'a pas pu être enregistrée."
+
+msgid "The Fonts app could not be opened."
+msgstr "L'app Polices n'a pas pu être ouverte."

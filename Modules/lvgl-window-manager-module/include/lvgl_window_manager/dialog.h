@@ -49,13 +49,14 @@ typedef void (*WindowFileDialogResultFn)(const char* const* paths, uint32_t path
  */
 typedef void (*WindowEmojiDialogResultFn)(const char* emoji, void* user_data);
 
-/**
- * @param[in] user_data the value that was passed when the dialog was shown
- */
-typedef void (*WindowProgressDialogCancelFn)(void* user_data);
-
 /** Identifies a progress dialog. 0 is never a valid id. */
 typedef uint32_t WindowProgressDialogId;
+
+/**
+ * @param[in] id the dialog that was canceled, which tells it apart from a dialog that was shown after it
+ * @param[in] user_data the value that was passed when the dialog was shown
+ */
+typedef void (*WindowProgressDialogCancelFn)(WindowProgressDialogId id, void* user_data);
 
 /** Allows picking a path that doesn't exist yet, for "save as" flows */
 #define WINDOW_FILE_DIALOG_NEW_FILE (1U << 0)

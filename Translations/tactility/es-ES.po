@@ -210,3 +210,12 @@ msgstr "El paquete de idioma se ha actualizado. Toca para reiniciar."
 
 msgid "The language pack could not be downloaded. Tap to retry."
 msgstr "No se pudo descargar el paquete de idioma. Toca para reintentar."
+
+msgid "The task could not be started. Try again."
+msgstr "No se pudo iniciar la tarea. Inténtalo de nuevo."
+
+msgid "The language could not be saved."
+msgstr "No se pudo guardar el idioma."
+
+msgid "The Fonts app could not be opened."
+msgstr "No se pudo abrir la app Fuentes."

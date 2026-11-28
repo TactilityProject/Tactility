@@ -16,4 +16,4 @@ msgid "Selection too long"
 msgstr "選擇的內容過長"
 
 msgid "The paths are too long to return. Select fewer items."
-msgstr "路徑過長，無法返回。請選擇更少的專案。"
+msgstr "路徑過長，無法返回。請選擇更少的項目。"

@@ -210,3 +210,12 @@ msgstr "Het taalpakket is bijgewerkt. Tik om opnieuw op te starten."
 
 msgid "The language pack could not be downloaded. Tap to retry."
 msgstr "Het taalpakket kon niet worden gedownload. Tik om het opnieuw te proberen."
+
+msgid "The task could not be started. Try again."
+msgstr "De taak kon niet worden gestart. Probeer het opnieuw."
+
+msgid "The language could not be saved."
+msgstr "De taal kon niet worden opgeslagen."
+
+msgid "The Fonts app could not be opened."
+msgstr "De app Lettertypen kon niet worden geopend."

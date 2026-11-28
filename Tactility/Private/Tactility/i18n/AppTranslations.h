@@ -28,12 +28,19 @@ const char* const* getPermanentDomains(size_t& count);
 void initAppTranslations();
 
 /**
- * @return the domain, which is open while an app that uses it runs. A domain that isn't open, e.g. when its texts are shown
- * outside of its app, only has the catalogs of the firmware. Doesn't read files, so it can be called on the LVGL thread.
+ * @return the domain, which has the catalogs of the packs while an app that uses it runs. Otherwise, e.g. when its texts are
+ * shown outside of its app, it only has the catalogs of the firmware. The domain is never closed, so the pointer stays valid.
+ * Doesn't read files, so it can be called on the LVGL thread.
  */
 L10nDomain* getAppDomain(const char* name);
 
-/** Opens the domains that are open again, e.g. after loadLanguageSetupCatalogs(). Reads files. */
+/** Adds the Setup catalogs that were loaded since, see loadLanguageSetupCatalogs(), to the domains. Doesn't read files. */
 void reopenAppDomains();
+
+/**
+ * Reads the catalogs of the packs again for the domains of the running apps, e.g. after a pack of the current locale was
+ * installed, which a change of the locale would otherwise do. Reads files, so it must not run under the LVGL lock.
+ */
+void refreshAppDomains();
 
 }

@@ -1,9 +1,13 @@
 #include <Tactility/settings/Language.h>
 #include <Tactility/i18n/LanguagePack.h>
+#include <Tactility/lvgl/Fonts.h>
 #include <Tactility/settings/SystemSettings.h>
 
 #include <localisation/localisation.h>
 
+#include <tactility/Memory.hpp>
+#include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 
@@ -74,18 +78,37 @@ const LanguageInfo& getInfo(Language language) {
 
 } // namespace
 
-bool setLanguage(Language newLanguage) {
-    SystemSettings properties;
-    if (!loadSystemSettings(properties)) {
-        return false;
-    }
+/** Serializes the changes of the language */
+static Mutex& languageMutex() {
+    static Mutex* mutex = [] {
+        auto* created = tt::newObject<Mutex>();
+        check(created != nullptr);
+        mutex_construct(created);
+        return created;
+    }();
+    return *mutex;
+}
 
-    properties.language = newLanguage;
-    // The locale only follows the setting when it was saved, so a restart keeps the language that is shown
-    if (!saveSystemSettings(properties)) {
-        return false;
+/** @param[in] expected the language that must be saved, or nullptr for any */
+static bool saveLanguage(const Language* expected, Language newLanguage) {
+    mutex_lock(&languageMutex());
+    SystemSettings properties;
+    bool saved = loadSystemSettings(properties) && (expected == nullptr || properties.language == *expected);
+    if (saved) {
+        properties.language = newLanguage;
+        // The locale only follows the setting when it was saved, so a restart keeps the language that is shown
+        saved = saveSystemSettings(properties) && localisation_set_locale(getInfo(newLanguage).tag) == ERROR_NONE;
     }
-    return localisation_set_locale(getInfo(newLanguage).tag) == ERROR_NONE;
+    mutex_unlock(&languageMutex());
+    return saved;
+}
+
+bool setLanguage(Language newLanguage) {
+    return saveLanguage(nullptr, newLanguage);
+}
+
+bool compareAndSetLanguage(Language expected, Language language) {
+    return saveLanguage(&expected, language);
 }
 
 Language getLanguage() {
@@ -105,13 +128,18 @@ bool isLanguageAvailable(Language language, bool requirePack) {
     if (locale == nullptr) {
         return true;
     }
-#ifdef ESP_PLATFORM
-    // The fonts of a pack need external RAM
+    // The font of a pack is made in the font cache, which needs the memory of a device that can change fonts, and external RAM
     i18n::LanguagePackInfo info;
-    if (i18n::getLanguagePackInfo(locale, info) && info.hasFont() && memory_external_total() == 0) {
-        return false;
-    }
+    if (i18n::getLanguagePackInfo(locale, info) && info.hasFont()) {
+        if (!lvgl::isFontChangeSupported()) {
+            return false;
+        }
+#ifdef ESP_PLATFORM
+        if (memory_external_total() == 0) {
+            return false;
+        }
 #endif
+    }
     return !requirePack || i18n::isLanguagePackUsable(locale);
 #else
     (void)requirePack;

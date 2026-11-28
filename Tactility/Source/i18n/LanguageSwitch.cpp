@@ -45,7 +45,7 @@ bool updateFontCacheOnThread(FontJob& job) {
 
 }
 
-bool switchLanguage(settings::Language language, bool restartUi) {
+bool switchLanguage(settings::Language language, bool restartUi, bool onlyIfSaved) {
     const auto active = lvgl::getFontConfiguration();
     FontJob job { active };
     lvgl::setLanguageFont(job.configuration, language);
@@ -59,7 +59,7 @@ bool switchLanguage(settings::Language language, bool restartUi) {
         loadLanguagePackCatalogs(locale);
     }
 #endif
-    if (!settings::setLanguage(language)) {
+    if (!(onlyIfSaved ? settings::compareAndSetLanguage(language, language) : settings::setLanguage(language))) {
         return false;
     }
     if (fontsChanged || restartUi) {

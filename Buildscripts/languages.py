@@ -25,7 +25,7 @@ SETUP_CATALOGS = {
         "Approximate", "Cancel", "Continue", "Disabled", "Enabled", "Language", "No networks found.", "OK", "Precise", "Retry",
         "Language pack", "{} needs a language pack. Download it?", "Downloading...", "Preparing fonts...",
         "The language pack could not be downloaded.", "The downloaded language pack is damaged.",
-        "Not enough storage: {} MB is needed and {} MB is free.",
+        "Not enough storage: {} MB is needed and {} MB is free.", "The fonts of the language could not be prepared.",
     ],
     "wificonnect": ["Cancel", "Connect", "OK"],
     # The notification of the language pack service, which is shown while the pack is missing or outdated

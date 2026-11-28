@@ -210,3 +210,12 @@ msgstr "Das Sprachpaket wurde aktualisiert. Zum Neustarten tippen."
 
 msgid "The language pack could not be downloaded. Tap to retry."
 msgstr "Das Sprachpaket konnte nicht heruntergeladen werden. Zum Wiederholen tippen."
+
+msgid "The task could not be started. Try again."
+msgstr "Der Vorgang konnte nicht gestartet werden. Versuche es erneut."
+
+msgid "The language could not be saved."
+msgstr "Die Sprache konnte nicht gespeichert werden."
+
+msgid "The Fonts app could not be opened."
+msgstr "Die App „Schriften“ konnte nicht geöffnet werden."

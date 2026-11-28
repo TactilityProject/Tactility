@@ -261,11 +261,19 @@ file(GLOB LANGUAGE_SETUP_INPUTS CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/Translations/packs/*/characters.txt"
     "${CMAKE_SOURCE_DIR}/Tactility/Fonts/NotoSans*-Regular.ttf"
 )
+# The list of inputs, which only changes on disk when the list changes, so a removed input makes the files again
+list(JOIN LANGUAGE_SETUP_INPUTS "\n" LANGUAGE_SETUP_INPUT_LIST)
+file(CONFIGURE OUTPUT "${GENERATED_DIR}/language_system_inputs.txt" CONTENT "${LANGUAGE_SETUP_INPUT_LIST}\n")
 add_custom_command(
     OUTPUT "${GENERATED_DIR}/language_system.stamp"
     COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/language-setup.py" "${LANGUAGE_SETUP_DIR}"
     COMMAND ${CMAKE_COMMAND} -E touch "${GENERATED_DIR}/language_system.stamp"
-    DEPENDS "${CMAKE_SOURCE_DIR}/Buildscripts/language-setup.py" "${CMAKE_SOURCE_DIR}/Buildscripts/languages.py" ${LANGUAGE_SETUP_INPUTS}
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Buildscripts/language-setup.py"
+        "${CMAKE_SOURCE_DIR}/Buildscripts/languages.py"
+        "${CMAKE_SOURCE_DIR}/Buildscripts/TactilitySDK/Tools/po2tlc.py"
+        "${GENERATED_DIR}/language_system_inputs.txt"
+        ${LANGUAGE_SETUP_INPUTS}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Generating language setup files..."
 )

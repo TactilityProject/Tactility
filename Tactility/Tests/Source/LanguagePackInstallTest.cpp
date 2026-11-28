@@ -4,8 +4,10 @@
 #include <Tactility/i18n/AppTranslations.h>
 #include <Tactility/i18n/LanguagePack.h>
 #include <Tactility/settings/Language.h>
+#include <Tactility/settings/SystemSettings.h>
 
 #include <tactility/filesystem/file_system.h>
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/paths.h>
 
 #include <cstring>
@@ -179,7 +181,118 @@ TEST_CASE("A pack of another id stays usable with the same format, and isn't wit
     CHECK(i18n::deleteLanguagePack("nl-NL"));
 }
 
-TEST_CASE("installLanguagePack rejects a pack with another id or locale") {
+TEST_CASE("compareAndSetLanguage only saves when the expected language is saved") {
+    PackTest test("tactility_language_if_saved_test");
+    std::filesystem::create_directories(test.root / "root" / "tactility" / "settings");
+    // The tests have no localisation module, so setting the locale fails after the language was saved
+    settings::setLanguage(settings::Language::en_GB);
+    settings::SystemSettings saved;
+    REQUIRE(settings::loadSystemSettings(saved));
+    REQUIRE((saved.language == settings::Language::en_GB));
+    CHECK_FALSE(settings::compareAndSetLanguage(settings::Language::nl_NL, settings::Language::nl_NL));
+    REQUIRE(settings::loadSystemSettings(saved));
+    CHECK((saved.language == settings::Language::en_GB));
+    settings::compareAndSetLanguage(settings::Language::en_GB, settings::Language::en_US);
+    REQUIRE(settings::loadSystemSettings(saved));
+    CHECK((saved.language == settings::Language::en_US));
+}
+
+TEST_CASE("installLanguagePack stops when asked and keeps the stop signalled") {
+    PackTest test("tactility_language_pack_stop_test");
+    writeFile(test.root / "card" / "languages" / "nl-NL.tar", makeTar({
+        { "pack.properties", getPackProperties("nl-NL") },
+        { "tactility.tlc", "tactility" },
+    }));
+    TaskEventGroup events {};
+    task_event_group_construct(&events);
+    uint32_t stopBit = 0;
+    REQUIRE(task_event_group_claim_bit(&events, &stopBit) == ERROR_NONE);
+    task_event_group_signal(&events, stopBit);
+    {
+        StorageCard card((test.root / "card").string());
+        CHECK_EQ(i18n::installLanguagePack("nl-NL", &events, stopBit), ERROR_INVALID_STATE);
+    }
+    CHECK_FALSE(i18n::isLanguagePackUsable("nl-NL"));
+    uint32_t flags = 0;
+    CHECK_EQ(task_event_group_wait(&events, stopBit, false, &flags, 0), ERROR_NONE);
+    CHECK_EQ(flags, stopBit);
+    task_event_group_destruct(&events);
+}
+
+TEST_CASE("A replacement that fails keeps the installed pack") {
+    PackTest test("tactility_language_pack_keep_test");
+    writeFile(test.root / "card" / "languages" / "nl-NL.tar", makeTar({
+        { "pack.properties", getPackProperties("nl-NL") },
+        { "tactility.tlc", "tactility" },
+    }));
+    {
+        StorageCard card((test.root / "card").string());
+        REQUIRE_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_NONE);
+    }
+    // As after a firmware update with other translations, so the pack is replaced
+    const auto directory = test.root / "root" / "tactility" / "system" / "languages" / "nl-NL";
+    writeFile(directory / ".version", "00000001");
+    REQUIRE(i18n::isLanguagePackOutdated("nl-NL"));
+    const auto catalog = std::filesystem::path(i18n::getTranslationsDirectory("tactility")) / "nl-NL.tlc";
+    for (const std::string& content : {
+        makeTar({ { "pack.properties", "locale=nl-NL\npack_id=00000002\n" }, { "tactility.tlc", "other" } }),
+        std::string(1000, 'x'),
+    }) {
+        writeFile(test.root / "card" / "languages" / "nl-NL.tar", content);
+        StorageCard card((test.root / "card").string());
+        // The archive isn't used, and without an event group nothing is downloaded
+        CHECK_FALSE(i18n::isLanguagePackOnStorage("nl-NL"));
+        CHECK_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_RESOURCE);
+        CHECK(i18n::isLanguagePackUsable("nl-NL"));
+        CHECK(std::filesystem::exists(catalog));
+        CHECK_FALSE(std::filesystem::exists(test.root / "root" / "tactility" / "system" / "languages" / "nl-NL.new"));
+    }
+    // A good one replaces it
+    writeFile(test.root / "card" / "languages" / "nl-NL.tar", makeTar({
+        { "pack.properties", getPackProperties("nl-NL") },
+        { "files.tlc", "files" },
+    }));
+    {
+        StorageCard card((test.root / "card").string());
+        CHECK_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_NONE);
+    }
+    CHECK(i18n::isLanguagePackInstalled("nl-NL"));
+    // Catalogs that the new pack doesn't have are removed
+    CHECK_FALSE(std::filesystem::exists(catalog));
+    CHECK(std::filesystem::exists(std::filesystem::path(i18n::getTranslationsDirectory("files")) / "nl-NL.tlc"));
+    CHECK(i18n::deleteLanguagePack("nl-NL"));
+}
+
+TEST_CASE("A cut or damaged archive on a storage card isn't used") {
+    PackTest test("tactility_language_pack_damaged_test");
+    const std::string archive = makeTar({
+        { "pack.properties", getPackProperties("nl-NL") },
+        { "tactility.tlc", std::string(2000, 'x') },
+    });
+    std::string damaged = archive;
+    // A byte of the second header, which breaks its checksum
+    damaged[1024 + 10] ^= 1;
+    for (const std::string& content : { archive.substr(0, 1024 + 512), archive.substr(0, 1000), damaged }) {
+        writeFile(test.root / "card" / "languages" / "nl-NL.tar", content);
+        StorageCard card((test.root / "card").string());
+        CHECK_FALSE(i18n::isLanguagePackOnStorage("nl-NL"));
+        CHECK_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_RESOURCE);
+        CHECK_FALSE(i18n::isLanguagePackInstalled("nl-NL"));
+    }
+}
+
+TEST_CASE("installLanguagePack rejects a pack without its font") {
+    PackTest test("tactility_language_pack_font_test");
+    writeFile(test.root / "card" / "languages" / "zh-CN.tar", makeTar({
+        { "pack.properties", getPackProperties("zh-CN") },
+        { "tactility.tlc", "tactility" },
+    }));
+    StorageCard card((test.root / "card").string());
+    CHECK_EQ(i18n::installLanguagePack("zh-CN", nullptr, 0), ERROR_NOT_SUPPORTED);
+    CHECK_FALSE(i18n::isLanguagePackInstalled("zh-CN"));
+}
+
+TEST_CASE("An archive of another id or locale on a storage card isn't used") {
     PackTest test("tactility_language_pack_version_test");
     for (const std::string& properties : { std::string("locale=nl-NL\npack_id=00000001\n"), getPackProperties("de-DE") }) {
         CAPTURE(properties);
@@ -188,7 +301,8 @@ TEST_CASE("installLanguagePack rejects a pack with another id or locale") {
             { "tactility.tlc", "tactility" },
         }));
         StorageCard card((test.root / "card").string());
-        CHECK_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_NOT_SUPPORTED);
+        CHECK_FALSE(i18n::isLanguagePackOnStorage("nl-NL"));
+        CHECK_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_RESOURCE);
         CHECK_FALSE(i18n::isLanguagePackInstalled("nl-NL"));
         CHECK_FALSE(std::filesystem::exists(std::filesystem::path(i18n::getTranslationsDirectory("tactility")) / "nl-NL.tlc"));
     }

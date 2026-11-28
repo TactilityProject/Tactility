@@ -31,7 +31,8 @@ error_t localisation_domain_open(const char* directory, struct L10nDomain** out_
 
 /**
  * @brief Adds a catalog to a domain. The data must stay valid until the domain is closed, e.g. const data in flash.
- * A catalog of a directory has priority over an added one for the same locale.
+ * A catalog of a directory has priority over an added one for the same locale. Adding the same data for the same locale
+ * again does nothing.
  * @param[in] locale a language tag like "nl-NL" (copied)
  * @retval ERROR_INVALID_ARGUMENT the data is not a catalog
  * @retval ERROR_OUT_OF_MEMORY the domain is full
@@ -41,6 +42,17 @@ error_t localisation_domain_add_catalog(struct L10nDomain* domain, const char* l
 
 /** Closes a domain. Strings that were returned for it become invalid. */
 void localisation_domain_close(struct L10nDomain* domain);
+
+/**
+ * @brief Changes the folder that the domain reads its catalogs from, and loads its catalog for the current locale.
+ * The domain stays valid, so this can run while other tasks translate with it. Strings from the previous catalog stay valid
+ * until the next change of the folder or the locale.
+ * Reads a file, so don't call it on the LVGL task.
+ * @param[in] directory the folder like with localisation_domain_open(), or NULL for only the added catalogs
+ * @retval ERROR_OUT_OF_MEMORY
+ * @retval ERROR_NONE on success
+ */
+error_t localisation_domain_set_directory(struct L10nDomain* domain, const char* directory);
 
 /**
  * @brief Translates a text.
@@ -96,6 +108,18 @@ error_t localisation_get_locale(char* out_tag, size_t out_tag_size);
  * @retval ERROR_NONE on success
  */
 error_t localisation_add_system_catalog(const char* locale, const void* data, size_t size);
+
+/**
+ * @brief Replaces the system catalog of a locale, e.g. with a newer version, or adds it when it has none.
+ * The data of the replaced catalog must stay valid too, as strings that were returned from it can still be in use.
+ * @param[in] locale a language tag like "nl-NL" (copied)
+ * @param[in] data the content of a "<locale>.tlc" file
+ * @param[in] size size of @a data
+ * @retval ERROR_INVALID_ARGUMENT the data is not a catalog
+ * @retval ERROR_OUT_OF_MEMORY
+ * @retval ERROR_NONE on success
+ */
+error_t localisation_replace_system_catalog(const char* locale, const void* data, size_t size);
 
 /**
  * @brief Adds a listener that is called after the locale changed. It runs on the task that changed the locale.

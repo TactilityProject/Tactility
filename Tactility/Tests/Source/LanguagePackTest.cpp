@@ -23,6 +23,10 @@ TEST_CASE("parseLanguagePackDownload reads the size and the CRC32") {
     CHECK_EQ(download.size, 71680u);
     CHECK_EQ(download.crc32, 0x21c44b86u);
     CHECK_FALSE(i18n::parseLanguagePackDownload(R"({ "size": 10 })", download));
+    CHECK_FALSE(i18n::parseLanguagePackDownload(R"({ "size": 0.5, "crc32": "21c44b86" })", download));
+    CHECK_FALSE(i18n::parseLanguagePackDownload(R"({ "size": 0, "crc32": "21c44b86" })", download));
+    CHECK_FALSE(i18n::parseLanguagePackDownload(R"({ "size": 4294967296, "crc32": "21c44b86" })", download));
+    CHECK_FALSE(i18n::parseLanguagePackDownload(R"({ "size": -1, "crc32": "21c44b86" })", download));
     CHECK_FALSE(i18n::parseLanguagePackDownload("not json", download));
 }
 

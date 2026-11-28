@@ -6,6 +6,8 @@
 #include <cJSON.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -18,13 +20,14 @@
 #include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/filesystem/file.h>
+#include <tactility/filesystem/path.h>
+#include <tactility/filesystem/directory.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/paths.h>
 
 #include <cstdio>
-#include <dirent.h>
 #endif
 
 namespace tt::i18n {
@@ -125,7 +128,10 @@ bool parseLanguagePackDownload(const std::string& json, LanguagePackDownload& do
     cJSON* root = cJSON_ParseWithLength(json.c_str(), json.size());
     const cJSON* size = root != nullptr ? cJSON_GetObjectItemCaseSensitive(root, "size") : nullptr;
     const cJSON* crc = root != nullptr ? cJSON_GetObjectItemCaseSensitive(root, "crc32") : nullptr;
-    const bool valid = cJSON_IsNumber(size) && size->valuedouble > 0 && cJSON_IsString(crc) && parseHex(crc->valuestring, download.crc32);
+    // A whole number of bytes that fits in a size_t on every target
+    const bool validSize = cJSON_IsNumber(size) && std::isfinite(size->valuedouble) && size->valuedouble >= 1 &&
+        size->valuedouble <= static_cast<double>(UINT32_MAX) && std::floor(size->valuedouble) == size->valuedouble;
+    const bool valid = validSize && cJSON_IsString(crc) && parseHex(crc->valuestring, download.crc32);
     if (valid) {
         download.size = static_cast<size_t>(size->valuedouble);
     }
@@ -190,6 +196,8 @@ struct CatalogState {
     Mutex mutex;
     /** Per entry of PACK_LANGUAGES: its system catalog, which must stay valid, or nullptr */
     uint8_t* systemCatalogs[PACK_LANGUAGE_COUNT] = {};
+    /** Per entry of PACK_LANGUAGES: the id of the pack that its system catalog is from */
+    uint32_t systemCatalogIds[PACK_LANGUAGE_COUNT] = {};
     /** Per entry of PACK_LANGUAGES: whether its Setup catalogs are available */
     bool setupLoaded[PACK_LANGUAGE_COUNT] = {};
     /** Per entry of PACK_LANGUAGES: its archive on the CDN, once its .json is downloaded */
@@ -262,28 +270,99 @@ void deleteCatalogs(const char* locale) {
     if (dataPath.empty()) {
         return;
     }
-    const auto translations = dataPath + "/system/translations";
-    DIR* dir = opendir(translations.c_str());
-    if (dir == nullptr) {
-        return;
-    }
-    std::vector<std::string> paths;
-    while (const dirent* entry = readdir(dir)) {
-        if (entry->d_name[0] != '.') {
-            paths.push_back(translations + "/" + entry->d_name + "/" + locale + CATALOG_EXTENSION);
+    struct Search {
+        std::string translations;
+        const char* locale;
+        std::vector<std::string> paths;
+    } search { dataPath + "/system/translations", locale, {} };
+    directory_list(search.translations.c_str(), &search, [](const DirectoryEntry* entry, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (entry->is_directory) {
+            search->paths.push_back(search->translations + "/" + entry->name + "/" + search->locale + CATALOG_EXTENSION);
         }
-    }
-    closedir(dir);
-    for (const auto& path : paths) {
-        file::deleteFile(path);
+    });
+    for (const auto& path : search.paths) {
+        if (file_exists(path.c_str())) {
+            file_remove(path.c_str());
+        }
     }
 }
 
+constexpr size_t TAR_BLOCK_SIZE = 512;
+
+uint64_t parseTarOctal(const char* field, size_t length) {
+    uint64_t value = 0;
+    for (size_t i = 0; i < length && field[i] >= '0' && field[i] <= '7'; i++) {
+        value = value * 8 + static_cast<uint64_t>(field[i] - '0');
+    }
+    return value;
+}
+
 /**
- * Extracts the files of the archive: the catalogs to the folders of their domains, the font and pack.properties to the folder
- * of the language
+ * Checks that the archive is a complete ustar archive: whole blocks, valid headers, contents that fit and an end marker.
+ * minitar reads a cut archive as one that ends there, skips damaged headers, and aborts on a block that is cut.
  */
-bool extract(const char* locale, const LanguagePackInfo& info, const std::string& archivePath, const std::string& directory) {
+bool isCompleteArchive(const std::string& path) {
+    size_t size = 0;
+    if (!cdn::getFileSize(path, size) || size == 0 || size % TAR_BLOCK_SIZE != 0) {
+        return false;
+    }
+    FILE* stream = fopen(path.c_str(), "rb");
+    if (stream == nullptr) {
+        return false;
+    }
+    bool complete = false;
+    uint8_t header[TAR_BLOCK_SIZE];
+    size_t offset = 0;
+    while (offset + TAR_BLOCK_SIZE <= size) {
+        if (fseek(stream, static_cast<long>(offset), SEEK_SET) != 0 || fread(header, 1, sizeof(header), stream) != sizeof(header)) {
+            break;
+        }
+        if (std::all_of(header, header + sizeof(header), [](uint8_t byte) { return byte == 0; })) {
+            complete = true;
+            break;
+        }
+        // The checksum is the sum of the header bytes with the checksum field as spaces
+        uint64_t checksum = 0;
+        for (size_t i = 0; i < sizeof(header); i++) {
+            checksum += (i >= 148 && i < 156) ? ' ' : header[i];
+        }
+        const auto* fields = reinterpret_cast<const char*>(header);
+        if (memcmp(fields + 257, "ustar", 5) != 0 || parseTarOctal(fields + 148, 8) != checksum) {
+            break;
+        }
+        const uint64_t entrySize = parseTarOctal(fields + 124, 12);
+        const uint64_t next = offset + TAR_BLOCK_SIZE + (entrySize + TAR_BLOCK_SIZE - 1) / TAR_BLOCK_SIZE * TAR_BLOCK_SIZE;
+        if (next > size) {
+            break;
+        }
+        offset = static_cast<size_t>(next);
+    }
+    fclose(stream);
+    return complete;
+}
+
+/** @return whether a bit of @a stopBits is signalled, which stays signalled for the caller */
+bool isStopRequested(TaskEventGroup* events, uint32_t stopBits) {
+    uint32_t flags = 0;
+    if (events == nullptr || stopBits == 0 || task_event_group_wait(events, stopBits, false, &flags, 0) != ERROR_NONE) {
+        return false;
+    }
+    task_event_group_signal(events, flags & stopBits);
+    return (flags & stopBits) != 0;
+}
+
+constexpr auto* STAGED_CATALOGS_FOLDER = "catalogs";
+
+/**
+ * Extracts the files of the archive to the staging folder: the catalogs to its "catalogs" folder, the font and
+ * pack.properties to the folder itself. @return false when it failed or @a isStopped returned true
+ */
+bool extract(const LanguagePackInfo& info, const std::string& archivePath, const std::string& staging, const std::function<bool()>& isStopped) {
+    if (!isCompleteArchive(archivePath)) {
+        LOG_E(TAG, "%s is damaged or incomplete", archivePath.c_str());
+        return false;
+    }
     minitar archive {};
     if (minitar_open(archivePath.c_str(), &archive) != 0) {
         LOG_E(TAG, "Failed to open %s", archivePath.c_str());
@@ -292,6 +371,10 @@ bool extract(const char* locale, const LanguagePackInfo& info, const std::string
     bool success = true;
     minitar_entry entry {};
     while (success && minitar_read_entry(&archive, &entry) == 0) {
+        if (isStopped()) {
+            success = false;
+            break;
+        }
         const char* name = entry.metadata.path;
         if (entry.metadata.type != MTAR_REGULAR || !isPlainFileName(name)) {
             LOG_E(TAG, "Unexpected entry %s in %s", name, archivePath.c_str());
@@ -300,10 +383,16 @@ bool extract(const char* locale, const LanguagePackInfo& info, const std::string
         }
         std::string target;
         if (endsWith(name, CATALOG_EXTENSION)) {
+            // The domain names a folder, so it must be a plain name too
             const std::string domain(name, strlen(name) - strlen(CATALOG_EXTENSION));
-            target = getTranslationsDirectory(domain.c_str()) + "/" + locale + CATALOG_EXTENSION;
+            if (!isPlainFileName(domain.c_str())) {
+                LOG_E(TAG, "Unexpected entry %s in %s", name, archivePath.c_str());
+                success = false;
+                break;
+            }
+            target = file::getChildPath(file::getChildPath(staging, STAGED_CATALOGS_FOLDER), name);
         } else if (info.font == name || strcmp(name, PROPERTIES_FILE_NAME) == 0) {
-            target = file::getChildPath(directory, name);
+            target = file::getChildPath(staging, name);
         } else {
             continue;
         }
@@ -319,11 +408,40 @@ bool extract(const char* locale, const LanguagePackInfo& info, const std::string
 struct StorageSearch {
     std::string name;
     std::string path;
+    const char* locale;
+    uint32_t packId;
 };
 
-/** @return languages/<locale>.tar on a mounted file system, or an empty string */
+/** @return whether the archive is complete and its pack.properties is for the locale and the pack id */
+bool isArchiveOfPack(const std::string& path, const char* locale, uint32_t packId) {
+    if (!isCompleteArchive(path)) {
+        return false;
+    }
+    minitar archive {};
+    if (minitar_open(path.c_str(), &archive) != 0) {
+        return false;
+    }
+    minitar_entry entry {};
+    char properties[256] = {};
+    bool matches = false;
+    if (minitar_find_by_name(&archive, PROPERTIES_FILE_NAME, &entry) == 0 && entry.metadata.size < sizeof(properties)) {
+        const size_t read = minitar_read_contents(&archive, &entry, properties, sizeof(properties) - 1);
+        matches = isLanguagePackFor(std::string(properties, read), locale, packId);
+    }
+    minitar_close(&archive);
+    return matches;
+}
+
+/**
+ * @return languages/<locale>.tar on a mounted file system, or an empty string. An archive of another version, e.g. from
+ * before a firmware update, is left out, so the pack is downloaded instead.
+ */
 std::string findOnStorage(const char* locale) {
-    StorageSearch search { std::string(locale) + ".tar", {} };
+    LanguagePackInfo info;
+    if (!getLanguagePackInfo(locale, info)) {
+        return "";
+    }
+    StorageSearch search { std::string(locale) + ".tar", {}, locale, info.packId };
     file_system_for_each_mounted(&search, [](FileSystem* fs, void* context) {
         auto* search = static_cast<StorageSearch*>(context);
         char mountPath[128];
@@ -332,7 +450,7 @@ std::string findOnStorage(const char* locale) {
         }
         const auto path = std::string(mountPath) + "/languages/" + search->name;
         size_t size = 0;
-        if (cdn::getFileSize(path, size) && size > 0) {
+        if (cdn::getFileSize(path, size) && size > 0 && isArchiveOfPack(path, search->locale, search->packId)) {
             search->path = path;
             return false;
         }
@@ -438,16 +556,18 @@ error_t fetchLanguagePackDownload(const char* locale, TaskEventGroup* events, ui
     if (directory.empty() || !file::findOrCreateDirectory(directory, 0777)) {
         return ERROR_UNDEFINED;
     }
-    const auto path = file::getChildPath(directory, std::string(locale) + ".json");
+    // A path of its own, as another call for the locale can download at the same time
+    static std::atomic<uint32_t> fetchCount { 0 };
+    const auto path = file::getChildPath(directory, std::string(locale) + "-" + std::to_string(++fetchCount) + ".json");
     const error_t error = cdn::download(getCdnPath(locale, info.packId, ".json"), path, events, stopBits);
     if (error != ERROR_NONE) {
-        file::deleteFile(path);
+        file_remove(path.c_str());
         return error;
     }
     std::string json;
     LanguagePackDownload download;
     const bool valid = readFile(path, json) && parseLanguagePackDownload(json, download);
-    file::deleteFile(path);
+    file_remove(path.c_str());
     if (!valid) {
         LOG_E(TAG, "The description of the %s language pack is invalid", locale);
         return ERROR_NOT_SUPPORTED;
@@ -531,7 +651,7 @@ void setLanguagePackInstalledListener(LanguagePackInstalledListener listener) {
 
 bool hasLanguagePackSpace(size_t archiveSize, size_t fontCacheSize, uint64_t& neededBytes, uint64_t& freeBytes) {
     // The archive and its extracted files
-    neededBytes = 2 * archiveSize + fontCacheSize;
+    neededBytes = 2 * static_cast<uint64_t>(archiveSize) + fontCacheSize;
     freeBytes = 0;
     const auto dataPath = getDataPath();
     if (dataPath.empty()) {
@@ -571,6 +691,56 @@ error_t installLanguagePack(const char* locale, TaskEventGroup* events, uint32_t
     return result;
 }
 
+/** @return whether the file exists, isn't empty and can be read */
+static bool isReadableFile(const std::string& path) {
+    size_t size = 0;
+    if (path.empty() || !cdn::getFileSize(path, size) || size == 0) {
+        return false;
+    }
+    FILE* stream = fopen(path.c_str(), "rb");
+    if (stream == nullptr) {
+        return false;
+    }
+    fclose(stream);
+    return true;
+}
+
+/**
+ * Replaces the installed pack with the validated files of the staging folder. The old pack stops being installed when its
+ * marker is deleted, which comes first, and the new one is installed when its marker is written, which comes last.
+ */
+static bool commitStagedPack(const char* locale, const LanguagePackInfo& info, const std::string& staging, const std::string& directory) {
+    const auto versionPath = file::getChildPath(directory, VERSION_FILE_NAME);
+    if (file_exists(versionPath.c_str()) && file_remove(versionPath.c_str()) != ERROR_NONE) {
+        return false;
+    }
+    deleteCatalogs(locale);
+    const auto stagedCatalogs = file::getChildPath(staging, STAGED_CATALOGS_FOLDER);
+    std::vector<std::string> names;
+    directory_list(stagedCatalogs.c_str(), &names, [](const DirectoryEntry* entry, void* context) {
+        if (!entry->is_directory && endsWith(entry->name, CATALOG_EXTENSION)) {
+            static_cast<std::vector<std::string>*>(context)->emplace_back(entry->name);
+        }
+    });
+    for (const auto& name : names) {
+        const std::string domain(name, 0, name.size() - strlen(CATALOG_EXTENSION));
+        const auto target = getTranslationsDirectory(domain.c_str()) + "/" + locale + CATALOG_EXTENSION;
+        if (!file::findOrCreateParentDirectory(target, 0777) || file_move(file::getChildPath(stagedCatalogs, name).c_str(), target.c_str(), true) != ERROR_NONE) {
+            LOG_E(TAG, "Failed to install %s", target.c_str());
+            return false;
+        }
+    }
+    directory_remove(stagedCatalogs.c_str());
+    if (path_exists(directory.c_str()) && directory_remove_tree(directory.c_str()) != ERROR_NONE) {
+        return false;
+    }
+    if (file_move(staging.c_str(), directory.c_str(), false) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to move %s to %s", staging.c_str(), directory.c_str());
+        return false;
+    }
+    return file::writeString(file::getChildPath(directory, VERSION_FILE_NAME), formatPackId(info.packId));
+}
+
 static error_t installLanguagePackLocked(const char* locale, TaskEventGroup* events, uint32_t stopBits, const std::function<void(size_t done, size_t total)>& onProgress) {
     LanguagePackInfo info;
     const auto directory = getLanguageDirectory(locale);
@@ -595,6 +765,10 @@ static error_t installLanguagePackLocked(const char* locale, TaskEventGroup* eve
         if (onProgress) {
             onProgress(size, size);
         }
+    } else if (events == nullptr) {
+        // A download waits on the event group
+        LOG_E(TAG, "No %s language pack on a storage card", locale);
+        return ERROR_RESOURCE;
     } else {
         error_t error = fetchLanguagePackDownload(locale, events, stopBits);
         if (error != ERROR_NONE) {
@@ -618,30 +792,39 @@ static error_t installLanguagePackLocked(const char* locale, TaskEventGroup* eve
         }
     }
 
-    // The files of another version are replaced, and it's only installed when everything is extracted
-    if (file_exists(directory.c_str())) {
-        file::deleteRecursively(directory);
+    // The new pack is extracted and checked next to the installed one, which stays as it is until then
+    const auto staging = directory + ".new";
+    if (path_exists(staging.c_str())) {
+        directory_remove_tree(staging.c_str());
     }
-    deleteCatalogs(locale);
     std::string properties;
-    const bool extracted = file::findOrCreateDirectory(directory, 0777) && extract(locale, info, archivePath, directory) &&
-        readFile(file::getChildPath(directory, PROPERTIES_FILE_NAME), properties);
-    file::deleteFile(archivePath);
+    const auto isStopped = [events, stopBits] { return isStopRequested(events, stopBits); };
+    const bool extracted = file::findOrCreateDirectory(staging, 0777) && extract(info, archivePath, staging, isStopped) &&
+        readFile(file::getChildPath(staging, PROPERTIES_FILE_NAME), properties);
+    file_remove(archivePath.c_str());
     error_t result = ERROR_NONE;
-    if (!extracted) {
+    if (isStopped()) {
+        result = ERROR_INVALID_STATE;
+    } else if (!extracted) {
         result = ERROR_NOT_SUPPORTED;
     } else if (!isLanguagePackFor(properties, locale, info.packId)) {
         LOG_E(TAG, "The archive isn't the %s language pack %s", locale, formatPackId(info.packId).c_str());
         result = ERROR_NOT_SUPPORTED;
-    } else if (info.hasFont() && getLanguagePackFontPath(locale).empty()) {
+    } else if (info.hasFont() && !isReadableFile(file::getChildPath(staging, info.font))) {
+        LOG_E(TAG, "The archive has no %s", info.font.c_str());
         result = ERROR_NOT_SUPPORTED;
-    } else if (!file::writeString(file::getChildPath(directory, VERSION_FILE_NAME), formatPackId(info.packId))) {
-        result = ERROR_UNDEFINED;
     }
     if (result != ERROR_NONE) {
-        file::deleteRecursively(directory);
-        deleteCatalogs(locale);
+        directory_remove_tree(staging.c_str());
         return result;
+    }
+    if (!commitStagedPack(locale, info, staging, directory)) {
+        // The old pack is no longer installed, so what remains of either is removed
+        LOG_E(TAG, "Failed to install the %s language pack", locale);
+        directory_remove_tree(staging.c_str());
+        directory_remove_tree(directory.c_str());
+        deleteCatalogs(locale);
+        return ERROR_UNDEFINED;
     }
     LOG_I(TAG, "Installed the %s language pack", locale);
     return ERROR_NONE;
@@ -652,14 +835,27 @@ bool deleteLanguagePack(const char* locale) {
     if (directory.empty()) {
         return false;
     }
-    deleteCatalogs(locale);
-    if (!file::deleteRecursively(directory)) {
+    auto& state = catalogState();
+    mutex_lock(&state.installMutex);
+    // Without its marker the pack is no longer installed, so a cleanup that fails halfway can't leave it looking installed
+    const auto versionPath = file::getChildPath(directory, VERSION_FILE_NAME);
+    if (file_exists(versionPath.c_str()) && file_remove(versionPath.c_str()) != ERROR_NONE) {
+        mutex_unlock(&state.installMutex);
         LOG_E(TAG, "Failed to delete the %s language pack", locale);
+        return false;
+    }
+    deleteCatalogs(locale);
+    const bool deleted = !path_exists(directory.c_str()) || directory_remove_tree(directory.c_str()) == ERROR_NONE;
+    mutex_unlock(&state.installMutex);
+    if (!deleted) {
+        LOG_E(TAG, "Failed to delete the files of the %s language pack", locale);
         return false;
     }
     LOG_I(TAG, "Deleted the %s language pack", locale);
     return true;
 }
+
+static bool loadSystemCatalogLocked(const char* locale, size_t index, uint32_t packId);
 
 bool loadLanguagePackCatalogs(const char* locale) {
     const PackLanguage* language = findPackLanguage(locale);
@@ -668,13 +864,19 @@ bool loadLanguagePackCatalogs(const char* locale) {
     }
     auto& state = catalogState();
     const size_t index = language - PACK_LANGUAGES;
+    // An install replaces the file, and two loads must not both register a catalog
+    mutex_lock(&state.installMutex);
+    const uint32_t packId = getInstalledLanguagePackId(locale);
     mutex_lock(&state.mutex);
-    const bool loaded = state.systemCatalogs[index] != nullptr;
+    const bool loaded = state.systemCatalogs[index] != nullptr && state.systemCatalogIds[index] == packId;
     mutex_unlock(&state.mutex);
-    if (loaded) {
-        return true;
-    }
+    const bool result = loaded || loadSystemCatalogLocked(locale, index, packId);
+    mutex_unlock(&state.installMutex);
+    return result;
+}
 
+static bool loadSystemCatalogLocked(const char* locale, size_t index, uint32_t packId) {
+    auto& state = catalogState();
     const auto path = getTranslationsDirectory(SYSTEM_DOMAIN) + "/" + locale + CATALOG_EXTENSION;
     size_t size = 0;
     if (!cdn::getFileSize(path, size) || size == 0) {
@@ -691,13 +893,15 @@ bool loadLanguagePackCatalogs(const char* locale) {
     if (stream != nullptr) {
         fclose(stream);
     }
-    if (!read || localisation_add_system_catalog(locale, data, size) != ERROR_NONE) {
+    // A catalog of an older pack is replaced. Its memory is never freed, as strings from it can still be in use.
+    if (!read || localisation_replace_system_catalog(locale, data, size) != ERROR_NONE) {
         LOG_E(TAG, "Failed to load %s", path.c_str());
         memory_free(data);
         return false;
     }
     mutex_lock(&state.mutex);
     state.systemCatalogs[index] = data;
+    state.systemCatalogIds[index] = packId;
     mutex_unlock(&state.mutex);
     return true;
 }
