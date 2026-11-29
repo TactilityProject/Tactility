@@ -766,7 +766,6 @@ void app_manager_install_path_scan(void) {
                 LOG_E(TAG, "Failed to register app %s (duplicate id?)", manifests[added_count].id);
                 break;
             }
-            app_manager_register_app_extras(&record->bindings[added_count]);
         }
         if (added_count != manifests.size()) {
             // All-or-nothing: unregister whatever this package already added before failing.
@@ -787,6 +786,11 @@ void app_manager_install_path_scan(void) {
                 app_manager_remove(app_manifest.id);
             }
             continue;
+        }
+
+        // The package record exists now, so the extension handlers can be selected safely.
+        for (const auto& binding : record->bindings) {
+            app_manager_register_app_extras(&binding);
         }
 
         if (app_package_manifest_is_compatible(&new_packages[r]) &&

@@ -296,9 +296,6 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
         }
 
         error_t add_result = app_manager_add(&manifests[i]);
-        if (add_result == ERROR_NONE) {
-            app_manager_register_app_extras(&bindings[i]);
-        }
         if (add_result != ERROR_NONE) {
             LOG_E(TAG, "Failed to register app '%s': %s", manifests[i].id, error_to_string(add_result));
             // All-or-nothing: unregister whatever this package already added before failing.
@@ -330,6 +327,12 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
             app_manager_remove(manifests[i].id);
         }
         return add_package_result;
+    }
+
+    // Only publish the binaries/extensions once the package owns them: a handler must never be
+    // selectable while its package record (and compatibility flag) is still missing.
+    for (size_t i = 0; i < count; i++) {
+        app_manager_register_app_extras(&bindings[i]);
     }
 
     registry.apps[package.id] = std::move(record);

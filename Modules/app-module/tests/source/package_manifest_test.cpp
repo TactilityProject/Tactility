@@ -266,38 +266,6 @@ TEST_CASE("package manifest v3: invalid app binary paths reject the manifest") {
     }
 }
 
-TEST_CASE("package manifest v3: dependencies parse by name and index") {
-    auto properties = minimal_v3_properties();
-    properties["dependency"] = "tactility.luaruntime";
-    properties["dependency.0"] = "other.package";
-    PackageManifest package {};
-    REQUIRE_EQ(parse(properties, package), ERROR_NONE);
-    REQUIRE_EQ(package.dependency_count, 2);
-    CHECK_EQ(std::string(package.dependencies[0]), "tactility.luaruntime");
-    CHECK_EQ(std::string(package.dependencies[1]), "other.package");
-}
-
-TEST_CASE("package manifest v3: invalid or too many dependencies reject the manifest") {
-    for (const char* value : { "", "a", "a/b", "a b" }) {
-        CAPTURE(value);
-        auto properties = minimal_v3_properties();
-        properties["dependency"] = value;
-        PackageManifest package {};
-        CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
-    }
-
-    auto properties = minimal_v3_properties();
-    for (size_t i = 0; i <= PACKAGE_MANIFEST_MAX_DEPENDENCIES; i++) {
-        properties["dependency." + std::to_string(i)] = std::string("dep.package.") + std::to_string(i);
-    }
-    PackageManifest package {};
-    CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
-
-    auto non_canonical = minimal_v3_properties();
-    non_canonical["dependency.00"] = "dep.package";
-    CHECK_EQ(parse(non_canonical, package), ERROR_INVALID_ARGUMENT);
-}
-
 TEST_CASE("package manifest v3: too many extensions reject the manifest") {
     auto properties = minimal_v3_properties();
     for (size_t i = 0; i <= APP_MANIFEST_MAX_EXTENSIONS; i++) {

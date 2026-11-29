@@ -17,7 +17,6 @@ extern "C" {
 #define PACKAGE_MANIFEST_VERSION_NAME_LENGTH 16
 #define PACKAGE_MANIFEST_REQUIRES_DEVICE_ID_LENGTH 64
 #define PACKAGE_MANIFEST_TARGET_PLATFORMS_LENGTH 64
-#define PACKAGE_MANIFEST_MAX_DEPENDENCIES 8
 
 /** Fixed-capacity buffer for a PackageManifest::id value - always NUL-terminated. */
 typedef char PackageId[PACKAGE_MANIFEST_ID_LENGTH + 1];
@@ -68,10 +67,6 @@ struct PackageManifest {
 
     /** RAM in megabytes (1024 * 1024 bytes) the package needs to run ("requires.ram", e.g. "2M"). 0 means no requirement. */
     uint8_t requires_ram;
-
-    /** Package ids this package depends on ("dependency" or "dependency.<n>"). */
-    uint8_t dependency_count;
-    char dependencies[PACKAGE_MANIFEST_MAX_DEPENDENCIES][PACKAGE_MANIFEST_ID_LENGTH + 1];
 
     /** How many AppManifest entries this package's manifest.properties declared. */
     uint32_t app_manifest_count;

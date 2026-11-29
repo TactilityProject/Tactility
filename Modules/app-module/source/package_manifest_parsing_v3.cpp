@@ -329,64 +329,6 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
         out_package.requires_ram = static_cast<uint8_t>(megabytes);
     }
 
-    // dependency=<id> or dependency.<n>=<id> (optional; package ids this package needs).
-    out_package.dependency_count = 0;
-    const auto add_dependency = [&out_package](const std::string& dependency) {
-        if (!app_manifest_id_is_valid(dependency.c_str())) {
-            return false;
-        }
-        for (uint8_t i = 0; i < out_package.dependency_count; i++) {
-            if (std::strcmp(out_package.dependencies[i], dependency.c_str()) == 0) {
-                return true;
-            }
-        }
-        if (out_package.dependency_count >= PACKAGE_MANIFEST_MAX_DEPENDENCIES) {
-            return false;
-        }
-        if (!app_package_manifest_copy_bounded(
-                out_package.dependencies[out_package.dependency_count],
-                sizeof(out_package.dependencies[out_package.dependency_count]),
-                dependency
-            )) {
-            return false;
-        }
-        out_package.dependency_count++;
-        return true;
-    };
-    const auto dependency = properties.find("dependency");
-    if (dependency != properties.end() && !add_dependency(dependency->second)) {
-        LOG_E(TAG, "Invalid dependency");
-        return ERROR_INVALID_ARGUMENT;
-    }
-    for (size_t dependency_index = 0; dependency_index < PACKAGE_MANIFEST_MAX_DEPENDENCIES; dependency_index++) {
-        const auto iterator = properties.find(std::format("dependency.{}", dependency_index));
-        if (iterator == properties.end()) {
-            continue;
-        }
-        if (!add_dependency(iterator->second)) {
-            LOG_E(TAG, "Invalid dependency.%zu", dependency_index);
-            return ERROR_INVALID_ARGUMENT;
-        }
-    }
-    for (const auto& [key, value] : properties) {
-        if (!key.starts_with("dependency.")) {
-            continue;
-        }
-        const std::string suffix = key.substr(std::strlen("dependency."));
-        size_t dependency_index = 0;
-        const auto [end, error] = std::from_chars(
-            suffix.data(),
-            suffix.data() + suffix.size(),
-            dependency_index
-        );
-        if (error != std::errc {} || end != suffix.data() + suffix.size() ||
-            dependency_index >= PACKAGE_MANIFEST_MAX_DEPENDENCIES ||
-            suffix != std::to_string(dependency_index)) {
-            LOG_E(TAG, "Invalid %s", key.c_str());
-            return ERROR_INVALID_ARGUMENT;
-        }
-    }
-
     // app.<index>.* blocks: 0-indexed, contiguous - the first missing "app.<index>.id" ends the list.
     size_t count = 0;
     while (properties.contains(std::format("app.{}.id", count))) {
