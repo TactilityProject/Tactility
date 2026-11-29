@@ -1,0 +1,331 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Add by key"
+msgstr "通过密钥添加"
+
+msgid "Add channel"
+msgstr "添加频道"
+
+msgid "Add contact"
+msgstr "添加联系人"
+
+msgid "Add seen"
+msgstr "添加已发现节点"
+
+msgid "Cancelled"
+msgstr "已取消"
+
+msgid "Channel key"
+msgstr "频道密钥"
+
+msgid "Channels"
+msgstr "频道"
+
+msgid "Contacts"
+msgstr "联系人"
+
+msgid "Couldn't add contact"
+msgstr "无法添加联系人"
+
+msgid "Couldn't create QR code"
+msgstr "无法创建二维码"
+
+msgid "Couldn't create channel"
+msgstr "无法创建频道"
+
+msgid "Couldn't join channel"
+msgstr "无法加入频道"
+
+msgid "Couldn't remove"
+msgstr "无法移除"
+
+msgid "Create private channel"
+msgstr "创建私密频道"
+
+msgid "Delivered"
+msgstr "已送达"
+
+msgid "Enter a name for the channel."
+msgstr "请输入频道名称。"
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "请以十六进制字符输入密钥，每个字节两个字符。"
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "请以十六进制字符输入公钥，每个字节两个字符。"
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "话题频道名称，例如 #test。要加入 Public，请先删除 #。"
+
+msgid "Invalid key"
+msgstr "密钥无效"
+
+msgid "Join channel"
+msgstr "加入频道"
+
+msgid "Join private channel"
+msgstr "加入私密频道"
+
+msgid "Join public channel"
+msgstr "加入公共频道"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "频道密钥（十六进制）"
+
+msgid "Leave channel"
+msgstr "退出频道"
+
+msgid "Load more"
+msgstr "加载更多"
+
+msgid "Mesh is off"
+msgstr "Mesh 已关闭"
+
+msgid "Mesh: {}"
+msgstr "Mesh：{}"
+
+msgid "Name of the channel"
+msgstr "频道名称"
+
+msgid "Name of the contact"
+msgstr "联系人名称"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "还没有联系人。请添加已收听到的节点，或等待私信。"
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "尚未收听到任何节点。在 Mesh 网络上收听到的节点会列在此处。"
+
+msgid "Not available"
+msgstr "不可用"
+
+msgid "Not delivered"
+msgstr "未送达"
+
+msgid "Public key"
+msgstr "公钥"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "联系人公钥（十六进制）"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Remove contact"
+msgstr "移除联系人"
+
+msgid "Send"
+msgstr "发送"
+
+msgid "Sending..."
+msgstr "正在发送…"
+
+msgid "Sent"
+msgstr "已发送"
+
+msgid "The key isn't available."
+msgstr "密钥不可用。"
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "消息会保留，但不再接收此频道的新消息。"
+
+msgid "The messages are kept."
+msgstr "消息会保留。"
+
+msgid "There are too many contacts."
+msgstr "联系人过多。"
+
+msgid "This channel can't be left."
+msgstr "无法退出此频道。"
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "此 Mesh 网络无法以二维码分享联系人。"
+
+msgid "This mesh network expects a key of a different length."
+msgstr "此 Mesh 网络要求不同长度的密钥。"
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "此 Mesh 网络要求不同长度的公钥。"
+
+msgid "Turn mesh on to send messages"
+msgstr "开启 Mesh 以发送消息"
+
+msgid "Type a message..."
+msgstr "输入消息…"
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "请使用以 # 开头的频道名称或 Public。此 Mesh 网络无法按名称加入频道。"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "You"
+msgstr "您"
+
+msgid "Heard 1 repeat"
+msgstr "收听到 1 次转发"
+
+msgid "Heard repeats"
+msgstr "收听到的转发"
+
+msgid "Heard {} repeats"
+msgstr "收听到 {} 次转发"
+
+msgid "Inspect"
+msgstr "检查"
+
+msgid "Retrying {}/{}..."
+msgstr "正在重试 {}/{}…"
+
+msgid "Retrying..."
+msgstr "正在重试…"
+
+msgid "Advert: Zero hop"
+msgstr "广播：零跳"
+
+msgid "Advert: Flood routed"
+msgstr "广播：泛洪路由"
+
+msgid "Turn mesh on to send an advert"
+msgstr "开启 Mesh 以发送广播"
+
+msgid "This mesh network has no adverts."
+msgstr "此 Mesh 网络没有广播功能。"
+
+msgid "Couldn't send advert"
+msgstr "无法发送广播"
+
+msgid "Show QR"
+msgstr "显示二维码"
+
+msgid "Info"
+msgstr "信息"
+
+msgid "Status: {}"
+msgstr "状态：{}"
+
+msgid "Network: {}"
+msgstr "网络：{}"
+
+msgid "Region: {}"
+msgstr "区域：{}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "无线电：{} MHz，{} kHz，SF{}，CR 4/{}，{} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "占空比：不受限制"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "占空比：已用 {} 秒，共 {} 秒（允许 {}%）"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "发射已暂停，直到有可用额度"
+
+msgid "Waiting to transmit: {}"
+msgstr "等待发射：{}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "帧：发送 {}，失败 {}，接收 {}，无法读取 {}"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "消息：接收 {}，发送 {}，失败 {}"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "收听到的节点：{}，联系人：{}"
+
+msgid "Set path"
+msgstr "设置路径"
+
+msgid "Reset path"
+msgstr "重置路径"
+
+msgid "No contacts"
+msgstr "没有联系人"
+
+msgid "Add a contact first."
+msgstr "请先添加联系人。"
+
+msgid "Couldn't change path"
+msgstr "无法更改路径"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "中继器哈希（十六进制），例如 a1,b2,c3"
+
+msgid "Invalid path"
+msgstr "路径无效"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "请以十六进制字符输入中继器哈希，长度须一致，以逗号分隔。"
+
+msgid "The path is too long."
+msgstr "路径过长。"
+
+msgid "Delete message history"
+msgstr "删除消息记录"
+
+msgid "All messages of this conversation are deleted."
+msgstr "此会话的所有消息都将被删除。"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Couldn't delete"
+msgstr "无法删除"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "开启 Mesh 以删除消息。"
+
+msgid "Details"
+msgstr "详情"
+
+msgid "{} s ago"
+msgstr "{} 秒前"
+
+msgid "{} min ago"
+msgstr "{} 分钟前"
+
+msgid "{} h ago"
+msgstr "{} 小时前"
+
+msgid "Name: {}"
+msgstr "名称：{}"
+
+msgid "Public key: {}"
+msgstr "公钥：{}"
+
+msgid "Path (set by you): {}"
+msgstr "路径（手动设置）：{}"
+
+msgid "Path (learned): {}"
+msgstr "路径（自动学习）：{}"
+
+msgid "Path: none, messages are flooded"
+msgstr "路径：无，消息以泛洪方式发送"
+
+msgid "Last advert heard: {}"
+msgstr "上次收听到广播：{}"
+
+msgid "Last advert heard: not since start"
+msgstr "上次收听到广播：启动后尚未收到"
+
+msgid "Last heard: {}"
+msgstr "上次收听到：{}"
+
+msgid "Signal: {} dBm"
+msgstr "信号：{} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "信号：{} dBm，{} dB"
+
+msgid "All messages"
+msgstr "所有消息"
+
+msgid "current"
+msgstr "当前"
+
+msgid "Mark all as read"
+msgstr "全部标为已读"

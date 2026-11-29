@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Available"
+msgstr "可用"
+
+msgid "Bluetooth"
+msgstr "藍牙"
+
+msgid "No devices found."
+msgstr "找不到裝置。"
+
+msgid "Paired"
+msgstr "已配對"
+
+msgid "Scan"
+msgstr "掃描"
+
+msgid "Stop scan"
+msgstr "停止掃描"
+
+msgid "Unknown ({}) {}%"
+msgstr "未知 ({}) {}%"

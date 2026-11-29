@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Audio"
+msgstr "音訊"
+
+msgid "Microphone"
+msgstr "麥克風"
+
+msgid "Mute"
+msgstr "靜音"
+
+msgid "No audio hardware available"
+msgstr "沒有可用的音訊硬體"
+
+msgid "No supported audio controls"
+msgstr "沒有支援的音訊控制項"
+
+msgid "Speaker"
+msgstr "喇叭"
+
+msgid "Volume"
+msgstr "音量"

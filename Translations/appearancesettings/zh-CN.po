@@ -1,0 +1,160 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Amber"
+msgstr "琥珀色"
+
+msgid "Animations"
+msgstr "动画"
+
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Auto"
+msgstr "自动"
+
+msgid "Blue"
+msgstr "蓝色"
+
+msgid "Blue grey"
+msgstr "蓝灰色"
+
+msgid "Brown"
+msgstr "棕色"
+
+msgid "Cyan"
+msgstr "青色"
+
+msgid "Dark"
+msgstr "深色"
+
+msgid "Deep orange"
+msgstr "深橙色"
+
+msgid "Deep purple"
+msgstr "深紫色"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Error color"
+msgstr "错误颜色"
+
+msgid "Fonts"
+msgstr "字体"
+
+msgid "Green"
+msgstr "绿色"
+
+msgid "Grey"
+msgstr "灰色"
+
+msgid "High"
+msgstr "高"
+
+msgid "Indigo"
+msgstr "靛蓝色"
+
+msgid "Landscape"
+msgstr "横向"
+
+msgid "Layout"
+msgstr "布局"
+
+msgid "Light"
+msgstr "浅色"
+
+msgid "Light blue"
+msgstr "浅蓝色"
+
+msgid "Light green"
+msgstr "浅绿色"
+
+msgid "Lime"
+msgstr "黄绿色"
+
+msgid "Low"
+msgstr "低"
+
+msgid "Medium"
+msgstr "中"
+
+msgid "Mono"
+msgstr "单色"
+
+msgid "Orange"
+msgstr "橙色"
+
+msgid "Pink"
+msgstr "粉色"
+
+msgid "Portrait"
+msgstr "纵向"
+
+msgid "Primary color"
+msgstr "主色"
+
+msgid "Purple"
+msgstr "紫色"
+
+msgid "Red"
+msgstr "红色"
+
+msgid "Regular"
+msgstr "常规"
+
+msgid "Secondary color"
+msgstr "辅色"
+
+msgid "Side"
+msgstr "侧边"
+
+msgid "Size (%)"
+msgstr "大小 (%)"
+
+msgid "Spacing (%)"
+msgstr "间距 (%)"
+
+msgid "Split"
+msgstr "分离"
+
+msgid "Style"
+msgstr "样式"
+
+msgid "Surface color"
+msgstr "表面颜色"
+
+msgid "Surface tint"
+msgstr "表面色调"
+
+msgid "System Bars"
+msgstr "系统栏"
+
+msgid "Teal"
+msgstr "蓝绿色"
+
+msgid "Theme"
+msgstr "主题"
+
+msgid "Theme Colors"
+msgstr "主题颜色"
+
+msgid "Yellow"
+msgstr "黄色"
+
+msgid "Manage fonts"
+msgstr "管理字体"
+
+msgid "Align"
+msgstr "对齐"
+
+msgid "Failed to save the system bars settings"
+msgstr "无法保存系统栏设置"
+
+msgid "Left"
+msgstr "靠左"
+
+msgid "Right"
+msgstr "靠右"

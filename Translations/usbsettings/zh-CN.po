@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Reboot"
+msgstr "重启"
+
+msgid "USB drive mode"
+msgstr "U 盘模式"
+
+msgid "USB drive mode (SD card)"
+msgstr "U 盘模式（SD 卡）"
+
+msgid "USB drive mode (internal)"
+msgstr "U 盘模式（内部存储）"
+
+msgid "USB driver not supported"
+msgstr "不支持 USB 驱动"
+
+msgid "USB host"
+msgstr "USB 主机"
+
+msgid "USB host failed to start. Reboot the device to enable it."
+msgstr "USB 主机启动失败。请重启设备以启用。"
+
+msgid "USB storage not available"
+msgstr "USB 存储不可用"

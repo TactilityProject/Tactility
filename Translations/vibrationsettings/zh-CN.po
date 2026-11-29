@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Duration (ms)"
+msgstr "时长 (ms)"
+
+msgid "No vibration motor available"
+msgstr "没有可用的振动马达"
+
+msgid "Strength"
+msgstr "强度"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Vibration"
+msgstr "振动"

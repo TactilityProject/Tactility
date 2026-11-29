@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "\nSource: {}"
+msgstr "\n來源：{}"
+
+msgid "Approximate location is accurate to a few kilometers. Location based on the IP address is never precise."
+msgstr "大致位置的誤差在幾公里以內。根據 IP 位址的定位永遠不會精確。"
+
+msgid "Do you want to delete {}?"
+msgstr "要刪除 {} 嗎？"
+
+msgid "GPS devices"
+msgstr "GPS 裝置"
+
+msgid "Location"
+msgstr "位置"
+
+msgid "Location services are off"
+msgstr "定位服務已關閉"
+
+msgid "No devices"
+msgstr "沒有裝置"
+
+msgid "Precision"
+msgstr "精確度"
+
+msgid "Subscribers"
+msgstr "訂閱者"
+
+msgid "Waiting for location..."
+msgstr "正在等待位置…"

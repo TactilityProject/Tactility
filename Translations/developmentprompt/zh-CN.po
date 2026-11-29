@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Accept"
+msgstr "接受"
+
+msgid "Fingerprint"
+msgstr "指纹"
+
+msgid "Fingerprint: {}"
+msgstr "指纹：{}"
+
+msgid "Reject"
+msgstr "拒绝"
+
+msgid "Remote access"
+msgstr "远程访问"
+
+msgid "{} at {} requests {} access."
+msgstr "{}（地址：{}）请求{}访问权限。"

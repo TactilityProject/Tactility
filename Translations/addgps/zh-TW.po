@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "A GPS is already configured for this bus."
+msgstr "此匯流排已設定了 GPS。"
+
+msgid "Add"
+msgstr "新增"
+
+msgid "Add GPS"
+msgstr "新增 GPS"
+
+msgid "Auto-detect"
+msgstr "自動偵測"
+
+msgid "Baud"
+msgstr "鮑率"
+
+msgid "Bus"
+msgstr "匯流排"
+
+msgid "Failed to add configuration"
+msgstr "新增設定失敗"
+
+msgid "Model"
+msgstr "型號"
+
+msgid "No bus/uart found."
+msgstr "找不到匯流排/UART。"
+
+msgid "You must select a bus/uart."
+msgstr "必須選擇匯流排/UART。"

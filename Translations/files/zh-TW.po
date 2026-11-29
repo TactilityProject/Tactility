@@ -104,3 +104,6 @@ msgstr "執行失敗"
 
 msgid "{} selected"
 msgstr "已選擇 {} 項"
+
+msgid "Files"
+msgstr "檔案"
