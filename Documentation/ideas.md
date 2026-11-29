@@ -11,6 +11,8 @@
 
 ## Medium Priority
 
+- Translate the remaining apps to both Chinese language variants.
+- Support Japanese and Korean.
 - Setup: when bumping setup version and setup shows again, show a different text than "It's time to set up your {}!", something like "Let's update some settings for your {}". Consider versioning each step of the setup and only show the steps that you haven't gone through in the latest version of that step.
 - OTA 5 taps for "up to date" and "channel" should also work with keyboard return key (make labels selectable)
 - Make it possible to override boot logo.
@@ -62,7 +64,6 @@
 - Default `gamma-curve` to 0 (the panel's own default) instead of 1 in the other display driver bindings
   (st7789-i8080, st7796, st7796-i8080, st7735, ili9341, jd9853). The st7789 one already does.
   Affects devices that don't set it: check them on hardware first and set `gamma-curve = <1>;` where the old look is needed.
-- Implement more languages: Japanese, Korean.
 - Make Midi Controller work on more screen sizes.
 
 ## Lower Priority

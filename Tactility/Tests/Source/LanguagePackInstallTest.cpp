@@ -222,6 +222,7 @@ TEST_CASE("installLanguagePack stops when asked and keeps the stop signalled") {
 TEST_CASE("A replacement that fails keeps the installed pack") {
     PackTest test("tactility_language_pack_keep_test");
     writeFile(test.root / "card" / "languages" / "nl-NL.tar", makeTar({
+        { "mesh.tlc", "mesh" },
         { "pack.properties", getPackProperties("nl-NL") },
         { "tactility.tlc", "tactility" },
     }));
@@ -234,6 +235,7 @@ TEST_CASE("A replacement that fails keeps the installed pack") {
     writeFile(directory / ".version", "00000001");
     REQUIRE(i18n::isLanguagePackOutdated("nl-NL"));
     const auto catalog = std::filesystem::path(i18n::getTranslationsDirectory("tactility")) / "nl-NL.tlc";
+    const auto meshCatalog = std::filesystem::path(i18n::getTranslationsDirectory("mesh")) / "nl-NL.tlc";
     for (const std::string& content : {
         makeTar({ { "pack.properties", "locale=nl-NL\npack_id=00000002\n" }, { "tactility.tlc", "other" } }),
         std::string(1000, 'x'),
@@ -247,10 +249,22 @@ TEST_CASE("A replacement that fails keeps the installed pack") {
         CHECK(std::filesystem::exists(catalog));
         CHECK_FALSE(std::filesystem::exists(test.root / "root" / "tactility" / "system" / "languages" / "nl-NL.new"));
     }
+    // An archive of this id that can't be installed: without the catalog of the system, or of another format
+    for (const std::string& content : {
+        makeTar({ { "files.tlc", "files" }, { "pack.properties", getPackProperties("nl-NL") } }),
+        makeTar({ { "pack.properties", getPackProperties("nl-NL") + "pack_format=999\n" }, { "tactility.tlc", "other" } }),
+    }) {
+        writeFile(test.root / "card" / "languages" / "nl-NL.tar", content);
+        StorageCard card((test.root / "card").string());
+        CHECK_EQ(i18n::installLanguagePack("nl-NL", nullptr, 0), ERROR_NOT_SUPPORTED);
+        CHECK(i18n::isLanguagePackUsable("nl-NL"));
+        CHECK(std::filesystem::exists(catalog));
+    }
     // A good one replaces it
     writeFile(test.root / "card" / "languages" / "nl-NL.tar", makeTar({
-        { "pack.properties", getPackProperties("nl-NL") },
         { "files.tlc", "files" },
+        { "pack.properties", getPackProperties("nl-NL") },
+        { "tactility.tlc", "new" },
     }));
     {
         StorageCard card((test.root / "card").string());
@@ -258,7 +272,8 @@ TEST_CASE("A replacement that fails keeps the installed pack") {
     }
     CHECK(i18n::isLanguagePackInstalled("nl-NL"));
     // Catalogs that the new pack doesn't have are removed
-    CHECK_FALSE(std::filesystem::exists(catalog));
+    CHECK(std::filesystem::exists(catalog));
+    CHECK_FALSE(std::filesystem::exists(meshCatalog));
     CHECK(std::filesystem::exists(std::filesystem::path(i18n::getTranslationsDirectory("files")) / "nl-NL.tlc"));
     CHECK(i18n::deleteLanguagePack("nl-NL"));
 }

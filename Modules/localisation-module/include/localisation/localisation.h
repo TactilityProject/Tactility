@@ -55,6 +55,12 @@ void localisation_domain_close(struct L10nDomain* domain);
 error_t localisation_domain_set_directory(struct L10nDomain* domain, const char* directory);
 
 /**
+ * @brief Frees the catalog that the last change of the folder or the locale replaced, which is kept for strings that were
+ * returned from it. Call it when they can't be in use anymore.
+ */
+void localisation_domain_free_retired(struct L10nDomain* domain);
+
+/**
  * @brief Translates a text.
  * @param[in] domain the domain of the app, or NULL to only use the system domain
  * @param[in] msgid the English text, which is also the fallback

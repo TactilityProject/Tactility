@@ -55,8 +55,10 @@ bool switchLanguage(settings::Language language, bool restartUi, bool onlyIfSave
         return false;
     }
 #ifdef TT_LANGUAGE_PACKS
-    if (const char* locale = getLanguagePackLocale(language)) {
-        loadLanguagePackCatalogs(locale);
+    // Without the catalog of the system, the language would only show the texts in English
+    if (const char* locale = getLanguagePackLocale(language); locale != nullptr && !loadLanguagePackCatalogs(locale)) {
+        LOG_E(TAG, "Failed to load the catalogs of %s", locale);
+        return false;
     }
 #endif
     if (!(onlyIfSaved ? settings::compareAndSetLanguage(language, language) : settings::setLanguage(language))) {

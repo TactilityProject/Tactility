@@ -219,3 +219,6 @@ msgstr "La langue n'a pas pu être enregistrée."
 
 msgid "The Fonts app could not be opened."
 msgstr "L'app Polices n'a pas pu être ouverte."
+
+msgid "The settings could not be saved."
+msgstr "Les réglages n'ont pas pu être enregistrés."

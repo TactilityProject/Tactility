@@ -224,3 +224,6 @@ msgstr "無法儲存語言。"
 
 msgid "The Fonts app could not be opened."
 msgstr "無法開啟「字型」應用程式。"
+
+msgid "The settings could not be saved."
+msgstr "無法儲存設定。"

@@ -705,40 +705,64 @@ static bool isReadableFile(const std::string& path) {
     return true;
 }
 
+/** Writes the marker of an installed pack. @return false when it isn't completely on the storage */
+static bool writeMarker(const std::string& path, const std::string& content) {
+    FILE* stream = fopen(path.c_str(), "wb");
+    if (stream == nullptr) {
+        return false;
+    }
+    const bool written = fwrite(content.data(), 1, content.size(), stream) == content.size() && fflush(stream) == 0;
+    return fclose(stream) == 0 && written;
+}
+
+enum class CommitResult {
+    Done,
+    /** Nothing of the installed pack was changed */
+    NotStarted,
+    /** The installed pack was partly replaced */
+    Failed,
+};
+
 /**
  * Replaces the installed pack with the validated files of the staging folder. The old pack stops being installed when its
  * marker is deleted, which comes first, and the new one is installed when its marker is written, which comes last.
  */
-static bool commitStagedPack(const char* locale, const LanguagePackInfo& info, const std::string& staging, const std::string& directory) {
-    const auto versionPath = file::getChildPath(directory, VERSION_FILE_NAME);
-    if (file_exists(versionPath.c_str()) && file_remove(versionPath.c_str()) != ERROR_NONE) {
-        return false;
-    }
-    deleteCatalogs(locale);
+static CommitResult commitStagedPack(const char* locale, const LanguagePackInfo& info, const std::string& staging, const std::string& directory) {
     const auto stagedCatalogs = file::getChildPath(staging, STAGED_CATALOGS_FOLDER);
     std::vector<std::string> names;
-    directory_list(stagedCatalogs.c_str(), &names, [](const DirectoryEntry* entry, void* context) {
+    const error_t listed = directory_list(stagedCatalogs.c_str(), &names, [](const DirectoryEntry* entry, void* context) {
         if (!entry->is_directory && endsWith(entry->name, CATALOG_EXTENSION)) {
             static_cast<std::vector<std::string>*>(context)->emplace_back(entry->name);
         }
     });
+    if (listed != ERROR_NONE || names.empty()) {
+        return CommitResult::NotStarted;
+    }
+    const auto versionPath = file::getChildPath(directory, VERSION_FILE_NAME);
+    if (file_exists(versionPath.c_str()) && file_remove(versionPath.c_str()) != ERROR_NONE) {
+        return CommitResult::NotStarted;
+    }
+    deleteCatalogs(locale);
     for (const auto& name : names) {
         const std::string domain(name, 0, name.size() - strlen(CATALOG_EXTENSION));
         const auto target = getTranslationsDirectory(domain.c_str()) + "/" + locale + CATALOG_EXTENSION;
         if (!file::findOrCreateParentDirectory(target, 0777) || file_move(file::getChildPath(stagedCatalogs, name).c_str(), target.c_str(), true) != ERROR_NONE) {
             LOG_E(TAG, "Failed to install %s", target.c_str());
-            return false;
+            return CommitResult::Failed;
         }
     }
     directory_remove(stagedCatalogs.c_str());
     if (path_exists(directory.c_str()) && directory_remove_tree(directory.c_str()) != ERROR_NONE) {
-        return false;
+        return CommitResult::Failed;
     }
     if (file_move(staging.c_str(), directory.c_str(), false) != ERROR_NONE) {
         LOG_E(TAG, "Failed to move %s to %s", staging.c_str(), directory.c_str());
-        return false;
+        return CommitResult::Failed;
     }
-    return file::writeString(file::getChildPath(directory, VERSION_FILE_NAME), formatPackId(info.packId));
+    if (!writeMarker(file::getChildPath(directory, VERSION_FILE_NAME), formatPackId(info.packId))) {
+        return CommitResult::Failed;
+    }
+    return CommitResult::Done;
 }
 
 static error_t installLanguagePackLocked(const char* locale, TaskEventGroup* events, uint32_t stopBits, const std::function<void(size_t done, size_t total)>& onProgress) {
@@ -807,8 +831,12 @@ static error_t installLanguagePackLocked(const char* locale, TaskEventGroup* eve
         result = ERROR_INVALID_STATE;
     } else if (!extracted) {
         result = ERROR_NOT_SUPPORTED;
-    } else if (!isLanguagePackFor(properties, locale, info.packId)) {
+    } else if (!isLanguagePackFor(properties, locale, info.packId) || parseLanguagePackFormat(properties) != info.packFormat) {
         LOG_E(TAG, "The archive isn't the %s language pack %s", locale, formatPackId(info.packId).c_str());
+        result = ERROR_NOT_SUPPORTED;
+    } else if (!isReadableFile(file::getChildPath(file::getChildPath(staging, STAGED_CATALOGS_FOLDER), std::string(SYSTEM_DOMAIN) + CATALOG_EXTENSION))) {
+        // Every pack has the catalog of the system, which the language can't be shown without
+        LOG_E(TAG, "The archive has no %s catalog", SYSTEM_DOMAIN);
         result = ERROR_NOT_SUPPORTED;
     } else if (info.hasFont() && !isReadableFile(file::getChildPath(staging, info.font))) {
         LOG_E(TAG, "The archive has no %s", info.font.c_str());
@@ -818,12 +846,15 @@ static error_t installLanguagePackLocked(const char* locale, TaskEventGroup* eve
         directory_remove_tree(staging.c_str());
         return result;
     }
-    if (!commitStagedPack(locale, info, staging, directory)) {
-        // The old pack is no longer installed, so what remains of either is removed
+    const CommitResult committed = commitStagedPack(locale, info, staging, directory);
+    if (committed != CommitResult::Done) {
         LOG_E(TAG, "Failed to install the %s language pack", locale);
         directory_remove_tree(staging.c_str());
-        directory_remove_tree(directory.c_str());
-        deleteCatalogs(locale);
+        // A pack that was partly replaced is no longer installed, so what remains of it is removed
+        if (committed == CommitResult::Failed) {
+            directory_remove_tree(directory.c_str());
+            deleteCatalogs(locale);
+        }
         return ERROR_UNDEFINED;
     }
     LOG_I(TAG, "Installed the %s language pack", locale);

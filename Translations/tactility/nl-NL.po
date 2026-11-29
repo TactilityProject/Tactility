@@ -219,3 +219,6 @@ msgstr "De taal kon niet worden opgeslagen."
 
 msgid "The Fonts app could not be opened."
 msgstr "De app Lettertypen kon niet worden geopend."
+
+msgid "The settings could not be saved."
+msgstr "De instellingen konden niet worden opgeslagen."

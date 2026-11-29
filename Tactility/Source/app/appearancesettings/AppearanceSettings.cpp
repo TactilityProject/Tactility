@@ -652,8 +652,15 @@ void startApply(Context* ctx) {
     if (ctx->applying) {
         return;
     }
-    // The Fonts app saves the font fields itself, and its result can arrive after this
-    const auto persisted = settings::appearance::loadOrGetDefault();
+    // The Fonts app saves the font fields itself, and its result can arrive after this. Saved settings that can't be read
+    // would otherwise replace its fonts with the defaults.
+    settings::appearance::AppearanceSettings persisted;
+    if (!settings::appearance::loadOrGetDefaultIfMissing(persisted)) {
+        LOG_E(TAG, "Failed to read the settings");
+        const char* buttons[] = { tr("OK") };
+        window_manager_alert_dialog(ctx->appInstanceId, tr("Appearance"), tr("The settings could not be saved."), buttons, 1, nullptr, nullptr);
+        return;
+    }
     lvgl_lock();
     ctx->applying = true;
     updateWidgets(ctx);

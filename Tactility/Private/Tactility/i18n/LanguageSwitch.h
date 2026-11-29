@@ -13,7 +13,8 @@ namespace tt::i18n {
  * was installed, which the user may have changed meanwhile
  * Generating fonts can take a while: it runs on a thread of its own and this function waits for it.
  * Must not be called on the LVGL thread or with the LVGL lock held.
- * @return false when the setting couldn't be saved or the fonts couldn't be made. The language stays as it was then.
+ * @return false when the setting couldn't be saved, or the catalogs couldn't be loaded or the fonts made. The language stays
+ * as it was then.
  */
 bool switchLanguage(settings::Language language, bool restartUi = false, bool onlyIfSaved = false);
 

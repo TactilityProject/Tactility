@@ -122,11 +122,10 @@ void onDateFormatSelectionResult(Context* ctx) {
     // Other results mean that the dialog was dismissed
     const int32_t selected = ctx->dateFormatResult;
     if (selected >= 0 && selected < static_cast<int32_t>(std::size(DATE_FORMATS))) {
-        settings::SystemSettings sysSettings;
-        if (settings::loadSystemSettings(sysSettings)) {
+        settings::updateSystemSettings([selected](settings::SystemSettings& sysSettings) {
             sysSettings.dateFormat = DATE_FORMATS[selected];
-            settings::saveSystemSettings(sysSettings);
-        }
+            return true;
+        });
         lvgl_lock();
         if (ctx->dateFormatLabel != nullptr) {
             lv_label_set_text(ctx->dateFormatLabel, getDateFormat().c_str());

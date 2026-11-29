@@ -219,3 +219,6 @@ msgstr "No se pudo guardar el idioma."
 
 msgid "The Fonts app could not be opened."
 msgstr "No se pudo abrir la app Fuentes."
+
+msgid "The settings could not be saved."
+msgstr "No se pudieron guardar los ajustes."

@@ -181,6 +181,15 @@ AppearanceSettings loadOrGetDefault() {
     return settings;
 }
 
+bool loadOrGetDefaultIfMissing(AppearanceSettings& settings) {
+    const auto settings_path = getSettingsFilePath();
+    if (!settings_path.empty() && file_exists(settings_path.c_str())) {
+        return load(settings);
+    }
+    settings = AppearanceSettings();
+    return true;
+}
+
 bool save(const AppearanceSettings& settings) {
     const auto settings_path = getSettingsFilePath();
     if (settings_path.empty() || !file::findOrCreateParentDirectory(settings_path, 0755)) {

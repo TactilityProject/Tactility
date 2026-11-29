@@ -219,6 +219,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(localisation_domain_close),
     DEFINE_MODULE_SYMBOL(localisation_domain_add_catalog),
     DEFINE_MODULE_SYMBOL(localisation_domain_set_directory),
+    DEFINE_MODULE_SYMBOL(localisation_domain_free_retired),
     DEFINE_MODULE_SYMBOL(localisation_get),
     DEFINE_MODULE_SYMBOL(localisation_get_ctx),
     DEFINE_MODULE_SYMBOL(localisation_get_for_locale),
@@ -312,6 +313,15 @@ error_t localisation_domain_set_directory(struct L10nDomain* domain, const char*
         memory_free(previous);
     }
     return ERROR_NONE;
+}
+
+void localisation_domain_free_retired(struct L10nDomain* domain) {
+    if (state == nullptr || domain == nullptr) {
+        return;
+    }
+    mutex_lock(&state->mutex);
+    free_catalog(domain->retired);
+    mutex_unlock(&state->mutex);
 }
 
 error_t localisation_domain_add_catalog(struct L10nDomain* domain, const char* locale, const void* data, size_t size) {

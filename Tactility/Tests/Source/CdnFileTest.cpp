@@ -6,6 +6,9 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <system_error>
+
+#include <stdlib.h>
 
 using namespace tt;
 
@@ -21,6 +24,22 @@ std::string readText(const std::filesystem::path& path) {
     return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
 }
 
+/** A folder of its own for each test run, removed when the test ends */
+struct TemporaryDirectory {
+    std::filesystem::path path;
+
+    TemporaryDirectory() {
+        std::string pattern = (std::filesystem::temp_directory_path() / "tactility_cdn_file_test_XXXXXX").string();
+        REQUIRE(mkdtemp(pattern.data()) != nullptr);
+        path = pattern;
+    }
+
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
 uint32_t crcOf(const std::string& content) {
     return cdn::updateCrc32(0, reinterpret_cast<const uint8_t*>(content.data()), content.size());
 }
@@ -28,9 +47,8 @@ uint32_t crcOf(const std::string& content) {
 }
 
 TEST_CASE("copyVerified replaces the target, and keeps it when the copy is damaged") {
-    const auto root = std::filesystem::temp_directory_path() / "tactility_cdn_file_test";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+    TemporaryDirectory directory;
+    const auto& root = directory.path;
     const auto source = root / "source.bin";
     const auto target = root / "target.bin";
     writeText(target, "old");
@@ -45,5 +63,4 @@ TEST_CASE("copyVerified replaces the target, and keeps it when the copy is damag
     // Neither the partial file nor the backup of the old one stays
     CHECK_FALSE(std::filesystem::exists(root / "target.bin.part"));
     CHECK_FALSE(std::filesystem::exists(root / "target.bin.old"));
-    std::filesystem::remove_all(root);
 }

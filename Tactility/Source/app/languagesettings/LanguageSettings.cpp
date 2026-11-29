@@ -272,13 +272,14 @@ void joinWorker(Context* ctx) {
 
 /** Sets the target language and restarts LVGL with its fonts, which rebuilds every window with the texts of the language */
 void applyLanguage(Context* ctx) {
+    bool loaded = true;
 #ifdef TT_LANGUAGE_PACKS
     if (const char* locale = i18n::getLanguagePackLocale(ctx->target)) {
-        i18n::loadLanguagePackCatalogs(locale);
+        loaded = i18n::loadLanguagePackCatalogs(locale);
     }
 #endif
-    // Saves the setting and reloads the catalogs, which read files
-    const bool saved = settings::setLanguage(ctx->target);
+    // Saves the setting and reloads the catalogs, which read files. Without the catalog of the system it isn't saved.
+    const bool saved = loaded && settings::setLanguage(ctx->target);
     if (saved) {
         ctx->current = ctx->target;
     }

@@ -333,6 +333,11 @@ TEST_CASE("localisation_domain_set_directory changes the catalogs of an open dom
     CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
     // The previous catalog is kept for one more change
     CHECK(std::string(hello) == "Hallo");
+    // Until it's freed, which keeps the domain
+    localisation_domain_free_retired(domain);
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
+    REQUIRE(localisation_domain_set_directory(domain, directory.c_str()) == ERROR_NONE);
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hallo");
     localisation_domain_close(domain);
 }
 

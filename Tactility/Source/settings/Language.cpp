@@ -91,14 +91,17 @@ static Mutex& languageMutex() {
 
 /** @param[in] expected the language that must be saved, or nullptr for any */
 static bool saveLanguage(const Language* expected, Language newLanguage) {
+    // The locale follows the saved language in the same order as the saves
     mutex_lock(&languageMutex());
-    SystemSettings properties;
-    bool saved = loadSystemSettings(properties) && (expected == nullptr || properties.language == *expected);
-    if (saved) {
+    bool saved = updateSystemSettings([expected, newLanguage](SystemSettings& properties) {
+        if (expected != nullptr && properties.language != *expected) {
+            return false;
+        }
         properties.language = newLanguage;
-        // The locale only follows the setting when it was saved, so a restart keeps the language that is shown
-        saved = saveSystemSettings(properties) && localisation_set_locale(getInfo(newLanguage).tag) == ERROR_NONE;
-    }
+        return true;
+    });
+    // The locale only follows the setting when it was saved, so a restart keeps the language that is shown
+    saved = saved && localisation_set_locale(getInfo(newLanguage).tag) == ERROR_NONE;
     mutex_unlock(&languageMutex());
     return saved;
 }

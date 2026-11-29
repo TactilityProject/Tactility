@@ -78,6 +78,8 @@ struct OpenDomain {
     L10nDomain* domain;
     /** The apps that use it, or a permanent domain */
     int users;
+    /** The catalog of the packs was unloaded, but kept for the strings of the app that ended */
+    bool retiredPending;
 };
 
 struct Registry {
@@ -142,6 +144,19 @@ OpenDomain* findOrCreate(Registry& state, const char* name) {
     return &state.domains.back();
 }
 
+/**
+ * Frees the catalogs that were unloaded when the last app of a domain ended, when another app starts or ends after that,
+ * by when their strings aren't in use anymore. Requires the mutex.
+ */
+void freeRetiredCatalogs(Registry& state) {
+    for (auto& entry : state.domains) {
+        if (entry.retiredPending) {
+            entry.retiredPending = false;
+            localisation_domain_free_retired(entry.domain);
+        }
+    }
+}
+
 /** Loads the catalogs of the packs for one more user. Reads files. */
 void acquire(const char* name) {
     auto& state = registry();
@@ -160,12 +175,18 @@ void release(const char* name) {
     for (auto& entry : state.domains) {
         if (strcmp(entry.name, name) == 0 && entry.users > 0 && --entry.users == 0) {
             setPacksLoaded(entry, false);
+            entry.retiredPending = true;
         }
     }
     mutex_unlock(&state.mutex);
 }
 
 void onAppTask(const char* appId, bool starting) {
+    // Before the domains of this app change, so the catalogs that this app unloads stay until the next app starts or ends
+    auto& state = registry();
+    mutex_lock(&state.mutex);
+    freeRetiredCatalogs(state);
+    mutex_unlock(&state.mutex);
     for (const auto& translation : APP_TRANSLATIONS) {
         if (strcmp(translation.appId, appId) != 0) {
             continue;

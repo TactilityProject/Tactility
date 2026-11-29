@@ -55,6 +55,12 @@ bool load(AppearanceSettings& settings);
 
 AppearanceSettings loadOrGetDefault();
 
+/**
+ * Loads the settings, or the defaults when they were never saved.
+ * @return false when the saved settings can't be read, which is different from settings that were never saved
+ */
+bool loadOrGetDefaultIfMissing(AppearanceSettings& settings);
+
 bool save(const AppearanceSettings& settings);
 
 }

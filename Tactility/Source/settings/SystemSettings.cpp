@@ -1,13 +1,15 @@
 #include <tactility/filesystem/fs.h>
 #include <Tactility/Mutex.h>
 #include <Tactility/file/File.h>
-#include <Tactility/file/FileLock.h>
 #include <Tactility/file/PropertiesFile.h>
 #include <Tactility/settings/Language.h>
 #include <Tactility/settings/SystemSettings.h>
 
 #include "Tactility/DeprecatedPaths.h"
 
+#include <tactility/Memory.hpp>
+#include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 
 #include <format>
@@ -18,8 +20,21 @@ constexpr auto* TAG = "SystemSettings";
 
 constexpr auto* FILE_PATH_FORMAT = "{}/settings/system.properties";
 
-static bool cached = false;
-static SystemSettings cachedSettings;
+struct CachedSettings {
+    /** Guards the cache, and makes a load and save of updateSystemSettings() one step */
+    ::Mutex mutex {};
+    bool loaded = false;
+    SystemSettings settings;
+
+    CachedSettings() { mutex_construct(&mutex); }
+    ~CachedSettings() { mutex_destruct(&mutex); }
+};
+
+static CachedSettings& cache() {
+    static CachedSettings* instance = tt::newObject<CachedSettings>();
+    check(instance != nullptr);
+    return *instance;
+}
 
 static bool hasSystemSettingsFile() {
     auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
@@ -62,20 +77,21 @@ static bool loadSystemSettingsFromFile(SystemSettings& properties) {
     return true;
 }
 
-bool loadSystemSettings(SystemSettings& properties) {
-    if (!cached && hasSystemSettingsFile()) {
-        if (loadSystemSettingsFromFile(cachedSettings)) {
-            cached = true;
+static bool loadLocked(SystemSettings& properties) {
+    auto& cached = cache();
+    if (!cached.loaded && hasSystemSettingsFile()) {
+        if (loadSystemSettingsFromFile(cached.settings)) {
+            cached.loaded = true;
         } else {
             LOG_E(TAG, "Failed to load");
         }
     }
 
-    properties = cachedSettings;
+    properties = cached.settings;
     return true;
 }
 
-bool saveSystemSettings(const SystemSettings& properties) {
+static bool saveLocked(const SystemSettings& properties) {
     auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
     std::map<std::string, std::string> map;
     map["language"] = toString(properties.language);
@@ -93,9 +109,31 @@ bool saveSystemSettings(const SystemSettings& properties) {
     }
 
     // Update local cache
-    cachedSettings = properties;
-    cached = true;
+    cache().settings = properties;
+    cache().loaded = true;
     return true;
+}
+
+bool loadSystemSettings(SystemSettings& properties) {
+    mutex_lock(&cache().mutex);
+    const bool loaded = loadLocked(properties);
+    mutex_unlock(&cache().mutex);
+    return loaded;
+}
+
+bool saveSystemSettings(const SystemSettings& properties) {
+    mutex_lock(&cache().mutex);
+    const bool saved = saveLocked(properties);
+    mutex_unlock(&cache().mutex);
+    return saved;
+}
+
+bool updateSystemSettings(const std::function<bool(SystemSettings& properties)>& update) {
+    mutex_lock(&cache().mutex);
+    SystemSettings properties;
+    const bool saved = loadLocked(properties) && update(properties) && saveLocked(properties);
+    mutex_unlock(&cache().mutex);
+    return saved;
 }
 
 }
