@@ -39,6 +39,7 @@ private:
         uint64_t peerHash;
         /** Position of the backend id in backends, which the index can't tell otherwise without reading the message */
         uint8_t backend;
+        bool outgoing;
     };
 
     static constexpr uint32_t PENDING = UINT32_MAX;
@@ -49,6 +50,8 @@ private:
     tt::std::string directory;
     uint8_t* buffer = nullptr;
     bool opened = false;
+    bool flushWhenFull = true;
+    size_t bufferCapacity = 0;
     size_t bufferUsed = 0;
     tt::std::vector<IndexEntry> index;
     /** The distinct backend ids in the index, so conversations are told apart exactly without reading messages */
@@ -88,12 +91,24 @@ public:
     /** Flush and close */
     void close();
 
+    /**
+     * Without flushing when full, add() and setDelivery() never access files: the buffer grows instead, up to 4 times its size.
+     * The owner then flushes from a task that can access files.
+     */
+    void setFlushWhenFull(bool enabled) { flushWhenFull = enabled; }
+
     /** Store a new message. Its seq is assigned by the store. */
     error_t add(MeshMessage* message);
 
     error_t setDelivery(uint32_t seq, enum MeshDeliveryState delivery);
 
     error_t get(uint32_t seq, MeshMessage* message) const;
+
+    /** Whether get() of @a seq reads a segment file, because the message isn't in the buffer anymore */
+    bool needsRead(uint32_t seq) const;
+
+    /** The delivery state of a message, from the index. Never reads a file. */
+    error_t getDelivery(uint32_t seq, enum MeshDeliveryState* delivery) const;
 
     /** False while open() is still reading the segments, so other threads never see a half built index */
     bool isOpen() const { return opened; }
@@ -116,13 +131,16 @@ public:
      */
     error_t removeConversation(const char* backend, const MeshAddress* peer, uint8_t channel);
 
-    /** Sequence numbers of outgoing messages of @a backend in the given delivery state, oldest first */
+    /** Sequence numbers of outgoing messages of @a backend in the given delivery state, oldest first. Never reads a file. */
     tt::std::vector<uint32_t> findOutgoing(const char* backend, enum MeshDeliveryState delivery) const;
 
     /** Write the buffer to the current segment */
     error_t flush();
 
-    /** Flush when the buffer is mostly full or holds records older than @a maxAgeMs */
+    /** Whether the buffer is mostly full or holds records older than @a maxAgeMs */
+    bool shouldFlush(uint64_t nowMs, uint64_t maxAgeMs);
+
+    /** Flush when shouldFlush() */
     void flushIfNeeded(uint64_t nowMs, uint64_t maxAgeMs);
 
     size_t getMessageCount() const { return index.size(); }

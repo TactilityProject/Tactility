@@ -27,7 +27,7 @@
 
 constexpr auto* TAG = "bluetooth_service";
 
-// File access happens on this thread
+// The stack is in external RAM, so file access of this thread runs on the file operations task
 constexpr size_t THREAD_STACK_SIZE = 6144;
 constexpr TickType_t THREAD_POLL_INTERVAL = pdMS_TO_TICKS(250);
 // Scans repeat while the radio is on, so new devices show up without opening the app
@@ -35,7 +35,11 @@ constexpr TickType_t AUTO_SCAN_INTERVAL = pdMS_TO_TICKS(10000);
 
 struct BluetoothService {
     Device* device = nullptr;
+    // Runs while the radio is on. A thread that ended is freed when the next one starts or the service stops.
     Thread* thread = nullptr;
+    // Guards thread and thread_active
+    Mutex thread_mutex {};
+    bool thread_active = false;
     std::atomic<bool> running {false};
     // Set when the radio was turned on through the service. Other apps can use the radio without the service interfering.
     std::atomic<bool> managed {false};
@@ -57,6 +61,14 @@ struct BluetoothService {
 };
 
 static BluetoothService* service = nullptr;
+
+static bool run_file_operation(file_ops_work_fn_t work, void* context);
+
+/** Runs @a work on the file operations task and waits until it has finished */
+template <typename Work>
+static bool run_on_file_task(Work work) {
+    return run_file_operation([](void* context) { (*static_cast<Work*>(context))(); }, &work);
+}
 
 static bool addr_equals(const BtAddr a, const BtAddr b) {
     return memcmp(a, b, BT_ADDR_LEN) == 0;
@@ -148,7 +160,7 @@ static bool query_auto_connect(const BluetoothPairedDevice* device, void* contex
 
 static AutoConnectQuery get_auto_connect_query() {
     AutoConnectQuery query;
-    bluetooth_paired_device_for_each(&query, query_auto_connect);
+    run_on_file_task([&query] { bluetooth_paired_device_for_each(&query, query_auto_connect); });
     return query;
 }
 
@@ -198,7 +210,9 @@ static void auto_connect_hid_host(BluetoothService* data) {
 
     for (const auto& peer : scanned) {
         BluetoothPairedDevice stored;
-        if (bluetooth_paired_device_load(peer.addr, &stored) == ERROR_NONE && stored.auto_connect && stored.profile == BT_PROFILE_HID_HOST) {
+        bool loaded = false;
+        run_on_file_task([&] { loaded = bluetooth_paired_device_load(peer.addr, &stored) == ERROR_NONE; });
+        if (loaded && stored.auto_connect && stored.profile == BT_PROFILE_HID_HOST) {
             char addr_hex[BLUETOOTH_ADDR_HEX_LENGTH + 1];
             bluetooth_addr_to_hex(peer.addr, addr_hex);
             LOG_I(TAG, "Auto-connecting HID host to %s", addr_hex);
@@ -219,7 +233,8 @@ static void auto_connect_hid_host(BluetoothService* data) {
 
 static void save_connected_peer(BluetoothService* data, const BtProfileStateData& state) {
     BluetoothPairedDevice stored;
-    bool exists = bluetooth_paired_device_load(state.addr, &stored) == ERROR_NONE;
+    bool exists = false;
+    run_on_file_task([&] { exists = bluetooth_paired_device_load(state.addr, &stored) == ERROR_NONE; });
 
     if (state.profile == BT_PROFILE_HID_HOST) {
         // A HID host peer is saved once its connection is ready, because it needs no separate pairing step
@@ -230,10 +245,10 @@ static void save_connected_peer(BluetoothService* data, const BtProfileStateData
         if (!find_scanned_name(data, state.addr, device.name) && exists) {
             copy_name(device.name, stored.name);
         }
-        bluetooth_paired_device_save(&device);
+        run_on_file_task([&device] { bluetooth_paired_device_save(&device); });
     } else if (exists && stored.profile != static_cast<int>(state.profile)) {
         stored.profile = static_cast<int>(state.profile);
-        bluetooth_paired_device_save(&stored);
+        run_on_file_task([&stored] { bluetooth_paired_device_save(&stored); });
     }
 }
 
@@ -258,17 +273,19 @@ static void on_profile_state_changed(BluetoothService* data, const BtProfileStat
 }
 
 static void on_pair_result(const BtPairResultData& result) {
-    if (result.result == BT_PAIR_RESULT_SUCCESS) {
-        if (!bluetooth_paired_device_exists(result.addr)) {
-            BluetoothPairedDevice device = {};
-            memcpy(device.addr, result.addr, BT_ADDR_LEN);
-            device.auto_connect = true;
-            device.profile = result.profile;
-            bluetooth_paired_device_save(&device);
+    run_on_file_task([&result] {
+        if (result.result == BT_PAIR_RESULT_SUCCESS) {
+            if (!bluetooth_paired_device_exists(result.addr)) {
+                BluetoothPairedDevice device = {};
+                memcpy(device.addr, result.addr, BT_ADDR_LEN);
+                device.auto_connect = true;
+                device.profile = result.profile;
+                bluetooth_paired_device_save(&device);
+            }
+        } else if (result.result == BT_PAIR_RESULT_BOND_LOST) {
+            bluetooth_paired_device_remove(result.addr);
         }
-    } else if (result.result == BT_PAIR_RESULT_BOND_LOST) {
-        bluetooth_paired_device_remove(result.addr);
-    }
+    });
 }
 
 static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
@@ -336,14 +353,75 @@ static int32_t thread_main(void* context) {
         if (data->auto_scan_pending && static_cast<int32_t>(get_ticks() - data->next_auto_scan_tick) >= 0) {
             run_auto_scan(data);
         }
+
+        // Nothing happens while the radio is off. Events that arrive meanwhile wait for the next thread.
+        mutex_lock(&data->thread_mutex);
+        BtRadioState state = BT_RADIO_STATE_OFF;
+        if (bluetooth_get_radio_state(data->device, &state) == ERROR_NONE && state == BT_RADIO_STATE_OFF) {
+            // What the off event does, as the thread can end before it arrives
+            data->managed = false;
+            data->auto_scan_enabled = false;
+            data->auto_scan_pending = false;
+            clear_scan_results(data);
+            data->thread_active = false;
+            mutex_unlock(&data->thread_mutex);
+            LOG_I(TAG, "Radio off, thread stops");
+            return 0;
+        }
+        mutex_unlock(&data->thread_mutex);
     }
     return 0;
+}
+
+/** Starts the thread unless it is running. Called after the radio was turned on. */
+static void start_thread(BluetoothService* data) {
+    mutex_lock(&data->thread_mutex);
+    if (data->thread_active) {
+        mutex_unlock(&data->thread_mutex);
+        return;
+    }
+    if (data->thread != nullptr) {
+        // It ended by itself
+        thread_join(data->thread, portMAX_DELAY, pdMS_TO_TICKS(10));
+        thread_free(data->thread);
+        data->thread = nullptr;
+    }
+    data->thread = thread_alloc_full("bluetooth", THREAD_STACK_SIZE, thread_main, data, -1);
+    if (data->thread != nullptr) {
+        thread_set_stack_external(data->thread, true);
+    }
+    if (data->thread == nullptr || thread_start(data->thread) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start the thread");
+        if (data->thread != nullptr) {
+            thread_free(data->thread);
+            data->thread = nullptr;
+        }
+    } else {
+        data->thread_active = true;
+    }
+    mutex_unlock(&data->thread_mutex);
+}
+
+static void stop_thread(BluetoothService* data) {
+    data->running = false;
+    task_event_group_signal(&data->event_group, data->stop_bit);
+    mutex_lock(&data->thread_mutex);
+    Thread* thread = data->thread;
+    data->thread = nullptr;
+    data->thread_active = false;
+    mutex_unlock(&data->thread_mutex);
+    // Joined without the lock, which the thread takes
+    if (thread != nullptr) {
+        thread_join(thread, portMAX_DELAY, pdMS_TO_TICKS(10));
+        thread_free(thread);
+    }
 }
 
 static void* create_service(const ServiceManifest* /*manifest*/) {
     auto* data = tt::newObject<BluetoothService>();
     if (data != nullptr) {
         mutex_construct(&data->mutex);
+        mutex_construct(&data->thread_mutex);
     }
     return data;
 }
@@ -351,6 +429,7 @@ static void* create_service(const ServiceManifest* /*manifest*/) {
 static void destroy_service(const ServiceManifest* /*manifest*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
     mutex_destruct(&data->mutex);
+    mutex_destruct(&data->thread_mutex);
     tt::deleteObject(data);
 }
 
@@ -388,24 +467,15 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
 
     // Runs here instead of after boot, so the radio comes up before Wi-Fi does. Both bring up the same co-processor
     // transport on boards with ESP-Hosted, and doing it concurrently makes both fail.
+    data->running = true;
     if (bluetooth_settings_get_enable()) {
         LOG_I(TAG, "Auto-enabling Bluetooth");
         data->managed = true;
-        if (bluetooth_set_radio_enabled(device, true) != ERROR_NONE) {
+        if (bluetooth_set_radio_enabled(device, true) == ERROR_NONE) {
+            start_thread(data);
+        } else {
             LOG_E(TAG, "Failed to enable Bluetooth radio");
         }
-    }
-
-    data->running = true;
-    data->thread = thread_alloc_full("bluetooth", THREAD_STACK_SIZE, thread_main, data, -1);
-    if (data->thread == nullptr || thread_start(data->thread) != ERROR_NONE) {
-        data->running = false;
-        if (data->thread != nullptr) {
-            thread_free(data->thread);
-            data->thread = nullptr;
-        }
-        release_resources(data);
-        return ERROR_RESOURCE;
     }
 
     service = data;
@@ -419,11 +489,7 @@ static void on_stop(ServiceInstance* /*instance*/, void* context) {
     }
 
     service = nullptr;
-    data->running = false;
-    task_event_group_signal(&data->event_group, data->stop_bit);
-    thread_join(data->thread, portMAX_DELAY, pdMS_TO_TICKS(10));
-    thread_free(data->thread);
-    data->thread = nullptr;
+    stop_thread(data);
     release_resources(data);
 }
 
@@ -469,6 +535,7 @@ static bool run_file_operation(file_ops_work_fn_t work, void* context) {
     task_event_group_construct(&group);
     FileOpsSubscription subscription {};
     bool completed = false;
+    file_ops_tag(&subscription, "bluetooth");
     if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
         if (file_ops_queue(work, context, &subscription) == ERROR_NONE) {
             completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
@@ -617,6 +684,8 @@ error_t bluetooth_service_set_radio_enabled(bool enabled) {
     error_t error = bluetooth_set_radio_enabled(service->device, enabled);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "service_set_radio_enabled(%d) failed: %s", enabled ? 1 : 0, error_to_string(error));
+    } else if (enabled) {
+        start_thread(service);
     }
     return error;
 }

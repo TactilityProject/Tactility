@@ -12,7 +12,9 @@
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/file_ops.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/freertos/task.h>
 #include <tactility/log.h>
@@ -138,6 +140,24 @@ void saveEnableOnBoot(const ServerData* data, bool enabled) {
 // endregion
 
 // region Connections
+
+/** Runs @a work on the file operations task and waits for it, as the listener's stack is in external RAM */
+template <typename Work>
+bool runOnFileTask(Work work) {
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool completed = false;
+    file_ops_tag(&subscription, "dev_server");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        if (file_ops_queue([](void* context) { (*static_cast<Work*>(context))(); }, &work, &subscription) == ERROR_NONE) {
+            completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return completed;
+}
 
 int verifyClientCertificate(void* context, mbedtls_x509_crt* certificate, int depth, uint32_t* flags) {
     // Clients use self-signed certificates: the user decides whether to trust them
@@ -301,7 +321,9 @@ void handleConnection(ServerData* data, int socket, const sockaddr_in& address) 
         return;
     }
 
-    session->trusted = development_trust_contains(data->directory, session->fingerprint);
+    bool trusted = false;
+    runOnFileTask([&] { trusted = development_trust_contains(data->directory, session->fingerprint); });
+    session->trusted = trusted;
 
     const char* busy = reserveSlot(data, session);
     if (busy != nullptr) {
@@ -422,6 +444,8 @@ error_t startListening(ServerData* data) {
     data->stopRequested = false;
     data->listener = thread_alloc_full("development-server", LISTENER_STACK_SIZE, listenerMain, data, -1);
     if (data->listener != nullptr) {
+        // File access of the listener runs on the file operations task
+        thread_set_stack_external(data->listener, true);
         // Socket calls block outside the scheduler on POSIX, so a higher priority would starve other tasks there
         thread_set_priority(data->listener, THREAD_PRIORITY_IDLE);
     }

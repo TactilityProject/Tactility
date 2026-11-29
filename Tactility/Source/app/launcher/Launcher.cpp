@@ -310,6 +310,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
     FileOpsSubscription file_ops_sub {};
+    file_ops_tag(&file_ops_sub, "Launcher");
     check(file_ops_subscribe(&file_ops_sub, &event_group) == ERROR_NONE);
 
     Context ctx;

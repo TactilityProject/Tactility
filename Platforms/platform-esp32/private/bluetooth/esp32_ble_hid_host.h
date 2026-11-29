@@ -16,6 +16,12 @@ struct Device;
 error_t ble_hid_host_init(struct Device* device);
 void ble_hid_host_deinit();
 
+/** Starts the worker that adds and removes the keyboard and mouse devices. Called when the radio is on. */
+void ble_hid_host_start_worker();
+
+/** Removes the keyboard and mouse devices and stops the worker. Called when the NimBLE host has stopped. */
+void ble_hid_host_stop_worker();
+
 // Connects to a BLE HID peripheral as central and exposes it as KEYBOARD_TYPE and MOUSE_TYPE devices.
 error_t ble_hid_host_connect(struct Device* device, const BtAddr addr);
 error_t ble_hid_host_disconnect();

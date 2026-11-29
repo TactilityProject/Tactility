@@ -530,6 +530,7 @@ public:
         FileOpsSubscription subscription {};
         error_t error;
         // A new event group has free bits, so only a lack of memory fails this. Not waiting would free what a read still uses.
+        file_ops_tag(&subscription, "file_dialog");
         while ((error = file_ops_subscribe(&subscription, &eventGroup)) == ERROR_OUT_OF_MEMORY) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }

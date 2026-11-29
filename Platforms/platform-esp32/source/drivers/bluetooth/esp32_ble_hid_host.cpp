@@ -928,23 +928,44 @@ error_t ble_hid_host_init(Device* device) {
     }
     state->bleDevice = device;
     state->dispatcher = dispatcher_alloc();
-    state->workerRunning.store(true);
-    state->worker = thread_alloc_full("ble_hid_host", WORKER_STACK_SIZE, workerMain, nullptr, tskNO_AFFINITY);
-    s_state = state;
-    if (state->dispatcher == nullptr || state->worker == nullptr || thread_start(state->worker) != ERROR_NONE) {
-        LOG_E(TAG, "failed to start worker");
-        s_state = nullptr;
-        if (state->worker != nullptr) thread_free(state->worker);
-        if (state->dispatcher != nullptr) dispatcher_free(state->dispatcher);
+    if (state->dispatcher == nullptr) {
+        LOG_E(TAG, "failed to allocate dispatcher");
         tt::deleteObject(state);
         return ERROR_RESOURCE;
     }
+    s_state = state;
 
     if (driver_construct(&keyboard_driver) != ERROR_NONE || driver_construct(&mouse_driver) != ERROR_NONE) {
         LOG_E(TAG, "failed to construct drivers");
     }
 
     return ERROR_NONE;
+}
+
+void ble_hid_host_start_worker() {
+    if (s_state == nullptr || s_state->worker != nullptr) {
+        return;
+    }
+    s_state->workerRunning.store(true);
+    Thread* worker = thread_alloc_full("ble_hid_host", WORKER_STACK_SIZE, workerMain, nullptr, tskNO_AFFINITY);
+    if (worker == nullptr || thread_start(worker) != ERROR_NONE) {
+        LOG_E(TAG, "failed to start worker");
+        if (worker != nullptr) thread_free(worker);
+        s_state->workerRunning.store(false);
+        return;
+    }
+    s_state->worker = worker;
+}
+
+void ble_hid_host_stop_worker() {
+    if (s_state == nullptr || s_state->worker == nullptr) {
+        return;
+    }
+    dispatcher_dispatch(s_state->dispatcher, nullptr, destructDevicesTask);
+    dispatcher_dispatch(s_state->dispatcher, nullptr, stopWorkerTask);
+    thread_join(s_state->worker, portMAX_DELAY, 10);
+    thread_free(s_state->worker);
+    s_state->worker = nullptr;
 }
 
 void ble_hid_host_deinit() {
@@ -965,10 +986,7 @@ void ble_hid_host_deinit() {
         }
     }
     state->connection.reset();
-    dispatcher_dispatch(state->dispatcher, nullptr, destructDevicesTask);
-    dispatcher_dispatch(state->dispatcher, nullptr, stopWorkerTask);
-    thread_join(state->worker, portMAX_DELAY, 10);
-    thread_free(state->worker);
+    ble_hid_host_stop_worker();
     dispatcher_free(state->dispatcher);
     driver_destruct(&mouse_driver);
     driver_destruct(&keyboard_driver);

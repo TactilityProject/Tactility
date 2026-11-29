@@ -113,8 +113,10 @@ struct Backend {
     bool keyPersisted = false;
     /** The public keys of nodes that announced one, which direct messages to them are encrypted with */
     tt::std::map<uint32_t, std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE>> publicKeys;
-    /** The keys in memory differ from keys.bin, because a save failed. It is tried again, as a reset must not be undone by a restart. */
+    /** The keys in memory differ from keys.bin. onTick() writes them, and tries again when that fails, as a reset must not be undone by a restart. */
     bool keysDirty = false;
+    /** The last write of the keys failed */
+    bool keysSaveFailed = false;
     /** The nodes of publicKeys, the one that was used longest ago first */
     tt::std::vector<uint32_t> keyUse;
     /** When the key of a node was requested last, so a node that sends many messages isn't asked every time */
@@ -154,6 +156,12 @@ MeshAddress toAddress(uint32_t nodeNum) {
 }
 
 // region Persistence
+
+/** Runs @a work on the file operations task, as the service thread can't access files */
+template <typename Work>
+bool runFileWork(Backend* backend, Work work) {
+    return mesh_host_run_file_work(backend->host, [](void* context) { (*static_cast<Work*>(context))(); }, &work) == ERROR_NONE;
+}
 
 /**
  * Reads a file written by writeFile(). When the file is missing but its backup is there, a replacement was interrupted
@@ -272,13 +280,17 @@ void loadOrCreateKeyPair(Backend* backend) {
 
 /** A key that isn't stored would change at the next start, which peers that kept it can't follow. It is tried again until it is. */
 void retryPersistKeyPair(Backend* backend) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
     bool generated = false;
     for (const uint8_t byte : backend->keyPair.publicKey) {
         generated |= byte != 0;
     }
-    if (generated && !backend->keyPersisted && mesh_host_get_data_path(backend->host, "pki.bin", path, sizeof(path)) == ERROR_NONE) {
-        backend->keyPersisted = writeFile(path, backend->keyPair.privateKey, MESHTASTIC_PUBLIC_KEY_SIZE);
+    if (generated && !backend->keyPersisted) {
+        runFileWork(backend, [backend] {
+            char path[FILE_MAX_PATH_STRING_LENGTH];
+            if (mesh_host_get_data_path(backend->host, "pki.bin", path, sizeof(path)) == ERROR_NONE) {
+                backend->keyPersisted = writeFile(path, backend->keyPair.privateKey, MESHTASTIC_PUBLIC_KEY_SIZE);
+            }
+        });
     }
 }
 
@@ -314,11 +326,6 @@ void loadPublicKeys(Backend* backend) {
 
 /** Writes the keys. When that fails they stay marked as unsaved, and onTick() tries again. */
 void savePublicKeys(Backend* backend) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (mesh_host_get_data_path(backend->host, "keys.bin", path, sizeof(path)) != ERROR_NONE) {
-        backend->keysDirty = true;
-        return;
-    }
     tt::std::vector<uint8_t> data;
     for (const auto& [nodeNum, key] : backend->publicKeys) {
         for (int i = 0; i < 4; i++) {
@@ -326,11 +333,16 @@ void savePublicKeys(Backend* backend) {
         }
         data.insert(data.end(), key.begin(), key.end());
     }
-    const bool wasDirty = backend->keysDirty;
-    backend->keysDirty = !writeFile(path, data.data(), data.size());
-    if (backend->keysDirty && !wasDirty) {
+    bool saved = false;
+    runFileWork(backend, [backend, &data, &saved] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        saved = mesh_host_get_data_path(backend->host, "keys.bin", path, sizeof(path)) == ERROR_NONE && writeFile(path, data.data(), data.size());
+    });
+    backend->keysDirty = !saved;
+    if (!saved && !backend->keysSaveFailed) {
         LOG_W(TAG, "The public keys couldn't be stored, it is tried again");
     }
+    backend->keysSaveFailed = !saved;
 }
 
 /** Marks the key of a node as the most recently used, which decides what is evicted when the cache is full */
@@ -346,7 +358,7 @@ void touchPublicKey(Backend* backend, uint32_t nodeNum) {
 void forgetPublicKey(Backend* backend, uint32_t nodeNum) {
     if (backend->publicKeys.erase(nodeNum) > 0) {
         std::erase(backend->keyUse, nodeNum);
-        savePublicKeys(backend);
+        backend->keysDirty = true;
     }
 }
 
@@ -387,7 +399,7 @@ void rememberPublicKey(Backend* backend, uint32_t nodeNum, const tt::std::vector
     }
     backend->publicKeys[nodeNum] = key;
     backend->keyUse.push_back(nodeNum);
-    savePublicKeys(backend);
+    backend->keysDirty = true;
 }
 
 void addChannel(Backend* backend, uint8_t index, const char* name, const MeshtasticChannelKey& key, bool followsPreset = false) {
@@ -450,7 +462,7 @@ void loadChannels(Backend* backend) {
     }
 }
 
-void saveChannels(Backend* backend) {
+void writeChannels(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (mesh_host_get_data_path(backend->host, "channels.bin", path, sizeof(path)) != ERROR_NONE) {
         return;
@@ -472,6 +484,10 @@ void saveChannels(Backend* backend) {
         const uint8_t marker = 1;
         writeFile(markerPath, &marker, sizeof(marker));
     }
+}
+
+void saveChannels(Backend* backend) {
+    runFileWork(backend, [backend] { writeChannels(backend); });
 }
 
 // endregion
@@ -676,7 +692,11 @@ void* create(MeshHost* host) {
 }
 
 void destroy(void* context) {
-    tt::deleteObject(static_cast<Backend*>(context));
+    auto* backend = static_cast<Backend*>(context);
+    if (backend->keysDirty) {
+        savePublicKeys(backend);
+    }
+    tt::deleteObject(backend);
 }
 
 /** The primary channel that was never customised takes the name of the selected preset. It isn't saved, so a channel that was configured with a preset's name keeps its name. */
