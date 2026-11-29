@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "包含 {} 个字符：创建字体可能需要很长时间并占用大量内存。"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "创建字体失败。请检查所选文件是否为 TrueType 字体。"
+
+msgid "Font size"
+msgstr "字号"
+
+msgid "Fonts"
+msgstr "字体"
+
+msgid "Monospace font"
+msgstr "等宽字体"
+
+msgid "Regular font"
+msgstr "常规字体"
+
+msgid "System font"
+msgstr "系统字体"
+
+msgid "Custom fonts"
+msgstr "自定义字体"
+
+msgid "Downloads"
+msgstr "下载"
+
+msgid "In use"
+msgstr "使用中"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "请下载下方的系统字体以更改字号。"
+
+msgid "The file could not be deleted."
+msgstr "无法删除文件。"
+
+msgid "The downloaded file is damaged."
+msgstr "下载的文件已损坏。"
+
+msgid "The file could not be downloaded."
+msgstr "无法下载文件。"

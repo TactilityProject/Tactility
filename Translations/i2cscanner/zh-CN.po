@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "I2C interface not available"
+msgstr "I2C 接口不可用"
+
+msgid "No devices found"
+msgstr "未找到设备"
+
+msgid "{} device found"
+msgstr "找到 {} 个设备"
+
+msgid "{} devices found"
+msgstr "找到 {} 个设备"

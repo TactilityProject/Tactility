@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "The data doesn't fit in a QR code"
+msgstr "資料過大，無法放入 QR Code"
+
+msgid "QR Code"
+msgstr "QR Code"
+
+msgid "The QR code doesn't fit on this display"
+msgstr "此螢幕放不下該 QR Code"

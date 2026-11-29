@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Standby"
+msgstr "待機"
+
+msgid "Keep awake"
+msgstr "保持喚醒"
+
+msgid "Wake on"
+msgstr "喚醒方式"
+
+msgid "Standby now"
+msgstr "立即待機"
+
+msgid "Standby..."
+msgstr "正在進入待機…"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "藍牙"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Keyboard"
+msgstr "鍵盤"
+
+msgid "Touch"
+msgstr "觸控"
+
+msgid "Encoder"
+msgstr "旋鈕"
+
+msgid "Button"
+msgstr "按鍵"
+
+msgid "Display"
+msgstr "顯示器"

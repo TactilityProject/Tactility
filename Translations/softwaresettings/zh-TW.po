@@ -1,0 +1,124 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Software"
+msgstr "軟體"
+
+msgid "App Hub Repositories"
+msgstr "App Hub 軟體來源"
+
+msgid "{} repository"
+msgstr "{} 個軟體來源"
+
+msgid "{} repositories"
+msgstr "{} 個軟體來源"
+
+msgid "{} from {}"
+msgstr "{}，建置於 {}"
+
+msgid "Install this update with the web flasher."
+msgstr "請使用網頁燒錄工具安裝此更新。"
+
+msgid "Couldn't check for updates."
+msgstr "無法檢查更新。"
+
+msgid "Installing: {}%"
+msgstr "正在安裝：{}%"
+
+msgid "The update couldn't be installed."
+msgstr "無法安裝更新。"
+
+msgid "Restart to use update"
+msgstr "重啟以套用更新"
+
+msgid "Install"
+msgstr "安裝"
+
+msgid "Update channel"
+msgstr "更新頻道"
+
+msgid "Main"
+msgstr "正式版"
+
+msgid "Beta"
+msgstr "測試版"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "下載並安裝版本 {}？安裝完成前請勿關閉裝置電源。"
+
+msgid "Install update"
+msgstr "安裝更新"
+
+msgid "Update installed"
+msgstr "更新已安裝"
+
+msgid "Restart now to use the new version?"
+msgstr "立即重啟以使用新版本？"
+
+msgid "Later"
+msgstr "稍後"
+
+msgid "Restart"
+msgstr "重啟"
+
+msgid "Develop"
+msgstr "開發版"
+
+msgid "Up to date"
+msgstr "已是最新版本"
+
+msgid "Update available"
+msgstr "有可用更新"
+
+msgid "Check"
+msgstr "檢查"
+
+msgid "Update"
+msgstr "更新"
+
+msgid "Checking..."
+msgstr "正在檢查…"
+
+msgid "Updating..."
+msgstr "正在更新…"
+
+msgid "Version {}, built on {}"
+msgstr "版本 {}，建置於 {}"
+
+msgid "Force update"
+msgstr "強制更新"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "下載並安裝 {} 頻道的最新組建（即使版本並未較新）？安裝完成前請勿關閉裝置電源。"
+
+msgid "Preparing update..."
+msgstr "正在準備更新…"
+
+msgid "This update needs a full install with the web flasher."
+msgstr "此更新需要使用網頁燒錄工具完整安裝。"
+
+msgid "Develop channel"
+msgstr "開發版頻道"
+
+msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
+msgstr "開發版頻道的組建來自尚未完成或未經測試的提取要求，可能不穩定或導致資料遺失。要切換到開發版頻道嗎？"
+
+msgid "Switch"
+msgstr "切換"
+
+msgid "Incompatible update"
+msgstr "不相容的更新"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "請從 install.tactilityproject.org 安裝此更新"
+
+msgid "Not available yet"
+msgstr "尚未提供"
+
+msgid "Main builds arrive with the next official release. Use Beta until then."
+msgstr "正式版組建將隨下一個正式發行版提供。在此之前請使用測試版。"

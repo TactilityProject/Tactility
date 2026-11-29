@@ -1,0 +1,331 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Add by key"
+msgstr "以金鑰新增"
+
+msgid "Add channel"
+msgstr "新增頻道"
+
+msgid "Add contact"
+msgstr "新增聯絡人"
+
+msgid "Add seen"
+msgstr "新增已發現節點"
+
+msgid "Cancelled"
+msgstr "已取消"
+
+msgid "Channel key"
+msgstr "頻道金鑰"
+
+msgid "Channels"
+msgstr "頻道"
+
+msgid "Contacts"
+msgstr "聯絡人"
+
+msgid "Couldn't add contact"
+msgstr "無法新增聯絡人"
+
+msgid "Couldn't create QR code"
+msgstr "無法建立 QR Code"
+
+msgid "Couldn't create channel"
+msgstr "無法建立頻道"
+
+msgid "Couldn't join channel"
+msgstr "無法加入頻道"
+
+msgid "Couldn't remove"
+msgstr "無法移除"
+
+msgid "Create private channel"
+msgstr "建立私人頻道"
+
+msgid "Delivered"
+msgstr "已送達"
+
+msgid "Enter a name for the channel."
+msgstr "請輸入頻道名稱。"
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "請以十六進位字元輸入金鑰，每個位元組兩個字元。"
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "請以十六進位字元輸入公鑰，每個位元組兩個字元。"
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "主題標籤頻道名稱，例如 #test。要加入 Public，請先刪除 #。"
+
+msgid "Invalid key"
+msgstr "金鑰無效"
+
+msgid "Join channel"
+msgstr "加入頻道"
+
+msgid "Join private channel"
+msgstr "加入私人頻道"
+
+msgid "Join public channel"
+msgstr "加入公開頻道"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "頻道金鑰（十六進位）"
+
+msgid "Leave channel"
+msgstr "離開頻道"
+
+msgid "Load more"
+msgstr "載入更多"
+
+msgid "Mesh is off"
+msgstr "Mesh 已關閉"
+
+msgid "Mesh: {}"
+msgstr "Mesh：{}"
+
+msgid "Name of the channel"
+msgstr "頻道名稱"
+
+msgid "Name of the contact"
+msgstr "聯絡人名稱"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "尚無聯絡人。請新增已收聽到的節點，或等待私訊。"
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "尚未收聽到任何節點。在 Mesh 網路上收聽到的節點會列在此處。"
+
+msgid "Not available"
+msgstr "無法使用"
+
+msgid "Not delivered"
+msgstr "未送達"
+
+msgid "Public key"
+msgstr "公鑰"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "聯絡人公鑰（十六進位）"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Remove contact"
+msgstr "移除聯絡人"
+
+msgid "Send"
+msgstr "傳送"
+
+msgid "Sending..."
+msgstr "正在傳送…"
+
+msgid "Sent"
+msgstr "已傳送"
+
+msgid "The key isn't available."
+msgstr "無法取得金鑰。"
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "訊息會保留，但不再接收此頻道的新訊息。"
+
+msgid "The messages are kept."
+msgstr "訊息會保留。"
+
+msgid "There are too many contacts."
+msgstr "聯絡人過多。"
+
+msgid "This channel can't be left."
+msgstr "無法離開此頻道。"
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "此 Mesh 網路無法以 QR Code 分享聯絡人。"
+
+msgid "This mesh network expects a key of a different length."
+msgstr "此 Mesh 網路要求不同長度的金鑰。"
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "此 Mesh 網路要求不同長度的公鑰。"
+
+msgid "Turn mesh on to send messages"
+msgstr "開啟 Mesh 以傳送訊息"
+
+msgid "Type a message..."
+msgstr "輸入訊息…"
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "請使用以 # 開頭的頻道名稱或 Public。此 Mesh 網路無法依名稱加入頻道。"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "You"
+msgstr "您"
+
+msgid "Heard 1 repeat"
+msgstr "收聽到 1 次轉發"
+
+msgid "Heard repeats"
+msgstr "收聽到的轉發"
+
+msgid "Heard {} repeats"
+msgstr "收聽到 {} 次轉發"
+
+msgid "Inspect"
+msgstr "檢查"
+
+msgid "Retrying {}/{}..."
+msgstr "正在重試 {}/{}…"
+
+msgid "Retrying..."
+msgstr "正在重試…"
+
+msgid "Advert: Zero hop"
+msgstr "廣播：零躍點"
+
+msgid "Advert: Flood routed"
+msgstr "廣播：泛洪路由"
+
+msgid "Turn mesh on to send an advert"
+msgstr "開啟 Mesh 以傳送廣播"
+
+msgid "This mesh network has no adverts."
+msgstr "此 Mesh 網路沒有廣播功能。"
+
+msgid "Couldn't send advert"
+msgstr "無法傳送廣播"
+
+msgid "Show QR"
+msgstr "顯示 QR Code"
+
+msgid "Info"
+msgstr "資訊"
+
+msgid "Status: {}"
+msgstr "狀態：{}"
+
+msgid "Network: {}"
+msgstr "網路：{}"
+
+msgid "Region: {}"
+msgstr "區域：{}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "無線電：{} MHz，{} kHz，SF{}，CR 4/{}，{} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "工作週期：不受限制"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "工作週期：已用 {} 秒，共 {} 秒（允許 {}%）"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "傳送已暫停，直到有可用額度"
+
+msgid "Waiting to transmit: {}"
+msgstr "等待傳送：{}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "訊框：傳送 {}，失敗 {}，接收 {}，無法讀取 {}"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "訊息：接收 {}，傳送 {}，失敗 {}"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "收聽到的節點：{}，聯絡人：{}"
+
+msgid "Set path"
+msgstr "設定路徑"
+
+msgid "Reset path"
+msgstr "重設路徑"
+
+msgid "No contacts"
+msgstr "沒有聯絡人"
+
+msgid "Add a contact first."
+msgstr "請先新增聯絡人。"
+
+msgid "Couldn't change path"
+msgstr "無法變更路徑"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "中繼器雜湊（十六進位），例如 a1,b2,c3"
+
+msgid "Invalid path"
+msgstr "路徑無效"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "請以十六進位字元輸入中繼器雜湊，長度須一致，以逗號分隔。"
+
+msgid "The path is too long."
+msgstr "路徑過長。"
+
+msgid "Delete message history"
+msgstr "刪除訊息記錄"
+
+msgid "All messages of this conversation are deleted."
+msgstr "此對話的所有訊息都將被刪除。"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Couldn't delete"
+msgstr "無法刪除"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "開啟 Mesh 以刪除訊息。"
+
+msgid "Details"
+msgstr "詳細資訊"
+
+msgid "{} s ago"
+msgstr "{} 秒前"
+
+msgid "{} min ago"
+msgstr "{} 分鐘前"
+
+msgid "{} h ago"
+msgstr "{} 小時前"
+
+msgid "Name: {}"
+msgstr "名稱：{}"
+
+msgid "Public key: {}"
+msgstr "公鑰：{}"
+
+msgid "Path (set by you): {}"
+msgstr "路徑（手動設定）：{}"
+
+msgid "Path (learned): {}"
+msgstr "路徑（自動學習）：{}"
+
+msgid "Path: none, messages are flooded"
+msgstr "路徑：無，訊息以泛洪方式傳送"
+
+msgid "Last advert heard: {}"
+msgstr "上次收聽到廣播：{}"
+
+msgid "Last advert heard: not since start"
+msgstr "上次收聽到廣播：啟動後尚未收到"
+
+msgid "Last heard: {}"
+msgstr "上次收聽到：{}"
+
+msgid "Signal: {} dBm"
+msgstr "訊號：{} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "訊號：{} dBm，{} dB"
+
+msgid "All messages"
+msgstr "所有訊息"
+
+msgid "current"
+msgstr "目前"
+
+msgid "Mark all as read"
+msgstr "全部標示為已讀"

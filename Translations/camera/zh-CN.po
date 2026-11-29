@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Camera"
+msgstr "相机"
+
+msgid "Camera Started..."
+msgstr "相机已启动…"
+
+msgid "Capture failed: cannot write file"
+msgstr "拍摄失败：无法写入文件"
+
+msgid "Capture failed: driver unavailable"
+msgstr "拍摄失败：驱动不可用"
+
+msgid "Capture failed: encode error"
+msgstr "拍摄失败：编码错误"
+
+msgid "Capturing..."
+msgstr "正在拍摄…"
+
+msgid "Saved: {}"
+msgstr "已保存：{}"

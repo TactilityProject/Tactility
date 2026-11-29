@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Key speed"
+msgstr "按键速度"
+
+msgid "Keys"
+msgstr "按键"
+
+msgid "No trackball device found."
+msgstr "未找到轨迹球设备。"
+
+msgid "Pointer"
+msgstr "指针"
+
+msgid "Pointer speed"
+msgstr "指针速度"
+
+msgid "Trackball"
+msgstr "轨迹球"

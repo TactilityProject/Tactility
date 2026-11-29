@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "Bandwidth"
+msgstr "带宽"
+
+msgid "Coding rate"
+msgstr "编码率"
+
+msgid "Frequency (MHz)"
+msgstr "频率 (MHz)"
+
+msgid "Mesh network"
+msgstr "Mesh 网络"
+
+msgid "Modem preset"
+msgstr "调制解调器预设"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Path hash size"
+msgstr "路径哈希长度"
+
+msgid "Preset"
+msgstr "预设"
+
+msgid "Profile value"
+msgstr "配置文件值"
+
+msgid "Radio"
+msgstr "无线电"
+
+msgid "Region"
+msgstr "区域"
+
+msgid "Region scope"
+msgstr "区域范围"
+
+msgid "Select a region to turn on the radio"
+msgstr "选择区域以开启无线电"
+
+msgid "Selected preset"
+msgstr "已选预设"
+
+msgid "Settings not allowed in {}"
+msgstr "{} 中不允许这些设置"
+
+msgid "Spreading factor"
+msgstr "扩频因子"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "The name that other nodes see"
+msgstr "其他节点看到的名称"
+
+msgid "Transmit power"
+msgstr "发射功率"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "例如 869.618，留空则使用预设值"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "例如 nl，* 表示无，留空则使用预设值"
+
+msgid "{} byte"
+msgstr "{} 字节"
+
+msgid "{} bytes"
+msgstr "{} 字节"
+
+msgid "Legal warning"
+msgstr "法律警告"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "高级无线电设置可能使您的无线电超出所在国家或地区的限制运行。您有责任遵守当地法规。错误的设置可能造成干扰，并可能带来法律后果。"
+
+msgid "RX boosted gain"
+msgstr "RX 增强增益"
+
+msgid "Continue"
+msgstr "继续"
+
+msgid "Requires reboot"
+msgstr "需要重启"

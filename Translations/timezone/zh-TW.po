@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Detecting the time zone needs location services. You can turn them on in Settings."
+msgstr "偵測時區需要定位服務。您可以在設定中開啟。"
+
+msgid "Select Time zone"
+msgstr "選擇時區"
+
+msgid "The detected time zone {} isn't in the list."
+msgstr "偵測到的時區 {} 不在清單中。"
+
+msgid "The time zone couldn't be detected. Check the internet connection and try again."
+msgstr "無法偵測時區。請檢查網路連線後重試。"
+
+msgid "e.g. Europe/Amsterdam"
+msgstr "例如 Europe/Amsterdam"
