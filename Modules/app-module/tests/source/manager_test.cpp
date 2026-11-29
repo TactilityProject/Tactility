@@ -4,6 +4,7 @@
 #include <app/loader.h>
 #include <app/paths.h>
 #include <app/manager.h>
+#include <app/private/install_paths.h>
 #include <app/private/manager_internal.h>
 #include <app/start.h>
 #include <app/scheduler.h>
@@ -25,8 +26,22 @@ extern ServiceManifest app_internal_loader_service_manifest;
 
 namespace {
 
+// When enabled, fake_load() checks that the scheduler still holds the package lifecycle lock
+// while the binary is loading: a takeover must not be able to complete mid-load.
+std::atomic<bool> lifecycle_probe_enabled { false };
+std::atomic<bool> lifecycle_probe_attempted { false };
+std::atomic<bool> lifecycle_probe_acquired { false };
+std::atomic<bool> lifecycle_probe_lock_was_held { false };
+
 error_t fake_load(AppLocation, void** out_runtime) {
     *out_runtime = nullptr;
+    if (lifecycle_probe_enabled) {
+        lifecycle_probe_attempted = true;
+        // Give the probe thread time to reach the lock. Without the scheduler's guard it acquires
+        // it immediately; with it, it stays blocked until this function (and the start) returns.
+        delay_millis(100);
+        lifecycle_probe_lock_was_held = !lifecycle_probe_acquired;
+    }
     return ERROR_NONE;
 }
 
@@ -832,4 +847,47 @@ TEST_CASE("app_start_file starts the extension handler with the file as its firs
 
     CHECK_EQ(app_manager_stop(instance_id), ERROR_NONE);
     app_manager_remove("test.file.runner");
+}
+
+TEST_CASE("a start holds the package lifecycle lock while the binary loads") {
+    ensure_fake_loader_registered();
+
+    // A file-backed start: the scheduler resolves the handler and loads its binary while the
+    // client instance is being started. That whole window must exclude a package takeover.
+    AppManifestBinding runner {};
+    runner.manifest = AppManifest { "test.lifecycle.runner", "Lifecycle Runner", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    std::strcpy(runner.binary, "runner");
+    runner.extension_count = 1;
+    std::strcpy(runner.extensions[0], "lua");
+    REQUIRE_EQ(app_manager_add(&runner.manifest), ERROR_NONE);
+    app_manager_register_app_extras(&runner);
+
+    lifecycle_probe_attempted = false;
+    lifecycle_probe_acquired = false;
+    lifecycle_probe_lock_was_held = false;
+    lifecycle_probe_enabled = true;
+
+    auto* probe = thread_alloc_full("lifecycle-probe", 4096, [](void*) -> int32_t {
+        while (!lifecycle_probe_attempted) {
+            delay_millis(1);
+        }
+        app_package_lifecycle_lock();
+        lifecycle_probe_acquired = true;
+        app_package_lifecycle_unlock();
+        return 0;
+    }, nullptr, -1);
+    REQUIRE_EQ(thread_start(probe), ERROR_NONE);
+
+    AppInstanceId instance_id = 0;
+    REQUIRE_EQ(app_start_file("/sdcard/lua/hello.lua", &instance_id), ERROR_NONE);
+    lifecycle_probe_enabled = false;
+
+    // The probe could not take the lock while the binary was loading; it gets it once start
+    // returns and releases the guard.
+    CHECK(lifecycle_probe_lock_was_held);
+    CHECK_EQ(thread_join(probe, pdMS_TO_TICKS(2000), 1), ERROR_NONE);
+    thread_free(probe);
+
+    CHECK_EQ(app_manager_stop(instance_id), ERROR_NONE);
+    app_manager_remove("test.lifecycle.runner");
 }

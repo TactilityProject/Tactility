@@ -9,6 +9,7 @@
 #include <app/private/event.h>
 #include <app/private/fd_table.h>
 #include <app/private/fs.h>
+#include <app/private/install_paths.h>
 #include <app/private/manager_internal.h>
 #include <app/private/ledger.h>
 #include <app/private/resources.h>
@@ -413,6 +414,10 @@ bool has_cleanup_flag(const char* manifest_id) {
 extern "C" {
 
 error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext* start_context) {
+    // Package takeover/uninstall is serialized with the resolution below: an install must not be
+    // able to replace the handler (or the app itself) between selecting the binary and loading it.
+    AppPackageLifecycleGuard lifecycle_guard;
+
     AppLocation location = start_context->location;
     const AppStackConfig stack = start_context->stack;
     int argc = start_context->argc;
