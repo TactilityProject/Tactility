@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Notes"
+msgstr "メモ"
+
+msgid "Notes..."
+msgstr "メモ..."
+
+msgid "Untitled"
+msgstr "無題"
+
+msgid "New"
+msgstr "新規"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save as"
+msgstr "名前を付けて保存"
+
+msgid "Open"
+msgstr "開く"

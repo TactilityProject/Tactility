@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Standby"
+msgstr "スタンバイ"
+
+msgid "Keep awake"
+msgstr "スリープしない"
+
+msgid "Wake on"
+msgstr "復帰方法"
+
+msgid "Standby now"
+msgstr "今すぐスタンバイ"
+
+msgid "Standby..."
+msgstr "スタンバイ..."
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Mesh"
+msgstr "メッシュ"
+
+msgid "Keyboard"
+msgstr "キーボード"
+
+msgid "Touch"
+msgstr "タッチ"
+
+msgid "Encoder"
+msgstr "エンコーダー"
+
+msgid "Button"
+msgstr "ボタン"
+
+msgid "Display"
+msgstr "ディスプレイ"

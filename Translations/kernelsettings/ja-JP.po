@@ -1,0 +1,31 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Failed to start: {}"
+msgstr "開始できませんでした: {}"
+
+msgid "Failed to stop: {}"
+msgstr "停止できませんでした: {}"
+
+msgid "Kernel"
+msgstr "カーネル"
+
+msgid "Modules"
+msgstr "モジュール"
+
+msgid "No installed modules"
+msgstr "インストール済みのモジュールはありません"
+
+msgid "Start"
+msgstr "開始"
+
+msgid "Started"
+msgstr "実行中"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Stopped"
+msgstr "停止中"

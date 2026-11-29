@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Detecting the time zone needs location services. You can turn them on in Settings."
+msgstr "시간대를 감지하려면 위치 서비스가 필요합니다. 설정에서 켤 수 있습니다."
+
+msgid "Select Time zone"
+msgstr "시간대 선택"
+
+msgid "The detected time zone {} isn't in the list."
+msgstr "감지된 시간대 {}이(가) 목록에 없습니다."
+
+msgid "The time zone couldn't be detected. Check the internet connection and try again."
+msgstr "시간대를 감지하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요."
+
+msgid "e.g. Europe/Amsterdam"
+msgstr "예: Europe/Amsterdam"

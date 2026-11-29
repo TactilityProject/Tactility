@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Available"
+msgstr "利用可能"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "No devices found."
+msgstr "デバイスが見つかりません。"
+
+msgid "Paired"
+msgstr "ペアリング済み"
+
+msgid "Scan"
+msgstr "スキャン"
+
+msgid "Stop scan"
+msgstr "スキャンを停止"
+
+msgid "Unknown ({}) {}%"
+msgstr "不明 ({}) {}%"

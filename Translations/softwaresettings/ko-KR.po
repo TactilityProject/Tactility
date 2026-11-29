@@ -1,0 +1,124 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Cancel"
+msgstr "취소"
+
+msgid "Software"
+msgstr "소프트웨어"
+
+msgid "App Hub Repositories"
+msgstr "App Hub 저장소"
+
+msgid "{} repository"
+msgstr "저장소 {}개"
+
+msgid "{} repositories"
+msgstr "저장소 {}개"
+
+msgid "{} from {}"
+msgstr "{}, 빌드 날짜 {}"
+
+msgid "Install this update with the web flasher."
+msgstr "이 업데이트는 웹 플래셔로 설치하세요."
+
+msgid "Couldn't check for updates."
+msgstr "업데이트를 확인하지 못했습니다."
+
+msgid "Installing: {}%"
+msgstr "설치 중: {}%"
+
+msgid "The update couldn't be installed."
+msgstr "업데이트를 설치하지 못했습니다."
+
+msgid "Restart to use update"
+msgstr "다시 시작하여 업데이트 적용"
+
+msgid "Install"
+msgstr "설치"
+
+msgid "Update channel"
+msgstr "업데이트 채널"
+
+msgid "Main"
+msgstr "메인"
+
+msgid "Beta"
+msgstr "베타"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "버전 {}을(를) 다운로드하여 설치할까요? 업데이트가 설치될 때까지 기기 전원을 켜 두세요."
+
+msgid "Install update"
+msgstr "업데이트 설치"
+
+msgid "Update installed"
+msgstr "업데이트가 설치되었습니다"
+
+msgid "Restart now to use the new version?"
+msgstr "새 버전을 사용하려면 지금 다시 시작할까요?"
+
+msgid "Later"
+msgstr "나중에"
+
+msgid "Restart"
+msgstr "다시 시작"
+
+msgid "Develop"
+msgstr "개발"
+
+msgid "Up to date"
+msgstr "최신 상태"
+
+msgid "Update available"
+msgstr "업데이트 있음"
+
+msgid "Check"
+msgstr "확인"
+
+msgid "Update"
+msgstr "업데이트"
+
+msgid "Checking..."
+msgstr "확인 중..."
+
+msgid "Updating..."
+msgstr "업데이트 중..."
+
+msgid "Version {}, built on {}"
+msgstr "버전 {}, 빌드 날짜 {}"
+
+msgid "Force update"
+msgstr "강제 업데이트"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "{} 채널의 최신 빌드를 더 새롭지 않더라도 다운로드하여 설치할까요? 업데이트가 설치될 때까지 기기 전원을 켜 두세요."
+
+msgid "Preparing update..."
+msgstr "업데이트 준비 중..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "이 업데이트는 웹 플래셔로 전체 설치해야 합니다."
+
+msgid "Develop channel"
+msgstr "개발 채널"
+
+msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
+msgstr "개발 채널의 빌드는 완료되거나 테스트되지 않은 풀 리퀘스트로 만들어집니다. 불안정하거나 데이터가 손실될 수 있습니다. 개발 채널로 전환할까요?"
+
+msgid "Switch"
+msgstr "전환"
+
+msgid "Incompatible update"
+msgstr "호환되지 않는 업데이트"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "이 업데이트는 install.tactilityproject.org에서 설치하세요"
+
+msgid "Not available yet"
+msgstr "아직 사용할 수 없음"
+
+msgid "Main builds arrive with the next official release. Use Beta until then."
+msgstr "메인 빌드는 다음 공식 릴리스와 함께 제공됩니다. 그때까지는 베타를 사용하세요."

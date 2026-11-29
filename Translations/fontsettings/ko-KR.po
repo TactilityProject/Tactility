@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "{}개의 문자가 포함되어 있습니다: 글꼴을 만드는 데 시간이 오래 걸리고 메모리를 많이 사용할 수 있습니다."
+
+msgid "Default"
+msgstr "기본값"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "글꼴을 만들지 못했습니다. 선택한 파일이 트루타입 글꼴인지 확인하세요."
+
+msgid "Font size"
+msgstr "글꼴 크기"
+
+msgid "Fonts"
+msgstr "글꼴"
+
+msgid "Monospace font"
+msgstr "고정폭 글꼴"
+
+msgid "Regular font"
+msgstr "일반 글꼴"
+
+msgid "System font"
+msgstr "시스템 글꼴"
+
+msgid "Custom fonts"
+msgstr "사용자 지정 글꼴"
+
+msgid "Downloads"
+msgstr "다운로드"
+
+msgid "In use"
+msgstr "사용 중"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "글꼴 크기를 변경하려면 아래 시스템 글꼴을 다운로드하세요."
+
+msgid "The file could not be deleted."
+msgstr "파일을 삭제하지 못했습니다."
+
+msgid "The downloaded file is damaged."
+msgstr "다운로드한 파일이 손상되었습니다."
+
+msgid "The file could not be downloaded."
+msgstr "파일을 다운로드하지 못했습니다."

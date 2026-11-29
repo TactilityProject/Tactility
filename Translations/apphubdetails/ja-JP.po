@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "別の処理を実行中です。完了してからもう一度お試しください。"
+
+msgid "Busy"
+msgstr "処理中"
+
+msgid "Failed to install app"
+msgstr "アプリをインストールできませんでした"
+
+msgid "Failed to load the details"
+msgstr "詳細を読み込めませんでした"
+
+msgid "Failed to uninstall app"
+msgstr "アプリをアンインストールできませんでした"
+
+msgid "Failed to update app"
+msgstr "アプリをアップデートできませんでした"
+
+msgid "Install"
+msgstr "インストール"
+
+msgid "Installed"
+msgstr "インストール済み"
+
+msgid "Not compatible with this device"
+msgstr "このデバイスには対応していません"
+
+msgid "This app has no description yet."
+msgstr "このアプリにはまだ説明がありません。"
+
+msgid "Uninstall"
+msgstr "アンインストール"
+
+msgid "Update"
+msgstr "アップデート"
+
+msgid "Update available!"
+msgstr "アップデートがあります!"
+
+msgid "Version {}"
+msgstr "バージョン {}"

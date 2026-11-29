@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "\"{}\" can't be selected."
+msgstr "\"{}\"은(는) 선택할 수 없습니다."
+
+msgid "\"{}\" doesn't exist."
+msgstr "\"{}\"이(가) 없습니다."
+
+msgid "Can't select"
+msgstr "선택할 수 없음"
+
+msgid "Selection too long"
+msgstr "선택 항목이 너무 깁니다"
+
+msgid "The paths are too long to return. Select fewer items."
+msgstr "경로가 너무 길어 반환할 수 없습니다. 항목을 더 적게 선택하세요."

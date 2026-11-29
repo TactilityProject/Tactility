@@ -1,0 +1,160 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Amber"
+msgstr "アンバー"
+
+msgid "Animations"
+msgstr "アニメーション"
+
+msgid "Appearance"
+msgstr "外観"
+
+msgid "Auto"
+msgstr "自動"
+
+msgid "Blue"
+msgstr "青"
+
+msgid "Blue grey"
+msgstr "ブルーグレー"
+
+msgid "Brown"
+msgstr "茶"
+
+msgid "Cyan"
+msgstr "シアン"
+
+msgid "Dark"
+msgstr "ダーク"
+
+msgid "Deep orange"
+msgstr "ディープオレンジ"
+
+msgid "Deep purple"
+msgstr "ディープパープル"
+
+msgid "Default"
+msgstr "デフォルト"
+
+msgid "Error color"
+msgstr "エラーの色"
+
+msgid "Fonts"
+msgstr "フォント"
+
+msgid "Green"
+msgstr "緑"
+
+msgid "Grey"
+msgstr "グレー"
+
+msgid "High"
+msgstr "高"
+
+msgid "Indigo"
+msgstr "インディゴ"
+
+msgid "Landscape"
+msgstr "横向き"
+
+msgid "Layout"
+msgstr "レイアウト"
+
+msgid "Light"
+msgstr "ライト"
+
+msgid "Light blue"
+msgstr "ライトブルー"
+
+msgid "Light green"
+msgstr "ライトグリーン"
+
+msgid "Lime"
+msgstr "ライム"
+
+msgid "Low"
+msgstr "低"
+
+msgid "Medium"
+msgstr "中"
+
+msgid "Mono"
+msgstr "モノクロ"
+
+msgid "Orange"
+msgstr "オレンジ"
+
+msgid "Pink"
+msgstr "ピンク"
+
+msgid "Portrait"
+msgstr "縦向き"
+
+msgid "Primary color"
+msgstr "メインカラー"
+
+msgid "Purple"
+msgstr "紫"
+
+msgid "Red"
+msgstr "赤"
+
+msgid "Regular"
+msgstr "標準"
+
+msgid "Secondary color"
+msgstr "サブカラー"
+
+msgid "Side"
+msgstr "横"
+
+msgid "Size (%)"
+msgstr "サイズ (%)"
+
+msgid "Spacing (%)"
+msgstr "間隔 (%)"
+
+msgid "Split"
+msgstr "分割"
+
+msgid "Style"
+msgstr "スタイル"
+
+msgid "Surface color"
+msgstr "背景色"
+
+msgid "Surface tint"
+msgstr "背景の色合い"
+
+msgid "System Bars"
+msgstr "システムバー"
+
+msgid "Teal"
+msgstr "ティール"
+
+msgid "Theme"
+msgstr "テーマ"
+
+msgid "Theme Colors"
+msgstr "テーマカラー"
+
+msgid "Yellow"
+msgstr "黄"
+
+msgid "Manage fonts"
+msgstr "フォントの管理"
+
+msgid "Align"
+msgstr "配置"
+
+msgid "Failed to save the system bars settings"
+msgstr "システムバーの設定を保存できませんでした"
+
+msgid "Left"
+msgstr "左"
+
+msgid "Right"
+msgstr "右"

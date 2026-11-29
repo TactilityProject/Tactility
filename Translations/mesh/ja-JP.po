@@ -1,0 +1,331 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Add by key"
+msgstr "キーで追加"
+
+msgid "Add channel"
+msgstr "チャンネルを追加"
+
+msgid "Add contact"
+msgstr "連絡先を追加"
+
+msgid "Add seen"
+msgstr "受信したノードを追加"
+
+msgid "Cancelled"
+msgstr "キャンセルしました"
+
+msgid "Channel key"
+msgstr "チャンネルキー"
+
+msgid "Channels"
+msgstr "チャンネル"
+
+msgid "Contacts"
+msgstr "連絡先"
+
+msgid "Couldn't add contact"
+msgstr "連絡先を追加できませんでした"
+
+msgid "Couldn't create QR code"
+msgstr "QRコードを作成できませんでした"
+
+msgid "Couldn't create channel"
+msgstr "チャンネルを作成できませんでした"
+
+msgid "Couldn't join channel"
+msgstr "チャンネルに参加できませんでした"
+
+msgid "Couldn't remove"
+msgstr "削除できませんでした"
+
+msgid "Create private channel"
+msgstr "プライベートチャンネルを作成"
+
+msgid "Delivered"
+msgstr "配信済み"
+
+msgid "Enter a name for the channel."
+msgstr "チャンネルの名前を入力してください。"
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "キーを16進数で入力してください (1バイトにつき2文字)。"
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "公開鍵を16進数で入力してください (1バイトにつき2文字)。"
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "ハッシュタグのチャンネル名 (例: #test)。Publicに参加するには、先に#を削除してください。"
+
+msgid "Invalid key"
+msgstr "無効なキー"
+
+msgid "Join channel"
+msgstr "チャンネルに参加"
+
+msgid "Join private channel"
+msgstr "プライベートチャンネルに参加"
+
+msgid "Join public channel"
+msgstr "パブリックチャンネルに参加"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "チャンネルのキー (16進数)"
+
+msgid "Leave channel"
+msgstr "チャンネルから退出"
+
+msgid "Load more"
+msgstr "さらに読み込む"
+
+msgid "Mesh is off"
+msgstr "メッシュはオフです"
+
+msgid "Mesh: {}"
+msgstr "メッシュ: {}"
+
+msgid "Name of the channel"
+msgstr "チャンネルの名前"
+
+msgid "Name of the contact"
+msgstr "連絡先の名前"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "連絡先はまだありません。受信したノードを追加するか、ダイレクトメッセージを待ってください。"
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "まだノードを受信していません。メッシュで受信したノードがここに表示されます。"
+
+msgid "Not available"
+msgstr "利用できません"
+
+msgid "Not delivered"
+msgstr "未配信"
+
+msgid "Public key"
+msgstr "公開鍵"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "連絡先の公開鍵 (16進数)"
+
+msgid "Remove"
+msgstr "削除"
+
+msgid "Remove contact"
+msgstr "連絡先を削除"
+
+msgid "Send"
+msgstr "送信"
+
+msgid "Sending..."
+msgstr "送信中..."
+
+msgid "Sent"
+msgstr "送信済み"
+
+msgid "The key isn't available."
+msgstr "キーを利用できません。"
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "メッセージは残りますが、このチャンネルの新しいメッセージは受信されなくなります。"
+
+msgid "The messages are kept."
+msgstr "メッセージは残ります。"
+
+msgid "There are too many contacts."
+msgstr "連絡先が多すぎます。"
+
+msgid "This channel can't be left."
+msgstr "このチャンネルからは退出できません。"
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "このメッシュネットワークでは連絡先をQRコードで共有できません。"
+
+msgid "This mesh network expects a key of a different length."
+msgstr "このメッシュネットワークでは別の長さのキーが必要です。"
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "このメッシュネットワークでは別の長さの公開鍵が必要です。"
+
+msgid "Turn mesh on to send messages"
+msgstr "メッセージを送信するにはメッシュをオンにしてください"
+
+msgid "Type a message..."
+msgstr "メッセージを入力..."
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "#またはPublicで始まるチャンネル名を使用してください。このメッシュネットワークでは名前でチャンネルに参加できません。"
+
+msgid "Waiting"
+msgstr "待機中"
+
+msgid "You"
+msgstr "自分"
+
+msgid "Heard 1 repeat"
+msgstr "1回の中継を受信"
+
+msgid "Heard repeats"
+msgstr "中継を受信"
+
+msgid "Heard {} repeats"
+msgstr "{} 回の中継を受信"
+
+msgid "Inspect"
+msgstr "検査"
+
+msgid "Retrying {}/{}..."
+msgstr "再試行中 {}/{}..."
+
+msgid "Retrying..."
+msgstr "再試行中..."
+
+msgid "Advert: Zero hop"
+msgstr "アドバート: ゼロホップ"
+
+msgid "Advert: Flood routed"
+msgstr "アドバート: フラッド"
+
+msgid "Turn mesh on to send an advert"
+msgstr "アドバートを送信するにはメッシュをオンにしてください"
+
+msgid "This mesh network has no adverts."
+msgstr "このメッシュネットワークにはアドバートがありません。"
+
+msgid "Couldn't send advert"
+msgstr "アドバートを送信できませんでした"
+
+msgid "Show QR"
+msgstr "QRを表示"
+
+msgid "Info"
+msgstr "情報"
+
+msgid "Status: {}"
+msgstr "状態: {}"
+
+msgid "Network: {}"
+msgstr "ネットワーク: {}"
+
+msgid "Region: {}"
+msgstr "地域: {}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "無線: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "デューティサイクル: 制限なし"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "デューティサイクル: {} 秒使用 / {} 秒 ({}% 許可)"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "送信枠が空くまで送信を一時停止しています"
+
+msgid "Waiting to transmit: {}"
+msgstr "送信待ち: {}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "フレーム: 送信 {}, 失敗 {}, 受信 {}, 読み取り不可 {}"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "メッセージ: 受信 {}, 送信 {}, 失敗 {}"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "受信したノード: {}, 連絡先: {}"
+
+msgid "Set path"
+msgstr "経路を設定"
+
+msgid "Reset path"
+msgstr "経路をリセット"
+
+msgid "No contacts"
+msgstr "連絡先なし"
+
+msgid "Add a contact first."
+msgstr "先に連絡先を追加してください。"
+
+msgid "Couldn't change path"
+msgstr "経路を変更できませんでした"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "中継器のハッシュ (16進数、例: a1,b2,c3)"
+
+msgid "Invalid path"
+msgstr "無効な経路"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "中継器のハッシュを、すべて同じ長さの16進数でカンマ区切りで入力してください。"
+
+msgid "The path is too long."
+msgstr "経路が長すぎます。"
+
+msgid "Delete message history"
+msgstr "メッセージ履歴を削除"
+
+msgid "All messages of this conversation are deleted."
+msgstr "この会話のすべてのメッセージが削除されます。"
+
+msgid "Delete"
+msgstr "削除"
+
+msgid "Couldn't delete"
+msgstr "削除できませんでした"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "メッセージを削除するにはメッシュをオンにしてください。"
+
+msgid "Details"
+msgstr "詳細"
+
+msgid "{} s ago"
+msgstr "{} 秒前"
+
+msgid "{} min ago"
+msgstr "{} 分前"
+
+msgid "{} h ago"
+msgstr "{} 時間前"
+
+msgid "Name: {}"
+msgstr "名前: {}"
+
+msgid "Public key: {}"
+msgstr "公開鍵: {}"
+
+msgid "Path (set by you): {}"
+msgstr "経路 (手動設定): {}"
+
+msgid "Path (learned): {}"
+msgstr "経路 (学習済み): {}"
+
+msgid "Path: none, messages are flooded"
+msgstr "経路: なし、メッセージはフラッド送信されます"
+
+msgid "Last advert heard: {}"
+msgstr "最後に受信したアドバート: {}"
+
+msgid "Last advert heard: not since start"
+msgstr "最後に受信したアドバート: 起動後なし"
+
+msgid "Last heard: {}"
+msgstr "最終受信: {}"
+
+msgid "Signal: {} dBm"
+msgstr "信号: {} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "信号: {} dBm, {} dB"
+
+msgid "All messages"
+msgstr "すべてのメッセージ"
+
+msgid "current"
+msgstr "現在"
+
+msgid "Mark all as read"
+msgstr "すべて既読にする"

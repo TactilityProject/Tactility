@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Reboot"
+msgstr "再起動"
+
+msgid "USB drive mode"
+msgstr "USBドライブモード"
+
+msgid "USB drive mode (SD card)"
+msgstr "USBドライブモード (SDカード)"
+
+msgid "USB drive mode (internal)"
+msgstr "USBドライブモード (内部)"
+
+msgid "USB driver not supported"
+msgstr "USBドライバーはサポートされていません"
+
+msgid "USB host"
+msgstr "USBホスト"
+
+msgid "USB host failed to start. Reboot the device to enable it."
+msgstr "USBホストを開始できませんでした。有効にするにはデバイスを再起動してください。"
+
+msgid "USB storage not available"
+msgstr "USBストレージを利用できません"

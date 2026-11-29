@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Available at {}\nFingerprint: {}"
+msgstr "{}에서 사용 가능\n지문: {}"
+
+msgid "Development"
+msgstr "개발"
+
+msgid "Service disabled"
+msgstr "서비스가 비활성화되었습니다"
+
+msgid "Trusted"
+msgstr "신뢰함"
+
+msgid "Unknown"
+msgstr "알 수 없음"
+
+msgid "Waiting for IP..."
+msgstr "IP를 기다리는 중..."
+
+msgid "Waiting for connection..."
+msgstr "연결을 기다리는 중..."

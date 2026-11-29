@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "(open)"
+msgstr "(オープン)"
+
+msgid "Connect to hidden SSID"
+msgstr "非公開のSSIDに接続"
+
+msgid "Connected"
+msgstr "接続済み"
+
+msgid "Networks"
+msgstr "ネットワーク"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

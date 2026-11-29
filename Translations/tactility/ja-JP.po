@@ -1,0 +1,229 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Approximate"
+msgstr "おおよそ"
+
+msgid "Auto-connect"
+msgstr "自動接続"
+
+msgid "Brightness"
+msgstr "明るさ"
+
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgid "Close"
+msgstr "閉じる"
+
+msgid "Confirmation"
+msgstr "確認"
+
+msgid "Connect"
+msgstr "接続"
+
+msgid "Custom"
+msgstr "カスタム"
+
+msgid "Disabled"
+msgstr "無効"
+
+msgid "Disconnect"
+msgstr "切断"
+
+msgid "Enabled"
+msgstr "有効"
+
+msgid "Error"
+msgstr "エラー"
+
+msgid "File not found"
+msgstr "ファイルが見つかりません"
+
+msgid "Forget"
+msgstr "削除"
+
+msgid "Language"
+msgstr "言語"
+
+msgid "Loading..."
+msgstr "読み込み中..."
+
+msgid "Mesh"
+msgstr "メッシュ"
+
+msgid "Mode"
+msgstr "モード"
+
+msgid "Never"
+msgstr "しない"
+
+msgid "No"
+msgstr "いいえ"
+
+msgid "No networks found."
+msgstr "ネットワークが見つかりません。"
+
+msgid "None"
+msgstr "なし"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Open"
+msgstr "開く"
+
+msgid "Precise"
+msgstr "正確"
+
+msgid "Retry"
+msgstr "再試行"
+
+msgid "Select"
+msgstr "選択"
+
+msgid "Timeout"
+msgstr "タイムアウト"
+
+msgid "Yes"
+msgstr "はい"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "Clear"
+msgstr "消去"
+
+msgid "No notifications"
+msgstr "通知はありません"
+
+msgid "now"
+msgstr "今"
+
+msgid "{} new message"
+msgstr "新着メッセージ {} 件"
+
+msgid "{} new messages"
+msgstr "新着メッセージ {} 件"
+
+msgid "Standby"
+msgstr "スタンバイ"
+
+msgid "Suspend"
+msgstr "サスペンド"
+
+msgid "Reboot"
+msgstr "再起動"
+
+msgid "Power off"
+msgstr "電源オフ"
+
+msgid "Enter filename"
+msgstr "ファイル名を入力"
+
+msgid "Can't select this"
+msgstr "これは選択できません"
+
+msgid "Failed to open the folder"
+msgstr "フォルダを開けませんでした"
+
+msgid "Add repository"
+msgstr "リポジトリを追加"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "サードパーティのリポジトリのアプリは、Tactilityプロジェクトによって確認されていません。データを盗んだりデバイスを損傷したりする有害なソフトウェアが含まれている可能性があります。信頼できるリポジトリのみを追加してください。"
+
+msgid "Continue"
+msgstr "続ける"
+
+msgid "The address must start with https://"
+msgstr "アドレスは https:// で始まる必要があります"
+
+msgid "The address of the repository, starting with https://"
+msgstr "https:// で始まるリポジトリのアドレス"
+
+msgid "The change could not be saved."
+msgstr "変更を保存できませんでした。"
+
+msgid "There is no room for more repositories."
+msgstr "これ以上リポジトリを追加できません。"
+
+msgid "Third party apps"
+msgstr "サードパーティのアプリ"
+
+msgid "This repository is in the list already."
+msgstr "このリポジトリはすでにリストにあります。"
+
+msgid "App Hub Repositories"
+msgstr "App Hubのリポジトリ"
+
+msgid "Tactility update available"
+msgstr "Tactilityのアップデートがあります"
+
+msgid "Version {} is ready to install"
+msgstr "バージョン {} をインストールできます"
+
+msgid "Emoji"
+msgstr "絵文字"
+
+msgid "Search"
+msgstr "検索"
+
+msgid "Language pack"
+msgstr "言語パック"
+
+msgid "Download"
+msgstr "ダウンロード"
+
+msgid "Downloading..."
+msgstr "ダウンロード中..."
+
+msgid "Preparing fonts..."
+msgstr "フォントを準備中..."
+
+msgid "The language pack could not be downloaded."
+msgstr "言語パックをダウンロードできませんでした。"
+
+msgid "The downloaded language pack is damaged."
+msgstr "ダウンロードした言語パックが破損しています。"
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "ストレージが不足しています: {} MB が必要で、空きは {} MB です。"
+
+msgid "The fonts of the language could not be prepared."
+msgstr "言語のフォントを準備できませんでした。"
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} には言語パックが必要です。ダウンロードしますか?"
+
+msgid "{} language pack"
+msgstr "{} 言語パック"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "言語パックをダウンロードするには Wi-Fi に接続してください。"
+
+msgid "Downloading the language pack: {}%"
+msgstr "言語パックをダウンロード中: {}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "言語パックを更新しました。タップして再起動してください。"
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "言語パックをダウンロードできませんでした。タップして再試行してください。"
+
+msgid "The task could not be started. Try again."
+msgstr "処理を開始できませんでした。もう一度お試しください。"
+
+msgid "The language could not be saved."
+msgstr "言語を保存できませんでした。"
+
+msgid "The Fonts app could not be opened."
+msgstr "フォントアプリを開けませんでした。"
+
+msgid "The settings could not be saved."
+msgstr "設定を保存できませんでした。"

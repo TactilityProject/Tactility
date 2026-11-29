@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Key speed"
+msgstr "키 속도"
+
+msgid "Keys"
+msgstr "키"
+
+msgid "No trackball device found."
+msgstr "트랙볼 기기를 찾을 수 없습니다."
+
+msgid "Pointer"
+msgstr "포인터"
+
+msgid "Pointer speed"
+msgstr "포인터 속도"
+
+msgid "Trackball"
+msgstr "트랙볼"

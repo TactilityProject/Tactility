@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "A GPS is already configured for this bus."
+msgstr "이 버스에는 이미 GPS가 설정되어 있습니다."
+
+msgid "Add"
+msgstr "추가"
+
+msgid "Add GPS"
+msgstr "GPS 추가"
+
+msgid "Auto-detect"
+msgstr "자동 감지"
+
+msgid "Baud"
+msgstr "보드레이트"
+
+msgid "Bus"
+msgstr "버스"
+
+msgid "Failed to add configuration"
+msgstr "설정을 추가하지 못했습니다"
+
+msgid "Model"
+msgstr "모델"
+
+msgid "No bus/uart found."
+msgstr "버스/UART를 찾을 수 없습니다."
+
+msgid "You must select a bus/uart."
+msgstr "버스/UART를 선택해야 합니다."

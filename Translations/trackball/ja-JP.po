@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Key speed"
+msgstr "キーの速度"
+
+msgid "Keys"
+msgstr "キー"
+
+msgid "No trackball device found."
+msgstr "トラックボールが見つかりません。"
+
+msgid "Pointer"
+msgstr "ポインター"
+
+msgid "Pointer speed"
+msgstr "ポインターの速度"
+
+msgid "Trackball"
+msgstr "トラックボール"
