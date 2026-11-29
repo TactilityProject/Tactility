@@ -397,7 +397,7 @@ error_t uninstall_locked(const std::string& package_id) {
     app_manager_remove_package_no_notify(package_id.c_str());
     delete_recursively(iterator->second->path);
     registry.apps.erase(iterator);
-    app_manager_forget_scanned_package(package_id.c_str());
+    app_manager_forget_scanned_package(package_id.c_str(), nullptr, 0);
 
     return ERROR_NONE;
 }
@@ -452,6 +452,7 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size) {
 }
 
 static error_t install_package(const char* source_path) {
+    AppPackageLifecycleGuard lifecycle_guard;
     LOG_I(TAG, "Installing app package from %s", source_path);
 
     std::string app_parent_path;
@@ -560,8 +561,14 @@ static error_t install_package(const char* source_path) {
     recursive_mutex_unlock(&registry.mutex);
     if (add_result == ERROR_NONE) {
         // The installed package now owns this directory; a boot-scan record for the same id
-        // would otherwise outlive a later uninstall and resolve a stale binary path.
-        app_manager_forget_scanned_package(package.id);
+        // would otherwise outlive a later uninstall and resolve a stale binary path. Keep the
+        // app ids this install provides, so their ledger entries survive the record.
+        std::vector<const char*> keep_app_ids;
+        keep_app_ids.reserve(app_bindings.size());
+        for (const auto& binding : app_bindings) {
+            keep_app_ids.push_back(binding.manifest.id);
+        }
+        app_manager_forget_scanned_package(package.id, keep_app_ids.data(), keep_app_ids.size());
     }
     // The previous package (if any) and this one changed while the registry was locked; the
     // listeners run now, without it, and see the final mappings.
@@ -590,6 +597,7 @@ uint32_t app_install_get_started_count(void) {
 }
 
 error_t app_uninstall(const char* app_id) {
+    AppPackageLifecycleGuard lifecycle_guard;
     LOG_I(TAG, "Uninstalling app %s", app_id);
 
     auto& registry = install_registry();

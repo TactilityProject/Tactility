@@ -15,6 +15,7 @@
 #include <tactility/Allocator.hpp>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 
@@ -460,7 +461,25 @@ InstallPathRegistry& install_path_registry() {
     return registry;
 }
 
+struct PackageLifecycleMutex {
+    RecursiveMutex mutex {};
+    PackageLifecycleMutex() { recursive_mutex_construct(&mutex); }
+};
+
+PackageLifecycleMutex& package_lifecycle_mutex() {
+    static PackageLifecycleMutex instance;
+    return instance;
+}
+
 } // namespace
+
+void app_package_lifecycle_lock(void) {
+    recursive_mutex_lock(&package_lifecycle_mutex().mutex);
+}
+
+void app_package_lifecycle_unlock(void) {
+    recursive_mutex_unlock(&package_lifecycle_mutex().mutex);
+}
 
 bool app_manager_find_scanned_app_path(const char* app_id, std::string& out_path) {
     auto& registry = install_path_registry();
@@ -490,11 +509,41 @@ bool app_manager_find_scanned_package_path(const char* package_id, std::string& 
     return found;
 }
 
-void app_manager_forget_scanned_package(const char* package_id) {
+void app_manager_forget_scanned_package(
+    const char* package_id,
+    const char* const* keep_app_ids,
+    size_t keep_app_id_count
+) {
     auto& registry = install_path_registry();
+
+    // Move the record out while it is still referenced by the ledger, then unregister the app
+    // ids that the takeover no longer provides. The kept ids point at the installed package's
+    // manifests by now, so only the dropped ones still reference this record.
+    std::unique_ptr<ScannedPackageManifest> record;
     mutex_lock(&registry.mutex);
-    registry.scanned.erase(package_id);
+    auto iterator = registry.scanned.find(package_id);
+    if (iterator != registry.scanned.end()) {
+        record = std::move(iterator->second);
+        registry.scanned.erase(iterator);
+    }
     mutex_unlock(&registry.mutex);
+
+    if (record == nullptr) {
+        return;
+    }
+
+    for (const auto& manifest : record->owned.manifests) {
+        bool keep = false;
+        for (size_t i = 0; i < keep_app_id_count; i++) {
+            if (std::strcmp(manifest.id, keep_app_ids[i]) == 0) {
+                keep = true;
+                break;
+            }
+        }
+        if (!keep) {
+            app_manager_remove(manifest.id);
+        }
+    }
 }
 
 extern "C" {
@@ -510,6 +559,7 @@ error_t app_manager_install_path_add(const char* path) {
 }
 
 void app_manager_install_path_scan(void) {
+    AppPackageLifecycleGuard lifecycle_guard;
     auto& registry = install_path_registry();
 
     mutex_lock(&registry.mutex);
@@ -668,6 +718,7 @@ void app_manager_install_path_scan(void) {
 }
 
 error_t app_manager_install_path_uninstall(const char* app_id) {
+    AppPackageLifecycleGuard lifecycle_guard;
     auto& registry = install_path_registry();
 
     mutex_lock(&registry.mutex);
