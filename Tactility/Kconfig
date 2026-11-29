@@ -34,6 +34,14 @@ menu "Tactility App"
         range 10 32
         help
             Default text font size in pixels. Other text and icon font sizes are derived from it.
+    config TT_FONT_BPP
+        int "Bits per pixel of the generated fonts"
+        default 0
+        range 0 4
+        help
+            The bits per pixel of the fonts that are generated, which must suit the display: 1, 2 or 4.
+            0 picks them at runtime: 1 for a monochrome display, otherwise 4 with PSRAM and 2 without.
+            Set it for displays that only show 1 bit per pixel but take more, e.g. e-paper.
     config TT_UI_SPACING
         int "Default UI spacing (%)"
         default 100

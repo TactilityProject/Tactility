@@ -9,8 +9,8 @@ msgstr "Formato de 24 horas"
 msgid "Date format"
 msgstr "Formato de fecha"
 
-msgid "GPS sync at boot"
-msgstr "Sincronización GPS al arrancar"
+msgid "Satellite sync at boot"
+msgstr "Sincronización por satélite al arrancar"
 
 msgid "Requires location services"
 msgstr "Requiere servicios de ubicación"

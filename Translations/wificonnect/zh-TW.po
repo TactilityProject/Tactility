@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Connection failed"
+msgstr "連線失敗"
+
+msgid "Network"
+msgstr "網路"
+
+msgid "Password"
+msgstr "密碼"
+
+msgid "Password too long"
+msgstr "密碼過長"
+
+msgid "Remember"
+msgstr "記住"
+
+msgid "SSID too long"
+msgstr "SSID 過長"
+
+msgid "Wi-Fi Connect"
+msgstr "連線 Wi-Fi"

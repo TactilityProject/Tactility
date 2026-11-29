@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr-FR\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "Contient {} caractères : la création des polices peut être longue et utiliser beaucoup de mémoire."
+
+msgid "Default"
+msgstr "Par défaut"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "Échec de la création des polices. Vérifiez que les fichiers sélectionnés sont des polices TrueType."
+
+msgid "Font size"
+msgstr "Taille de police"
+
+msgid "Fonts"
+msgstr "Polices"
+
+msgid "Monospace font"
+msgstr "Police à chasse fixe"
+
+msgid "Regular font"
+msgstr "Police normale"
+
+msgid "System font"
+msgstr "Police système"
+
+msgid "Custom fonts"
+msgstr "Polices personnalisées"
+
+msgid "Downloads"
+msgstr "Téléchargements"
+
+msgid "In use"
+msgstr "Utilisé"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "Téléchargez les polices système ci-dessous pour changer la taille de police."
+
+msgid "The file could not be deleted."
+msgstr "Le fichier n'a pas pu être supprimé."
+
+msgid "The downloaded file is damaged."
+msgstr "Le fichier téléchargé est endommagé."
+
+msgid "The file could not be downloaded."
+msgstr "Le fichier n'a pas pu être téléchargé."

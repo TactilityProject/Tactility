@@ -31,7 +31,6 @@
 
 #include <atomic>
 #include <cstring>
-#include <format>
 #include <string>
 #include <vector>
 

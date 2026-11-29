@@ -168,3 +168,57 @@ msgstr "Actualización de Tactility disponible"
 
 msgid "Version {} is ready to install"
 msgstr "La versión {} está lista para instalarse"
+
+msgid "Language pack"
+msgstr "Paquete de idioma"
+
+msgid "Download"
+msgstr "Descargar"
+
+msgid "Downloading..."
+msgstr "Descargando..."
+
+msgid "Preparing fonts..."
+msgstr "Preparando las fuentes..."
+
+msgid "The language pack could not be downloaded."
+msgstr "No se pudo descargar el paquete de idioma."
+
+msgid "The downloaded language pack is damaged."
+msgstr "El paquete de idioma descargado está dañado."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "No hay suficiente almacenamiento: se necesitan {} MB y hay {} MB libres."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "No se pudieron preparar las fuentes del idioma."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} necesita un paquete de idioma. ¿Descargarlo?"
+
+msgid "{} language pack"
+msgstr "Paquete de idioma {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Conéctate a una red Wi-Fi para descargar el paquete de idioma."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Descargando el paquete de idioma: {} %"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "El paquete de idioma se ha actualizado. Toca para reiniciar."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "No se pudo descargar el paquete de idioma. Toca para reintentar."
+
+msgid "The task could not be started. Try again."
+msgstr "No se pudo iniciar la tarea. Inténtalo de nuevo."
+
+msgid "The language could not be saved."
+msgstr "No se pudo guardar el idioma."
+
+msgid "The Fonts app could not be opened."
+msgstr "No se pudo abrir la app Fuentes."
+
+msgid "The settings could not be saved."
+msgstr "No se pudieron guardar los ajustes."

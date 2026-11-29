@@ -218,11 +218,15 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(localisation_domain_open),
     DEFINE_MODULE_SYMBOL(localisation_domain_close),
     DEFINE_MODULE_SYMBOL(localisation_domain_add_catalog),
+    DEFINE_MODULE_SYMBOL(localisation_domain_set_directory),
+    DEFINE_MODULE_SYMBOL(localisation_domain_free_retired),
     DEFINE_MODULE_SYMBOL(localisation_get),
     DEFINE_MODULE_SYMBOL(localisation_get_ctx),
+    DEFINE_MODULE_SYMBOL(localisation_get_for_locale),
     DEFINE_MODULE_SYMBOL(localisation_set_locale),
     DEFINE_MODULE_SYMBOL(localisation_get_locale),
     DEFINE_MODULE_SYMBOL(localisation_add_system_catalog),
+    DEFINE_MODULE_SYMBOL(localisation_replace_system_catalog),
     DEFINE_MODULE_SYMBOL(localisation_add_locale_listener),
     DEFINE_MODULE_SYMBOL(localisation_remove_locale_listener),
     MODULE_SYMBOL_TERMINATOR,
@@ -284,6 +288,42 @@ void localisation_domain_close(struct L10nDomain* domain) {
     memory_free(domain);
 }
 
+error_t localisation_domain_set_directory(struct L10nDomain* domain, const char* directory) {
+    if (state == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    char* directory_copy = nullptr;
+    if (directory != nullptr) {
+        const size_t length = strlen(directory);
+        directory_copy = static_cast<char*>(memory_alloc_with_policy(length + 1, &MEMORY_POLICY));
+        if (directory_copy == nullptr) {
+            return ERROR_OUT_OF_MEMORY;
+        }
+        memcpy(directory_copy, directory, length + 1);
+    }
+    mutex_lock(&state->mutex);
+    char* previous = domain->directory;
+    domain->directory = directory_copy;
+    // Like a change of the locale, the previous catalog is kept for one more change
+    free_catalog(domain->retired);
+    domain->retired = domain->current;
+    load_catalog(domain, domain->current);
+    mutex_unlock(&state->mutex);
+    if (previous != nullptr) {
+        memory_free(previous);
+    }
+    return ERROR_NONE;
+}
+
+void localisation_domain_free_retired(struct L10nDomain* domain) {
+    if (state == nullptr || domain == nullptr) {
+        return;
+    }
+    mutex_lock(&state->mutex);
+    free_catalog(domain->retired);
+    mutex_unlock(&state->mutex);
+}
+
 error_t localisation_domain_add_catalog(struct L10nDomain* domain, const char* locale, const void* data, size_t size) {
     if (!is_valid_tag(locale) || !catalog_validate(data, size)) {
         return ERROR_INVALID_ARGUMENT;
@@ -293,7 +333,13 @@ error_t localisation_domain_add_catalog(struct L10nDomain* domain, const char* l
     }
     error_t result = ERROR_NONE;
     mutex_lock(&state->mutex);
-    if (domain->added_count >= MAX_SYSTEM_CATALOGS) {
+    bool added = false;
+    for (size_t i = 0; i < domain->added_count; i++) {
+        added = added || (domain->added[i].catalog.data == data && strcmp(domain->added[i].locale, locale) == 0);
+    }
+    if (added) {
+        result = ERROR_NONE;
+    } else if (domain->added_count >= MAX_SYSTEM_CATALOGS) {
         result = ERROR_OUT_OF_MEMORY;
     } else {
         SystemCatalog& entry = domain->added[domain->added_count++];
@@ -319,6 +365,21 @@ const char* localisation_get_ctx(const struct L10nDomain* domain, const char* ms
     }
     if (result == nullptr && state->active_system.data != nullptr) {
         result = catalog_find(state->active_system.data, msgctxt, msgid);
+    }
+    mutex_unlock(&state->mutex);
+    return result != nullptr ? result : msgid;
+}
+
+const char* localisation_get_for_locale(const struct L10nDomain* domain, const char* locale, const char* msgid) {
+    if (state == nullptr || domain == nullptr || locale == nullptr) {
+        return msgid;
+    }
+    const char* result = nullptr;
+    mutex_lock(&state->mutex);
+    for (size_t i = 0; i < domain->added_count && result == nullptr; i++) {
+        if (strcmp(domain->added[i].locale, locale) == 0) {
+            result = catalog_find(domain->added[i].catalog.data, nullptr, msgid);
+        }
     }
     mutex_unlock(&state->mutex);
     return result != nullptr ? result : msgid;
@@ -423,6 +484,26 @@ error_t localisation_add_system_catalog(const char* locale, const void* data, si
     }
     mutex_unlock(&state->mutex);
     return result;
+}
+
+error_t localisation_replace_system_catalog(const char* locale, const void* data, size_t size) {
+    if (!is_valid_tag(locale) || !catalog_validate(data, size)) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    if (state == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    mutex_lock(&state->mutex);
+    for (size_t i = 0; i < state->system_catalog_count; i++) {
+        if (strcmp(state->system_catalogs[i].locale, locale) == 0) {
+            state->system_catalogs[i].catalog = { nullptr, data, size };
+            update_active_system_catalog();
+            mutex_unlock(&state->mutex);
+            return ERROR_NONE;
+        }
+    }
+    mutex_unlock(&state->mutex);
+    return localisation_add_system_catalog(locale, data, size);
 }
 
 error_t localisation_add_locale_listener(L10nLocaleListener listener, void* context) {

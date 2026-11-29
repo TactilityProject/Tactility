@@ -190,8 +190,8 @@ bool http_parse_chunk_size(const std::string& line, size_t& size) {
         const char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         result = result * 16 + static_cast<size_t>(lower <= '9' ? lower - '0' : lower - 'a' + 10);
     }
-    // Larger sizes would turn negative in the signed counters of the readers
-    if (result > static_cast<unsigned long long>(LLONG_MAX)) {
+    // Larger sizes would turn negative in the signed counters of the readers, of which the smallest is a long
+    if (result > static_cast<unsigned long>(LONG_MAX)) {
         return false;
     }
     size = result;

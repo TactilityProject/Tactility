@@ -8,6 +8,8 @@
 struct LocationSettings {
     bool enabled;
     enum LocationPrecision precision;
+    /** Whether the choice to allow location services was saved, rather than being the default */
+    bool configured;
 };
 
 /** Loads the settings, or defaults when there are none */

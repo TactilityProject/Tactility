@@ -168,3 +168,57 @@ msgstr "Tactility-Update verfügbar"
 
 msgid "Version {} is ready to install"
 msgstr "Version {} kann installiert werden"
+
+msgid "Language pack"
+msgstr "Sprachpaket"
+
+msgid "Download"
+msgstr "Herunterladen"
+
+msgid "Downloading..."
+msgstr "Wird heruntergeladen..."
+
+msgid "Preparing fonts..."
+msgstr "Schriften werden vorbereitet..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Das Sprachpaket konnte nicht heruntergeladen werden."
+
+msgid "The downloaded language pack is damaged."
+msgstr "Das heruntergeladene Sprachpaket ist beschädigt."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Nicht genug Speicher: {} MB werden benötigt und {} MB sind frei."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "Die Schriften der Sprache konnten nicht vorbereitet werden."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} benötigt ein Sprachpaket. Herunterladen?"
+
+msgid "{} language pack"
+msgstr "Sprachpaket {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Mit WLAN verbinden, um das Sprachpaket herunterzuladen."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Sprachpaket wird heruntergeladen: {} %"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "Das Sprachpaket wurde aktualisiert. Zum Neustarten tippen."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Das Sprachpaket konnte nicht heruntergeladen werden. Zum Wiederholen tippen."
+
+msgid "The task could not be started. Try again."
+msgstr "Der Vorgang konnte nicht gestartet werden. Versuche es erneut."
+
+msgid "The language could not be saved."
+msgstr "Die Sprache konnte nicht gespeichert werden."
+
+msgid "The Fonts app could not be opened."
+msgstr "Die App „Schriften“ konnte nicht geöffnet werden."
+
+msgid "The settings could not be saved."
+msgstr "Die Einstellungen konnten nicht gespeichert werden."

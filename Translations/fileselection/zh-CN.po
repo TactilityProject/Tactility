@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "\"{}\" can't be selected."
+msgstr "无法选择“{}”。"
+
+msgid "\"{}\" doesn't exist."
+msgstr "“{}”不存在。"
+
+msgid "Can't select"
+msgstr "无法选择"
+
+msgid "Selection too long"
+msgstr "选择的内容过长"
+
+msgid "The paths are too long to return. Select fewer items."
+msgstr "路径过长，无法返回。请选择更少的项目。"

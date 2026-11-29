@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "(open)"
+msgstr "（开放）"
+
+msgid "Connect to hidden SSID"
+msgstr "连接到隐藏的 SSID"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Networks"
+msgstr "网络"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

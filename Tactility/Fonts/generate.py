@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Generates the font resources:
-- Data/system/fonts/AdwaitaSans.ttf: text font TTF subset with the supported characters
-- Data/system/fonts/AdwaitaMono.ttf: monospace font TTF subset for the terminal (ASCII)
+- Data/system_resources/fonts/AdwaitaSans.ttf: text font TTF subset with the supported characters
+- Data/system_resources/fonts/AdwaitaMono.ttf: monospace font TTF subset for the terminal (ASCII)
+- Data/system_resources/fonts/NotoEmoji.ttf: monochrome emoji TTF subset with the emojis of Modules/lvgl-module/source/emoji.c
 - Tactility/Private/Tactility/lvgl/FontVersions.h: versions of the subsets, for font cache invalidation
 
 The fonts are rasterized from the TTF subsets on device. The text fonts include every character of
@@ -11,6 +12,7 @@ their subset, so TEXT_CODEPOINT_RANGES determines the supported characters.
 Requires the fonttools package: pip install fonttools
 """
 import os
+import re
 import zlib
 
 from fontTools import subset
@@ -33,8 +35,12 @@ MONO_CODEPOINT_RANGES = [
     (0x0020, 0x007E), # ASCII
 ]
 
+# Variation selector 16 and zero width joiner, which follow emojis in received text
+EMOJI_FORMAT_CODEPOINTS = [0xFE0F, 0x200D]
+
 base_dir = os.path.dirname(os.path.abspath(__file__))
-output_dir = os.path.join(base_dir, "..", "..", "Data", "system", "fonts")
+output_dir = os.path.join(base_dir, "..", "..", "Data", "system_resources", "fonts")
+emoji_list_path = os.path.join(base_dir, "..", "..", "Modules", "lvgl-module", "source", "emoji.c")
 version_header_path = os.path.join(base_dir, "..", "Private", "Tactility", "lvgl", "FontVersions.h")
 
 def generate_subset(source_file: str, output_file: str, codepoint_ranges: list, weight=None) -> int:
@@ -61,8 +67,15 @@ def generate_subset(source_file: str, output_file: str, codepoint_ranges: list, 
     with open(output_path, "rb") as f:
         return zlib.crc32(f.read()) & 0xFFFFFFFF
 
+def get_emoji_codepoint_ranges() -> list:
+    with open(emoji_list_path, "r", encoding="utf-8") as f:
+        body = re.search(r"lvgl_emoji_codepoints\[\]\s*=\s*\{(.*?)\};", f.read(), re.S).group(1)
+    codepoints = [int(value, 16) for value in re.findall(r"0x([0-9A-Fa-f]+)", body)] + EMOJI_FORMAT_CODEPOINTS
+    return [(codepoint, codepoint) for codepoint in codepoints]
+
 text_version = generate_subset("AdwaitaSans-Regular.ttf", "AdwaitaSans.ttf", TEXT_CODEPOINT_RANGES, TEXT_WEIGHT)
 mono_version = generate_subset("AdwaitaMono-Regular.ttf", "AdwaitaMono.ttf", MONO_CODEPOINT_RANGES)
+emoji_version = generate_subset("NotoEmoji-Regular.ttf", "NotoEmoji.ttf", get_emoji_codepoint_ranges(), 400)
 
 print(f"Generating {version_header_path}")
 with open(version_header_path, "w") as f:
@@ -71,3 +84,4 @@ with open(version_header_path, "w") as f:
     f.write("// The versions change whenever the TTF subsets change\n")
     f.write(f"#define TT_TEXT_FONT_VERSION 0x{text_version:08X}u\n")
     f.write(f"#define TT_MONO_FONT_VERSION 0x{mono_version:08X}u\n")
+    f.write(f"#define TT_EMOJI_FONT_VERSION 0x{emoji_version:08X}u\n")

@@ -45,6 +45,7 @@ static error_t stop() {
 static const ModuleSymbol location_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(location_set_enabled),
     DEFINE_MODULE_SYMBOL(location_is_enabled),
+    DEFINE_MODULE_SYMBOL(location_is_configured),
     DEFINE_MODULE_SYMBOL(location_set_precision),
     DEFINE_MODULE_SYMBOL(location_get_precision),
     DEFINE_MODULE_SYMBOL(location_get),

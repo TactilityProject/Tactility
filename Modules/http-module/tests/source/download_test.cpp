@@ -49,6 +49,26 @@ TEST_CASE("http_download_cancel reports ERROR_INVALID_STATE when not subscribed"
     CHECK_EQ(http_download_cancel(&sub), ERROR_INVALID_STATE);
 }
 
+TEST_CASE("http_download_get_received reports ERROR_INVALID_STATE when not subscribed") {
+    HttpDownloadSubscription sub {};
+    size_t bytes = 1;
+    CHECK_EQ(http_download_get_received(&sub, &bytes), ERROR_INVALID_STATE);
+}
+
+TEST_CASE("http_download_get_received is 0 before the download receives data") {
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+
+    HttpDownloadSubscription sub {};
+    CHECK_EQ(http_download_subscribe(&sub, &event_group), ERROR_NONE);
+    size_t bytes = 1;
+    CHECK_EQ(http_download_get_received(&sub, &bytes), ERROR_NONE);
+    CHECK_EQ(bytes, 0u);
+
+    http_download_unsubscribe(&sub);
+    task_event_group_destruct(&event_group);
+}
+
 TEST_CASE("http_download_unsubscribe is safe to call right after start, without waiting for the download to finish") {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);

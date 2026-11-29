@@ -24,9 +24,6 @@ msgstr "Blaugrau"
 msgid "Brown"
 msgstr "Braun"
 
-msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
-msgstr "Enthält {} Zeichen: Das Erstellen der Schriften kann lange dauern und viel Speicher benötigen."
-
 msgid "Cyan"
 msgstr "Cyan"
 
@@ -44,12 +41,6 @@ msgstr "Standard"
 
 msgid "Error color"
 msgstr "Fehlerfarbe"
-
-msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
-msgstr "Die Schriften konnten nicht erstellt werden. Prüfe, ob die gewählten Dateien TrueType-Schriften sind."
-
-msgid "Font size"
-msgstr "Schriftgröße"
 
 msgid "Fonts"
 msgstr "Schriften"
@@ -93,9 +84,6 @@ msgstr "Mittel"
 msgid "Mono"
 msgstr "Mono"
 
-msgid "Monospace font"
-msgstr "Festbreitenschrift"
-
 msgid "Orange"
 msgstr "Orange"
 
@@ -116,9 +104,6 @@ msgstr "Rot"
 
 msgid "Regular"
 msgstr "Normal"
-
-msgid "Regular font"
-msgstr "Normale Schrift"
 
 msgid "Secondary color"
 msgstr "Sekundärfarbe"
@@ -147,9 +132,6 @@ msgstr "Oberflächentönung"
 msgid "System Bars"
 msgstr "Systemleisten"
 
-msgid "System font"
-msgstr "Systemschrift"
-
 msgid "Teal"
 msgstr "Petrol"
 
@@ -161,3 +143,6 @@ msgstr "Designfarben"
 
 msgid "Yellow"
 msgstr "Gelb"
+
+msgid "Manage fonts"
+msgstr "Schriften verwalten"

@@ -37,7 +37,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <iterator>
 #include <localisation/tr.h>
 
@@ -110,11 +110,9 @@ std::string getStatusText() {
     if (location_get(&location) != ERROR_NONE) {
         return tr("Waiting for location...");
     }
-    std::string text;
-    auto output = ::std::back_inserter(text);
-    ::std::format_to(output, "{:.5f}, {:.5f}", location.latitude, location.longitude);
+    std::string text = tt::string::format("%.5f, %.5f", location.latitude, location.longitude).c_str();
     if (!::std::isnan(location.horizontal_accuracy)) {
-        ::std::format_to(output, " (±{:.0f} m)", location.horizontal_accuracy);
+        text += tt::string::format(" (±%.0f m)", static_cast<double>(location.horizontal_accuracy)).c_str();
     }
     text += i18n::format(tr("\nSource: {}"), { location.provider });
     return text;
@@ -246,7 +244,7 @@ std::string getConnectionDescription(Device* device) {
     std::string result = parent != nullptr ? parent->name : "";
     if (device_is_compatible(device, "tactility,gps-generic")) {
         const auto* config = static_cast<const GpsConfig*>(device->config);
-        ::std::format_to(::std::back_inserter(result), " {} bps", config->baud_rate);
+        result += tt::string::format(" %lu bps", static_cast<unsigned long>(config->baud_rate)).c_str();
     }
     return result;
 }

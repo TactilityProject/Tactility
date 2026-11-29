@@ -21,6 +21,7 @@ void location_settings_load(LocationSettings* settings) {
     *settings = LocationSettings {
         .enabled = false,
         .precision = LOCATION_PRECISION_PRECISE,
+        .configured = false,
     };
 
     char path[FILE_MAX_PATH_STRING_LENGTH];
@@ -36,6 +37,7 @@ void location_settings_load(LocationSettings* settings) {
     char value[32];
     if (properties_file_get(file, KEY_ENABLED, value, sizeof(value)) == ERROR_NONE) {
         settings->enabled = strcmp(value, "true") == 0;
+        settings->configured = true;
     }
     if (properties_file_get(file, KEY_PRECISION, value, sizeof(value)) == ERROR_NONE) {
         settings->precision = strcmp(value, PRECISION_APPROXIMATE) == 0 ? LOCATION_PRECISION_APPROXIMATE : LOCATION_PRECISION_PRECISE;
@@ -60,7 +62,10 @@ error_t location_settings_save(const LocationSettings* settings) {
     if (file == nullptr) {
         return ERROR_RESOURCE;
     }
-    properties_file_set(file, KEY_ENABLED, settings->enabled ? "true" : "false");
+    // Only a choice that was made is saved, so a save of the precision alone doesn't make it look like one
+    if (settings->configured) {
+        properties_file_set(file, KEY_ENABLED, settings->enabled ? "true" : "false");
+    }
     properties_file_set(file, KEY_PRECISION, settings->precision == LOCATION_PRECISION_APPROXIMATE ? PRECISION_APPROXIMATE : PRECISION_PRECISE);
     return properties_file_close(file);
 }

@@ -45,11 +45,11 @@ msgstr "Accès des applications à la position :"
 msgid "Time Zone"
 msgstr "Fuseau horaire"
 
-msgid "Time from GPS"
-msgstr "Heure par GPS"
+msgid "Time from satellite"
+msgstr "Heure par satellite"
 
-msgid "Set time from GPS at boot?"
-msgstr "Régler l'heure via GPS au démarrage ?"
+msgid "Set time from satellite at boot?"
+msgstr "Régler l'heure via satellite au démarrage ?"
 
 msgid "Enable Mesh?"
 msgstr "Activer Mesh ?"

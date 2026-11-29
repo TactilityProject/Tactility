@@ -22,7 +22,6 @@
 #include <tactility/preferences.h>
 
 #include <cassert>
-#include <format>
 #include <string>
 #include <vector>
 

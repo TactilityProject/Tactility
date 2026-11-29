@@ -1,6 +1,6 @@
 #define L10N_APP "wifimanage"
 #include <Tactility/i18n/AppDomain.h>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <string>
 #include <set>
 
@@ -127,7 +127,7 @@ void View::createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool i
     } else {
         const std::string auth_info = (record.authentication_type == WIFI_AUTHENTICATION_TYPE_OPEN) ? (std::string(tr("(open)")) + " ") : std::string(" ");
         const auto percentage = mapRssiToPercentage(record.rssi);
-        const auto label = std::format("{} {}{}%", std::string(record.ssid), auth_info, percentage);
+        const auto label = tt::string::format("%s %s%u%%", record.ssid, auth_info.c_str(), static_cast<unsigned>(percentage));
         auto* button = lvgl_list_add_button(list, nullptr, label.c_str());
         lv_obj_set_user_data(button, reinterpret_cast<void*>(index));
         if (wifi_settings_contains(record.ssid)) {

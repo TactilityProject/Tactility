@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "另一項操作正在進行，請稍後再試。"
+
+msgid "Busy"
+msgstr "忙碌"
+
+msgid "Failed to install app"
+msgstr "無法安裝應用"
+
+msgid "Failed to load the details"
+msgstr "無法載入詳細資訊"
+
+msgid "Failed to uninstall app"
+msgstr "無法解除安裝應用"
+
+msgid "Failed to update app"
+msgstr "無法更新應用"
+
+msgid "Install"
+msgstr "安裝"
+
+msgid "Installed"
+msgstr "已安裝"
+
+msgid "Not compatible with this device"
+msgstr "與此裝置不相容"
+
+msgid "This app has no description yet."
+msgstr "此應用暫無說明。"
+
+msgid "Uninstall"
+msgstr "解除安裝"
+
+msgid "Update"
+msgstr "更新"
+
+msgid "Update available!"
+msgstr "有可用更新！"
+
+msgid "Version {}"
+msgstr "版本 {}"

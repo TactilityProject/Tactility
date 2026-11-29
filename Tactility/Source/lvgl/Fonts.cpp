@@ -1,6 +1,10 @@
 #include <Tactility/lvgl/Fonts.h>
 
+#include <Tactility/i18n/LanguagePack.h>
+#include <Tactility/settings/Language.h>
+
 #include <Tactility/lvgl/FontCache.h>
+#include <Tactility/lvgl/FontFiles.h>
 #include <Tactility/lvgl/FontSizes.h>
 #include <Tactility/lvgl/FontVersions.h>
 #include <Tactility/settings/AppearanceSettings.h>
@@ -16,6 +20,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -29,6 +34,10 @@ constexpr auto* TAG = "Fonts";
 constexpr auto* TEXT_CACHE_PREFIX = "text_";
 constexpr auto* MONO_CACHE_PREFIX = "mono_";
 constexpr auto* ICON_CACHE_PREFIX = "material_symbols_";
+constexpr auto* EMOJI_CACHE_PREFIX = "emoji_";
+constexpr auto* LANGUAGE_CACHE_PREFIX = "lang_";
+/** Must match get_setup_language_jobs() in Buildscripts/generate-fonts.py */
+constexpr auto* SETUP_LANGUAGE_CACHE_PREFIX = "setup_lang_";
 
 using CodepointProvider = std::function<std::vector<uint32_t>()>;
 
@@ -162,11 +171,23 @@ size_t getTtfCharacterCount(const std::string& path) {
     return count;
 }
 
-static FontSource getSystemSource(const uint8_t* systemData, size_t systemSize, uint32_t systemVersion) {
-    return { { "", systemData, systemSize }, systemVersion, [] { return std::vector<uint32_t>(); }, false };
+/** A TTF of the system, see FontFiles.h: the downloaded file, or the embedded one. The path doesn't exist when it's neither. */
+static TtfSource getSystemTtf(const char* assetPath) {
+    const RemoteAsset* asset = findSystemFontFile(assetPath);
+    if (asset == nullptr) {
+        return {};
+    }
+    if (asset->data != nullptr && !isSystemFontFileDownloaded(*asset)) {
+        return { "", asset->data, asset->size };
+    }
+    return { getSystemFontFilePath(*asset) };
 }
 
-static FontSource getSource(const std::string& customPath, const uint8_t* systemData, size_t systemSize, uint32_t systemVersion) {
+static FontSource getSystemSource(const char* assetPath, uint32_t systemVersion) {
+    return { getSystemTtf(assetPath), systemVersion, [] { return std::vector<uint32_t>(); }, false };
+}
+
+static FontSource getSource(const std::string& customPath, const char* systemAssetPath, uint32_t systemVersion) {
     if (!customPath.empty()) {
         const uint32_t version = getFontFileVersion(customPath);
         if (version != 0) {
@@ -181,21 +202,139 @@ static FontSource getSource(const std::string& customPath, const uint8_t* system
         }
         LOG_W(TAG, "%s not found, using the system font", customPath.c_str());
     }
-    return getSystemSource(systemData, systemSize, systemVersion);
+    return getSystemSource(systemAssetPath, systemVersion);
 }
 
 static FontSource getTextSource(const FontConfiguration& configuration) {
-    return getSource(configuration.regularFontPath, asset_fonts_AdwaitaSans_ttf, asset_fonts_AdwaitaSans_ttf_size, TT_TEXT_FONT_VERSION);
+    return getSource(configuration.regularFontPath, SYSTEM_FONT_TEXT, TT_TEXT_FONT_VERSION);
 }
 
 static FontSource getMonoSource(const FontConfiguration& configuration) {
-    return getSource(configuration.monoFontPath, asset_fonts_AdwaitaMono_ttf, asset_fonts_AdwaitaMono_ttf_size, TT_MONO_FONT_VERSION);
+    return getSource(configuration.monoFontPath, SYSTEM_FONT_MONO, TT_MONO_FONT_VERSION);
 }
 
 static FontRequest getTextRequest(const FontConfiguration& configuration, const FontSource& source, const TextFontDefinition& definition, uint8_t bpp) {
     const uint16_t size = getTextFontSize(configuration.defaultSize, definition.id);
     return { getCachedFontFileName(TEXT_CACHE_PREFIX, definition.name, size, bpp, source.version), source.ttf, size, bpp, source.getCodepoints };
 }
+
+/** The emoji font that is the fallback of a text font, at the same size */
+static FontRequest getEmojiRequest(const FontConfiguration& configuration, const TextFontDefinition& definition, uint8_t bpp) {
+    const uint16_t size = getTextFontSize(configuration.defaultSize, definition.id);
+    return {
+        getCachedFontFileName(EMOJI_CACHE_PREFIX, definition.name, size, bpp, TT_EMOJI_FONT_VERSION),
+        getSystemTtf(SYSTEM_FONT_EMOJI),
+        size,
+        bpp,
+        [] { return std::vector<uint32_t>(); }
+    };
+}
+
+/** The font of the language pack that is the fallback of a text font, at the same size */
+/** The pixel size of a font of a language for a text size: never below the smallest size of the language */
+static uint16_t getLanguageFontSize(uint16_t defaultSize, uint16_t minSize, LvglFontSize fontSize) {
+    const uint16_t size = getTextFontSize(defaultSize, fontSize);
+    return size < minSize ? minSize : size;
+}
+
+/** The font of the language pack for a text size. Text sizes with the same pixel size share it. */
+static FontRequest getLanguageRequest(const FontConfiguration& configuration, LvglFontSize fontSize, uint8_t bpp) {
+    const uint16_t size = getLanguageFontSize(configuration.defaultSize, configuration.languageMinFontSize, fontSize);
+    return {
+        getCachedFontFileName(LANGUAGE_CACHE_PREFIX, "text", size, bpp, configuration.languageFontVersion),
+        { configuration.languageFontPath },
+        size,
+        bpp,
+        [] { return std::vector<uint32_t>(); }
+    };
+}
+
+#ifdef TT_LANGUAGE_PACKS
+
+static BinFont* load(const FontRequest& request);
+static lv_font_t* createLvglFont(BinFont* font);
+
+/**
+ * The font of the Setup texts of a language with a pack, at the small or the default size, see Buildscripts/language-pack.py.
+ * The firmware has it at the device's default font size. It's made from the font of the pack when that's available.
+ * @return false when the firmware doesn't have the font and it can't be made
+ */
+static bool getSetupLanguageRequest(const FontConfiguration& configuration, const i18n::PackLanguage& language, LvglFontSize fontSize, uint8_t bpp, FontRequest& request) {
+    i18n::LanguagePackInfo info;
+    if (!i18n::getLanguagePackInfo(language.locale, info) || !info.hasFont()) {
+        return false;
+    }
+    const uint16_t size = getLanguageFontSize(configuration.defaultSize, info.minFontSize, fontSize);
+    auto fileName = getCachedFontFileName(SETUP_LANGUAGE_CACHE_PREFIX, language.locale, size, bpp, info.setupVersion);
+    const uint8_t* data = nullptr;
+    size_t dataSize = 0;
+    TtfSource ttf;
+    if (i18n::isLanguagePackUsable(language.locale)) {
+        ttf = { i18n::getLanguagePackFontPath(language.locale) };
+    } else if (!findGeneratedFont(fileName, data, dataSize)) {
+        // Without the source font, the font of the firmware is used at the bits per pixel that the build chose, which can
+        // differ from the display, e.g. on a device that finds out at runtime which display it has
+        bool found = false;
+        for (const uint8_t otherBpp : { 4, 2, 1 }) {
+            fileName = getCachedFontFileName(SETUP_LANGUAGE_CACHE_PREFIX, language.locale, size, otherBpp, info.setupVersion);
+            if (otherBpp != bpp && findGeneratedFont(fileName, data, dataSize)) {
+                bpp = otherBpp;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    const auto* properties = reinterpret_cast<const char*>(language.properties);
+    request = { fileName, ttf, size, bpp, [properties] { return i18n::parseLanguagePackSetupCharacters(properties); } };
+    return true;
+}
+
+/**
+ * Loads the fonts of the Setup texts of the languages with a pack at a size, chained to the symbol font.
+ * @return the first of them, or nullptr when there are none
+ */
+/** @return whether the Setup fonts of every language have the same pixel size for the small and the default text */
+static bool hasSameSetupLanguageFontSizes(const FontConfiguration& configuration) {
+    size_t count = 0;
+    const auto* languages = i18n::getPackLanguages(count);
+    for (size_t i = 0; i < count; i++) {
+        i18n::LanguagePackInfo info;
+        if (!i18n::getLanguagePackInfo(languages[i].locale, info) || !info.hasFont()) {
+            continue;
+        }
+        if (getLanguageFontSize(configuration.defaultSize, info.minFontSize, FONT_SIZE_SMALL) !=
+            getLanguageFontSize(configuration.defaultSize, info.minFontSize, FONT_SIZE_DEFAULT)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static const lv_font_t* loadSetupLanguageFonts(const FontConfiguration& configuration, LvglFontSize fontSize, uint8_t bpp, std::vector<std::string>& fileNames) {
+    const lv_font_t* first = nullptr;
+    size_t count = 0;
+    const auto* languages = i18n::getPackLanguages(count);
+    for (size_t i = 0; i < count; i++) {
+        FontRequest request;
+        if (!getSetupLanguageRequest(configuration, languages[i], fontSize, bpp, request)) {
+            continue;
+        }
+        BinFont* font = load(request);
+        lv_font_t* lv_font = font != nullptr ? createLvglFont(font) : nullptr;
+        if (lv_font == nullptr) {
+            continue;
+        }
+        fileNames.push_back(request.fileName);
+        lv_font->fallback = first != nullptr ? first : getSymbolFont(request.size);
+        first = lv_font;
+    }
+    return first;
+}
+
+#endif
 
 static FontRequest getMonoRequest(const FontConfiguration& configuration, const FontSource& source, uint8_t bpp) {
     return { getCachedFontFileName(MONO_CACHE_PREFIX, "mono", configuration.defaultSize, bpp, source.version), source.ttf, configuration.defaultSize, bpp, source.getCodepoints };
@@ -238,7 +377,7 @@ static FontRequest getIconRequest(const FontConfiguration& configuration, const 
     };
     return {
         getCachedFontFileName(ICON_CACHE_PREFIX, definition.name, size, bpp, LVGL_ICON_FONT_VERSION),
-        { "", asset_fonts_MaterialSymbolsRounded_ttf, asset_fonts_MaterialSymbolsRounded_ttf_size },
+        getSystemTtf(SYSTEM_FONT_ICONS),
         size,
         bpp,
         get_codepoints
@@ -311,11 +450,82 @@ FontConfiguration loadFontConfiguration() {
         return { .defaultSize = getDefaultFontSize(), .regularFontPath = "", .monoFontPath = "" };
     }
     const auto settings = settings::appearance::loadOrGetDefault();
-    return {
+    FontConfiguration configuration = {
         .defaultSize = settings.fontSize != 0 ? settings.fontSize : getDefaultFontSize(),
         .regularFontPath = settings.regularFontPath,
         .monoFontPath = settings.monoFontPath,
     };
+    // Fonts of another size are made from the system TTFs, which can be deleted
+    if (configuration.defaultSize != getDefaultFontSize() && !areSystemFontFilesAvailable()) {
+        LOG_W(TAG, "The system fonts for size %u aren't downloaded, using size %u", configuration.defaultSize, getDefaultFontSize());
+        configuration.defaultSize = getDefaultFontSize();
+    }
+    setLanguageFont(configuration, settings::getLanguage());
+    return configuration;
+}
+
+bool canShowText(const char* text) {
+    const lv_font_t* font = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(text);
+    size_t index = 0;
+    while (bytes[index] != 0) {
+        const uint8_t first = bytes[index];
+        const size_t length = first < 0x80 ? 1 : (first >> 5) == 0x6 ? 2 : (first >> 4) == 0xE ? 3 : (first >> 3) == 0x1E ? 4 : 0;
+        if (length == 0) {
+            return false;
+        }
+        uint32_t letter = length == 1 ? first : first & (0xFF >> (length + 1));
+        for (size_t i = 1; i < length; i++) {
+            if ((bytes[index + i] & 0xC0) != 0x80) {
+                return false;
+            }
+            letter = (letter << 6) | (bytes[index + i] & 0x3F);
+        }
+        index += length;
+        lv_font_glyph_dsc_t glyph;
+        if (letter > 0x7F && !lv_font_get_glyph_dsc(font, &glyph, letter, 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const char* getLanguageName(settings::Language language) {
+    return settings::getDisplayName(language, canShowText(settings::getDisplayName(language)));
+}
+
+std::vector<uint16_t> getLanguageFontSizes(uint16_t defaultSize, uint16_t minSize, bool largeFont) {
+    std::vector<uint16_t> sizes;
+    for (const auto fontSize : { FONT_SIZE_SMALL, FONT_SIZE_DEFAULT, FONT_SIZE_LARGE }) {
+        if (fontSize == FONT_SIZE_LARGE && !largeFont) {
+            continue;
+        }
+        const uint16_t size = getLanguageFontSize(defaultSize, minSize, fontSize);
+        if (std::find(sizes.begin(), sizes.end(), size) == sizes.end()) {
+            sizes.push_back(size);
+        }
+    }
+    return sizes;
+}
+
+void setLanguageFont(FontConfiguration& configuration, settings::Language language) {
+    configuration.languageFontPath.clear();
+    configuration.languageFontVersion = 0;
+    configuration.languageLargeFont = true;
+    configuration.languageMinFontSize = 0;
+#ifdef TT_LANGUAGE_PACKS
+    i18n::LanguagePackInfo info;
+    const char* locale = i18n::getLanguagePackLocale(language);
+    if (locale != nullptr && i18n::getLanguagePackInfo(locale, info) && info.hasFont() && i18n::isLanguagePackUsable(locale)) {
+        configuration.languageFontPath = i18n::getLanguagePackFontPath(locale);
+        // Changes when the pack is installed again, also when the file system keeps no modification times
+        configuration.languageFontVersion = getFontFileVersion(configuration.languageFontPath) ^ i18n::getInstalledLanguagePackId(locale);
+        configuration.languageLargeFont = info.largeFont;
+        configuration.languageMinFontSize = info.minFontSize;
+    }
+#else
+    (void)language;
+#endif
 }
 
 FontConfiguration getFontConfiguration() {
@@ -331,7 +541,14 @@ bool updateFontCache(const FontConfiguration& configuration) {
 
     const auto text_source = getTextSource(configuration);
     for (const auto& definition : TEXT_FONTS) {
-        if (isTextFontGenerated(definition.id) && !ensureCached(getTextRequest(configuration, text_source, definition, bpp))) {
+        if (!isTextFontGenerated(definition.id)) {
+            continue;
+        }
+        if (!ensureCached(getTextRequest(configuration, text_source, definition, bpp)) || !ensureCached(getEmojiRequest(configuration, definition, bpp))) {
+            return false;
+        }
+        const bool hasLanguageFont = definition.id != FONT_SIZE_LARGE || configuration.languageLargeFont;
+        if (!configuration.languageFontPath.empty() && hasLanguageFont && !ensureCached(getLanguageRequest(configuration, definition.id, bpp))) {
             return false;
         }
     }
@@ -348,6 +565,54 @@ void loadFonts(const FontConfiguration& configuration) {
     const uint8_t bpp = getGeneratedFontBpp();
 
     std::vector<std::string> text_file_names;
+    std::vector<std::string> emoji_file_names;
+    std::vector<std::string> language_file_names;
+    std::vector<std::string> setup_language_file_names;
+    /** The fonts of the language per text size: text sizes with the same pixel size share one */
+    const lv_font_t* language_fonts[3] = {};
+    // The Setup texts of the languages with a pack, at the small and the default size. The large text uses the default size.
+    const lv_font_t* setup_language_fonts[2] = {};
+#ifdef TT_LANGUAGE_PACKS
+    setup_language_fonts[1] = loadSetupLanguageFonts(configuration, FONT_SIZE_DEFAULT, bpp, setup_language_file_names);
+    // The small text shares the fonts of the default size when they're raised to the same size
+    setup_language_fonts[0] = hasSameSetupLanguageFontSizes(configuration)
+        ? setup_language_fonts[1]
+        : loadSetupLanguageFonts(configuration, FONT_SIZE_SMALL, bpp, setup_language_file_names);
+#endif
+    if (!configuration.languageFontPath.empty()) {
+        for (const auto& definition : TEXT_FONTS) {
+            const size_t index = static_cast<size_t>(definition.id);
+            if (!isTextFontGenerated(definition.id) || index >= 3) {
+                continue;
+            }
+            if (definition.id == FONT_SIZE_LARGE && !configuration.languageLargeFont) {
+                // The language has no large font: the one of the default size
+                language_fonts[index] = language_fonts[static_cast<size_t>(FONT_SIZE_DEFAULT)];
+                continue;
+            }
+            const auto language_request = getLanguageRequest(configuration, definition.id, bpp);
+            const auto loaded = std::find(language_file_names.begin(), language_file_names.end(), language_request.fileName);
+            if (loaded != language_file_names.end()) {
+                // Another text size has the same pixel size
+                for (const auto& other : TEXT_FONTS) {
+                    const size_t other_index = static_cast<size_t>(other.id);
+                    if (other_index < 3 && language_fonts[other_index] != nullptr &&
+                        getLanguageRequest(configuration, other.id, bpp).fileName == language_request.fileName) {
+                        language_fonts[index] = language_fonts[other_index];
+                    }
+                }
+                continue;
+            }
+            BinFont* language_font = load(language_request);
+            lv_font_t* lv_language_font = language_font != nullptr ? createLvglFont(language_font) : nullptr;
+            if (lv_language_font != nullptr) {
+                language_file_names.push_back(language_request.fileName);
+                lv_language_font->fallback = getSymbolFont(language_request.size);
+                language_fonts[index] = lv_language_font;
+            }
+        }
+    }
+
     const auto text_source = getTextSource(configuration);
     for (const auto& definition : TEXT_FONTS) {
         if (!isTextFontGenerated(definition.id)) {
@@ -357,7 +622,7 @@ void loadFonts(const FontConfiguration& configuration) {
         BinFont* font = load(request);
         if (font == nullptr && text_source.custom) {
             LOG_W(TAG, "Falling back to the system font for %s text", definition.name);
-            request = getTextRequest(configuration, getSystemSource(asset_fonts_AdwaitaSans_ttf, asset_fonts_AdwaitaSans_ttf_size, TT_TEXT_FONT_VERSION), definition, bpp);
+            request = getTextRequest(configuration, getSystemSource(SYSTEM_FONT_TEXT, TT_TEXT_FONT_VERSION), definition, bpp);
             font = load(request);
         }
         if (font == nullptr) {
@@ -366,8 +631,22 @@ void loadFonts(const FontConfiguration& configuration) {
         text_file_names.push_back(request.fileName);
         lv_font_t* lv_font = createLvglFont(font);
         if (lv_font != nullptr) {
-            // Glyphs that the font lacks, such as LV_SYMBOL_*, come from LVGL's built-in font
-            lv_font->fallback = getSymbolFont(request.size);
+            // Glyphs that the font lacks come from the emoji font, the font of the language, the Setup fonts of the languages
+            // with a pack and LVGL's built-in font (LV_SYMBOL_*)
+            // The font of the language has every character of the Setup fonts
+            const size_t index = static_cast<size_t>(definition.id);
+            const lv_font_t* language_font = index < 3 ? language_fonts[index] : nullptr;
+            const lv_font_t* setup_language_font = setup_language_fonts[definition.id == FONT_SIZE_SMALL ? 0 : 1];
+            const lv_font_t* fallback = language_font != nullptr ? language_font : (setup_language_font != nullptr ? setup_language_font : getSymbolFont(request.size));
+            const auto emoji_request = getEmojiRequest(configuration, definition, bpp);
+            BinFont* emoji_font = load(emoji_request);
+            lv_font_t* lv_emoji_font = emoji_font != nullptr ? createLvglFont(emoji_font) : nullptr;
+            if (lv_emoji_font != nullptr) {
+                emoji_file_names.push_back(emoji_request.fileName);
+                lv_emoji_font->fallback = fallback;
+                fallback = lv_emoji_font;
+            }
+            lv_font->fallback = fallback;
             lvgl_set_text_font(definition.id, lv_font, request.size);
         }
     }
@@ -399,6 +678,10 @@ void loadFonts(const FontConfiguration& configuration) {
 
     deleteStaleCachedFonts(TEXT_CACHE_PREFIX, text_file_names);
     deleteStaleCachedFonts(ICON_CACHE_PREFIX, icon_file_names);
+    deleteStaleCachedFonts(EMOJI_CACHE_PREFIX, emoji_file_names);
+    deleteStaleCachedFonts(LANGUAGE_CACHE_PREFIX, language_file_names);
+    deleteStaleCachedFonts(SETUP_LANGUAGE_CACHE_PREFIX, setup_language_file_names);
+    deleteStaleSystemFontFiles();
     deleteStaleCachedFonts(MONO_CACHE_PREFIX, { getMonoRequest(configuration, getMonoSource(configuration), bpp).fileName });
 
     auto& mutex = getConfigurationMutex();
@@ -414,7 +697,7 @@ BinFont* loadMonoFont() {
     BinFont* font = load(getMonoRequest(configuration, source, bpp));
     if (font == nullptr && source.custom) {
         LOG_W(TAG, "Falling back to the system monospace font");
-        font = load(getMonoRequest(configuration, getSystemSource(asset_fonts_AdwaitaMono_ttf, asset_fonts_AdwaitaMono_ttf_size, TT_MONO_FONT_VERSION), bpp));
+        font = load(getMonoRequest(configuration, getSystemSource(SYSTEM_FONT_MONO, TT_MONO_FONT_VERSION), bpp));
     }
     return font;
 }

@@ -45,7 +45,6 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#include <format>
 #include <unistd.h>
 #include <vector>
 
@@ -940,6 +939,7 @@ void View::init(uint32_t appInstanceId, lv_obj_t* parent) {
     const LvglFilesConfig config = {
         .callbacks = {
             .classify = classifyEntry,
+            .filter = nullptr,
             .get_icon = getEntryIcon,
             .is_checked = isEntryChecked,
             .on_clicked = onEntryClicked,

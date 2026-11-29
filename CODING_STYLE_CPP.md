@@ -80,3 +80,13 @@ enum class SomeType {
 ### Exceptions
 
 Don't ever throw them. Make a return type that wraps all the error and success scenarios that are relevant.
+
+### Formatting, streams and locales
+
+Don't use `std::format`, `std::stringstream`, `std::ifstream`/`std::ofstream`, `<iostream>`, `<regex>`, `std::locale`
+or `std::to_chars`/`std::from_chars` with floating point numbers in firmware code. They link the locale, stream and floating
+point formatting code of libstdc++, which takes about 200 KiB of the firmware.
+
+Use `snprintf()` or `tt::string::format()` from `<tactility/string/Format.hpp>`, which takes a `printf` format and returns a
+`std::string`, and the C file functions (`fopen()`, `fgets()`, `fwrite()`). The ESP32 build fails when that code is linked
+and names the code that needs it, see `Buildscripts/check-libstdcxx.py`.

@@ -417,6 +417,12 @@ def write_lvgl_variables(output_file, device_properties: dict):
     else:
         font_size = safe_int(font_size_text, f"Font size must be an integer, but was: '{font_size_text}'")
     output_file.write(f"CONFIG_TT_FONT_DEFAULT_SIZE={font_size}\n")
+    font_bpp_text = get_property_or_none(device_properties, "font.bitsPerPixel")
+    if font_bpp_text is not None:
+        font_bpp = safe_int(font_bpp_text, f"font.bitsPerPixel must be an integer, but was: '{font_bpp_text}'")
+        if font_bpp not in (1, 2, 4):
+            exit_with_error(f"font.bitsPerPixel must be 1, 2 or 4, but was: {font_bpp}")
+        output_file.write(f"CONFIG_TT_FONT_BPP={font_bpp}\n")
     montserrat_size = get_montserrat_size(font_size)
     output_file.write(f"CONFIG_LV_FONT_MONTSERRAT_{montserrat_size}=y\n")
     output_file.write(f"CONFIG_LV_FONT_DEFAULT_MONTSERRAT_{montserrat_size}=y\n")

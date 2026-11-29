@@ -12,6 +12,7 @@ For projects that emit C headers and have a C++ implementation file: the interna
 
 Formatting is enforced by `.clang-format` (LLVM-based, 4-space indent, no column limit).
 Never throw exceptions — use return types for error handling. Use `enum class` over plain `enum` when writing C++ code.
+Don't use `std::format`, `std::stringstream`, file streams, `<iostream>`, `<regex>`, `std::locale` or floating point `std::to_chars` in firmware code: they link ~200 KiB of libstdc++. Use `snprintf()` or `tt::string::format()` (`<tactility/string/Format.hpp>`) and the C file functions. The ESP32 build fails when that code is linked (`Buildscripts/check-libstdcxx.py`).
 Do not add redundant null checks for parameters with an explicit non-null precondition.
 
 Code Comments (important!):
