@@ -217,6 +217,20 @@ static void renderLayout(Context* ctx) {
         lv_obj_get_content_coords(lv_obj_get_parent(listContainer), &parent);
         lv_obj_set_pos(listContainer, 0, title.y2 + LV_DPX(4) - parent.y1);
         lv_obj_set_size(listContainer, LV_PCT(100), bottom.y1 - title.y2 - LV_DPX(8));
+        // The list has its final size now, so the picked time zone can be shown
+        if (!showsList) {
+            ctx->timeZoneView->scrollToSelected();
+        }
+        // The picked language, e.g. the saved one, is shown when the list is longer than the page
+        if (showsLanguages && ctx->languageStep.choice >= 0) {
+            lv_obj_update_layout(listContainer);
+            lv_obj_t* card = lv_obj_get_child(listContainer, 0);
+            lv_obj_t* list = card != nullptr ? lv_obj_get_child(card, 0) : nullptr;
+            lv_obj_t* picked = list != nullptr ? lv_obj_get_child(list, ctx->languageStep.choice) : nullptr;
+            if (picked != nullptr) {
+                lv_obj_scroll_to_view_recursive(picked, LV_ANIM_OFF);
+            }
+        }
     }
 
     // Only a page that doesn't fit takes the focus, so the keys can scroll it

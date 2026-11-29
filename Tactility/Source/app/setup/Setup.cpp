@@ -573,6 +573,15 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.appInstanceId = appInstanceId;
     // Whether the location step enabled location services, which is not the case when it was skipped
     bool locationEnabled = false;
+    // The choice of the location step that was saved before the Setup ran, e.g. before an update, or -1. Reads a file.
+    int32_t savedLocationChoice = -1;
+    if (location_is_configured()) {
+        if (!location_is_enabled()) {
+            savedLocationChoice = 2;
+        } else {
+            savedLocationChoice = location_get_precision() == LOCATION_PRECISION_APPROXIMATE ? 1 : 0;
+        }
+    }
     ctx.timeZoneView = ::std::make_unique<timezone::TimeZoneView>([&ctx](const ::std::string& name, const ::std::string& code) {
         ctx.timeZoneName = name;
         ctx.timeZoneCode = code;
@@ -580,6 +589,14 @@ int32_t appMain(int argc, char* argv[]) {
             lv_obj_remove_state(ctx.continueButton, LV_STATE_DISABLED);
         }
     });
+    // A time zone that was saved before the Setup ran, e.g. before an update, is picked and shown. Reads files.
+    if (settings::hasTimeZone()) {
+        ctx.timeZoneName = settings::getTimeZoneName();
+        ctx.timeZoneCode = settings::getTimeZoneCode();
+        if (!ctx.timeZoneName.empty()) {
+            ctx.timeZoneView->preselect(ctx.timeZoneName);
+        }
+    }
 
     // The texts of the steps are in the language that is set, so they are made again when it changes
     const auto activeLanguage = settings::getLanguage();
@@ -618,7 +635,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
     lvgl_unlock();
-    ctx.rebuildSteps = [&ctx, &locationEnabled] {
+    ctx.rebuildSteps = [&ctx, &locationEnabled, savedLocationChoice] {
         tt::std::vector<StepConfiguration> steps = {
             {
                 .id = "wifi",
@@ -677,7 +694,8 @@ int32_t appMain(int argc, char* argv[]) {
             },
             .content = StepConfiguration::Content::Choice,
             .choiceTitle = tr("App location access:"),
-            .choices = { tr("Precise"), tr("Approximate"), tr("Disabled") }
+            .choices = { tr("Precise"), tr("Approximate"), tr("Disabled") },
+            .choice = savedLocationChoice
         });
 
         // Setting the time zone also sets the radio region, as both depend on where the device is

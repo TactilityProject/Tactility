@@ -21,6 +21,7 @@ void location_settings_load(LocationSettings* settings) {
     *settings = LocationSettings {
         .enabled = false,
         .precision = LOCATION_PRECISION_PRECISE,
+        .configured = false,
     };
 
     char path[FILE_MAX_PATH_STRING_LENGTH];
@@ -36,6 +37,7 @@ void location_settings_load(LocationSettings* settings) {
     char value[32];
     if (properties_file_get(file, KEY_ENABLED, value, sizeof(value)) == ERROR_NONE) {
         settings->enabled = strcmp(value, "true") == 0;
+        settings->configured = true;
     }
     if (properties_file_get(file, KEY_PRECISION, value, sizeof(value)) == ERROR_NONE) {
         settings->precision = strcmp(value, PRECISION_APPROXIMATE) == 0 ? LOCATION_PRECISION_APPROXIMATE : LOCATION_PRECISION_PRECISE;

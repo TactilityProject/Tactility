@@ -42,6 +42,15 @@ public:
     /** Shows this time zone as the selected one */
     void setSelectedName(const std::string& name);
 
+    /**
+     * Selects a time zone that was saved before, and lists the time zones around it when there is no search text.
+     * Reads the time zones file, so it must not run under the LVGL lock.
+     */
+    void preselect(const std::string& name);
+
+    /** Scrolls the list to the selected time zone, e.g. after its size changed. Call with the LVGL lock held. */
+    void scrollToSelected();
+
 private:
 
     struct Entry {
