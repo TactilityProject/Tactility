@@ -1,0 +1,7 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Forget the Wi-Fi access point?"
+msgstr "이 Wi-Fi 액세스 포인트를 삭제할까요?"

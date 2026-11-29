@@ -1,0 +1,124 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgid "Software"
+msgstr "ソフトウェア"
+
+msgid "App Hub Repositories"
+msgstr "App Hubのリポジトリ"
+
+msgid "{} repository"
+msgstr "{} 個のリポジトリ"
+
+msgid "{} repositories"
+msgstr "{} 個のリポジトリ"
+
+msgid "{} from {}"
+msgstr "{}、ビルド日 {}"
+
+msgid "Install this update with the web flasher."
+msgstr "このアップデートはウェブフラッシャーでインストールしてください。"
+
+msgid "Couldn't check for updates."
+msgstr "アップデートを確認できませんでした。"
+
+msgid "Installing: {}%"
+msgstr "インストール中: {}%"
+
+msgid "The update couldn't be installed."
+msgstr "アップデートをインストールできませんでした。"
+
+msgid "Restart to use update"
+msgstr "再起動してアップデートを適用"
+
+msgid "Install"
+msgstr "インストール"
+
+msgid "Update channel"
+msgstr "アップデートチャンネル"
+
+msgid "Main"
+msgstr "メイン"
+
+msgid "Beta"
+msgstr "ベータ"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "バージョン {} をダウンロードしてインストールしますか? アップデートのインストールが完了するまで、デバイスの電源を入れたままにしてください。"
+
+msgid "Install update"
+msgstr "アップデートをインストール"
+
+msgid "Update installed"
+msgstr "アップデートをインストールしました"
+
+msgid "Restart now to use the new version?"
+msgstr "新しいバージョンを使用するため、今すぐ再起動しますか?"
+
+msgid "Later"
+msgstr "後で"
+
+msgid "Restart"
+msgstr "再起動"
+
+msgid "Develop"
+msgstr "開発版"
+
+msgid "Up to date"
+msgstr "最新です"
+
+msgid "Update available"
+msgstr "アップデートあり"
+
+msgid "Check"
+msgstr "確認"
+
+msgid "Update"
+msgstr "アップデート"
+
+msgid "Checking..."
+msgstr "確認中..."
+
+msgid "Updating..."
+msgstr "アップデート中..."
+
+msgid "Version {}, built on {}"
+msgstr "バージョン {}、ビルド日 {}"
+
+msgid "Force update"
+msgstr "強制アップデート"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "{} チャンネルの最新ビルドを、新しくない場合でもダウンロードしてインストールしますか? アップデートのインストールが完了するまで、デバイスの電源を入れたままにしてください。"
+
+msgid "Preparing update..."
+msgstr "アップデートを準備中..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "このアップデートにはウェブフラッシャーでの完全インストールが必要です。"
+
+msgid "Develop channel"
+msgstr "開発版チャンネル"
+
+msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
+msgstr "開発版チャンネルのビルドは、完成していない、またはテストされていないプルリクエストから作成されます。不安定な場合や、データが失われる場合があります。開発版チャンネルに切り替えますか?"
+
+msgid "Switch"
+msgstr "切り替える"
+
+msgid "Incompatible update"
+msgstr "互換性のないアップデート"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "このアップデートは install.tactilityproject.org からインストールしてください"
+
+msgid "Not available yet"
+msgstr "まだ利用できません"
+
+msgid "Main builds arrive with the next official release. Use Beta until then."
+msgstr "メインのビルドは次の公式リリースで提供されます。それまではベータを使用してください。"

@@ -1,0 +1,160 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Amber"
+msgstr "앰버"
+
+msgid "Animations"
+msgstr "애니메이션"
+
+msgid "Appearance"
+msgstr "모양"
+
+msgid "Auto"
+msgstr "자동"
+
+msgid "Blue"
+msgstr "파랑"
+
+msgid "Blue grey"
+msgstr "블루 그레이"
+
+msgid "Brown"
+msgstr "갈색"
+
+msgid "Cyan"
+msgstr "청록"
+
+msgid "Dark"
+msgstr "어둡게"
+
+msgid "Deep orange"
+msgstr "딥 오렌지"
+
+msgid "Deep purple"
+msgstr "딥 퍼플"
+
+msgid "Default"
+msgstr "기본값"
+
+msgid "Error color"
+msgstr "오류 색상"
+
+msgid "Fonts"
+msgstr "글꼴"
+
+msgid "Green"
+msgstr "초록"
+
+msgid "Grey"
+msgstr "회색"
+
+msgid "High"
+msgstr "높음"
+
+msgid "Indigo"
+msgstr "인디고"
+
+msgid "Landscape"
+msgstr "가로"
+
+msgid "Layout"
+msgstr "레이아웃"
+
+msgid "Light"
+msgstr "밝게"
+
+msgid "Light blue"
+msgstr "연한 파랑"
+
+msgid "Light green"
+msgstr "연한 초록"
+
+msgid "Lime"
+msgstr "라임"
+
+msgid "Low"
+msgstr "낮음"
+
+msgid "Medium"
+msgstr "보통"
+
+msgid "Mono"
+msgstr "흑백"
+
+msgid "Orange"
+msgstr "주황"
+
+msgid "Pink"
+msgstr "분홍"
+
+msgid "Portrait"
+msgstr "세로"
+
+msgid "Primary color"
+msgstr "기본 색상"
+
+msgid "Purple"
+msgstr "보라"
+
+msgid "Red"
+msgstr "빨강"
+
+msgid "Regular"
+msgstr "일반"
+
+msgid "Secondary color"
+msgstr "보조 색상"
+
+msgid "Side"
+msgstr "측면"
+
+msgid "Size (%)"
+msgstr "크기 (%)"
+
+msgid "Spacing (%)"
+msgstr "간격 (%)"
+
+msgid "Split"
+msgstr "분할"
+
+msgid "Style"
+msgstr "스타일"
+
+msgid "Surface color"
+msgstr "표면 색상"
+
+msgid "Surface tint"
+msgstr "표면 색조"
+
+msgid "System Bars"
+msgstr "시스템 바"
+
+msgid "Teal"
+msgstr "틸"
+
+msgid "Theme"
+msgstr "테마"
+
+msgid "Theme Colors"
+msgstr "테마 색상"
+
+msgid "Yellow"
+msgstr "노랑"
+
+msgid "Manage fonts"
+msgstr "글꼴 관리"
+
+msgid "Align"
+msgstr "정렬"
+
+msgid "Failed to save the system bars settings"
+msgstr "시스템 바 설정을 저장하지 못했습니다"
+
+msgid "Left"
+msgstr "왼쪽"
+
+msgid "Right"
+msgstr "오른쪽"

@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Powered off"
+msgstr "전원 꺼짐"
+
+msgid "Rebooting"
+msgstr "재부팅 중"
+
+msgid "Suspended"
+msgstr "일시 중단됨"

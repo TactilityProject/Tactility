@@ -13,6 +13,8 @@ enum class Language {
     de_DE,
     zh_CN,
     zh_TW,
+    ja_JP,
+    ko_KR,
     count
 };
 

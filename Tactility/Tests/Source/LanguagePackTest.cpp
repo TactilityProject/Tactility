@@ -109,6 +109,37 @@ TEST_CASE("The Chinese packs have no large font") {
 }
 #endif
 
+#ifdef TT_LANGUAGE_PACKS
+TEST_CASE("The Japanese and Korean packs have a font of their own and no large font") {
+    i18n::LanguagePackInfo info;
+    REQUIRE(i18n::getLanguagePackInfo("ja-JP", info));
+    CHECK_EQ(info.font, "NotoSansJP.ttf");
+    CHECK_GT(info.glyphs, 3000u);
+    CHECK_FALSE(info.largeFont);
+    CHECK_EQ(info.minFontSize, 14);
+    REQUIRE(i18n::getLanguagePackInfo("ko-KR", info));
+    CHECK_EQ(info.font, "NotoSansKR.ttf");
+    CHECK_GT(info.glyphs, 2350u);
+    CHECK_FALSE(info.largeFont);
+}
+#endif
+
+TEST_CASE("Japanese and Korean tags resolve, also without a region") {
+    settings::Language language = settings::Language::en_US;
+    CHECK(settings::fromString("ja-JP", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::ja_JP));
+    language = settings::Language::en_US;
+    CHECK(settings::fromString("ja", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::ja_JP));
+    CHECK(settings::fromString("ko-KR", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::ko_KR));
+    language = settings::Language::en_US;
+    CHECK(settings::fromString("ko", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::ko_KR));
+    CHECK_EQ(settings::toString(settings::Language::ja_JP), "ja-JP");
+    CHECK_EQ(settings::toString(settings::Language::ko_KR), "ko-KR");
+}
+
 TEST_CASE("Chinese tags resolve to their script") {
     settings::Language traditional = settings::Language::en_US;
     CHECK(settings::fromString("zh-TW", traditional));

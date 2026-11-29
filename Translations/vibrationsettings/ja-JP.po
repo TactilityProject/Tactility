@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Duration (ms)"
+msgstr "時間 (ms)"
+
+msgid "No vibration motor available"
+msgstr "振動モーターがありません"
+
+msgid "Strength"
+msgstr "強さ"
+
+msgid "Test"
+msgstr "テスト"
+
+msgid "Vibration"
+msgstr "振動"

@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Advanced settings"
+msgstr "고급 설정"
+
+msgid "Bandwidth"
+msgstr "대역폭"
+
+msgid "Coding rate"
+msgstr "코딩 레이트"
+
+msgid "Frequency (MHz)"
+msgstr "주파수 (MHz)"
+
+msgid "Mesh network"
+msgstr "메시 네트워크"
+
+msgid "Modem preset"
+msgstr "모뎀 프리셋"
+
+msgid "Name"
+msgstr "이름"
+
+msgid "Path hash size"
+msgstr "경로 해시 크기"
+
+msgid "Preset"
+msgstr "프리셋"
+
+msgid "Profile value"
+msgstr "프로필 값"
+
+msgid "Radio"
+msgstr "무선"
+
+msgid "Region"
+msgstr "지역"
+
+msgid "Region scope"
+msgstr "지역 범위"
+
+msgid "Select a region to turn on the radio"
+msgstr "무선을 켜려면 지역을 선택하세요"
+
+msgid "Selected preset"
+msgstr "선택한 프리셋"
+
+msgid "Settings not allowed in {}"
+msgstr "{}에서는 허용되지 않는 설정입니다"
+
+msgid "Spreading factor"
+msgstr "확산 계수"
+
+msgid "Status"
+msgstr "상태"
+
+msgid "The name that other nodes see"
+msgstr "다른 노드에 표시되는 이름"
+
+msgid "Transmit power"
+msgstr "송신 출력"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "예: 869.618, 비워 두면 프리셋 값"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "예: nl, *는 없음, 비워 두면 프리셋 값"
+
+msgid "{} byte"
+msgstr "{}바이트"
+
+msgid "{} bytes"
+msgstr "{}바이트"
+
+msgid "Legal warning"
+msgstr "법적 경고"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "고급 무선 설정으로 인해 무선이 해당 국가나 지역에 적용되는 한도를 벗어나 작동할 수 있습니다. 현지 규정을 준수할 책임은 사용자에게 있습니다. 잘못된 설정은 간섭을 일으키고 법적 문제가 발생할 수 있습니다."
+
+msgid "RX boosted gain"
+msgstr "RX 부스트 게인"
+
+msgid "Continue"
+msgstr "계속"
+
+msgid "Requires reboot"
+msgstr "재부팅 필요"

@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid " · largest block {}"
+msgstr " · 最大ブロック {}"
+
+msgid "(unnamed)"
+msgstr "(名前なし)"
+
+msgid "About"
+msgstr "情報"
+
+msgid "All"
+msgstr "すべて"
+
+msgid "Chip"
+msgstr "チップ"
+
+msgid "Device"
+msgstr "デバイス"
+
+msgid "Display"
+msgstr "ディスプレイ"
+
+msgid "Flash"
+msgstr "フラッシュ"
+
+msgid "Internal"
+msgstr "内部"
+
+msgid "External"
+msgstr "外部"
+
+msgid "RAM"
+msgstr "RAM"
+
+msgid "Low stack first"
+msgstr "スタックの少ない順"
+
+msgid "Memory"
+msgstr "メモリ"
+
+msgid "Model"
+msgstr "モデル"
+
+msgid "Paused"
+msgstr "一時停止"
+
+msgid "Paused tasks"
+msgstr "一時停止中のタスク"
+
+msgid "Priority"
+msgstr "優先度"
+
+msgid "Ready"
+msgstr "実行可能"
+
+msgid "Ready to run"
+msgstr "実行待ち"
+
+msgid "Running"
+msgstr "実行中"
+
+msgid "Running now"
+msgstr "現在実行中"
+
+msgid "SD card"
+msgstr "SDカード"
+
+msgid "Software"
+msgstr "ソフトウェア"
+
+msgid "Stack minimum"
+msgstr "最小スタック"
+
+msgid "State"
+msgstr "状態"
+
+msgid "Storage"
+msgstr "ストレージ"
+
+msgid "Tasks"
+msgstr "タスク"
+
+msgid "Uptime"
+msgstr "稼働時間"
+
+msgid "Vendor"
+msgstr "メーカー"
+
+msgid "Version {}"
+msgstr "バージョン {}"
+
+msgid "Waiting"
+msgstr "待機中"
+
+msgid "Waiting for something"
+msgstr "待機中"
+
+msgid "{} d {} h"
+msgstr "{} 日 {} 時間"
+
+msgid "{} free of {}"
+msgstr "{} 空き / {}"
+
+msgid "{} h {} min"
+msgstr "{} 時間 {} 分"
+
+msgid "{} min"
+msgstr "{} 分"
+
+msgid "{} · {} cores"
+msgstr "{} · {} コア"
+
+msgid "Build"
+msgstr "ビルド"
+
+msgid "Created"
+msgstr "作成日"

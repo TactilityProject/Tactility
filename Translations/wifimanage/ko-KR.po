@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "(open)"
+msgstr "(개방)"
+
+msgid "Connect to hidden SSID"
+msgstr "숨겨진 SSID에 연결"
+
+msgid "Connected"
+msgstr "연결됨"
+
+msgid "Networks"
+msgstr "네트워크"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

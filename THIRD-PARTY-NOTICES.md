@@ -32,6 +32,22 @@ Website: https://github.com/notofonts/noto-cjk
 
 License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notosanstc/OFL.txt)
 
+### Noto Sans JP
+
+The Japanese language pack uses a subset of the Noto Sans JP font. It isn't part of the firmware, except for the characters of the Setup texts.
+
+Website: https://github.com/notofonts/noto-cjk
+
+License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/OFL.txt)
+
+### Noto Sans KR
+
+The Korean language pack uses a subset of the Noto Sans KR font. It isn't part of the firmware, except for the characters of the Setup texts.
+
+Website: https://github.com/notofonts/noto-cjk
+
+License: [SIL Open Font License 1.1](https://raw.githubusercontent.com/google/fonts/main/ofl/notosanskr/OFL.txt)
+
 ### Table of General Standard Chinese Characters
 
 The character list of the Simplified Chinese language pack comes from this project.

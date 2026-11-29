@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Calibration Complete"
+msgstr "보정 완료"
+
+msgid "Calibration Failed"
+msgstr "보정 실패"
+
+msgid "Range invalid. Tap to close."
+msgstr "범위가 잘못되었습니다. 탭하여 닫으세요."
+
+msgid "Tap target {}/4"
+msgstr "탭 대상 {}/4"
+
+msgid "Touch anywhere to continue."
+msgstr "아무 곳이나 터치하여 계속하세요."
+
+msgid "Touchscreen Calibration"
+msgstr "터치스크린 보정"
+
+msgid "Unable to save settings. Tap to close."
+msgstr "설정을 저장할 수 없습니다. 탭하여 닫으세요."

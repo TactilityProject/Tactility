@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "{} 文字を含みます: フォントの作成には時間がかかり、多くのメモリを使用する場合があります。"
+
+msgid "Default"
+msgstr "デフォルト"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "フォントを作成できませんでした。選択したファイルがTrueTypeフォントか確認してください。"
+
+msgid "Font size"
+msgstr "フォントサイズ"
+
+msgid "Fonts"
+msgstr "フォント"
+
+msgid "Monospace font"
+msgstr "等幅フォント"
+
+msgid "Regular font"
+msgstr "標準フォント"
+
+msgid "System font"
+msgstr "システムフォント"
+
+msgid "Custom fonts"
+msgstr "カスタムフォント"
+
+msgid "Downloads"
+msgstr "ダウンロード"
+
+msgid "In use"
+msgstr "使用中"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "フォントサイズを変更するには、下のシステムフォントをダウンロードしてください。"
+
+msgid "The file could not be deleted."
+msgstr "ファイルを削除できませんでした。"
+
+msgid "The downloaded file is damaged."
+msgstr "ダウンロードしたファイルが破損しています。"
+
+msgid "The file could not be downloaded."
+msgstr "ファイルをダウンロードできませんでした。"

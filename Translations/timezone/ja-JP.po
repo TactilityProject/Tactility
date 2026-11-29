@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Detecting the time zone needs location services. You can turn them on in Settings."
+msgstr "タイムゾーンの検出には位置情報サービスが必要です。設定でオンにできます。"
+
+msgid "Select Time zone"
+msgstr "タイムゾーンを選択"
+
+msgid "The detected time zone {} isn't in the list."
+msgstr "検出されたタイムゾーン {} はリストにありません。"
+
+msgid "The time zone couldn't be detected. Check the internet connection and try again."
+msgstr "タイムゾーンを検出できませんでした。インターネット接続を確認して、もう一度お試しください。"
+
+msgid "e.g. Europe/Amsterdam"
+msgstr "例: Europe/Amsterdam"

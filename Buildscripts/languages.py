@@ -71,6 +71,23 @@ LANGUAGES = {
         "large_font": False,
         "min_font_size": 14,
     },
+    "ja-JP": {
+        "name": "日本語",
+        "font": "NotoSansJP.ttf",
+        "source": "NotoSansJP-Regular.ttf",
+        # And the half-width katakana
+        "ranges": CJK_RANGES + [(0xFF61, 0xFF9F)],
+        "large_font": False,
+        "min_font_size": 14,
+    },
+    "ko-KR": {
+        "name": "한국어",
+        "font": "NotoSansKR.ttf",
+        "source": "NotoSansKR-Regular.ttf",
+        "ranges": CJK_RANGES,
+        "large_font": False,
+        "min_font_size": 14,
+    },
 }
 
 

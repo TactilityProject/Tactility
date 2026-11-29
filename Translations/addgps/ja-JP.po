@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "A GPS is already configured for this bus."
+msgstr "このバスにはすでにGPSが設定されています。"
+
+msgid "Add"
+msgstr "追加"
+
+msgid "Add GPS"
+msgstr "GPSを追加"
+
+msgid "Auto-detect"
+msgstr "自動検出"
+
+msgid "Baud"
+msgstr "ボーレート"
+
+msgid "Bus"
+msgstr "バス"
+
+msgid "Failed to add configuration"
+msgstr "設定を追加できませんでした"
+
+msgid "Model"
+msgstr "モデル"
+
+msgid "No bus/uart found."
+msgstr "バス/UARTが見つかりません。"
+
+msgid "You must select a bus/uart."
+msgstr "バス/UARTを選択してください。"
