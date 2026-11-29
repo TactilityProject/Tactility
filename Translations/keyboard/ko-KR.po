@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "1 minute"
+msgstr "1분"
+
+msgid "15 seconds"
+msgstr "15초"
+
+msgid "2 minutes"
+msgstr "2분"
+
+msgid "30 seconds"
+msgstr "30초"
+
+msgid "5 minutes"
+msgstr "5분"
+
+msgid "Auto backlight off"
+msgstr "백라이트 자동 끄기"
+
+msgid "Keyboard"
+msgstr "키보드"
+
+msgid "Keyboard backlight"
+msgstr "키보드 백라이트"

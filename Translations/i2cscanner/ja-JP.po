@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "I2C interface not available"
+msgstr "I2Cインターフェースを利用できません"
+
+msgid "No devices found"
+msgstr "デバイスが見つかりません"
+
+msgid "{} device found"
+msgstr "{} 個のデバイスが見つかりました"
+
+msgid "{} devices found"
+msgstr "{} 個のデバイスが見つかりました"

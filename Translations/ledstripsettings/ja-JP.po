@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Alternating"
+msgstr "交互"
+
+msgid "Black"
+msgstr "黒"
+
+msgid "Blue"
+msgstr "青"
+
+msgid "Choose color"
+msgstr "色を選択"
+
+msgid "Choose mode"
+msgstr "モードを選択"
+
+msgid "Choose second color"
+msgstr "2番目の色を選択"
+
+msgid "Color"
+msgstr "色"
+
+msgid "Custom color"
+msgstr "カスタムカラー"
+
+msgid "Custom second color"
+msgstr "カスタムの2番目の色"
+
+msgid "Cyan"
+msgstr "シアン"
+
+msgid "Gradient"
+msgstr "グラデーション"
+
+msgid "Green"
+msgstr "緑"
+
+msgid "LED Strip"
+msgstr "LEDストリップ"
+
+msgid "Magenta"
+msgstr "マゼンタ"
+
+msgid "Orange"
+msgstr "オレンジ"
+
+msgid "Output"
+msgstr "出力"
+
+msgid "Pink"
+msgstr "ピンク"
+
+msgid "Purple"
+msgstr "紫"
+
+msgid "Red"
+msgstr "赤"
+
+msgid "Red / Green / Blue"
+msgstr "赤 / 緑 / 青"
+
+msgid "Second color"
+msgstr "2番目の色"
+
+msgid "Solid"
+msgstr "単色"
+
+msgid "Teal"
+msgstr "ティール"
+
+msgid "White"
+msgstr "白"
+
+msgid "Yellow"
+msgstr "黄"

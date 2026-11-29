@@ -1,0 +1,64 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"
+msgstr "アプリが位置情報を取得できるようにします。GPSおよび/またはgeoiplookup.ioを使用します"
+
+msgid "App location access:"
+msgstr "アプリの位置情報へのアクセス:"
+
+msgid "Back"
+msgstr "戻る"
+
+msgid "Connecting"
+msgstr "接続中"
+
+msgid "Enable Mesh?"
+msgstr "メッシュを有効にしますか?"
+
+msgid "Failed to connect"
+msgstr "接続できませんでした"
+
+msgid "Finish"
+msgstr "完了"
+
+msgid "It's time to set up your {}!"
+msgstr "{} をセットアップしましょう!"
+
+msgid "Let's connect to a Wi-Fi access point."
+msgstr "Wi-Fiアクセスポイントに接続しましょう。"
+
+msgid "Location Services"
+msgstr "位置情報サービス"
+
+msgid "No Wi-Fi available."
+msgstr "利用できるWi-Fiがありません。"
+
+msgid "Scanning"
+msgstr "スキャン中"
+
+msgid "Set time from satellite at boot?"
+msgstr "起動時に衛星から時刻を設定しますか?"
+
+msgid "Setup Complete"
+msgstr "セットアップ完了"
+
+msgid "Skip"
+msgstr "スキップ"
+
+msgid "Time Zone"
+msgstr "タイムゾーン"
+
+msgid "Time from satellite"
+msgstr "衛星からの時刻"
+
+msgid "Welcome"
+msgstr "ようこそ"
+
+msgid "Wi-Fi Setup"
+msgstr "Wi-Fiの設定"
+
+msgid "You're all set."
+msgstr "準備が完了しました。"

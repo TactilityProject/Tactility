@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "24-hour format"
+msgstr "24時間表示"
+
+msgid "Date format"
+msgstr "日付の形式"
+
+msgid "Satellite sync at boot"
+msgstr "起動時に衛星と同期"
+
+msgid "Requires location services"
+msgstr "位置情報サービスが必要です"
+
+msgid "Sets the clock once after boot"
+msgstr "起動後に一度時計を設定します"
+
+msgid "Time & Date"
+msgstr "日付と時刻"
+
+msgid "Timezone"
+msgstr "タイムゾーン"
+
+msgid "not set"
+msgstr "未設定"

@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Accept"
+msgstr "수락"
+
+msgid "Fingerprint"
+msgstr "지문"
+
+msgid "Fingerprint: {}"
+msgstr "지문: {}"
+
+msgid "Reject"
+msgstr "거부"
+
+msgid "Remote access"
+msgstr "원격 접근"
+
+msgid "{} at {} requests {} access."
+msgstr "{} ({})이(가) {} 접근을 요청합니다."

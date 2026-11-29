@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "All"
+msgstr "すべて"
+
+msgid "Cannot reach server"
+msgstr "サーバーに接続できません"
+
+msgid "Failed to load content"
+msgstr "コンテンツを読み込めませんでした"
+
+msgid "Installed"
+msgstr "インストール済み"
+
+msgid "No Internet Connection"
+msgstr "インターネットに接続されていません"
+
+msgid "No apps found"
+msgstr "アプリが見つかりません"
+
+msgid "No installed apps"
+msgstr "インストール済みのアプリはありません"
+
+msgid "No updates available"
+msgstr "利用可能なアップデートはありません"
+
+msgid "Search apps"
+msgstr "アプリを検索"
+
+msgid "Update available"
+msgstr "アップデートあり"
+
+msgid "Update failed"
+msgstr "アップデートに失敗しました"
+
+msgid "Updates"
+msgstr "アップデート"
+
+msgid "{} app failed to update: {}"
+msgstr "{} 個のアプリをアップデートできませんでした: {}"
+
+msgid "{} apps failed to update: {}"
+msgstr "{} 個のアプリをアップデートできませんでした: {}"

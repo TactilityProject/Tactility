@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Available at {}\nFingerprint: {}"
+msgstr "{} で利用可能\nフィンガープリント: {}"
+
+msgid "Development"
+msgstr "開発"
+
+msgid "Service disabled"
+msgstr "サービスは無効です"
+
+msgid "Trusted"
+msgstr "信頼済み"
+
+msgid "Unknown"
+msgstr "不明"
+
+msgid "Waiting for IP..."
+msgstr "IPを待っています..."
+
+msgid "Waiting for connection..."
+msgstr "接続を待っています..."

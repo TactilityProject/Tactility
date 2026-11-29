@@ -1,0 +1,31 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Failed to start: {}"
+msgstr "시작하지 못했습니다: {}"
+
+msgid "Failed to stop: {}"
+msgstr "중지하지 못했습니다: {}"
+
+msgid "Kernel"
+msgstr "커널"
+
+msgid "Modules"
+msgstr "모듈"
+
+msgid "No installed modules"
+msgstr "설치된 모듈이 없습니다"
+
+msgid "Start"
+msgstr "시작"
+
+msgid "Started"
+msgstr "시작됨"
+
+msgid "Stop"
+msgstr "중지"
+
+msgid "Stopped"
+msgstr "중지됨"

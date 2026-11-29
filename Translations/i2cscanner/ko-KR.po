@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "I2C interface not available"
+msgstr "I2C 인터페이스를 사용할 수 없습니다"
+
+msgid "No devices found"
+msgstr "기기를 찾을 수 없습니다"
+
+msgid "{} device found"
+msgstr "기기 {}개를 찾았습니다"
+
+msgid "{} devices found"
+msgstr "기기 {}개를 찾았습니다"

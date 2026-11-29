@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Camera"
+msgstr "카메라"
+
+msgid "Camera Started..."
+msgstr "카메라가 시작되었습니다..."
+
+msgid "Capture failed: cannot write file"
+msgstr "촬영 실패: 파일을 쓸 수 없습니다"
+
+msgid "Capture failed: driver unavailable"
+msgstr "촬영 실패: 드라이버를 사용할 수 없습니다"
+
+msgid "Capture failed: encode error"
+msgstr "촬영 실패: 인코딩 오류"
+
+msgid "Capturing..."
+msgstr "촬영 중..."
+
+msgid "Saved: {}"
+msgstr "저장됨: {}"

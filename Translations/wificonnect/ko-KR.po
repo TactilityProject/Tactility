@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Connection failed"
+msgstr "연결 실패"
+
+msgid "Network"
+msgstr "네트워크"
+
+msgid "Password"
+msgstr "비밀번호"
+
+msgid "Password too long"
+msgstr "비밀번호가 너무 깁니다"
+
+msgid "Remember"
+msgstr "기억하기"
+
+msgid "SSID too long"
+msgstr "SSID가 너무 깁니다"
+
+msgid "Wi-Fi Connect"
+msgstr "Wi-Fi 연결"

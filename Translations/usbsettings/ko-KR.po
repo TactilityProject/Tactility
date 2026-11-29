@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Reboot"
+msgstr "재부팅"
+
+msgid "USB drive mode"
+msgstr "USB 드라이브 모드"
+
+msgid "USB drive mode (SD card)"
+msgstr "USB 드라이브 모드 (SD 카드)"
+
+msgid "USB drive mode (internal)"
+msgstr "USB 드라이브 모드 (내부)"
+
+msgid "USB driver not supported"
+msgstr "USB 드라이버가 지원되지 않습니다"
+
+msgid "USB host"
+msgstr "USB 호스트"
+
+msgid "USB host failed to start. Reboot the device to enable it."
+msgstr "USB 호스트를 시작하지 못했습니다. 사용하려면 기기를 재부팅하세요."
+
+msgid "USB storage not available"
+msgstr "USB 저장소를 사용할 수 없습니다"

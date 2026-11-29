@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Audio"
+msgstr "オーディオ"
+
+msgid "Microphone"
+msgstr "マイク"
+
+msgid "Mute"
+msgstr "ミュート"
+
+msgid "No audio hardware available"
+msgstr "オーディオハードウェアがありません"
+
+msgid "No supported audio controls"
+msgstr "対応しているオーディオ操作がありません"
+
+msgid "Speaker"
+msgstr "スピーカー"
+
+msgid "Volume"
+msgstr "音量"
