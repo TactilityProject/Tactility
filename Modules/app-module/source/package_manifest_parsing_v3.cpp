@@ -69,6 +69,25 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
         return ERROR_INVALID_ARGUMENT;
     }
 
+    // Optional: take the binary from another installed package's bin/<platform>/.
+    out_binding.binary_package[0] = '\0';
+    const auto package_iterator = properties.find(prefix + "binary.package");
+    if (package_iterator != properties.end()) {
+        const std::string& binary_package = package_iterator->second;
+        if (!app_manifest_id_is_valid(binary_package.c_str())) {
+            LOG_E(TAG, "Invalid %sbinary.package", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+        if (!app_package_manifest_copy_bounded(
+                out_binding.binary_package,
+                sizeof(out_binding.binary_package),
+                binary_package
+            )) {
+            LOG_E(TAG, "%sbinary.package too long", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+    }
+
     std::string name;
     if (!app_package_manifest_get_value(properties, prefix + "name", name)) {
         return ERROR_INVALID_ARGUMENT;

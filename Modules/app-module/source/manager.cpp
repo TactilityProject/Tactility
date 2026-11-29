@@ -430,6 +430,22 @@ InstallPathRegistry& install_path_registry() {
 
 } // namespace
 
+bool app_manager_find_scanned_app_path(const char* app_id, std::string& out_path) {
+    auto& registry = install_path_registry();
+    mutex_lock(&registry.mutex);
+    for (const auto& [id, record] : registry.scanned) {
+        for (const auto& manifest : record->owned.manifests) {
+            if (std::strcmp(manifest.id, app_id) == 0) {
+                out_path = record->path;
+                mutex_unlock(&registry.mutex);
+                return true;
+            }
+        }
+    }
+    mutex_unlock(&registry.mutex);
+    return false;
+}
+
 extern "C" {
 
 error_t app_manager_install_path_add(const char* path) {

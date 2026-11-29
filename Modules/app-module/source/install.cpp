@@ -250,6 +250,8 @@ struct InstalledPackageRecord {
 
 struct InstallRegistry {
     std::unordered_map<std::string, std::unique_ptr<InstalledPackageRecord>> apps;
+    /** app id -> package install directory, independent of where the binary lives. */
+    std::unordered_map<std::string, std::string> app_paths;
     Mutex mutex {};
 
     InstallRegistry() { mutex_construct(&mutex); }
@@ -314,8 +316,28 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
         return add_package_result;
     }
 
+    for (size_t i = 0; i < count; i++) {
+        registry.app_paths[manifests[i].id] = install_path;
+    }
+
     registry.apps[package.id] = std::move(record);
     return ERROR_NONE;
+}
+
+/**
+ * Looks up the package install directory of an app id. Unlike the binary path, this is
+ * valid when the app's binary is shared from another package.
+ */
+bool app_install_find_app_path_internal(const char* app_id, std::string& out_path) {
+    auto& registry = install_registry();
+    mutex_lock(&registry.mutex);
+    const auto iterator = registry.app_paths.find(app_id);
+    const bool found = iterator != registry.app_paths.end();
+    if (found) {
+        out_path = iterator->second;
+    }
+    mutex_unlock(&registry.mutex);
+    return found;
 }
 
 // Stops every currently-running instance of the manifest identified by @a manifest_id. Collects
@@ -355,6 +377,7 @@ error_t uninstall_locked(const std::string& package_id) {
     }
 
     for (const auto& manifest : iterator->second->owned.manifests) {
+        registry.app_paths.erase(manifest.id);
         // Can't uninstall in-memory apps
         if (manifest.location.type != APP_LOCATION_PATH) {
             continue;
@@ -372,6 +395,10 @@ error_t uninstall_locked(const std::string& package_id) {
 // endregion
 
 } // namespace
+
+bool app_install_find_app_path(const char* app_id, std::string& out_path) {
+    return app_install_find_app_path_internal(app_id, out_path);
+}
 
 extern "C" {
 

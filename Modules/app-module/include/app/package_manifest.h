@@ -24,6 +24,9 @@ typedef char PackageId[PACKAGE_MANIFEST_ID_LENGTH + 1];
 /** Character count, excluding null terminator, for AppManifestBinding::binary. */
 #define APP_MANIFEST_BINARY_LENGTH 31
 
+/** Character count, excluding null terminator, for AppManifestBinding::binary_package. */
+#define APP_MANIFEST_BINARY_PACKAGE_LENGTH PACKAGE_MANIFEST_ID_LENGTH
+
 /** Largest number of AppManifest entries package_manifest_parse() can produce from a single
  * manifest.properties file. */
 #define PACKAGE_MANIFEST_MAX_APP_MANIFESTS 32
@@ -92,6 +95,8 @@ struct PackageSummary {
 struct AppManifestBinding {
     struct AppManifest manifest;
     char binary[APP_MANIFEST_BINARY_LENGTH + 1];
+    /** Optional package id whose bin/<platform>/ directory holds `binary` (shared runner). */
+    char binary_package[APP_MANIFEST_BINARY_PACKAGE_LENGTH + 1];
 };
 
 /**
