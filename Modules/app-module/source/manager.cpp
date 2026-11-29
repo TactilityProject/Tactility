@@ -5,6 +5,7 @@
 #include <app/private/fd_table.h>
 #include <app/private/fs.h>
 #include <app/private/ledger.h>
+#include <app/private/binary_path.h>
 #include <app/private/install_paths.h>
 #include <app/private/manager_internal.h>
 #include <app/private/manifest_set.h>
@@ -179,6 +180,16 @@ error_t app_manager_find_file_handler(const char* path, AppId* out_app_id) {
 
 namespace {
 
+bool app_is_compatible_locked(const AppLedger& ledger, const std::string& app_id) {
+    for (const auto& [package_id, record] : ledger.packages) {
+        if (std::ranges::find(record.app_ids, app_id) != record.app_ids.end()) {
+            return record.compatible;
+        }
+    }
+    // No package owns it (e.g. an in-memory test app); there is no package compatibility to apply.
+    return true;
+}
+
 bool extension_matches(const std::string& registered, const char* requested) {
     if (requested == nullptr) {
         return false;
@@ -208,6 +219,10 @@ error_t app_manager_find_extension_handler(const char* extension, AppId* out_app
     mutex_lock(&ledger.mutex);
     const std::string* best = nullptr;
     for (const auto& [id, extras] : ledger.extras) {
+        // A handler has to be a built-in binary, and its package has to run on this device.
+        if (app_binary_is_file(extras.binary) || !app_is_compatible_locked(ledger, id)) {
+            continue;
+        }
         for (const auto& registered : extras.extensions) {
             if (extension_matches(registered, extension)) {
                 if (best == nullptr || id < *best) {

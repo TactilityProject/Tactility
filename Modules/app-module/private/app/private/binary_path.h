@@ -5,6 +5,7 @@
 #include <sdkconfig.h>
 #endif
 
+#include <cstring>
 #include <string>
 
 // Resolves an AppManifestBinding::binary filename (without extension) to its installed path
@@ -21,18 +22,32 @@ inline std::string app_resolve_binary_path(const std::string& install_dir, const
 #endif
 }
 
-/** @return the file extension after the last dot in the file name, or nullptr for a plain name. */
-inline const char* app_binary_file_extension(const std::string& binary) {
-    const size_t slash = binary.rfind('/');
-    const size_t dot = binary.rfind('.');
-    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+/**
+ * @return the file extension after the last dot in the file name, or nullptr for a plain name.
+ * The pointer stays inside @a binary, so it is valid for as long as the argument is.
+ */
+inline const char* app_binary_file_extension(const char* binary) {
+    if (binary == nullptr) {
         return nullptr;
     }
-    return binary.c_str() + dot + 1;
+    const char* slash = std::strrchr(binary, '/');
+    const char* dot = std::strrchr(binary, '.');
+    if (dot == nullptr || (slash != nullptr && dot < slash)) {
+        return nullptr;
+    }
+    return dot + 1;
+}
+
+inline const char* app_binary_file_extension(const std::string& binary) {
+    return app_binary_file_extension(binary.c_str());
+}
+
+inline bool app_binary_is_file(const char* binary) {
+    return app_binary_file_extension(binary) != nullptr;
 }
 
 inline bool app_binary_is_file(const std::string& binary) {
-    return app_binary_file_extension(binary) != nullptr;
+    return app_binary_file_extension(binary.c_str()) != nullptr;
 }
 
 /** Resolves an extension-based app's file inside its install directory. */

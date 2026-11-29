@@ -224,7 +224,8 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
             extension_index
         );
         if (error != std::errc {} || end != suffix.data() + suffix.size() ||
-            extension_index >= APP_MANIFEST_MAX_EXTENSIONS) {
+            extension_index >= APP_MANIFEST_MAX_EXTENSIONS ||
+            suffix != std::to_string(extension_index)) {
             LOG_E(TAG, "Invalid %s%s", prefix.c_str(), key.c_str() + prefix.size());
             return ERROR_INVALID_ARGUMENT;
         }
@@ -379,7 +380,8 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
             dependency_index
         );
         if (error != std::errc {} || end != suffix.data() + suffix.size() ||
-            dependency_index >= PACKAGE_MANIFEST_MAX_DEPENDENCIES) {
+            dependency_index >= PACKAGE_MANIFEST_MAX_DEPENDENCIES ||
+            suffix != std::to_string(dependency_index)) {
             LOG_E(TAG, "Invalid %s", key.c_str());
             return ERROR_INVALID_ARGUMENT;
         }

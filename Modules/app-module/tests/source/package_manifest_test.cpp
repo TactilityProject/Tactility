@@ -240,6 +240,11 @@ TEST_CASE("package manifest v3: an invalid extension rejects the manifest") {
         PackageManifest package {};
         CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
     }
+
+    auto properties = minimal_v3_properties();
+    properties["app.0.extension.00"] = "lua";
+    PackageManifest package {};
+    CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
 }
 
 TEST_CASE("package manifest v3: an app binary can be a file path with an extension") {
@@ -287,6 +292,10 @@ TEST_CASE("package manifest v3: invalid or too many dependencies reject the mani
     }
     PackageManifest package {};
     CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+
+    auto non_canonical = minimal_v3_properties();
+    non_canonical["dependency.00"] = "dep.package";
+    CHECK_EQ(parse(non_canonical, package), ERROR_INVALID_ARGUMENT);
 }
 
 TEST_CASE("package manifest v3: too many extensions reject the manifest") {
