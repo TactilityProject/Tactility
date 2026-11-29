@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <app/install.h>
 #include <app/manifest.h>
 #include <app/package_manifest.h>
 #include <app/private/binary_path.h>
+#include <app/private/install_paths.h>
 
 #include <tactility/Allocator.hpp>
-#include <tactility/paths.h>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -27,15 +27,19 @@ struct AppManifestSet {
         locations.resize(count);
         for (size_t i = 0; i < count; i++) {
             manifests[i] = bindings[i].manifest;
+            std::memcpy(manifests[i].binary, bindings[i].binary, sizeof(manifests[i].binary));
+            std::memcpy(
+                manifests[i].binary_package,
+                bindings[i].binary_package,
+                sizeof(manifests[i].binary_package)
+            );
 
             std::string binary_directory = install_dir;
             if (bindings[i].binary_package[0] != '\0') {
-                char shared_path[FILE_MAX_PATH_STRING_LENGTH];
-                if (app_get_install_path(
-                        bindings[i].binary_package,
-                        shared_path,
-                        sizeof(shared_path)
-                    ) == ERROR_NONE) {
+                std::string shared_path;
+                // Looks in both the installed and the boot-scanned registries, and records the
+                // provider's actual location (which can be on another mount).
+                if (app_paths_find_package_install_directory(bindings[i].binary_package, shared_path)) {
                     binary_directory = shared_path;
                 }
             }

@@ -19,6 +19,12 @@ typedef char AppId[APP_MANIFEST_ID_LENGTH + 1];
 // Character count, excluding null terminator
 #define APP_MANIFEST_NAME_LENGTH 32
 
+/** Character count, excluding null terminator, for a package-side binary filename. */
+#define APP_MANIFEST_BINARY_LENGTH 31
+
+/** Character count, excluding null terminator, for the package that provides a binary. */
+#define APP_MANIFEST_BINARY_PACKAGE_LENGTH APP_MANIFEST_ID_LENGTH
+
 /** Broad classification of an app, used for grouping/launcher presentation. */
 enum AppCategory {
     APP_CATEGORY_SYSTEM,
@@ -69,6 +75,12 @@ struct AppManifest {
     uint8_t flags;
     /** Stack allocation config for this app's task. */
     struct AppStackConfig stack;
+    /** When non-empty, bin/<platform>/<binary> is resolved from this package instead of
+     * the app's own install directory. Used by the scheduler at launch, so a provider
+     * that is installed after this app still resolves. */
+    char binary_package[APP_MANIFEST_BINARY_PACKAGE_LENGTH + 1];
+    /** Binary filename used with binary_package. Empty when binary_package is empty. */
+    char binary[APP_MANIFEST_BINARY_LENGTH + 1];
 };
 
 bool app_manifest_id_is_valid(const char* id);

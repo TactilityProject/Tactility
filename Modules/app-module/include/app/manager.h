@@ -69,6 +69,9 @@ typedef void (*AppPackageListenerFn)(void* context);
 
 /**
  * Registers a listener for app_manager_add_package() and app_manager_remove_package().
+ * The listener runs synchronously on the thread that changes the package. Read-only path
+ * lookups (app_paths_get_install_directory/app_paths_get_assets_directory) are safe;
+ * installing or uninstalling a package from a listener is not.
  * @retval ERROR_ALREADY_EXISTS the same listener and context are registered already
  * @retval ERROR_NONE on success
  */

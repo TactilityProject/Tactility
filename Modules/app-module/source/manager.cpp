@@ -5,6 +5,7 @@
 #include <app/private/fd_table.h>
 #include <app/private/fs.h>
 #include <app/private/ledger.h>
+#include <app/private/install_paths.h>
 #include <app/private/manager_internal.h>
 #include <app/private/manifest_set.h>
 #include <app/private/module_loader.h>
@@ -444,6 +445,18 @@ bool app_manager_find_scanned_app_path(const char* app_id, std::string& out_path
     }
     mutex_unlock(&registry.mutex);
     return false;
+}
+
+bool app_manager_find_scanned_package_path(const char* package_id, std::string& out_path) {
+    auto& registry = install_path_registry();
+    mutex_lock(&registry.mutex);
+    const auto iterator = registry.scanned.find(package_id);
+    const bool found = iterator != registry.scanned.end();
+    if (found) {
+        out_path = iterator->second->path;
+    }
+    mutex_unlock(&registry.mutex);
+    return found;
 }
 
 extern "C" {

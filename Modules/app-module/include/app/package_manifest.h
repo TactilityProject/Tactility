@@ -21,12 +21,6 @@ extern "C" {
 /** Fixed-capacity buffer for a PackageManifest::id value - always NUL-terminated. */
 typedef char PackageId[PACKAGE_MANIFEST_ID_LENGTH + 1];
 
-/** Character count, excluding null terminator, for AppManifestBinding::binary. */
-#define APP_MANIFEST_BINARY_LENGTH 31
-
-/** Character count, excluding null terminator, for AppManifestBinding::binary_package. */
-#define APP_MANIFEST_BINARY_PACKAGE_LENGTH PACKAGE_MANIFEST_ID_LENGTH
-
 /** Largest number of AppManifest entries package_manifest_parse() can produce from a single
  * manifest.properties file. */
 #define PACKAGE_MANIFEST_MAX_APP_MANIFESTS 32

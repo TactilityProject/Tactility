@@ -2,6 +2,7 @@
 #include <app/install.h>
 
 #include <app/manager.h>
+#include <app/private/install_paths.h>
 #include <app/package_manifest.h>
 
 #include <app/private/fs.h>
@@ -14,6 +15,7 @@
 #include <tactility/Allocator.hpp>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
 
@@ -252,9 +254,11 @@ struct InstallRegistry {
     std::unordered_map<std::string, std::unique_ptr<InstalledPackageRecord>> apps;
     /** app id -> package install directory, independent of where the binary lives. */
     std::unordered_map<std::string, std::string> app_paths;
-    Mutex mutex {};
+    // Recursive: package listeners run while the registry is locked and may look up
+    // app/package paths, which lock this same mutex.
+    RecursiveMutex mutex {};
 
-    InstallRegistry() { mutex_construct(&mutex); }
+    InstallRegistry() { recursive_mutex_construct(&mutex); }
 };
 
 InstallRegistry& install_registry() {
@@ -330,13 +334,13 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
  */
 bool app_install_find_app_path_internal(const char* app_id, std::string& out_path) {
     auto& registry = install_registry();
-    mutex_lock(&registry.mutex);
+    recursive_mutex_lock(&registry.mutex);
     const auto iterator = registry.app_paths.find(app_id);
     const bool found = iterator != registry.app_paths.end();
     if (found) {
         out_path = iterator->second;
     }
-    mutex_unlock(&registry.mutex);
+    recursive_mutex_unlock(&registry.mutex);
     return found;
 }
 
@@ -398,6 +402,25 @@ error_t uninstall_locked(const std::string& package_id) {
 
 bool app_install_find_app_path(const char* app_id, std::string& out_path) {
     return app_install_find_app_path_internal(app_id, out_path);
+}
+
+bool app_install_find_package_path(const char* package_id, std::string& out_path) {
+    auto& registry = install_registry();
+    recursive_mutex_lock(&registry.mutex);
+    const auto iterator = registry.apps.find(package_id);
+    const bool found = iterator != registry.apps.end();
+    if (found) {
+        out_path = iterator->second->path;
+    }
+    recursive_mutex_unlock(&registry.mutex);
+    return found;
+}
+
+bool app_paths_find_package_install_directory(const char* package_id, std::string& out_path) {
+    if (app_install_find_package_path(package_id, out_path)) {
+        return true;
+    }
+    return app_manager_find_scanned_package_path(package_id, out_path);
 }
 
 extern "C" {
@@ -470,7 +493,7 @@ static error_t install_package(const char* source_path) {
     }
 
     auto& registry = install_registry();
-    mutex_lock(&registry.mutex);
+    recursive_mutex_lock(&registry.mutex);
 
     // Refused before anything is replaced or moved into place. Checked with the registry locked,
     // so another install can't register one of these ids between this check and the registration.
@@ -479,7 +502,7 @@ static error_t install_package(const char* source_path) {
             LOG_E(TAG, "Install failed: app '%s' is installed by another package already", binding.manifest.id);
             delete_recursively(staging_path);
             release_staging_lock(staging_path);
-            mutex_unlock(&registry.mutex);
+            recursive_mutex_unlock(&registry.mutex);
             return ERROR_ALREADY_EXISTS;
         }
     }
@@ -497,7 +520,7 @@ static error_t install_package(const char* source_path) {
         LOG_E(TAG, "Install failed: the installed %s can't be replaced: %s", package.id, error_to_string(replace_result));
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
-        mutex_unlock(&registry.mutex);
+        recursive_mutex_unlock(&registry.mutex);
         return replace_result;
     }
 
@@ -508,7 +531,7 @@ static error_t install_package(const char* source_path) {
         LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", staging_path.c_str(), final_path.c_str());
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
-        mutex_unlock(&registry.mutex);
+        recursive_mutex_unlock(&registry.mutex);
         return ERROR_NOT_FOUND;
     }
     release_staging_lock(staging_path);
@@ -527,7 +550,7 @@ static error_t install_package(const char* source_path) {
             add_result = module_result;
         }
     }
-    mutex_unlock(&registry.mutex);
+    recursive_mutex_unlock(&registry.mutex);
 
     return add_result;
 }
@@ -555,9 +578,9 @@ error_t app_uninstall(const char* app_id) {
     LOG_I(TAG, "Uninstalling app %s", app_id);
 
     auto& registry = install_registry();
-    mutex_lock(&registry.mutex);
+    recursive_mutex_lock(&registry.mutex);
     error_t error = uninstall_locked(app_id);
-    mutex_unlock(&registry.mutex);
+    recursive_mutex_unlock(&registry.mutex);
 
     if (error == ERROR_NOT_FOUND) {
         error = app_manager_install_path_uninstall(app_id);

@@ -3,8 +3,10 @@
 #include <app/loader.h>
 #include <app/memory.h>
 #include <app/private/arguments.h>
+#include <app/private/binary_path.h>
 #include <app/private/event.h>
 #include <app/private/fd_table.h>
+#include <app/private/install_paths.h>
 #include <app/private/ledger.h>
 #include <app/private/resources.h>
 #include <app/private/scheduler.h>
@@ -20,12 +22,14 @@
 #include <tactility/log.h>
 #include <tactility/delay.h>
 #include <tactility/memory.h>
+#include <tactility/paths.h>
 #include <tactility/time.h>
 
 #include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <new>
 
 constexpr auto* TAG = "app_scheduler";
@@ -404,7 +408,32 @@ bool has_cleanup_flag(const char* manifest_id) {
 extern "C" {
 
 error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext* start_context) {
-    const AppLocation location = start_context->location;
+    AppLocation location = start_context->location;
+    char resolved_binary[FILE_MAX_PATH_STRING_LENGTH];
+
+    // Resolve a shared binary now, not when the package was registered: the provider may
+    // have been installed, updated or removed since then.
+    if (start_context->binary_package[0] != '\0' && start_context->binary[0] != '\0') {
+        std::string provider_directory;
+        if (!app_paths_find_package_install_directory(start_context->binary_package, provider_directory)) {
+            LOG_E(
+                TAG,
+                "[instance %lu] Provider package not installed: %s",
+                app_instance_id,
+                start_context->binary_package
+            );
+            return ERROR_NOT_FOUND;
+        }
+
+        const std::string resolved = app_resolve_binary_path(provider_directory, start_context->binary);
+        if (resolved.size() >= sizeof(resolved_binary)) {
+            LOG_E(TAG, "[instance %lu] Shared binary path is too long", app_instance_id);
+            return ERROR_BUFFER_OVERFLOW;
+        }
+        memcpy(resolved_binary, resolved.c_str(), resolved.size() + 1);
+        location = { APP_LOCATION_PATH, resolved_binary };
+    }
+
     const AppStackConfig stack = start_context->stack;
     const int argc = start_context->argc;
 

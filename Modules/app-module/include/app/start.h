@@ -39,6 +39,11 @@ struct AppStartContext {
     AppInstanceId parent_id;
     /** NULL-terminated array of "KEY=VALUE" strings, like POSIX environ. */
     char* const* environment;
+    /** Mirrors AppManifest::binary_package. The scheduler resolves the location from the
+     * provider at launch, so a provider installed after registration is picked up. */
+    char binary_package[APP_MANIFEST_BINARY_PACKAGE_LENGTH + 1];
+    /** Mirrors AppManifest::binary, used with binary_package. */
+    char binary[APP_MANIFEST_BINARY_LENGTH + 1];
 };
 
 /** Builds a context for starting a manifest already registered via app_manager_add(). */
