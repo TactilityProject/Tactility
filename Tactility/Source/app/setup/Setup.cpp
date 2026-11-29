@@ -238,8 +238,11 @@ void onContinueClicked(lv_event_t* event) {
         case Phase::Done: {
             // Queued after the changes of the steps, so the marker is only saved once they were
             const auto appInstanceId = ctx->appInstanceId;
-            const bool languageNotSaved = ctx->pendingPackLanguage >= 0;
-            runOnAppTask(ctx, [appInstanceId, languageNotSaved] {
+            runOnAppTask(ctx, [ctx, appInstanceId] {
+                // Read here, after a language pick that was queued before this ran
+                lvgl_lock();
+                const bool languageNotSaved = ctx->pendingPackLanguage >= 0;
+                lvgl_unlock();
                 // The language of a pack that wasn't installed was only shown in the Setup
                 if (languageNotSaved) {
                     localisation_set_locale(settings::toString(settings::getLanguage()).c_str());

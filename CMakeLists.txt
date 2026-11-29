@@ -160,6 +160,13 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     if(CONFIG_IDF_TARGET_ARCH_RISCV)
         idf_build_set_property(COMPILE_OPTIONS "-fno-omit-frame-pointer" APPEND)
     endif()
+
+    # The locale, stream and floating point formatting code of libstdc++ takes about 200 KiB, see the script
+    idf_build_get_property(TACTILITY_ELF EXECUTABLE)
+    add_custom_command(TARGET ${TACTILITY_ELF} POST_BUILD
+        COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/check-libstdcxx.py" "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map"
+        VERBATIM
+    )
 endif ()
 
 # Defined as regular project for PC and component for ESP

@@ -62,7 +62,10 @@ error_t location_settings_save(const LocationSettings* settings) {
     if (file == nullptr) {
         return ERROR_RESOURCE;
     }
-    properties_file_set(file, KEY_ENABLED, settings->enabled ? "true" : "false");
+    // Only a choice that was made is saved, so a save of the precision alone doesn't make it look like one
+    if (settings->configured) {
+        properties_file_set(file, KEY_ENABLED, settings->enabled ? "true" : "false");
+    }
     properties_file_set(file, KEY_PRECISION, settings->precision == LOCATION_PRECISION_APPROXIMATE ? PRECISION_APPROXIMATE : PRECISION_PRECISE);
     return properties_file_close(file);
 }

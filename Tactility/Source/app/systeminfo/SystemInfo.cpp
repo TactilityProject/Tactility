@@ -21,7 +21,7 @@
 #include <cstring>
 #include <ctime>
 #include <strings.h>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <memory>
 #include <utility>
 #include <cctype>
@@ -99,9 +99,9 @@ tt::std::string getStorageValue(StorageUnit unit, uint64_t bytes) {
         case Kilobytes:
             return ::std::to_string(bytes / 1024).c_str();
         case Megabytes:
-            return ::std::format("{:.1f}", static_cast<float>(bytes) / 1024.f / 1024.f).c_str();
+            return tt::string::format("%.1f", static_cast<double>(bytes) / 1024.0 / 1024.0).c_str();
         case Gigabytes:
-            return ::std::format("{:.1f}", static_cast<float>(bytes) / 1024.f / 1024.f / 1024.f).c_str();
+            return tt::string::format("%.1f", static_cast<double>(bytes) / 1024.0 / 1024.0 / 1024.0).c_str();
         default:
             ::std::unreachable();
     }

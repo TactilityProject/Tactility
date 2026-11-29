@@ -1,6 +1,6 @@
 #define L10N_APP "btmanage"
 #include <Tactility/i18n/AppDomain.h>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <string>
 
 #include <lvgl/lvgl.h>
@@ -101,8 +101,8 @@ static lv_obj_t* createSection(lv_obj_t* parent, const char* title) {
 void View::createPeerListItem(lv_obj_t* list, const BluetoothPeer& record, bool isPaired, size_t index) {
     const auto percentage = mapRssiToPercentage(record.rssi);
     const auto label = record.name[0] == '\0'
-        ? i18n::format(tr("Unknown ({}) {}%"), { std::format("{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", record.addr[0], record.addr[1], record.addr[2], record.addr[3], record.addr[4], record.addr[5]), std::to_string(percentage) })
-        : std::format("{} {}%", record.name, percentage);
+        ? i18n::format(tr("Unknown ({}) {}%"), { tt::string::format("%02x%02x%02x%02x%02x%02x", record.addr[0], record.addr[1], record.addr[2], record.addr[3], record.addr[4], record.addr[5]), std::to_string(percentage) })
+        : tt::string::format("%s %u%%", record.name, static_cast<unsigned>(percentage));
 
     auto* button = lvgl_list_add_button(list, nullptr, label.c_str());
 

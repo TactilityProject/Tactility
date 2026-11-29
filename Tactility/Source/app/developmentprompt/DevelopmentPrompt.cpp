@@ -20,7 +20,6 @@
 #include <lvgl/grid_navigation.h>
 #include <lvgl/widgets/toolbar.h>
 
-#include <format>
 #include <string>
 
 namespace tt::app::developmentprompt {

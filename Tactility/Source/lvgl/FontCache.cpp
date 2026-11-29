@@ -21,7 +21,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <sys/stat.h>
-#include <format>
+#include <tactility/string/Format.hpp>
 
 namespace tt::lvgl {
 
@@ -35,7 +35,7 @@ static const std::string& getCacheDirectory() {
             LOG_W(TAG, "No data path available, generated fonts won't be cached");
             return std::string();
         }
-        auto path = std::format("{}/cache/fonts", data_path);
+        auto path = tt::string::format("%s/cache/fonts", data_path);
         if (!file::findOrCreateDirectory(path, 0777)) {
             LOG_W(TAG, "Failed to create %s", path.c_str());
             return std::string();
@@ -77,7 +77,7 @@ uint8_t getGeneratedFontBpp() {
 }
 
 std::string getCachedFontFileName(const char* prefix, const char* name, uint16_t size, uint8_t bpp, uint32_t version) {
-    return std::format("{}{}_{}_{}bpp_{:08x}.bin", prefix, name, size, bpp, version);
+    return tt::string::format("%s%s_%u_%ubpp_%08lx.bin", prefix, name, static_cast<unsigned>(size), static_cast<unsigned>(bpp), static_cast<unsigned long>(version));
 }
 
 void deleteStaleCachedFonts(const char* prefix, const std::vector<std::string>& currentFileNames) {

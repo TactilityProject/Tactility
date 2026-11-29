@@ -34,7 +34,6 @@
 #include <lvgl/widgets/toolbar.h>
 
 #include <atomic>
-#include <format>
 #include <string>
 
 namespace tt::app::appearancesettings {

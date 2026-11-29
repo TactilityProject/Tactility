@@ -44,7 +44,6 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#include <format>
 #include <unistd.h>
 #include <vector>
 

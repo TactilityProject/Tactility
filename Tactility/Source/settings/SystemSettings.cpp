@@ -12,13 +12,13 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 
-#include <format>
+#include <tactility/string/Format.hpp>
 
 namespace tt::settings {
 
 constexpr auto* TAG = "SystemSettings";
 
-constexpr auto* FILE_PATH_FORMAT = "{}/settings/system.properties";
+constexpr auto* FILE_PATH_FORMAT = "%s/settings/system.properties";
 
 struct CachedSettings {
     /** Guards the cache, and makes a load and save of updateSystemSettings() one step */
@@ -37,12 +37,12 @@ static CachedSettings& cache() {
 }
 
 static bool hasSystemSettingsFile() {
-    auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
+    auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
     return file_exists(file_path.c_str());
 }
 
 static bool loadSystemSettingsFromFile(SystemSettings& properties) {
-    auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
+    auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
     LOG_I(TAG, "System settings loading from %s", file_path.c_str());
     std::map<std::string, std::string> map;
     if (!file::loadPropertiesFile(file_path, map)) {
@@ -92,7 +92,7 @@ static bool loadLocked(SystemSettings& properties) {
 }
 
 static bool saveLocked(const SystemSettings& properties) {
-    auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
+    auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
     std::map<std::string, std::string> map;
     map["language"] = toString(properties.language);
     map["timeFormat24h"] = properties.timeFormat24h ? "true" : "false";

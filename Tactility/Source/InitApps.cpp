@@ -31,7 +31,7 @@
 #include <tactility/filesystem/file_system.h>
 #include <tactility/log.h>
 
-#include <format>
+#include <tactility/string/Format.hpp>
 
 namespace tt {
 
@@ -238,7 +238,7 @@ static void registerInstalledAppsFromFileSystems() {
         if (!file_system_is_mounted(fs)) return true;
         char path[128];
         if (file_system_get_path(fs, path, sizeof(path)) != ERROR_NONE) return true;
-        const auto app_path = std::format("{}/tactility/app", path);
+        const auto app_path = tt::string::format("%s/tactility/app", path);
         if (directory_exists(app_path.c_str())) {
             LOG_I(TAG, "Registering install path %s", app_path.c_str());
             app_manager_install_path_add(app_path.c_str());
