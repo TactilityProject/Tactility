@@ -7,6 +7,7 @@
 #include <app/start.h>
 #include <app/stream.h>
 
+#include <tactility/Memory.hpp>
 #include <tactility/log.h>
 
 #include <tactility/freertos/freertos.h>
@@ -31,6 +32,12 @@ struct InputSignal {
     uint32_t bit;
 };
 
+/** The buffers of the shell's streams, in external RAM when there is any */
+struct StreamBuffers {
+    uint8_t stdinBuffer[256];
+    uint8_t stdoutBuffer[1024];
+};
+
 void signalInput(void* context) {
     auto* signal = static_cast<InputSignal*>(context);
     task_event_group_signal(signal->group, signal->bit);
@@ -39,8 +46,12 @@ void signalInput(void* context) {
 } // namespace
 
 void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t renderTask) {
-    static uint8_t stdinBuffer[256];
-    static uint8_t stdoutBuffer[1024];
+    auto* buffers = tt::newObject<StreamBuffers>();
+    if (buffers == nullptr) {
+        LOG_E(TAG, "Out of memory");
+        *stopRequested = true;
+        return;
+    }
     AppStream stdinStream {};
     AppStream stdoutStream {};
 
@@ -53,8 +64,8 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     const AppWindowSize windowSize { static_cast<uint16_t>(columns), static_cast<uint16_t>(rows) };
 
     AppStreamBinding bindings[] = {
-        { STDIN_FILENO, &stdinStream, stdinBuffer, sizeof(stdinBuffer), &eventGroup, {}, -1 },
-        { STDOUT_FILENO, &stdoutStream, stdoutBuffer, sizeof(stdoutBuffer), &eventGroup, windowSize, STDERR_FILENO },
+        { STDIN_FILENO, &stdinStream, buffers->stdinBuffer, sizeof(buffers->stdinBuffer), &eventGroup, {}, -1 },
+        { STDOUT_FILENO, &stdoutStream, buffers->stdoutBuffer, sizeof(buffers->stdoutBuffer), &eventGroup, windowSize, STDERR_FILENO },
     };
 
     AppEventSubscription eventSub {};
@@ -72,6 +83,7 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
         LOG_E(TAG, "Failed to start shell app");
         app_event_unsubscribe(&eventSub);
         task_event_group_destruct(&eventGroup);
+        tt::deleteObject(buffers);
         *stopRequested = true;
         return;
     }
@@ -149,6 +161,8 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
 
     app_event_unsubscribe(&eventSub);
     task_event_group_destruct(&eventGroup);
+    // The streams were unsubscribed above, so nothing uses the buffers anymore
+    tt::deleteObject(buffers);
 
     *stopRequested = true;
 }
