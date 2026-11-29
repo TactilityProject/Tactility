@@ -2,7 +2,7 @@
 """
 Embeds every file of an asset folder as a C byte array.
 
-Usage: generate-assets.py <asset-folder> <output-folder> [<overlay-folder>...]
+Usage: generate-assets.py [--remote <folder>]... [--embed-remote] <asset-folder> <output-folder> [<overlay-folder>...]
 
 Writes generated_assets.h and generated_assets.c. A file "fonts/AdwaitaSans.ttf" becomes the symbols
 asset_fonts_AdwaitaSans_ttf (the bytes) and asset_fonts_AdwaitaSans_ttf_size (the byte count).
@@ -10,11 +10,17 @@ The size is also available as the constant asset_fonts_AdwaitaSans_ttf_SIZE for 
 Text files get an extra terminating 0 byte that is not part of the size, so they can be used as C strings.
 A file in an overlay folder replaces the file with the same relative path in the asset folder.
 Overlay folders that don't exist are skipped.
+The files of a --remote folder (e.g. Data/system_resources) aren't embedded. They're listed in the table generated_remote_assets
+instead, by their path in that folder, with their size, their CRC32 and the name they have on the CDN: "<stem>-<crc32><extension>",
+so every version of a file has its own name. A later --remote folder replaces the files of an earlier one, like overlays do.
+Folders that don't exist are skipped. Buildscripts/CDN/upload-remote-assets.py uploads them.
+With --embed-remote, the remote assets are embedded too and their table entry points to the data, e.g. for the simulator.
 Output files are only rewritten when their content changes, to avoid needless recompiles.
 """
 import os
 import re
 import sys
+import zlib
 
 TEXT_EXTENSIONS = {".pem", ".csv", ".html", ".json", ".codepoints", ".txt", ".svg"}
 
@@ -32,21 +38,50 @@ def write_if_changed(path: str, content: str):
         file.write(content)
 
 
+def remote_name(relative_path: str, data: bytes) -> str:
+    """The name of a remote asset on the CDN, which changes with its content"""
+    stem, extension = os.path.splitext(os.path.basename(relative_path))
+    return f"{stem}-{zlib.crc32(data) & 0xFFFFFFFF:08x}{extension}"
+
+
+def collect(folders: list) -> dict:
+    """Maps each relative path to the folder that provides it: later folders win"""
+    paths = {}
+    for folder in folders:
+        for directory, _, file_names in os.walk(folder):
+            for file_name in file_names:
+                relative_path = os.path.relpath(os.path.join(directory, file_name), folder).replace(os.sep, "/")
+                paths[relative_path] = folder
+    return paths
+
+
 def main():
-    if len(sys.argv) < 3:
-        print(f"Usage: {sys.argv[0]} <asset-folder> <output-folder> [<overlay-folder>...]")
+    arguments = sys.argv[1:]
+    remote_folders = []
+    embed_remote = False
+    while arguments and arguments[0] in ("--remote", "--embed-remote"):
+        if arguments[0] == "--embed-remote":
+            embed_remote = True
+            arguments = arguments[1:]
+        elif len(arguments) >= 2:
+            remote_folders.append(os.path.abspath(arguments[1]))
+            arguments = arguments[2:]
+        else:
+            break
+    if len(arguments) < 2:
+        print(f"Usage: {sys.argv[0]} [--remote <folder>]... [--embed-remote] <asset-folder> <output-folder> [<overlay-folder>...]")
         sys.exit(1)
-    asset_folders = [os.path.abspath(sys.argv[1])] + [os.path.abspath(folder) for folder in sys.argv[3:]]
-    output_folder = os.path.abspath(sys.argv[2])
+    asset_folders = [os.path.abspath(arguments[0])] + [os.path.abspath(folder) for folder in arguments[2:]]
+    output_folder = os.path.abspath(arguments[1])
     os.makedirs(output_folder, exist_ok=True)
 
-    # Maps each relative path to the folder that provides it: later folders win
-    asset_paths = {}
-    for asset_folder in asset_folders:
-        for directory, _, file_names in os.walk(asset_folder):
-            for file_name in file_names:
-                relative_path = os.path.relpath(os.path.join(directory, file_name), asset_folder).replace(os.sep, "/")
-                asset_paths[relative_path] = asset_folder
+    asset_paths = collect(asset_folders)
+    remote_paths = collect(remote_folders)
+    both = sorted(set(asset_paths) & set(remote_paths))
+    if both:
+        print(f"ERROR: these files are both embedded and remote: {', '.join(both)}")
+        sys.exit(1)
+    asset_paths.update(remote_paths)
     relative_paths = sorted(asset_paths)
 
     header = [
@@ -66,10 +101,15 @@ def main():
         '#include "generated_assets.h"',
         "",
     ]
+    remote_assets = []
     for relative_path in relative_paths:
         with open(os.path.join(asset_paths[relative_path], relative_path), "rb") as file:
             data = file.read()
         symbol = symbol_name(relative_path)
+        if relative_path in remote_paths:
+            remote_assets.append((relative_path, remote_name(relative_path, data), len(data), zlib.crc32(data) & 0xFFFFFFFF, symbol if embed_remote else None))
+            if not embed_remote:
+                continue
         size = len(data)
         if os.path.splitext(relative_path)[1].lower() in TEXT_EXTENSIONS:
             data += b"\0"
@@ -86,7 +126,32 @@ def main():
         source.append("};")
         source.append(f"const size_t {symbol}_size = {size};")
         source.append("")
+    header += [
+        "",
+        "/** A file of the assets that isn't embedded, but downloaded from the CDN */",
+        "struct RemoteAsset {",
+        "    /** The path in the assets, e.g. \"fonts/AdwaitaSans.ttf\" */",
+        "    const char* path;",
+        "    /** The file name on the CDN, which contains the CRC32 of the content */",
+        "    const char* remote_name;",
+        "    size_t size;",
+        "    uint32_t crc32;",
+        "    /** The content when the file is embedded too, otherwise NULL */",
+        "    const uint8_t* data;",
+        "};",
+        "",
+        "extern const struct RemoteAsset generated_remote_assets[];",
+        "extern const size_t generated_remote_assets_count;",
+    ]
     header += ["", "#ifdef __cplusplus", "}", "#endif", ""]
+    source.append("const struct RemoteAsset generated_remote_assets[] = {")
+    for path, name, size, crc, symbol in remote_assets:
+        source.append(f'    {{ "{path}", "{name}", {size}, 0x{crc:08x}u, {symbol if symbol else "NULL"} }},')
+    if not remote_assets:
+        source.append('    { "", "", 0, 0, NULL },')
+    source.append("};")
+    source.append(f"const size_t generated_remote_assets_count = {len(remote_assets)};")
+    source.append("")
 
     write_if_changed(os.path.join(output_folder, "generated_assets.h"), "\n".join(header))
     write_if_changed(os.path.join(output_folder, "generated_assets.c"), "\n".join(source))

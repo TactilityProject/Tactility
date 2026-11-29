@@ -24,6 +24,19 @@ AppInstanceId app_scheduler_current_app_id(void);
  */
 void app_scheduler_exit_current(int32_t status);
 
+/**
+ * Called on the task of an app instance: right before the app runs, and after it ended (returned or exited).
+ * @param[in] app_id the id of the app's manifest, empty for an app that was started from a location without a manifest
+ * @param[in] starting true before the app runs, false after it ended
+ */
+typedef void (*AppTaskHook)(const char* app_id, bool starting);
+
+/**
+ * Sets the function that is called when the task of an app instance starts and ends, e.g. to load the resources it needs.
+ * Set it before apps start. NULL removes it.
+ */
+void app_scheduler_set_task_hook(AppTaskHook hook);
+
 #ifdef __cplusplus
 }
 #endif

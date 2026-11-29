@@ -2,7 +2,6 @@
 
 #include <cstring>
 #include <ranges>
-#include <sstream>
 #include <string>
 
 namespace tt::string {
@@ -55,47 +54,25 @@ std::vector<std::string> split(const std::string&input, const std::string&delimi
 }
 
 std::string join(const std::vector<const char*>& input, const std::string& delimiter) {
-    std::stringstream stream;
-    size_t size = input.size();
-
-    if (size == 0) {
-        return "";
-    } else if (size == 1) {
-        return input.front();
-    } else {
-        auto iterator = input.begin();
-        while (iterator != input.end()) {
-            stream << *iterator;
-            iterator++;
-            if (iterator != input.end()) {
-                stream << delimiter;
-            }
+    std::string result;
+    for (size_t i = 0; i < input.size(); i++) {
+        if (i > 0) {
+            result += delimiter;
         }
+        result += input[i];
     }
-
-    return stream.str();
+    return result;
 }
 
 std::string join(const std::vector<std::string>& input, const std::string& delimiter) {
-    std::stringstream stream;
-    size_t size = input.size();
-
-    if (size == 0) {
-        return "";
-    } else if (size == 1) {
-        return input.front();
-    } else {
-        auto iterator = input.begin();
-        while (iterator != input.end()) {
-            stream << *iterator;
-            iterator++;
-            if (iterator != input.end()) {
-                stream << delimiter;
-            }
+    std::string result;
+    for (size_t i = 0; i < input.size(); i++) {
+        if (i > 0) {
+            result += delimiter;
         }
+        result += input[i];
     }
-
-    return stream.str();
+    return result;
 }
 
 std::string removeFileExtension(const std::string& input) {

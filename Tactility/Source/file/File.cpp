@@ -2,9 +2,9 @@
 #include <Tactility/file/File.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <sys/stat.h>
 #include <cstring>
-#include <fstream>
 #include <unistd.h>
 
 #include <tactility/log.h>
@@ -173,16 +173,12 @@ std::unique_ptr<uint8_t[]> readString(const std::string& filepath) {
 }
 
 bool writeString(const std::string& filepath, const std::string& content) {
-    std::ofstream fileStream(filepath);
-
-    if (!fileStream.is_open()) {
+    FILE* file = fopen(filepath.c_str(), "w");
+    if (file == nullptr) {
         return false;
     }
-
-    fileStream << content;
-    fileStream.close();
-
-    return true;
+    const bool written = fwrite(content.data(), 1, content.size(), file) == content.size();
+    return fclose(file) == 0 && written;
 }
 
 static bool findOrCreateDirectoryInternal(const std::string& path, mode_t mode) {

@@ -318,6 +318,36 @@ void onSendPressed(lv_event_t* event) {
     }
 }
 
+/** The text limit of the textarea counts characters, but a message is limited in bytes */
+void onInputInsert(lv_event_t* event) {
+    auto* input = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    const auto* inserted = static_cast<const char*>(lv_event_get_param(event));
+    if (strlen(lv_textarea_get_text(input)) + strlen(inserted) > MESH_TEXT_MAX_LENGTH) {
+        lv_textarea_set_insert_replace(input, "");
+    }
+}
+
+void onEmojiPicked(const char* emoji, void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    if (emoji == nullptr) {
+        return;
+    }
+    lvgl_lock();
+    if (ctx->input != nullptr) {
+        lv_textarea_add_text(ctx->input, emoji);
+        lv_group_focus_obj(ctx->input);
+    }
+    lvgl_unlock();
+}
+
+void onEmojiPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    const error_t error = window_manager_emoji_dialog(ctx->appInstanceId, onEmojiPicked, ctx);
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Failed to show the emoji dialog: %s", error_to_string(error));
+    }
+}
+
 void onMenuPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     task_event_group_signal(ctx->eventGroup, ctx->menuBit);
@@ -377,6 +407,13 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_textarea_set_max_length(ctx->input, MESH_TEXT_MAX_LENGTH);
     lv_textarea_set_placeholder_text(ctx->input, tr("Type a message..."));
     lv_obj_add_event_cb(ctx->input, onSendPressed, LV_EVENT_READY, ctx);
+    lv_obj_add_event_cb(ctx->input, onInputInsert, LV_EVENT_INSERT, ctx);
+
+    auto* emojiButton = lv_button_create(inputBar);
+    lv_obj_add_event_cb(emojiButton, onEmojiPressed, LV_EVENT_CLICKED, ctx);
+    auto* emojiLabel = lv_label_create(emojiButton);
+    lv_obj_set_style_text_font(emojiLabel, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
+    lv_label_set_text(emojiLabel, LVGL_ICON_SHARED_MOOD);
 
     auto* sendButton = lv_button_create(inputBar);
     lv_obj_add_event_cb(sendButton, onSendPressed, LV_EVENT_CLICKED, ctx);

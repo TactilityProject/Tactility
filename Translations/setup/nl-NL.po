@@ -45,11 +45,11 @@ msgstr "Locatietoegang voor apps:"
 msgid "Time Zone"
 msgstr "Tijdzone"
 
-msgid "Time from GPS"
-msgstr "Tijd via GPS"
+msgid "Time from satellite"
+msgstr "Tijd via satelliet"
 
-msgid "Set time from GPS at boot?"
-msgstr "Tijd instellen via GPS bij het opstarten?"
+msgid "Set time from satellite at boot?"
+msgstr "Tijd instellen via satelliet bij het opstarten?"
 
 msgid "Enable Mesh?"
 msgstr "Mesh inschakelen?"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Tactility/i18n/AppTranslations.h>
 #include <Tactility/i18n/Localisation.h>
 
 #ifdef ESP_PLATFORM
@@ -14,10 +15,9 @@
 
 namespace {
 
-/** The translations of the app (Translations/L10N_APP), opened on first use. Every source file of an app that translates includes this header. */
+/** The translations of the app (Translations/L10N_APP), which are open while the app runs. Every source file of an app that translates includes this header. */
 inline ::L10nDomain* getAppDomain() {
-    static ::L10nDomain* domain = tt::i18n::openDomain(L10N_APP);
-    return domain;
+    return tt::i18n::getAppDomain(L10N_APP);
 }
 
 }

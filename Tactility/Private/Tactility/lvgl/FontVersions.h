@@ -4,3 +4,4 @@
 // The versions change whenever the TTF subsets change
 #define TT_TEXT_FONT_VERSION 0x53B8B701u
 #define TT_MONO_FONT_VERSION 0x8A59431Du
+#define TT_EMOJI_FONT_VERSION 0xAC3A0524u

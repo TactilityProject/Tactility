@@ -83,8 +83,8 @@ TEST_CASE("updateFontCache and loadFonts use a custom regular font and size") {
 TEST_CASE("getTtfCharacterCount counts the characters of a TTF") {
     DataDirectory data_directory;
     CHECK(lvgl::getTtfCharacterCount(TACTILITY_TEST_FONTS_DIR "/AdwaitaSans-Regular.ttf") > lvgl::LARGE_FONT_CHARACTER_COUNT);
-    CHECK(lvgl::getTtfCharacterCount("system/fonts/AdwaitaSans.ttf") < lvgl::LARGE_FONT_CHARACTER_COUNT);
-    CHECK_EQ(lvgl::getTtfCharacterCount("system/fonts/missing.ttf"), 0);
+    CHECK(lvgl::getTtfCharacterCount("system_resources/fonts/AdwaitaSans.ttf") < lvgl::LARGE_FONT_CHARACTER_COUNT);
+    CHECK_EQ(lvgl::getTtfCharacterCount("system_resources/fonts/missing.ttf"), 0);
 }
 
 TEST_CASE("updateFontCache fails for a file that is not a TrueType font") {
@@ -108,7 +108,7 @@ TEST_CASE("the firmware has the fonts of the default size, generated like the fi
 
     DataDirectory data_directory;
     const BinFontGeneratorConfig config = {
-        .ttf_path = "system/fonts/AdwaitaSans.ttf",
+        .ttf_path = "system_resources/fonts/AdwaitaSans.ttf",
         .ttf_data = nullptr,
         .ttf_size = 0,
         .size = 14,

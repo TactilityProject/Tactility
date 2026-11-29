@@ -2,6 +2,9 @@
 
 #include "Language.h"
 
+#include <functional>
+#include <string>
+
 namespace tt::settings {
 
 struct SystemSettings {
@@ -13,5 +16,12 @@ struct SystemSettings {
 bool loadSystemSettings(SystemSettings& properties);
 
 bool saveSystemSettings(const SystemSettings& properties);
+
+/**
+ * Loads the settings, lets @a update change them and saves them, without another load or save in between.
+ * @param[in] update changes the settings. @return false to not save them
+ * @return true when they were saved
+ */
+bool updateSystemSettings(const std::function<bool(SystemSettings& properties)>& update);
 
 }

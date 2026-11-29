@@ -302,6 +302,7 @@ error_t location_set_enabled(bool enabled) {
     mutex_lock(&settingsMutex.handle);
     ensureSettingsLoaded();
     settings.enabled = enabled;
+    settings.configured = true;
     const LocationSettings copy = settings;
     mutex_unlock(&settingsMutex.handle);
 
@@ -327,6 +328,14 @@ bool location_is_enabled(void) {
     const bool enabled = settings.enabled;
     mutex_unlock(&settingsMutex.handle);
     return enabled;
+}
+
+bool location_is_configured(void) {
+    mutex_lock(&settingsMutex.handle);
+    ensureSettingsLoaded();
+    const bool configured = settings.configured;
+    mutex_unlock(&settingsMutex.handle);
+    return configured;
 }
 
 error_t location_set_precision(LocationPrecision precision) {

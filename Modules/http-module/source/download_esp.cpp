@@ -152,6 +152,7 @@ HttpDownloadEvent http_download_run(const std::string& url, const std::string& c
                 body_done = true;
             } else {
                 buffered += static_cast<size_t>(data_read);
+                http_download_add_received(link, static_cast<size_t>(data_read));
                 if (length_known) {
                     bytes_left -= data_read;
                 }

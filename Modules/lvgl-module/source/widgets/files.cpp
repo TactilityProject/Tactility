@@ -41,8 +41,8 @@ struct LoadJob {
     bool selectFirst;
     /** Whether the result is ready and the apply is scheduled. Guarded by the LVGL lock. */
     bool done = false;
-    LvglFilesCallbacks callbacks;
-    tt::std::vector<Entry> entries;
+    LvglFilesCallbacks callbacks = {};
+    tt::std::vector<Entry> entries = {};
     error_t error = ERROR_NONE;
 };
 

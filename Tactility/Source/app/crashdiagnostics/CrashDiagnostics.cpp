@@ -21,10 +21,9 @@
 
 #include <sdkconfig.h>
 
-#include <iomanip>
+#include <cstdio>
 #include <memory>
 #include <new>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -47,36 +46,37 @@ const char* crashCauseToString(CrashCause cause) {
 }
 
 std::string formatCrashData(const CrashData& crashData) {
-    std::stringstream stream;
+    std::string text = "Cause: ";
+    text += crashCauseToString(crashData.cause);
+    text += "\nReason: ";
+    text += crashData.reason[0] != '\0' ? crashData.reason : "unknown";
+    text += "\n";
 
-    stream << "Cause: " << crashCauseToString(crashData.cause) << "\n";
+    char number[16];
+    snprintf(number, sizeof(number), "%08lx", static_cast<unsigned long>(crashData.faultAddress));
+    text += "Fault address: ";
+    text += number;
+    text += "\n";
 
-    stream << "Reason: ";
-    if (crashData.reason[0] != '\0') {
-         stream << crashData.reason;
-    } else {
-        stream << "unknown";
-    }
-    stream << "\n";
-
-    stream << "Fault address: " << std::hex << std::setw(8) << std::setfill('0') << crashData.faultAddress << std::dec << "\n";
-
-    stream << "Callstack" << (crashData.callstackCorrupted ? " (corrupted)" : "") << ":";
+    text += "Callstack";
+    text += crashData.callstackCorrupted ? " (corrupted)" : "";
+    text += ":";
     if (crashData.callstackLength > 0) {
-        stream << "\n";
+        text += "\n";
         for (uint8_t i = 0; i < crashData.callstackLength; i++) {
 #if CONFIG_IDF_TARGET_ARCH_XTENSA
             uint32_t pc = esp_cpu_process_stack_pc(crashData.callstack[i].pc);
 #else
             uint32_t pc = crashData.callstack[i].pc; // No processing needed on RISC-V
 #endif
-            stream << std::hex << std::setw(8) << std::setfill('0') << pc << std::dec << " ";
+            snprintf(number, sizeof(number), "%08lx ", static_cast<unsigned long>(pc));
+            text += number;
         }
     } else {
-        stream << " empty" << "\n";
+        text += " empty\n";
     }
 
-    return stream.str();
+    return text;
 }
 
 // Best-effort: crash.txt is a convenience for offline inspection, not required for the app to work.

@@ -1,7 +1,6 @@
 #define L10N_APP "appearancesettings"
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/app/dialog/Dialog.h>
-#include <Tactility/file/File.h>
 #include <Tactility/lvgl/Fonts.h>
 #include <Tactility/lvgl/Lvgl.h>
 #include <Tactility/lvgl/Theme.h>
@@ -11,16 +10,16 @@
 #include <Tactility/settings/LauncherSettings.h>
 
 #include <app/event.h>
+#include <app/manager.h>
 #include <app/manifest.h>
 #include <app/scheduler.h>
+#include <app/start.h>
 
 #include <lvgl_window_manager/dialog.h>
 #include <lvgl_window_manager/window_manager.h>
 
-#include <tactility/Allocator.hpp>
 #include <tactility/check.h>
 #include <tactility/concurrent/task_event_group.h>
-#include <tactility/concurrent/thread.h>
 #include <tactility/log.h>
 
 #include <lvgl.h>
@@ -35,7 +34,6 @@
 #include <lvgl/widgets/toolbar.h>
 
 #include <atomic>
-#include <format>
 #include <string>
 
 namespace tt::app::appearancesettings {
@@ -45,15 +43,6 @@ constexpr auto* TAG = "AppearanceSettings";
 extern const ::AppManifest manifest;
 
 namespace {
-
-constexpr uint16_t MIN_FONT_SIZE = 10;
-constexpr uint16_t MAX_FONT_SIZE = 32;
-constexpr size_t APPLY_THREAD_STACK_SIZE = 8192;
-
-enum class FontSlot {
-    Regular,
-    Mono
-};
 
 struct NamedColor {
     const char* name;
@@ -93,46 +82,24 @@ struct ColorRowWidgets {
     lv_obj_t* swatch = nullptr;
 };
 
-struct FontRowWidgets {
-    lv_obj_t* defaultButton = nullptr;
-    lv_obj_t* fileLabel = nullptr;
-    lv_obj_t* warningLabel = nullptr;
-};
-
 struct Context {
     uint32_t appInstanceId = 0;
     TaskEventGroup* eventGroup = nullptr;
-    uint32_t selectRegularBit = 0;
-    uint32_t selectMonoBit = 0;
     uint32_t selectColorBit = 0;
     uint32_t applyBit = 0;
-    uint32_t cacheUpdatedBit = 0;
+    uint32_t fontsBit = 0;
 
     settings::appearance::AppearanceSettings savedSettings;
     /** Accessed with the LVGL lock held */
     settings::appearance::AppearanceSettings pendingSettings;
-    /** Characters in the pending font files, accessed with the LVGL lock held */
-    size_t regularCharacterCount = 0;
-    size_t monoCharacterCount = 0;
-    bool applyFailed = false;
     std::atomic<bool> applying = false;
-
-    Thread* applyThread = nullptr;
-    lvgl::FontConfiguration applyConfiguration;
-    std::atomic<bool> cacheUpdateSucceeded = false;
-
-    /** Signaled by the file dialog, which stores the path or an empty one in selectedPath first */
-    uint32_t fileResultBit = 0;
-    /** Prefers external memory. tt::std::string would make std:: resolve to tt::std in this file. */
-    std::basic_string<char, std::char_traits<char>, tt::OptExternalAllocator<char>> selectedPath;
-    /** Set from showing the file dialog until its result was used, so that its slot stays. Only used by the app task. */
-    bool filePending = false;
+    /** Whether the Fonts app is registered, which opens from here */
+    bool hasFontSettings = false;
     /** The colour that the selection dialog is for */
     size_t selectColorIndex = 0;
     /** Signaled by the colour selection dialog, which stores the selected index in colorResult first */
     uint32_t colorResultBit = 0;
     int32_t colorResult = WINDOW_DIALOG_DISMISSED;
-    FontSlot selectSlot = FontSlot::Regular;
 
     /** The scroll position of the content, kept while e.g. a selection dialog covers the window. Accessed with the LVGL lock held. */
     int32_t contentScrollY = 0;
@@ -141,9 +108,6 @@ struct Context {
     lv_obj_t* content = nullptr;
     lv_obj_t* applyButton = nullptr;
     lv_obj_t* spinner = nullptr;
-    FontRowWidgets regularRow;
-    FontRowWidgets monoRow;
-    lv_obj_t* errorLabel = nullptr;
     lv_obj_t* lightChip = nullptr;
     lv_obj_t* darkChip = nullptr;
     lv_obj_t* spacingSlider = nullptr;
@@ -172,46 +136,12 @@ struct Context {
     lv_obj_t* alignRightChip = nullptr;
 };
 
-lvgl::FontConfiguration toFontConfiguration(const settings::appearance::AppearanceSettings& settings) {
-    // The font settings aren't shown without enough memory to generate fonts, so saved values are ignored like at boot
-    if (!lvgl::isFontChangeSupported()) {
-        return { .defaultSize = lvgl::getDefaultFontSize(), .regularFontPath = "", .monoFontPath = "" };
-    }
-    return {
-        .defaultSize = settings.fontSize != 0 ? settings.fontSize : lvgl::getDefaultFontSize(),
-        .regularFontPath = settings.regularFontPath,
-        .monoFontPath = settings.monoFontPath,
-    };
-}
-
-std::string& getFontPath(settings::appearance::AppearanceSettings& settings, FontSlot slot) {
-    return slot == FontSlot::Regular ? settings.regularFontPath : settings.monoFontPath;
-}
-
-size_t& getCharacterCount(Context* ctx, FontSlot slot) {
-    return slot == FontSlot::Regular ? ctx->regularCharacterCount : ctx->monoCharacterCount;
-}
-
-size_t getCharacterCount(const std::string& path) {
-    return path.empty() ? 0 : lvgl::getTtfCharacterCount(path);
-}
-
 void setHidden(lv_obj_t* object, bool hidden) {
     if (hidden) {
         lv_obj_set_hidden(object, true);
     } else {
         lv_obj_set_hidden(object, false);
     }
-}
-
-void updateFontRow(const FontRowWidgets& row, const std::string& path, size_t characterCount) {
-    lv_label_set_text(row.fileLabel, path.empty() ? tr("System font") : file::getLastPathSegment(path).c_str());
-    setHidden(row.defaultButton, path.empty());
-    const bool large = !path.empty() && characterCount > lvgl::LARGE_FONT_CHARACTER_COUNT;
-    if (large) {
-        lv_label_set_text(row.warningLabel, i18n::format(tr("Contains {} characters: creating the fonts can take long and use a lot of memory."), { std::to_string(characterCount) }).c_str());
-    }
-    setHidden(row.warningLabel, !large);
 }
 
 bool isDeviceDefaultDark() {
@@ -296,11 +226,6 @@ void updateWidgets(Context* ctx) {
     const bool applying = ctx->applying;
     setHidden(ctx->applyButton, applying || ctx->pendingSettings == ctx->savedSettings);
     setHidden(ctx->spinner, !applying);
-    if (ctx->errorLabel != nullptr) {
-        updateFontRow(ctx->regularRow, ctx->pendingSettings.regularFontPath, ctx->regularCharacterCount);
-        updateFontRow(ctx->monoRow, ctx->pendingSettings.monoFontPath, ctx->monoCharacterCount);
-        setHidden(ctx->errorLabel, !ctx->applyFailed);
-    }
     updateThemeWidgets(ctx);
 }
 
@@ -426,55 +351,9 @@ void onApplyPressed(lv_event_t* event) {
     task_event_group_signal(ctx->eventGroup, ctx->applyBit);
 }
 
-void onFontSizeChanged(lv_event_t* event) {
+void onFontsPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    auto* spinbox = static_cast<lv_obj_t*>(lv_event_get_target(event));
-    const auto size = static_cast<uint16_t>(lv_spinbox_get_value(spinbox));
-    // The device's default size is stored as "unset", so it follows the device default
-    ctx->pendingSettings.fontSize = size == lvgl::getDefaultFontSize() ? 0 : size;
-    updateWidgets(ctx);
-}
-
-void onFontSizeDecrementPressed(lv_event_t* event) {
-    lv_spinbox_decrement(static_cast<lv_obj_t*>(lv_event_get_user_data(event)));
-}
-
-void onFontSizeIncrementPressed(lv_event_t* event) {
-    lv_spinbox_increment(static_cast<lv_obj_t*>(lv_event_get_user_data(event)));
-}
-
-lv_obj_t* createStepButton(lv_obj_t* parent, const char* symbol, lv_event_cb_t callback, lv_obj_t* spinbox) {
-    auto* button = lv_button_create(parent);
-    auto* label = lv_label_create(button);
-    lv_label_set_text(label, symbol);
-    lv_obj_center(label);
-    lv_obj_add_event_cb(button, callback, LV_EVENT_SHORT_CLICKED, spinbox);
-    lv_obj_add_event_cb(button, callback, LV_EVENT_LONG_PRESSED_REPEAT, spinbox);
-    return button;
-}
-
-void onSelectRegularPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    task_event_group_signal(ctx->eventGroup, ctx->selectRegularBit);
-}
-
-void onSelectMonoPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    task_event_group_signal(ctx->eventGroup, ctx->selectMonoBit);
-}
-
-void onDefaultRegularPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    ctx->pendingSettings.regularFontPath.clear();
-    ctx->regularCharacterCount = 0;
-    updateWidgets(ctx);
-}
-
-void onDefaultMonoPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    ctx->pendingSettings.monoFontPath.clear();
-    ctx->monoCharacterCount = 0;
-    updateWidgets(ctx);
+    task_event_group_signal(ctx->eventGroup, ctx->fontsBit);
 }
 
 /** An unstyled row, so it doesn't paint over the card. Its items are spaced like the card's content. */
@@ -694,48 +573,6 @@ void createColorsCard(lv_obj_t* parent, Context* ctx) {
     }
 }
 
-lv_obj_t* createButton(lv_obj_t* parent, const char* text, lv_event_cb_t callback, Context* ctx) {
-    auto* button = lv_button_create(parent);
-    auto* label = lv_label_create(button);
-    lv_label_set_text(label, text);
-    lv_obj_add_event_cb(button, callback, LV_EVENT_SHORT_CLICKED, ctx);
-    return button;
-}
-
-FontRowWidgets createFontRow(lv_obj_t* parent, const char* title, lv_event_cb_t onSelect, lv_event_cb_t onDefault, Context* ctx) {
-    FontRowWidgets widgets;
-    // "Title                [Default] [Select]"
-    // "file.ttf"
-    auto* row = createRow(parent);
-
-    // The title with the file name below it, which take the width that the buttons leave. Texts that don't fit scroll.
-    auto* texts = lv_obj_create(row);
-    lv_obj_remove_style_all(texts);
-    lv_obj_set_height(texts, LV_SIZE_CONTENT);
-    lv_obj_set_flex_grow(texts, 1);
-    lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(texts, false);
-
-    auto* label = lv_label_create(texts);
-    lv_obj_set_width(label, LV_PCT(100));
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_label_set_text(label, title);
-
-    widgets.fileLabel = lv_label_create(texts);
-    lv_obj_set_width(widgets.fileLabel, LV_PCT(100));
-    lv_label_set_long_mode(widgets.fileLabel, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_set_style_text_font(widgets.fileLabel, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
-
-    widgets.defaultButton = createButton(row, tr("Default"), onDefault, ctx);
-    createButton(row, tr("Select"), onSelect, ctx);
-
-    widgets.warningLabel = lv_label_create(parent);
-    lv_obj_set_width(widgets.warningLabel, LV_PCT(100));
-    lv_label_set_long_mode(widgets.warningLabel, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_color(widgets.warningLabel, lv_palette_main(LV_PALETTE_ORANGE), LV_STATE_DEFAULT);
-    return widgets;
-}
-
 void createWidgets(lv_obj_t* parent, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -762,44 +599,13 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
     createSystemBarsCard(content, ctx);
 
-    if (lvgl::isFontChangeSupported()) {
+    // The fonts are changed in an app of their own
+    if (ctx->hasFontSettings) {
         auto* fonts_card = createSection(content, tr("Fonts"));
-        auto* font_size_row = createRow(fonts_card);
-        auto* font_size_label = lv_label_create(font_size_row);
-        lv_label_set_text(font_size_label, tr("Font size"));
-        lv_obj_set_flex_grow(font_size_label, 1);
-        // [-] [size] [+]
-        auto* font_size_spinbox = lv_spinbox_create(font_size_row);
-        lv_spinbox_set_range(font_size_spinbox, MIN_FONT_SIZE, MAX_FONT_SIZE);
-        lv_spinbox_set_digit_format(font_size_spinbox, 2, 0);
-        lv_spinbox_set_step(font_size_spinbox, 1);
-        // Wide enough for the digits and the room that the text field keeps for its cursor, so it never scrolls the digits out of view.
-        // The size is set before the value, because setting the value scrolls to the cursor using the current size.
-        const lv_font_t* font_size_font = lv_obj_get_style_text_font(font_size_spinbox, LV_PART_MAIN);
-        lv_point_t digits_size;
-        lv_text_get_size(&digits_size, "00", font_size_font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        const int32_t font_size_content_width = digits_size.x + lv_font_get_line_height(font_size_font);
-        lv_obj_set_width(font_size_spinbox, font_size_content_width +
-            lv_obj_get_style_pad_left(font_size_spinbox, LV_PART_MAIN) + lv_obj_get_style_pad_right(font_size_spinbox, LV_PART_MAIN) +
-            2 * lv_obj_get_style_border_width(font_size_spinbox, LV_PART_MAIN));
-        lv_obj_set_style_text_align(font_size_spinbox, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        const uint16_t font_size = ctx->pendingSettings.fontSize != 0 ? ctx->pendingSettings.fontSize : lvgl::getDefaultFontSize();
-        lv_spinbox_set_value(font_size_spinbox, font_size);
-        // The value is changed with the buttons, so the digit cursor isn't shown
-        lv_obj_set_style_bg_opa(font_size_spinbox, LV_OPA_TRANSP, LV_PART_CURSOR);
-        lv_obj_add_event_cb(font_size_spinbox, onFontSizeChanged, LV_EVENT_VALUE_CHANGED, ctx);
-        auto* decrement_button = createStepButton(font_size_row, LV_SYMBOL_MINUS, onFontSizeDecrementPressed, font_size_spinbox);
-        lv_obj_move_to_index(decrement_button, lv_obj_get_index(font_size_spinbox));
-        createStepButton(font_size_row, LV_SYMBOL_PLUS, onFontSizeIncrementPressed, font_size_spinbox);
-
-        ctx->regularRow = createFontRow(fonts_card, tr("Regular font"), onSelectRegularPressed, onDefaultRegularPressed, ctx);
-        ctx->monoRow = createFontRow(fonts_card, tr("Monospace font"), onSelectMonoPressed, onDefaultMonoPressed, ctx);
-
-        ctx->errorLabel = lv_label_create(fonts_card);
-        lv_obj_set_width(ctx->errorLabel, LV_PCT(100));
-        lv_label_set_long_mode(ctx->errorLabel, LV_LABEL_LONG_MODE_WRAP);
-        lv_label_set_text(ctx->errorLabel, tr("Failed to create the fonts. Check that the selected files are TrueType fonts."));
-        lv_obj_set_style_text_color(ctx->errorLabel, lv_palette_main(LV_PALETTE_RED), LV_STATE_DEFAULT);
+        auto* fonts_row = createLabeledRow(fonts_card, tr("Manage fonts"));
+        auto* fonts_button = lv_button_create(fonts_row);
+        lv_label_set_text(lv_label_create(fonts_button), LV_SYMBOL_RIGHT);
+        lv_obj_add_event_cb(fonts_button, onFontsPressed, LV_EVENT_SHORT_CLICKED, ctx);
     }
 
     updateWidgets(ctx);
@@ -816,9 +622,6 @@ void destroyWidgets(void* userData) {
     ctx->content = nullptr;
     ctx->applyButton = nullptr;
     ctx->spinner = nullptr;
-    ctx->regularRow = {};
-    ctx->monoRow = {};
-    ctx->errorLabel = nullptr;
     ctx->lightChip = nullptr;
     ctx->darkChip = nullptr;
     ctx->spacingSlider = nullptr;
@@ -836,14 +639,7 @@ void destroyWidgets(void* userData) {
     }
 }
 
-int32_t applyThreadMain(void* context) {
-    auto* ctx = static_cast<Context*>(context);
-    ctx->cacheUpdateSucceeded = lvgl::updateFontCache(ctx->applyConfiguration);
-    task_event_group_signal(ctx->eventGroup, ctx->cacheUpdatedBit);
-    return 0;
-}
-
-/** Ends an apply without a font error, keeping the changes pending */
+/** Ends an apply, keeping the changes pending */
 void cancelApply(Context* ctx) {
     lvgl_lock();
     ctx->applying = false;
@@ -851,71 +647,30 @@ void cancelApply(Context* ctx) {
     lvgl_unlock();
 }
 
-void finishApply(Context* ctx);
-
 void startApply(Context* ctx) {
-    if (ctx->applying || ctx->applyThread != nullptr) {
+    if (ctx->applying) {
         return;
     }
-
+    // The Fonts app saves the font fields itself, and its result can arrive after this. Saved settings that can't be read
+    // would otherwise replace its fonts with the defaults.
+    settings::appearance::AppearanceSettings persisted;
+    if (!settings::appearance::loadOrGetDefaultIfMissing(persisted)) {
+        LOG_E(TAG, "Failed to read the settings");
+        const char* buttons[] = { tr("OK") };
+        window_manager_alert_dialog(ctx->appInstanceId, tr("Appearance"), tr("The settings could not be saved."), buttons, 1, nullptr, nullptr);
+        return;
+    }
     lvgl_lock();
-    ctx->applyConfiguration = toFontConfiguration(ctx->pendingSettings);
-    const bool fonts_changed = ctx->applyConfiguration != toFontConfiguration(ctx->savedSettings);
     ctx->applying = true;
-    ctx->applyFailed = false;
     updateWidgets(ctx);
+    auto applied_settings = ctx->pendingSettings;
     lvgl_unlock();
+    applied_settings.fontSize = persisted.fontSize;
+    applied_settings.regularFontPath = persisted.regularFontPath;
+    applied_settings.monoFontPath = persisted.monoFontPath;
 
-    // Theme changes don't need new fonts
-    if (!fonts_changed) {
-        ctx->cacheUpdateSucceeded = true;
-        finishApply(ctx);
-        return;
-    }
-
-    ctx->applyThread = thread_alloc();
-    if (ctx->applyThread == nullptr) {
-        LOG_E(TAG, "Failed to create thread");
-        cancelApply(ctx);
-        return;
-    }
-    thread_set_name(ctx->applyThread, "font_cache");
-    thread_set_stack_size(ctx->applyThread, APPLY_THREAD_STACK_SIZE);
-    thread_set_main_function(ctx->applyThread, applyThreadMain, ctx);
-    if (thread_start(ctx->applyThread) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to start thread");
-        thread_free(ctx->applyThread);
-        ctx->applyThread = nullptr;
-        cancelApply(ctx);
-    }
-}
-
-void joinApplyThread(Context* ctx) {
-    if (ctx->applyThread != nullptr) {
-        thread_join(ctx->applyThread, portMAX_DELAY, pdMS_TO_TICKS(10));
-        thread_free(ctx->applyThread);
-        ctx->applyThread = nullptr;
-    }
-}
-
-void finishApply(Context* ctx) {
-    joinApplyThread(ctx);
-
-    if (!ctx->cacheUpdateSucceeded) {
-        LOG_E(TAG, "Failed to update the font cache");
-        lvgl_lock();
-        ctx->applying = false;
-        ctx->applyFailed = true;
-        updateWidgets(ctx);
-        lvgl_unlock();
-        return;
-    }
-
-    lvgl_lock();
-    const auto applied_settings = ctx->pendingSettings;
-    lvgl_unlock();
     if (!settings::appearance::save(applied_settings)) {
-        // Fonts that aren't saved would revert on the next boot: keep the changes pending for a retry
+        // Settings that aren't saved would revert on the next boot: keep the changes pending for a retry
         LOG_E(TAG, "Failed to save settings");
         cancelApply(ctx);
         return;
@@ -929,24 +684,8 @@ void finishApply(Context* ctx) {
     LOG_I(TAG, "Restarting LVGL with the new settings");
     lvgl::stop();
     lvgl::configureTheme(applied_settings);
-    lvgl::loadFonts(ctx->applyConfiguration);
+    lvgl::loadFonts(lvgl::getFontConfiguration());
     lvgl::start();
-}
-
-void startFileSelection(Context* ctx, FontSlot slot) {
-    if (ctx->filePending || ctx->applying) {
-        return;
-    }
-    ctx->filePending = true;
-    ctx->selectSlot = slot;
-    const error_t error = window_manager_file_dialog(ctx->appInstanceId, nullptr, [](const char* const* paths, uint32_t path_count, void* userData) {
-        auto* ctx = static_cast<Context*>(userData);
-        ctx->selectedPath = path_count > 0 ? paths[0] : "";
-        task_event_group_signal(ctx->eventGroup, ctx->fileResultBit);
-    }, ctx);
-    if (error != ERROR_NONE) {
-        ctx->filePending = false;
-    }
 }
 
 void startColorSelection(Context* ctx) {
@@ -982,38 +721,21 @@ void onColorSelectionResult(Context* ctx) {
     }
 }
 
-void onFileSelectionResult(Context* ctx) {
-    const std::string selected_path = ctx->selectedPath.c_str();
-    ctx->filePending = false;
-    if (selected_path.empty()) {
-        return;
-    }
-    const size_t character_count = getCharacterCount(selected_path);
-    lvgl_lock();
-    getFontPath(ctx->pendingSettings, ctx->selectSlot) = selected_path;
-    getCharacterCount(ctx, ctx->selectSlot) = character_count;
-    updateWidgets(ctx);
-    lvgl_unlock();
-}
-
 int32_t appMain(int argc, char* argv[]) {
     Context ctx;
     ctx.appInstanceId = app_scheduler_current_app_id();
     ctx.savedSettings = settings::appearance::loadOrGetDefault();
     ctx.pendingSettings = ctx.savedSettings;
-    ctx.regularCharacterCount = getCharacterCount(ctx.pendingSettings.regularFontPath);
-    ctx.monoCharacterCount = getCharacterCount(ctx.pendingSettings.monoFontPath);
+    AppManifest fontSettingsManifest {};
+    ctx.hasFontSettings = app_manager_find_manifest("tactility.fontsettings", &fontSettingsManifest) == ERROR_NONE;
 
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
     ctx.eventGroup = &event_group;
-    check(task_event_group_claim_bit(&event_group, &ctx.selectRegularBit) == ERROR_NONE);
-    check(task_event_group_claim_bit(&event_group, &ctx.selectMonoBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.selectColorBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.colorResultBit) == ERROR_NONE);
-    check(task_event_group_claim_bit(&event_group, &ctx.fileResultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.applyBit) == ERROR_NONE);
-    check(task_event_group_claim_bit(&event_group, &ctx.cacheUpdatedBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.fontsBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
@@ -1025,38 +747,49 @@ int32_t appMain(int argc, char* argv[]) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
-        if (flags & ctx.selectRegularBit) {
-            startFileSelection(&ctx, FontSlot::Regular);
-        }
-        if (flags & ctx.selectMonoBit) {
-            startFileSelection(&ctx, FontSlot::Mono);
-        }
         if (flags & ctx.selectColorBit) {
             startColorSelection(&ctx);
         }
         if (flags & ctx.colorResultBit) {
             onColorSelectionResult(&ctx);
         }
-        if (flags & ctx.fileResultBit) {
-            onFileSelectionResult(&ctx);
-        }
         if (flags & ctx.applyBit) {
             startApply(&ctx);
         }
-        if (flags & ctx.cacheUpdatedBit) {
-            finishApply(&ctx);
+        if ((flags & ctx.fontsBit) && !ctx.applying) {
+            // Its result tells that the font settings may have changed
+            AppStartContext context {};
+            bool started = false;
+            if (app_start_context_from_id("tactility.fontsettings", &context) == ERROR_NONE) {
+                app_start_context_set_parent(&context, ctx.appInstanceId);
+                AppInstanceId fontsInstanceId = 0;
+                started = app_start_with_context(&context, &fontsInstanceId) == ERROR_NONE;
+            }
+            if (!started) {
+                LOG_E(TAG, "Failed to start the Fonts app");
+                const char* buttons[] = { tr("OK") };
+                window_manager_alert_dialog(ctx.appInstanceId, tr("Appearance"), tr("The Fonts app could not be opened."), buttons, 1, nullptr, nullptr);
+            }
         }
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
                 should_close = true;
+            } else if (event.type == APP_EVENT_RESULT) {
+                app_manager_stop(event.result.launch_id);
+                // The Fonts app saved the font settings
+                const auto saved = settings::appearance::loadOrGetDefault();
+                lvgl_lock();
+                for (auto* settings : { &ctx.savedSettings, &ctx.pendingSettings }) {
+                    settings->fontSize = saved.fontSize;
+                    settings->regularFontPath = saved.regularFontPath;
+                    settings->monoFontPath = saved.monoFontPath;
+                }
+                lvgl_unlock();
             }
         }
     }
-
-    // The thread uses the context
-    joinApplyThread(&ctx);
 
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

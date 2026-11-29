@@ -133,13 +133,10 @@ bool isTimeFormat24Hour() {
 }
 
 void setTimeFormat24Hour(bool show24Hour) {
-    SystemSettings properties;
-    if (!loadSystemSettings(properties)) {
-        return;
-    }
-
-    properties.timeFormat24h = show24Hour;
-    saveSystemSettings(properties);
+    updateSystemSettings([show24Hour](SystemSettings& properties) {
+        properties.timeFormat24h = show24Hour;
+        return true;
+    });
     lvgl_statusbar_set_time_format_24h(show24Hour);
 }
 

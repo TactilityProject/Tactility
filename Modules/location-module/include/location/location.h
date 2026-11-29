@@ -77,6 +77,12 @@ error_t location_set_enabled(bool enabled);
 
 bool location_is_enabled(void);
 
+/**
+ * @return whether location services were allowed or disallowed with location_set_enabled() before, rather than being
+ * disallowed by default. Reads the settings the first time.
+ */
+bool location_is_configured(void);
+
 /** Set the precision that providers should report. The choice is persisted. */
 error_t location_set_precision(enum LocationPrecision precision);
 

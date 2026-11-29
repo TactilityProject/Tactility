@@ -1,6 +1,9 @@
 #pragma once
 
+#include <Tactility/settings/Language.h>
+
 #include <cstddef>
+#include <vector>
 #include <cstdint>
 #include <string>
 
@@ -16,6 +19,14 @@ struct FontConfiguration {
     ::std::string regularFontPath;
     /** TrueType font for monospace text, or empty for the system font */
     ::std::string monoFontPath;
+    /** TrueType font of the language pack of the active language, or empty when the language doesn't need one */
+    ::std::string languageFontPath = "";
+    /** The version of the language pack, for the font cache */
+    uint32_t languageFontVersion = 0;
+    /** Whether the large text has a font of the language: otherwise it uses the one of the default size */
+    bool languageLargeFont = true;
+    /** The smallest pixel size of the font of the language, 0 for no limit */
+    uint16_t languageMinFontSize = 0;
 
     bool operator==(const FontConfiguration&) const = default;
 };
@@ -37,6 +48,27 @@ bool isFontChangeSupported();
 
 /** @return the configuration from the appearance settings, with the device defaults for unset values */
 FontConfiguration loadFontConfiguration();
+
+/**
+ * @return true when the text font of the default size, with its fallbacks, has every character of the UTF-8 text
+ * @warning Requires the LVGL lock, as LVGL restarts with other fonts
+ */
+bool canShowText(const char* text);
+
+/**
+ * @return the name of the language for a list, in that language when the fonts can show it, see settings::getDisplayName()
+ * @warning Requires the LVGL lock
+ */
+const char* getLanguageName(settings::Language language);
+
+/**
+ * @return the distinct pixel sizes of the fonts of a language pack at a default font size: a size per text size, raised to
+ * @a minSize, without the large size when the large text uses the font of the default size
+ */
+std::vector<uint16_t> getLanguageFontSizes(uint16_t defaultSize, uint16_t minSize, bool largeFont);
+
+/** Sets the font of the language pack that @a language needs, or clears it. Reads files. */
+void setLanguageFont(FontConfiguration& configuration, settings::Language language);
 
 /** @return the configuration of the loaded fonts, or loadFontConfiguration() before fonts are loaded */
 FontConfiguration getFontConfiguration();

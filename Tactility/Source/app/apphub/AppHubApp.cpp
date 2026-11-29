@@ -37,7 +37,6 @@
 #include <atomic>
 #include <cctype>
 #include <string_view>
-#include <format>
 #include <string>
 #include <vector>
 

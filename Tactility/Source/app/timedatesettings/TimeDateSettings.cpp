@@ -122,11 +122,10 @@ void onDateFormatSelectionResult(Context* ctx) {
     // Other results mean that the dialog was dismissed
     const int32_t selected = ctx->dateFormatResult;
     if (selected >= 0 && selected < static_cast<int32_t>(std::size(DATE_FORMATS))) {
-        settings::SystemSettings sysSettings;
-        if (settings::loadSystemSettings(sysSettings)) {
+        settings::updateSystemSettings([selected](settings::SystemSettings& sysSettings) {
             sysSettings.dateFormat = DATE_FORMATS[selected];
-            settings::saveSystemSettings(sysSettings);
-        }
+            return true;
+        });
         lvgl_lock();
         if (ctx->dateFormatLabel != nullptr) {
             lv_label_set_text(ctx->dateFormatLabel, getDateFormat().c_str());
@@ -226,7 +225,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_label_set_text(date_format_icon, LVGL_ICON_SHARED_LIST_ALT);
     lv_obj_add_event_cb(date_format_button, onSelectDateFormatPressed, LV_EVENT_SHORT_CLICKED, ctx);
 
-    // "GPS sync at boot                [switch]"
+    // "Satellite sync at boot          [switch]"
 
     if (ctx->hasGps) {
         auto* gps_sync_row = lv_obj_create(card);
@@ -238,7 +237,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         lv_obj_set_style_bg_opa(gps_sync_row, LV_OPA_TRANSP, LV_STATE_DEFAULT);
         lv_obj_set_scrollable(gps_sync_row, false);
 
-        ctx->gpsSyncLabel = createTitleAndValue(gps_sync_row, tr("GPS sync at boot"));
+        ctx->gpsSyncLabel = createTitleAndValue(gps_sync_row, tr("Satellite sync at boot"));
         updateGpsSyncText(ctx);
 
         auto* gps_sync_switch = lv_switch_create(gps_sync_row);

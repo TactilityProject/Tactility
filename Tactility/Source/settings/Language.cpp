@@ -1,9 +1,15 @@
 #include <Tactility/settings/Language.h>
+#include <Tactility/i18n/LanguagePack.h>
+#include <Tactility/lvgl/Fonts.h>
 #include <Tactility/settings/SystemSettings.h>
 
 #include <localisation/localisation.h>
 
+#include <tactility/Memory.hpp>
+#include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 
 #include <cstring>
 #include <strings.h>
@@ -18,15 +24,19 @@ struct LanguageInfo {
     Language language;
     const char* tag;
     const char* displayName;
+    /** The name for lists that are shown without the font of the language, or nullptr when the system font has its characters */
+    const char* latinName;
 };
 
 constexpr LanguageInfo LANGUAGES[] = {
-    { Language::en_GB, "en-GB", "English (UK)" },
-    { Language::en_US, "en-US", "English (US)" },
-    { Language::fr_FR, "fr-FR", "Français" },
-    { Language::nl_NL, "nl-NL", "Nederlands" },
-    { Language::es_ES, "es-ES", "Español" },
-    { Language::de_DE, "de-DE", "Deutsch" },
+    { Language::en_GB, "en-GB", "English (UK)", nullptr },
+    { Language::en_US, "en-US", "English (US)", nullptr },
+    { Language::fr_FR, "fr-FR", "Français", nullptr },
+    { Language::nl_NL, "nl-NL", "Nederlands", nullptr },
+    { Language::es_ES, "es-ES", "Español", nullptr },
+    { Language::de_DE, "de-DE", "Deutsch", nullptr },
+    { Language::zh_CN, "zh-CN", "简体中文", "Chinese (Simplified)" },
+    { Language::zh_TW, "zh-TW", "繁體中文", "Chinese (Traditional)" },
 };
 
 static_assert(sizeof(LANGUAGES) / sizeof(LANGUAGES[0]) == static_cast<size_t>(Language::count));
@@ -38,6 +48,13 @@ constexpr struct { const char* tag; Language language; } ALIASES[] = {
     { "en-IN", Language::en_GB },
     { "en-NZ", Language::en_GB },
     { "en-ZA", Language::en_GB },
+    { "zh-Hans", Language::zh_CN },
+    { "zh-Hans-CN", Language::zh_CN },
+    { "zh-SG", Language::zh_CN },
+    { "zh-Hant", Language::zh_TW },
+    { "zh-Hant-TW", Language::zh_TW },
+    { "zh-HK", Language::zh_TW },
+    { "zh-MO", Language::zh_TW },
 };
 
 /** The language that is used for a tag without a match of its own: any region of it, or the language alone */
@@ -61,27 +78,76 @@ const LanguageInfo& getInfo(Language language) {
 
 } // namespace
 
-bool setLanguage(Language newLanguage) {
-    SystemSettings properties;
-    if (!loadSystemSettings(properties)) {
-        return false;
-    }
+/** Serializes the changes of the language */
+static Mutex& languageMutex() {
+    static Mutex* mutex = [] {
+        auto* created = tt::newObject<Mutex>();
+        check(created != nullptr);
+        mutex_construct(created);
+        return created;
+    }();
+    return *mutex;
+}
 
-    properties.language = newLanguage;
+/** @param[in] expected the language that must be saved, or nullptr for any */
+static bool saveLanguage(const Language* expected, Language newLanguage) {
+    // The locale follows the saved language in the same order as the saves
+    mutex_lock(&languageMutex());
+    bool saved = updateSystemSettings([expected, newLanguage](SystemSettings& properties) {
+        if (expected != nullptr && properties.language != *expected) {
+            return false;
+        }
+        properties.language = newLanguage;
+        return true;
+    });
     // The locale only follows the setting when it was saved, so a restart keeps the language that is shown
-    if (!saveSystemSettings(properties)) {
-        return false;
-    }
-    return localisation_set_locale(getInfo(newLanguage).tag) == ERROR_NONE;
+    saved = saved && localisation_set_locale(getInfo(newLanguage).tag) == ERROR_NONE;
+    mutex_unlock(&languageMutex());
+    return saved;
+}
+
+bool setLanguage(Language newLanguage) {
+    return saveLanguage(nullptr, newLanguage);
+}
+
+bool compareAndSetLanguage(Language expected, Language language) {
+    return saveLanguage(&expected, language);
 }
 
 Language getLanguage() {
     SystemSettings properties;
     if (!loadSystemSettings(properties)) {
         return Language::en_US;
-    } else {
-        return properties.language;
     }
+    if (!isLanguageAvailable(properties.language, true)) {
+        return Language::en_US;
+    }
+    return properties.language;
+}
+
+bool isLanguageAvailable(Language language, bool requirePack) {
+#ifdef TT_LANGUAGE_PACKS
+    const char* locale = i18n::getLanguagePackLocale(language);
+    if (locale == nullptr) {
+        return true;
+    }
+    // The font of a pack is made in the font cache, which needs the memory of a device that can change fonts, and external RAM
+    i18n::LanguagePackInfo info;
+    if (i18n::getLanguagePackInfo(locale, info) && info.hasFont()) {
+        if (!lvgl::isFontChangeSupported()) {
+            return false;
+        }
+#ifdef ESP_PLATFORM
+        if (memory_external_total() == 0) {
+            return false;
+        }
+#endif
+    }
+    return !requirePack || i18n::isLanguagePackUsable(locale);
+#else
+    (void)requirePack;
+    return !needsLanguagePack(language);
+#endif
 }
 
 std::string toString(Language language) {
@@ -118,8 +184,17 @@ bool fromString(const std::string& text, Language& language) {
     return false;
 }
 
+bool needsLanguagePack(Language language) {
+    return language != Language::en_GB && language != Language::en_US;
+}
+
 const char* getDisplayName(Language language) {
     return getInfo(language).displayName;
+}
+
+const char* getDisplayName(Language language, bool showsNativeName) {
+    const auto& info = getInfo(language);
+    return info.latinName != nullptr && !showsNativeName ? info.latinName : info.displayName;
 }
 
 }

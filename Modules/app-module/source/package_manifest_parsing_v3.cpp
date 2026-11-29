@@ -6,7 +6,7 @@
 #include <app/private/package_manifest_parsing.h>
 
 #include <charconv>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <optional>
 
 #include <tactility/log.h>
@@ -38,7 +38,7 @@ std::optional<size_t> parse_app_key_index(const std::string& key) {
 
 // Parses one "app.<index>.*" block into @a out_binding.
 error_t parse_app_manifest(const std::map<std::string, std::string>& properties, size_t index, AppManifestBinding& out_binding) {
-    auto prefix = std::format("app.{}.", index);
+    auto prefix = tt::string::format("app.%zu.", index);
     AppManifest& out_manifest = out_binding.manifest;
 
     std::string id;
@@ -246,7 +246,7 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
 
     // app.<index>.* blocks: 0-indexed, contiguous - the first missing "app.<index>.id" ends the list.
     size_t count = 0;
-    while (properties.contains(std::format("app.{}.id", count))) {
+    while (properties.contains(tt::string::format("app.%zu.id", count))) {
         count++;
         // Bounded here, not just against the caller's bindings_capacity below: a caller that
         // sizes its own buffer off PackageManifest::app_manifest_count (see
@@ -291,7 +291,7 @@ error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, st
     out_binaries.clear();
 
     size_t count = 0;
-    while (properties.contains(std::format("module.{}.binary", count))) {
+    while (properties.contains(tt::string::format("module.%zu.binary", count))) {
         count++;
         if (count > PACKAGE_MANIFEST_MAX_APP_MANIFESTS) {
             LOG_E(TAG, "Manifest declares more than %d modules", PACKAGE_MANIFEST_MAX_APP_MANIFESTS);
@@ -317,7 +317,7 @@ error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, st
     }
 
     for (size_t i = 0; i < count; i++) {
-        const auto& binary = properties.at(std::format("module.{}.binary", i));
+        const auto& binary = properties.at(tt::string::format("module.%zu.binary", i));
         if (!app_package_manifest_is_valid_binary_name(binary)) {
             LOG_E(TAG, "Invalid module.%zu.binary", i);
             return ERROR_INVALID_ARGUMENT;

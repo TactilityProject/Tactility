@@ -11,6 +11,17 @@
 
 ## Medium Priority
 
+- Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
+- Files app deletion/paste/etc should use the new progress dialog.
+- Consider file_ops to support some kind of file operation queue (e.g. copy/move/etc and maybe custom one for downloads with cancellation)
+- Translate the remaining apps to both Chinese language variants.
+- Support Japanese and Korean.
+- Setup: when bumping setup version and setup shows again, show a different text than "It's time to set up your {}!", something like "Let's update some settings for your {}". Consider versioning each step of the setup and only show the steps that you haven't gone through in the latest version of that step.
+- OTA 5 taps for "up to date" and "channel" should also work with keyboard return key (make labels selectable)
+- Make it possible to override boot logo.
+- Localize built-in app names.
+- Localize external apps.
+- Management for certificates (e.g. local/self-signed certificates)
 - Support for screenshots for apps. Ideally automated screenshot taking when apps update.
 - When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
 - Drop support for LilyGO T-Display
@@ -56,6 +67,7 @@
 - Default `gamma-curve` to 0 (the panel's own default) instead of 1 in the other display driver bindings
   (st7789-i8080, st7796, st7796-i8080, st7735, ili9341, jd9853). The st7789 one already does.
   Affects devices that don't set it: check them on hardware first and set `gamma-curve = <1>;` where the old look is needed.
+- Make Midi Controller work on more screen sizes.
 
 ## Lower Priority
 

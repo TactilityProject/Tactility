@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl-NL\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "Bevat {} tekens: het maken van de lettertypen kan lang duren en veel geheugen gebruiken."
+
+msgid "Default"
+msgstr "Standaard"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "Het maken van de lettertypen is mislukt. Controleer of de geselecteerde bestanden TrueType-lettertypen zijn."
+
+msgid "Font size"
+msgstr "Lettergrootte"
+
+msgid "Fonts"
+msgstr "Lettertypen"
+
+msgid "Monospace font"
+msgstr "Monospace-lettertype"
+
+msgid "Regular font"
+msgstr "Normaal lettertype"
+
+msgid "System font"
+msgstr "Systeemlettertype"
+
+msgid "Custom fonts"
+msgstr "Eigen lettertypen"
+
+msgid "Downloads"
+msgstr "Downloads"
+
+msgid "In use"
+msgstr "In gebruik"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "Download de systeemlettertypen hieronder om de lettergrootte te wijzigen."
+
+msgid "The file could not be deleted."
+msgstr "Het bestand kon niet worden verwijderd."
+
+msgid "The downloaded file is damaged."
+msgstr "Het gedownloade bestand is beschadigd."
+
+msgid "The file could not be downloaded."
+msgstr "Het bestand kon niet worden gedownload."

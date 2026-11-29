@@ -2,18 +2,15 @@
 
 #include <tactility/drivers/i2c_controller.h>
 
-#include <iomanip>
+#include <cstdio>
 #include <vector>
-#include <sstream>
 
 namespace tt::app::i2cscanner {
 
 std::string getAddressText(uint8_t address) {
-    std::stringstream stream;
-    stream << "0x"
-           << std::uppercase << std::setfill ('0')
-           << std::setw(2) << std::hex << (uint32_t)address;
-    return stream.str();
+    char text[8];
+    snprintf(text, sizeof(text), "0x%02X", static_cast<unsigned>(address));
+    return text;
 }
 
 std::vector<std::string> getPortNames() {

@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Battery voltage: {} mV"
+msgstr "电池电压：{} mV"
+
+msgid "Charge level: {}%"
+msgstr "电量：{}%"
+
+msgid "Charging enabled"
+msgstr "允许充电"
+
+msgid "Charging: {}"
+msgstr "充电：{}"
+
+msgid "Current: {} mA"
+msgstr "电流：{} mA"
+
+msgid "Device power"
+msgstr "设备电源"
+
+msgid "Power"
+msgstr "电源"
+
+msgid "Quick charge"
+msgstr "快速充电"
+
+msgid "no"
+msgstr "否"
+
+msgid "yes"
+msgstr "是"

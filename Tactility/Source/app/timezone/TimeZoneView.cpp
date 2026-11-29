@@ -193,18 +193,46 @@ void TimeZoneView::onEntryPressed(lv_event_t* event) {
     view->select(entry.name, entry.code);
 }
 
+void TimeZoneView::preselect(const std::string& name) {
+    mutex.lock();
+    selectedName = name;
+    mutex.unlock();
+    loadEntries();
+    lvgl_lock();
+    rebuildList();
+    lvgl_unlock();
+}
+
 void TimeZoneView::loadEntries() {
     mutex.lock();
     const std::string currentFilter = filter;
+    const std::string currentSelection = selectedName;
     mutex.unlock();
 
     std::vector<Entry> matches;
-    forEachTimeZone([&matches, &currentFilter](const std::string& name, const std::string& code) {
-        if (string::lowercase(name).find(currentFilter) != std::string::npos) {
-            matches.push_back({ name, code });
+    if (currentFilter.empty() && !currentSelection.empty()) {
+        // The time zones around the selected one, which can be further down than the first ones
+        std::vector<Entry> all;
+        size_t selectedIndex = 0;
+        forEachTimeZone([&all, &selectedIndex, &currentSelection](const std::string& name, const std::string& code) {
+            if (name == currentSelection) {
+                selectedIndex = all.size();
+            }
+            all.push_back({ name, code });
+            return true;
+        });
+        const size_t first = selectedIndex > MAX_ENTRIES / 2 ? selectedIndex - MAX_ENTRIES / 2 : 0;
+        for (size_t i = first; i < all.size() && matches.size() < MAX_ENTRIES; i++) {
+            matches.push_back(std::move(all[i]));
         }
-        return matches.size() < MAX_ENTRIES;
-    });
+    } else {
+        forEachTimeZone([&matches, &currentFilter](const std::string& name, const std::string& code) {
+            if (string::lowercase(name).find(currentFilter) != std::string::npos) {
+                matches.push_back({ name, code });
+            }
+            return matches.size() < MAX_ENTRIES;
+        });
+    }
 
     mutex.lock();
     entries = std::move(matches);
@@ -227,6 +255,22 @@ void TimeZoneView::rebuildList() {
         }
     }
     mutex.unlock();
+    scrollToSelected();
+}
+
+void TimeZoneView::scrollToSelected() {
+    if (list == nullptr) {
+        return;
+    }
+    lv_obj_update_layout(list);
+    const uint32_t count = lv_obj_get_child_count(list);
+    for (uint32_t i = 0; i < count; i++) {
+        lv_obj_t* button = lv_obj_get_child(list, static_cast<int32_t>(i));
+        if (lv_obj_has_state(button, LV_STATE_CHECKED)) {
+            lv_obj_scroll_to_view(button, LV_ANIM_OFF);
+            break;
+        }
+    }
 }
 
 // Called with the LVGL lock held

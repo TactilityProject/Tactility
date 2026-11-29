@@ -155,6 +155,7 @@ HttpDownloadEvent http_download_run(const std::string& url, const std::string& c
             if (!file.write(buffer, static_cast<size_t>(received))) {
                 return "Failed to write downloaded data";
             }
+            http_download_add_received(link, static_cast<size_t>(received));
             if (count > 0) {
                 count -= received;
             }
