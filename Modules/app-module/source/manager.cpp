@@ -316,6 +316,11 @@ error_t app_manager_remove_package_no_notify(const char* package_id) {
         mutex_unlock(&ledger.mutex);
         return ERROR_NOT_FOUND;
     }
+    // The apps' binaries/extensions are package-owned: drop them together with the record so a
+    // handler can't stay selectable without the compatibility check its package provided.
+    for (const auto& app_id : iterator->second.app_ids) {
+        ledger.extras.erase(app_id);
+    }
     ledger.packages.erase(iterator);
     mutex_unlock(&ledger.mutex);
 

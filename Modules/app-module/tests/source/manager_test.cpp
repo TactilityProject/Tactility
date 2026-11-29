@@ -787,6 +787,11 @@ TEST_CASE("app_manager_find_extension_handler finds the app that registered an e
     app_manager_register_app_extras(&runner);
     REQUIRE_EQ(app_manager_add(&other), ERROR_NONE);
 
+    PackageManifest package {};
+    std::strcpy(package.id, "test.extension.package");
+    const char* const package_app_ids[] = { "test.extension.runner" };
+    REQUIRE_EQ(app_manager_add_package(&package, package_app_ids, 1), ERROR_NONE);
+
     AppId found {};
     CHECK_EQ(app_manager_find_extension_handler("lua", &found), ERROR_NONE);
     CHECK_EQ(std::string(found), "test.extension.runner");
@@ -795,6 +800,12 @@ TEST_CASE("app_manager_find_extension_handler finds the app that registered an e
     CHECK_EQ(app_manager_find_file_handler("/sdcard/lua/hello.lua", &found), ERROR_NONE);
     CHECK_EQ(std::string(found), "test.extension.runner");
     CHECK_EQ(app_manager_find_file_handler("/sdcard/lua/hello", &found), ERROR_NOT_FOUND);
+
+    // A removed package takes its handlers' metadata with it: they can't stay selectable while
+    // their package record (and compatibility flag) is gone.
+    REQUIRE_EQ(app_manager_remove_package("test.extension.package"), ERROR_NONE);
+    CHECK_EQ(app_manager_find_extension_handler("lua", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/lua/hello.lua", &found), ERROR_NOT_FOUND);
 
     app_manager_remove("test.extension.runner");
     app_manager_remove("test.extension.other");
