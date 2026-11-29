@@ -49,6 +49,8 @@ enum class Phase {
 struct StepConfiguration {
     tt::std::string title {};
     tt::std::string description {};
+    /** Optional: the text of the Continue button of the intro page, e.g. "Retry" after the step failed */
+    tt::std::string continueLabel {};
     ::std::function<void()> run = nullptr;
     /** Optional: shows the page that the step ends on, when coming back from the next step. Called on the LVGL thread. */
     ::std::function<void()> showLast = nullptr;
@@ -99,6 +101,8 @@ struct Context {
      * The language pack step after the Wi-Fi step downloads it and sets the language. Guarded by the LVGL lock.
      */
     int32_t pendingPackLanguage = -1;
+    /** A language was picked with a key, so the page that shows it again moves the focus to Continue. Guarded by the LVGL lock. */
+    bool focusContinue = false;
     /** What the language pack step shows instead of its question, e.g. its progress or an error. Guarded by the LVGL lock. */
     tt::std::string packStatus;
     /** Set while a language pack is installed or the language is set, which disables the buttons. Guarded by the LVGL lock. */

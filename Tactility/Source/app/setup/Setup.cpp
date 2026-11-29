@@ -9,6 +9,7 @@
 #include <Tactility/lvgl/Fonts.h>
 #include <lvgl_window_manager/system_bars.h>
 #include <Tactility/settings/Language.h>
+#include <Tactility/settings/SystemSettings.h>
 #include <Tactility/settings/Time.h>
 
 #include <app/event.h>
@@ -137,12 +138,26 @@ void showEndOfStep(Context* ctx, size_t index) {
     }
 }
 
+/** Shows the question of the language pack step again instead of its error, e.g. after the Wi-Fi was changed. Runs on the LVGL thread. */
+void clearPackError(Context* ctx) {
+    lvgl_lock();
+    const bool hadError = !ctx->busy && !ctx->packStatus.empty();
+    if (hadError) {
+        ctx->packStatus.clear();
+    }
+    lvgl_unlock();
+    if (hadError) {
+        ctx->rebuildSteps();
+    }
+}
+
 void onBackClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     // The work of a step runs, e.g. the install of a language pack
     if (ctx->busy) {
         return;
     }
+    clearPackError(ctx);
     switch (ctx->phase) {
         case Phase::Language:
             break;
@@ -215,6 +230,8 @@ void onContinueClicked(lv_event_t* event) {
             ctx->steps[ctx->stepIndex].run();
             break;
         case Phase::WifiSetup:
+            // With the Wi-Fi that was just set up, a download that failed before can work
+            clearPackError(ctx);
             advanceTo(ctx, ctx->stepIndex + 1);
             break;
         case Phase::Done: {
@@ -577,11 +594,23 @@ int32_t appMain(int argc, char* argv[]) {
     ::std::ranges::sort(languages, [&displayName](int32_t a, int32_t b) {
         return strcasecmp(displayName(a), displayName(b)) < 0;
     });
+    // A saved language whose pack isn't installed, e.g. after an update from a firmware that had the language built in, is
+    // picked and shown with the texts of the firmware, and its pack is downloaded after the Wi-Fi step
+    int32_t pickedLanguage = static_cast<int32_t>(activeLanguage);
+#ifdef TT_LANGUAGE_PACKS
+    settings::SystemSettings savedSettings;
+    if (settings::loadSystemSettings(savedSettings) && savedSettings.language != activeLanguage) {
+        const char* locale = i18n::getLanguagePackLocale(savedSettings.language);
+        if (locale != nullptr && settings::isLanguageAvailable(savedSettings.language, false) && !i18n::isLanguagePackUsable(locale)) {
+            pickedLanguage = static_cast<int32_t>(savedSettings.language);
+        }
+    }
+#endif
     lvgl_lock();
     for (const auto language : languages) {
         ctx.languageOrder.push_back(language);
         ctx.languageStep.choices.emplace_back(lvgl::getLanguageName(static_cast<settings::Language>(language)));
-        if (language == static_cast<int32_t>(activeLanguage)) {
+        if (language == pickedLanguage) {
             ctx.languageStep.choice = static_cast<int32_t>(ctx.languageOrder.size()) - 1;
         }
     }
@@ -601,6 +630,7 @@ int32_t appMain(int argc, char* argv[]) {
         lvgl_lock();
         const int32_t pendingPackLanguage = ctx.pendingPackLanguage;
         const tt::std::string packStatus = ctx.packStatus;
+        const bool packBusy = ctx.busy;
         lvgl_unlock();
         i18n::LanguagePackInfo packInfo;
         if (pendingPackLanguage >= 0 && i18n::getLanguagePackInfo(i18n::getLanguagePackLocale(static_cast<settings::Language>(pendingPackLanguage)), packInfo)) {
@@ -611,6 +641,8 @@ int32_t appMain(int argc, char* argv[]) {
             steps.push_back({
                 .title = tr("Language pack"),
                 .description = packStatus.empty() ? tt::std::string(question.c_str()) : packStatus,
+                // A status that isn't shown while busy is an error
+                .continueLabel = packStatus.empty() || packBusy ? tt::std::string() : tt::std::string(tr("Retry")),
                 .run = [&ctx] {
                     // Runs on the LVGL thread. The step is busy before the install is queued, so it can't be left meanwhile.
                     ctx.busy = true;
@@ -726,6 +758,12 @@ int32_t appMain(int argc, char* argv[]) {
         lvgl_unlock();
     };
     ctx.rebuildSteps();
+#ifdef TT_LANGUAGE_PACKS
+    if (pickedLanguage != static_cast<int32_t>(activeLanguage)) {
+        LOG_I(TAG, "The pack of the saved language %s isn't installed", settings::toString(static_cast<settings::Language>(pickedLanguage)).c_str());
+        showSetupInLanguage(&ctx, static_cast<settings::Language>(pickedLanguage));
+    }
+#endif
     ctx.onLanguagePicked = [&ctx](int32_t choice) {
         // Runs on the LVGL thread, which holds the lock
         const uint32_t request = ++ctx.languageRequest;
