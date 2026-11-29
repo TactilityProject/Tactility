@@ -126,7 +126,7 @@ void app_manager_for_each_manifest(AppManifestVisitorFn visitor, void* context) 
     mutex_unlock(&ledger.mutex);
 }
 
-error_t app_manager_add_package(const PackageManifest* package, const char* const* app_ids, size_t app_id_count) {
+error_t app_manager_add_package_no_notify(const PackageManifest* package, const char* const* app_ids, size_t app_id_count) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     if (ledger.packages.contains(package->id)) {
@@ -155,8 +155,19 @@ error_t app_manager_add_package(const PackageManifest* package, const char* cons
     ledger.packages[package->id] = std::move(record);
     mutex_unlock(&ledger.mutex);
 
-    notify_package_listeners();
     return ERROR_NONE;
+}
+
+error_t app_manager_add_package(const PackageManifest* package, const char* const* app_ids, size_t app_id_count) {
+    error_t result = app_manager_add_package_no_notify(package, app_ids, app_id_count);
+    if (result == ERROR_NONE) {
+        notify_package_listeners();
+    }
+    return result;
+}
+
+void app_manager_notify_package_listeners(void) {
+    notify_package_listeners();
 }
 
 bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* package_id) {
@@ -173,7 +184,7 @@ bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* p
     return owned;
 }
 
-error_t app_manager_remove_package(const char* package_id) {
+error_t app_manager_remove_package_no_notify(const char* package_id) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     auto iterator = ledger.packages.find(package_id);
@@ -184,8 +195,15 @@ error_t app_manager_remove_package(const char* package_id) {
     ledger.packages.erase(iterator);
     mutex_unlock(&ledger.mutex);
 
-    notify_package_listeners();
     return ERROR_NONE;
+}
+
+error_t app_manager_remove_package(const char* package_id) {
+    error_t result = app_manager_remove_package_no_notify(package_id);
+    if (result == ERROR_NONE) {
+        notify_package_listeners();
+    }
+    return result;
 }
 
 error_t app_manager_find_package(const char* package_id, PackageSummary* out_package) {
@@ -197,6 +215,19 @@ error_t app_manager_find_package(const char* package_id, PackageSummary* out_pac
         return ERROR_NOT_FOUND;
     }
     *out_package = iterator->second.package;
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
+error_t app_manager_get_package_compatibility(const char* package_id, bool* out_compatible) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.packages.find(package_id);
+    if (iterator == ledger.packages.end()) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_NOT_FOUND;
+    }
+    *out_compatible = iterator->second.compatible;
     mutex_unlock(&ledger.mutex);
     return ERROR_NONE;
 }
@@ -459,6 +490,13 @@ bool app_manager_find_scanned_package_path(const char* package_id, std::string& 
     return found;
 }
 
+void app_manager_forget_scanned_package(const char* package_id) {
+    auto& registry = install_path_registry();
+    mutex_lock(&registry.mutex);
+    registry.scanned.erase(package_id);
+    mutex_unlock(&registry.mutex);
+}
+
 extern "C" {
 
 error_t app_manager_install_path_add(const char* path) {
@@ -556,7 +594,7 @@ void app_manager_install_path_scan(void) {
         for (const auto& manifest_id : known_packages.at(id).manifest_ids) {
             app_manager_remove(manifest_id.c_str());
         }
-        app_manager_remove_package(id.c_str());
+        app_manager_remove_package_no_notify(id.c_str());
     }
     std::vector<std::unique_ptr<ScannedPackageManifest>> added_records;
     std::vector<std::string> added_package_ids;
@@ -591,7 +629,7 @@ void app_manager_install_path_scan(void) {
         for (const auto& app_manifest : manifests) {
             app_id_ptrs.push_back(app_manifest.id);
         }
-        if (app_manager_add_package(&new_packages[r], app_id_ptrs.data(), app_id_ptrs.size()) != ERROR_NONE) {
+        if (app_manager_add_package_no_notify(&new_packages[r], app_id_ptrs.data(), app_id_ptrs.size()) != ERROR_NONE) {
             LOG_E(TAG, "Failed to register package %s (duplicate id?)", new_packages[r].id);
             for (const auto& app_manifest : manifests) {
                 app_manager_remove(app_manifest.id);
@@ -605,7 +643,7 @@ void app_manager_install_path_scan(void) {
             for (const auto& app_manifest : manifests) {
                 app_manager_remove(app_manifest.id);
             }
-            app_manager_remove_package(new_packages[r].id);
+            app_manager_remove_package_no_notify(new_packages[r].id);
             continue;
         }
 
@@ -621,6 +659,12 @@ void app_manager_install_path_scan(void) {
         registry.scanned[added_package_ids[i]] = std::move(added_records[i]);
     }
     mutex_unlock(&registry.mutex);
+
+    // The scan records are published, so listeners that look up an app directory see the
+    // scanned package rather than falling back to a binary path.
+    if (!missing_ids.empty() || !added_records.empty()) {
+        app_manager_notify_package_listeners();
+    }
 }
 
 error_t app_manager_install_path_uninstall(const char* app_id) {
@@ -662,23 +706,25 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         app_manager_stop(id);
     }
 
+    // Delete before unregistering, so a failed deletion leaves the app and its scan record
+    // discoverable for a retry.
+    if (!app_fs_delete_recursively(path)) {
+        return ERROR_RESOURCE;
+    }
+
     // app_manager_remove() takes ledger.mutex; call outside registry.mutex too, matching
     // the lock order in app_manager_install_path_scan().
     for (const auto& manifest : *manifests) {
         app_manager_remove(manifest.id);
     }
-    app_manager_remove_package(app_id);
-
-    // Delete before erasing the scan record, so a failed deletion still leaves the
-    // entry discoverable for a retry.
-    if (!app_fs_delete_recursively(path)) {
-        return ERROR_RESOURCE;
-    }
+    app_manager_remove_package_no_notify(app_id);
 
     mutex_lock(&registry.mutex);
     registry.scanned.erase(app_id);
     mutex_unlock(&registry.mutex);
 
+    // The scan record is gone; listeners now see the final state.
+    app_manager_notify_package_listeners();
     return ERROR_NONE;
 }
 

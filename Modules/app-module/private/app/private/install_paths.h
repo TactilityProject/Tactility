@@ -20,6 +20,13 @@ bool app_install_find_package_path(const char* package_id, std::string& out_path
 bool app_manager_find_scanned_package_path(const char* package_id, std::string& out_path);
 
 /**
+ * Drops a package from the boot-scan registry after app_install() takes over its directory.
+ * Without this, a later uninstall of the installed package would fall back to the stale scan
+ * record and the scheduler could resolve a path that no longer exists.
+ */
+void app_manager_forget_scanned_package(const char* package_id);
+
+/**
  * Finds a provider package's directory in either registry, so a shared binary works whether
  * the provider was installed to the data path or scanned from another mount.
  */

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <app/instance.h>
 #include <app/loader.h>
+#include <app/manager.h>
 #include <app/memory.h>
 #include <app/private/arguments.h>
 #include <app/private/binary_path.h>
@@ -414,6 +415,26 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
     // Resolve a shared binary now, not when the package was registered: the provider may
     // have been installed, updated or removed since then.
     if (start_context->binary_package[0] != '\0' && start_context->binary[0] != '\0') {
+        bool provider_compatible = false;
+        if (app_manager_get_package_compatibility(start_context->binary_package, &provider_compatible) != ERROR_NONE) {
+            LOG_E(
+                TAG,
+                "[instance %lu] Provider package not registered: %s",
+                app_instance_id,
+                start_context->binary_package
+            );
+            return ERROR_NOT_FOUND;
+        }
+        if (!provider_compatible) {
+            LOG_E(
+                TAG,
+                "[instance %lu] Provider package is not compatible: %s",
+                app_instance_id,
+                start_context->binary_package
+            );
+            return ERROR_NOT_SUPPORTED;
+        }
+
         std::string provider_directory;
         if (!app_paths_find_package_install_directory(start_context->binary_package, provider_directory)) {
             LOG_E(

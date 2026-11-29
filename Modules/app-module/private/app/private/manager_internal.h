@@ -26,6 +26,20 @@ error_t app_manager_start_internal(const struct AppStartContext* context, AppIns
  */
 bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* package_id);
 
+/**
+ * Package-registration variants that do not notify package listeners. Used by the installer
+ * so it can publish its registry state (and release its lock) before listeners run.
+ */
+error_t app_manager_add_package_no_notify(
+    const struct PackageManifest* package,
+    const char* const* app_ids,
+    size_t app_id_count
+);
+error_t app_manager_remove_package_no_notify(const char* package_id);
+
+/** Runs the package listeners after the matching no_notify calls, outside the install lock. */
+void app_manager_notify_package_listeners(void);
+
 #ifdef __cplusplus
 }
 #endif

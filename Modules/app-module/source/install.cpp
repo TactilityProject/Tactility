@@ -3,6 +3,7 @@
 
 #include <app/manager.h>
 #include <app/private/install_paths.h>
+#include <app/private/manager_internal.h>
 #include <app/package_manifest.h>
 
 #include <app/private/fs.h>
@@ -310,18 +311,22 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
     for (size_t i = 0; i < count; i++) {
         app_id_ptrs.push_back(manifests[i].id);
     }
-    app_manager_remove_package(package.id);
-    error_t add_package_result = app_manager_add_package(&package, app_id_ptrs.data(), app_id_ptrs.size());
+    // Publish the client directory mappings before the package registration can reach a
+    // listener. Listeners run after the caller releases the install registry lock, but the
+    // mappings must already be consistent by then.
+    for (size_t i = 0; i < count; i++) {
+        registry.app_paths[manifests[i].id] = install_path;
+    }
+
+    app_manager_remove_package_no_notify(package.id);
+    error_t add_package_result = app_manager_add_package_no_notify(&package, app_id_ptrs.data(), app_id_ptrs.size());
     if (add_package_result != ERROR_NONE) {
         LOG_E(TAG, "Failed to register package '%s': %s", package.id, error_to_string(add_package_result));
         for (size_t i = 0; i < count; i++) {
+            registry.app_paths.erase(manifests[i].id);
             app_manager_remove(manifests[i].id);
         }
         return add_package_result;
-    }
-
-    for (size_t i = 0; i < count; i++) {
-        registry.app_paths[manifests[i].id] = install_path;
     }
 
     registry.apps[package.id] = std::move(record);
@@ -389,9 +394,10 @@ error_t uninstall_locked(const std::string& package_id) {
         stop_all_instances_of(manifest.id);
         app_manager_remove(manifest.id);
     }
-    app_manager_remove_package(package_id.c_str());
+    app_manager_remove_package_no_notify(package_id.c_str());
     delete_recursively(iterator->second->path);
     registry.apps.erase(iterator);
+    app_manager_forget_scanned_package(package_id.c_str());
 
     return ERROR_NONE;
 }
@@ -532,6 +538,7 @@ static error_t install_package(const char* source_path) {
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
         recursive_mutex_unlock(&registry.mutex);
+        app_manager_notify_package_listeners();
         return ERROR_NOT_FOUND;
     }
     release_staging_lock(staging_path);
@@ -551,6 +558,14 @@ static error_t install_package(const char* source_path) {
         }
     }
     recursive_mutex_unlock(&registry.mutex);
+    if (add_result == ERROR_NONE) {
+        // The installed package now owns this directory; a boot-scan record for the same id
+        // would otherwise outlive a later uninstall and resolve a stale binary path.
+        app_manager_forget_scanned_package(package.id);
+    }
+    // The previous package (if any) and this one changed while the registry was locked; the
+    // listeners run now, without it, and see the final mappings.
+    app_manager_notify_package_listeners();
 
     return add_result;
 }
@@ -582,7 +597,9 @@ error_t app_uninstall(const char* app_id) {
     error_t error = uninstall_locked(app_id);
     recursive_mutex_unlock(&registry.mutex);
 
-    if (error == ERROR_NOT_FOUND) {
+    if (error == ERROR_NONE) {
+        app_manager_notify_package_listeners();
+    } else if (error == ERROR_NOT_FOUND) {
         error = app_manager_install_path_uninstall(app_id);
     }
 

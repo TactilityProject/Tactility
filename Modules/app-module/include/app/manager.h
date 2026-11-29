@@ -92,6 +92,14 @@ void app_manager_remove_package_listener(AppPackageListenerFn listener, void* co
  */
 error_t app_manager_find_package(const char* package_id, struct PackageSummary* out_package);
 
+/**
+ * Reports whether a registered package is compatible with this device, using the same check
+ * that gates its module loading.
+ * @retval ERROR_NOT_FOUND the package isn't registered
+ * @retval ERROR_NONE @a out_compatible is set
+ */
+error_t app_manager_get_package_compatibility(const char* package_id, bool* out_compatible);
+
 /** One registered package, handed to AppPackageVisitorFn - see app_manager_for_each_package(). */
 struct AppPackage {
     struct PackageSummary package;
