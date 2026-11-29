@@ -131,6 +131,7 @@ class View final {
 
     void viewFile(const ::std::string&path, const ::std::string&filename);
     void runFile(const ::std::string& file_path);
+    void startFile(const ::std::string& file_path);
     void onNavigate();
     static void onPathSegmentPressed(lv_obj_t* bar, const char* path, bool fromKeys, void* userData);
     static void onPathBarRebuilt(lv_obj_t* bar, void* userData);

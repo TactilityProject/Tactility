@@ -5,7 +5,9 @@
 #include <app/package_manifest.h>
 #include <app/private/package_manifest_parsing.h>
 
+#include <cctype>
 #include <charconv>
+#include <cstring>
 #include <format>
 #include <optional>
 
@@ -36,10 +38,48 @@ std::optional<size_t> parse_app_key_index(const std::string& key) {
     return index;
 }
 
+bool is_valid_extension(const std::string& extension) {
+    if (extension.empty() || extension.size() > APP_MANIFEST_EXTENSION_LENGTH) {
+        return false;
+    }
+    for (const char character : extension) {
+        if (std::isalnum(static_cast<unsigned char>(character)) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Adds a validated extension in lower case; a duplicate is accepted and ignored. */
+bool add_extension(AppManifestBinding& binding, const std::string& extension) {
+    char normalized[APP_MANIFEST_EXTENSION_LENGTH + 1] = {};
+    for (size_t i = 0; i < extension.size(); i++) {
+        normalized[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(extension[i])));
+    }
+
+    for (uint8_t i = 0; i < binding.extension_count; i++) {
+        if (std::strcmp(binding.extensions[i], normalized) == 0) {
+            return true;
+        }
+    }
+    if (binding.extension_count >= APP_MANIFEST_MAX_EXTENSIONS) {
+        return false;
+    }
+
+    std::memcpy(
+        binding.extensions[binding.extension_count],
+        normalized,
+        extension.size() + 1
+    );
+    binding.extension_count++;
+    return true;
+}
+
 // Parses one "app.<index>.*" block into @a out_binding.
 error_t parse_app_manifest(const std::map<std::string, std::string>& properties, size_t index, AppManifestBinding& out_binding) {
     auto prefix = std::format("app.{}.", index);
     AppManifest& out_manifest = out_binding.manifest;
+    out_binding.extension_count = 0;
 
     std::string id;
     if (!app_package_manifest_get_value(properties, prefix + "id", id)) {
@@ -58,34 +98,13 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
     if (!app_package_manifest_get_value(properties, prefix + "binary", binary)) {
         return ERROR_INVALID_ARGUMENT;
     }
-    if (!app_package_manifest_is_valid_binary_name(binary)) {
+    if (!app_package_manifest_is_valid_app_binary(binary)) {
         LOG_E(TAG, "Invalid %sbinary", prefix.c_str());
         return ERROR_INVALID_ARGUMENT;
     }
-    // Filename (without extension) this app installs as under bin/<platform>/ - see
-    // app_package_manifest_parse()'s own doc.
     if (!app_package_manifest_copy_bounded(out_binding.binary, sizeof(out_binding.binary), binary)) {
         LOG_E(TAG, "%sbinary too long", prefix.c_str());
         return ERROR_INVALID_ARGUMENT;
-    }
-
-    // Optional: take the binary from another installed package's bin/<platform>/.
-    out_binding.binary_package[0] = '\0';
-    const auto package_iterator = properties.find(prefix + "binary.package");
-    if (package_iterator != properties.end()) {
-        const std::string& binary_package = package_iterator->second;
-        if (!app_manifest_id_is_valid(binary_package.c_str())) {
-            LOG_E(TAG, "Invalid %sbinary.package", prefix.c_str());
-            return ERROR_INVALID_ARGUMENT;
-        }
-        if (!app_package_manifest_copy_bounded(
-                out_binding.binary_package,
-                sizeof(out_binding.binary_package),
-                binary_package
-            )) {
-            LOG_E(TAG, "%sbinary.package too long", prefix.c_str());
-            return ERROR_INVALID_ARGUMENT;
-        }
     }
 
     std::string name;
@@ -162,6 +181,52 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
         }
         if (cleanup_iterator->second == "true") {
             out_manifest.flags |= APP_MANIFEST_FLAG_CLEANUP;
+        }
+    }
+
+    // <index>.extension=<ext> or <index>.extension.<n>=<ext> (optional; 0..MAX)
+    const auto extension = properties.find(prefix + "extension");
+    if (extension != properties.end()) {
+        if (!is_valid_extension(extension->second)) {
+            LOG_E(TAG, "Invalid %sextension", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+        if (!add_extension(out_binding, extension->second)) {
+            LOG_E(TAG, "Too many %sextension entries", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+    }
+    for (size_t extension_index = 0; extension_index < APP_MANIFEST_MAX_EXTENSIONS; extension_index++) {
+        const auto iterator = properties.find(std::format("{}extension.{}", prefix, extension_index));
+        if (iterator == properties.end()) {
+            continue;
+        }
+        if (!is_valid_extension(iterator->second)) {
+            LOG_E(TAG, "Invalid %sextension.%zu", prefix.c_str(), extension_index);
+            return ERROR_INVALID_ARGUMENT;
+        }
+        if (!add_extension(out_binding, iterator->second)) {
+            LOG_E(TAG, "Too many %sextension entries", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+    }
+    // Reject indexed keys outside 0..MAX-1 (and malformed indices) instead of ignoring them.
+    const std::string extension_prefix = prefix + "extension.";
+    for (const auto& [key, value] : properties) {
+        if (!key.starts_with(extension_prefix)) {
+            continue;
+        }
+        const std::string suffix = key.substr(extension_prefix.size());
+        size_t extension_index = 0;
+        const auto [end, error] = std::from_chars(
+            suffix.data(),
+            suffix.data() + suffix.size(),
+            extension_index
+        );
+        if (error != std::errc {} || end != suffix.data() + suffix.size() ||
+            extension_index >= APP_MANIFEST_MAX_EXTENSIONS) {
+            LOG_E(TAG, "Invalid %s%s", prefix.c_str(), key.c_str() + prefix.size());
+            return ERROR_INVALID_ARGUMENT;
         }
     }
 
@@ -261,6 +326,63 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
             return ERROR_INVALID_ARGUMENT;
         }
         out_package.requires_ram = static_cast<uint8_t>(megabytes);
+    }
+
+    // dependency=<id> or dependency.<n>=<id> (optional; package ids this package needs).
+    out_package.dependency_count = 0;
+    const auto add_dependency = [&out_package](const std::string& dependency) {
+        if (!app_manifest_id_is_valid(dependency.c_str())) {
+            return false;
+        }
+        for (uint8_t i = 0; i < out_package.dependency_count; i++) {
+            if (std::strcmp(out_package.dependencies[i], dependency.c_str()) == 0) {
+                return true;
+            }
+        }
+        if (out_package.dependency_count >= PACKAGE_MANIFEST_MAX_DEPENDENCIES) {
+            return false;
+        }
+        if (!app_package_manifest_copy_bounded(
+                out_package.dependencies[out_package.dependency_count],
+                sizeof(out_package.dependencies[out_package.dependency_count]),
+                dependency
+            )) {
+            return false;
+        }
+        out_package.dependency_count++;
+        return true;
+    };
+    const auto dependency = properties.find("dependency");
+    if (dependency != properties.end() && !add_dependency(dependency->second)) {
+        LOG_E(TAG, "Invalid dependency");
+        return ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t dependency_index = 0; dependency_index < PACKAGE_MANIFEST_MAX_DEPENDENCIES; dependency_index++) {
+        const auto iterator = properties.find(std::format("dependency.{}", dependency_index));
+        if (iterator == properties.end()) {
+            continue;
+        }
+        if (!add_dependency(iterator->second)) {
+            LOG_E(TAG, "Invalid dependency.%zu", dependency_index);
+            return ERROR_INVALID_ARGUMENT;
+        }
+    }
+    for (const auto& [key, value] : properties) {
+        if (!key.starts_with("dependency.")) {
+            continue;
+        }
+        const std::string suffix = key.substr(std::strlen("dependency."));
+        size_t dependency_index = 0;
+        const auto [end, error] = std::from_chars(
+            suffix.data(),
+            suffix.data() + suffix.size(),
+            dependency_index
+        );
+        if (error != std::errc {} || end != suffix.data() + suffix.size() ||
+            dependency_index >= PACKAGE_MANIFEST_MAX_DEPENDENCIES) {
+            LOG_E(TAG, "Invalid %s", key.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
     }
 
     // app.<index>.* blocks: 0-indexed, contiguous - the first missing "app.<index>.id" ends the list.

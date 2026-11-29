@@ -24,6 +24,12 @@ bool app_package_manifest_is_valid_device_id_list(const std::string& value);
 /** Validates a binary filename stem (AppManifestBinding::binary): alphanumeric plus '.', '_', '-'. */
 bool app_package_manifest_is_valid_binary_name(const std::string& value);
 
+/**
+ * App binaries can be a built-in filename ("lua_runner") or a relative file path whose file
+ * extension selects a handler app ("lua/main.lua").
+ */
+bool app_package_manifest_is_valid_app_binary(const std::string& value);
+
 /** Copies @a value into @a dest (a fixed-size buffer of @a dest_size bytes, including the NULL
  * terminator) if it fits.
  * @retval false @a value doesn't fit in @a dest_size bytes - @a dest is left untouched */

@@ -20,6 +20,7 @@
 #include <tactility/log.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <memory>
 #include <ranges>
@@ -100,9 +101,46 @@ error_t app_manager_remove(const char* id) {
         return ERROR_NOT_FOUND;
     }
     ledger.manifests.erase(iterator);
+    ledger.extras.erase(id);
     mutex_unlock(&ledger.mutex);
 
     return ERROR_NONE;
+}
+
+void app_manager_register_app_extras(const AppManifestBinding* binding) {
+    if (binding == nullptr) {
+        return;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    AppExtras extras;
+    extras.binary = binding->binary;
+    const uint8_t count = binding->extension_count < APP_MANIFEST_MAX_EXTENSIONS
+        ? binding->extension_count
+        : APP_MANIFEST_MAX_EXTENSIONS;
+    extras.extensions.reserve(count);
+    for (uint8_t i = 0; i < count; i++) {
+        extras.extensions.emplace_back(binding->extensions[i]);
+    }
+    ledger.extras[binding->manifest.id] = std::move(extras);
+    mutex_unlock(&ledger.mutex);
+}
+
+bool app_manager_get_app_binary(const char* app_id, char* out_binary, size_t out_binary_size) {
+    if (app_id == nullptr || out_binary == nullptr || out_binary_size == 0) {
+        return false;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    const auto iterator = ledger.extras.find(app_id);
+    const bool found = iterator != ledger.extras.end() && iterator->second.binary.size() < out_binary_size;
+    if (found) {
+        std::memcpy(out_binary, iterator->second.binary.c_str(), iterator->second.binary.size() + 1);
+    }
+    mutex_unlock(&ledger.mutex);
+    return found;
 }
 
 error_t app_manager_find_manifest(const char* id, AppManifest* out_manifest) {
@@ -114,6 +152,76 @@ error_t app_manager_find_manifest(const char* id, AppManifest* out_manifest) {
         return ERROR_NOT_FOUND;
     }
     *out_manifest = *iterator->second;
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
+error_t app_manager_find_file_handler(const char* path, AppId* out_app_id) {
+    if (path == nullptr || out_app_id == nullptr) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
+    const char* name = std::strrchr(path, '/');
+    name = name == nullptr ? path : name + 1;
+    const char* dot = std::strrchr(name, '.');
+    if (dot == nullptr || dot[1] == '\0') {
+        return ERROR_NOT_FOUND;
+    }
+
+    char extension[APP_MANIFEST_EXTENSION_LENGTH + 1] = {};
+    const size_t length = std::strlen(dot + 1);
+    if (length > APP_MANIFEST_EXTENSION_LENGTH) {
+        return ERROR_NOT_FOUND;
+    }
+    std::memcpy(extension, dot + 1, length + 1);
+    return app_manager_find_extension_handler(extension, out_app_id);
+}
+
+namespace {
+
+bool extension_matches(const std::string& registered, const char* requested) {
+    if (requested == nullptr) {
+        return false;
+    }
+    if (*requested == '.') {
+        requested++;
+    }
+    size_t index = 0;
+    while (index < registered.size() && requested[index] != '\0') {
+        if (std::tolower(static_cast<unsigned char>(registered[index])) !=
+            std::tolower(static_cast<unsigned char>(requested[index]))) {
+            return false;
+        }
+        index++;
+    }
+    return index == registered.size() && requested[index] == '\0';
+}
+
+} // namespace
+
+error_t app_manager_find_extension_handler(const char* extension, AppId* out_app_id) {
+    if (extension == nullptr || out_app_id == nullptr) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    const std::string* best = nullptr;
+    for (const auto& [id, extras] : ledger.extras) {
+        for (const auto& registered : extras.extensions) {
+            if (extension_matches(registered, extension)) {
+                if (best == nullptr || id < *best) {
+                    best = &id;
+                }
+                break;
+            }
+        }
+    }
+    if (best == nullptr || best->size() >= sizeof(AppId)) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_NOT_FOUND;
+    }
+    std::memcpy(*out_app_id, best->c_str(), best->size() + 1);
     mutex_unlock(&ledger.mutex);
     return ERROR_NONE;
 }
@@ -216,19 +324,6 @@ error_t app_manager_find_package(const char* package_id, PackageSummary* out_pac
         return ERROR_NOT_FOUND;
     }
     *out_package = iterator->second.package;
-    mutex_unlock(&ledger.mutex);
-    return ERROR_NONE;
-}
-
-error_t app_manager_get_package_compatibility(const char* package_id, bool* out_compatible) {
-    auto& ledger = app_ledger();
-    mutex_lock(&ledger.mutex);
-    auto iterator = ledger.packages.find(package_id);
-    if (iterator == ledger.packages.end()) {
-        mutex_unlock(&ledger.mutex);
-        return ERROR_NOT_FOUND;
-    }
-    *out_compatible = iterator->second.compatible;
     mutex_unlock(&ledger.mutex);
     return ERROR_NONE;
 }
@@ -443,9 +538,12 @@ namespace {
 struct ScannedPackageManifest {
     std::string path;   // scanned directory
     AppManifestSet owned;
+    std::vector<AppManifestBinding, tt::OptExternalAllocator<AppManifestBinding>> bindings;
 
-    ScannedPackageManifest(std::string scanned_path, const AppManifestBinding* bindings, size_t count)
-        : path(std::move(scanned_path)), owned(path, bindings, count) {}
+    ScannedPackageManifest(std::string scanned_path, const AppManifestBinding* source_bindings, size_t count)
+        : path(std::move(scanned_path)),
+          owned(path, source_bindings, count),
+          bindings(source_bindings, source_bindings + count) {}
 };
 
 struct InstallPathRegistry {
@@ -495,18 +593,6 @@ bool app_manager_find_scanned_app_path(const char* app_id, std::string& out_path
     }
     mutex_unlock(&registry.mutex);
     return false;
-}
-
-bool app_manager_find_scanned_package_path(const char* package_id, std::string& out_path) {
-    auto& registry = install_path_registry();
-    mutex_lock(&registry.mutex);
-    const auto iterator = registry.scanned.find(package_id);
-    const bool found = iterator != registry.scanned.end();
-    if (found) {
-        out_path = iterator->second->path;
-    }
-    mutex_unlock(&registry.mutex);
-    return found;
 }
 
 void app_manager_forget_scanned_package(
@@ -665,6 +751,7 @@ void app_manager_install_path_scan(void) {
                 LOG_E(TAG, "Failed to register app %s (duplicate id?)", manifests[added_count].id);
                 break;
             }
+            app_manager_register_app_extras(&record->bindings[added_count]);
         }
         if (added_count != manifests.size()) {
             // All-or-nothing: unregister whatever this package already added before failing.

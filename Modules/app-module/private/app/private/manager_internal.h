@@ -40,6 +40,15 @@ error_t app_manager_remove_package_no_notify(const char* package_id);
 /** Runs the package listeners after the matching no_notify calls, outside the install lock. */
 void app_manager_notify_package_listeners(void);
 
+/**
+ * Records the package-side binary and extension metadata for an app that was registered with
+ * app_manager_add(). Kept separate from AppManifest so the public app ABI doesn't grow.
+ */
+void app_manager_register_app_extras(const struct AppManifestBinding* binding);
+
+/** @return the registered app's package-side binary, when it has extras. */
+bool app_manager_get_app_binary(const char* app_id, char* out_binary, size_t out_binary_size);
+
 #ifdef __cplusplus
 }
 #endif

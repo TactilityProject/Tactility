@@ -217,3 +217,83 @@ TEST_CASE("package manifest v3: an invalid module binary name rejects the manife
         CHECK_EQ(parse_module_binaries(properties, binaries), ERROR_INVALID_ARGUMENT);
     }
 }
+
+TEST_CASE("package manifest v3: app extensions parse single and indexed values") {
+    auto properties = minimal_v3_properties();
+    properties["app.0.extension"] = "LUA";
+    properties["app.0.extension.0"] = "json";
+    properties["app.0.extension.1"] = "txt";
+    PackageManifest package {};
+    AppManifestBinding bindings[1] {};
+    REQUIRE_EQ(package_manifest_parse_v3(properties, package, bindings, 1), ERROR_NONE);
+    REQUIRE_EQ(bindings[0].extension_count, 3);
+    CHECK_EQ(std::string(bindings[0].extensions[0]), "lua");
+    CHECK_EQ(std::string(bindings[0].extensions[1]), "json");
+    CHECK_EQ(std::string(bindings[0].extensions[2]), "txt");
+}
+
+TEST_CASE("package manifest v3: an invalid extension rejects the manifest") {
+    for (const char* value : { "", ".", "a.b", "a b", "abcdefghijklmnop" }) {
+        CAPTURE(value);
+        auto properties = minimal_v3_properties();
+        properties["app.0.extension"] = value;
+        PackageManifest package {};
+        CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+    }
+}
+
+TEST_CASE("package manifest v3: an app binary can be a file path with an extension") {
+    auto properties = minimal_v3_properties();
+    properties["app.0.binary"] = "lua/main.lua";
+    PackageManifest package {};
+    AppManifestBinding bindings[1] {};
+    REQUIRE_EQ(package_manifest_parse_v3(properties, package, bindings, 1), ERROR_NONE);
+    CHECK_EQ(std::string(bindings[0].binary), "lua/main.lua");
+}
+
+TEST_CASE("package manifest v3: invalid app binary paths reject the manifest") {
+    for (const char* value : { "../x.lua", "/abs.lua", "lua/", "lua/main", "a/../b.lua", "lua//main.lua" }) {
+        CAPTURE(value);
+        auto properties = minimal_v3_properties();
+        properties["app.0.binary"] = value;
+        PackageManifest package {};
+        CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+    }
+}
+
+TEST_CASE("package manifest v3: dependencies parse by name and index") {
+    auto properties = minimal_v3_properties();
+    properties["dependency"] = "tactility.luaruntime";
+    properties["dependency.0"] = "other.package";
+    PackageManifest package {};
+    REQUIRE_EQ(parse(properties, package), ERROR_NONE);
+    REQUIRE_EQ(package.dependency_count, 2);
+    CHECK_EQ(std::string(package.dependencies[0]), "tactility.luaruntime");
+    CHECK_EQ(std::string(package.dependencies[1]), "other.package");
+}
+
+TEST_CASE("package manifest v3: invalid or too many dependencies reject the manifest") {
+    for (const char* value : { "", "a", "a/b", "a b" }) {
+        CAPTURE(value);
+        auto properties = minimal_v3_properties();
+        properties["dependency"] = value;
+        PackageManifest package {};
+        CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+    }
+
+    auto properties = minimal_v3_properties();
+    for (size_t i = 0; i <= PACKAGE_MANIFEST_MAX_DEPENDENCIES; i++) {
+        properties["dependency." + std::to_string(i)] = std::string("dep.package.") + std::to_string(i);
+    }
+    PackageManifest package {};
+    CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+}
+
+TEST_CASE("package manifest v3: too many extensions reject the manifest") {
+    auto properties = minimal_v3_properties();
+    for (size_t i = 0; i <= APP_MANIFEST_MAX_EXTENSIONS; i++) {
+        properties["app.0.extension." + std::to_string(i)] = std::string("e") + std::to_string(i);
+    }
+    PackageManifest package {};
+    CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+}

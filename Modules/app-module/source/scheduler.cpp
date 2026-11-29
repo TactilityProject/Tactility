@@ -3,11 +3,13 @@
 #include <app/loader.h>
 #include <app/manager.h>
 #include <app/memory.h>
+#include <app/paths.h>
 #include <app/private/arguments.h>
 #include <app/private/binary_path.h>
 #include <app/private/event.h>
 #include <app/private/fd_table.h>
-#include <app/private/install_paths.h>
+#include <app/private/fs.h>
+#include <app/private/manager_internal.h>
 #include <app/private/ledger.h>
 #include <app/private/resources.h>
 #include <app/private/scheduler.h>
@@ -32,6 +34,8 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <string>
+#include <vector>
 
 constexpr auto* TAG = "app_scheduler";
 
@@ -410,53 +414,73 @@ extern "C" {
 
 error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext* start_context) {
     AppLocation location = start_context->location;
-    char resolved_binary[FILE_MAX_PATH_STRING_LENGTH];
-
-    // Resolve a shared binary now, not when the package was registered: the provider may
-    // have been installed, updated or removed since then.
-    if (start_context->binary_package[0] != '\0' && start_context->binary[0] != '\0') {
-        bool provider_compatible = false;
-        if (app_manager_get_package_compatibility(start_context->binary_package, &provider_compatible) != ERROR_NONE) {
-            LOG_E(
-                TAG,
-                "[instance %lu] Provider package not registered: %s",
-                app_instance_id,
-                start_context->binary_package
-            );
-            return ERROR_NOT_FOUND;
-        }
-        if (!provider_compatible) {
-            LOG_E(
-                TAG,
-                "[instance %lu] Provider package is not compatible: %s",
-                app_instance_id,
-                start_context->binary_package
-            );
-            return ERROR_NOT_SUPPORTED;
-        }
-
-        std::string provider_directory;
-        if (!app_paths_find_package_install_directory(start_context->binary_package, provider_directory)) {
-            LOG_E(
-                TAG,
-                "[instance %lu] Provider package not installed: %s",
-                app_instance_id,
-                start_context->binary_package
-            );
-            return ERROR_NOT_FOUND;
-        }
-
-        const std::string resolved = app_resolve_binary_path(provider_directory, start_context->binary);
-        if (resolved.size() >= sizeof(resolved_binary)) {
-            LOG_E(TAG, "[instance %lu] Shared binary path is too long", app_instance_id);
-            return ERROR_BUFFER_OVERFLOW;
-        }
-        memcpy(resolved_binary, resolved.c_str(), resolved.size() + 1);
-        location = { APP_LOCATION_PATH, resolved_binary };
-    }
-
     const AppStackConfig stack = start_context->stack;
-    const int argc = start_context->argc;
+    int argc = start_context->argc;
+    const char* const* effective_argv = start_context->argv;
+
+    char resolved_binary[FILE_MAX_PATH_STRING_LENGTH];
+    char client_file[FILE_MAX_PATH_STRING_LENGTH];
+    std::vector<const char*> file_arguments;
+
+    // An app whose package-side binary is a file (lua/main.lua) starts the app that registered
+    // the file's extension and passes the app's own file as the handler's first argument.
+    char client_binary[APP_MANIFEST_BINARY_LENGTH + 1];
+    if (app_manager_get_app_binary(start_context->id, client_binary, sizeof(client_binary))) {
+        const char* extension = app_binary_file_extension(client_binary);
+        if (extension != nullptr) {
+            AppId handler_id {};
+            if (app_manager_find_extension_handler(extension, &handler_id) != ERROR_NONE) {
+                LOG_E(
+                    TAG,
+                    "[instance %lu] No app registered for .%s",
+                    app_instance_id,
+                    extension
+                );
+                return ERROR_NOT_FOUND;
+            }
+
+            char handler_binary[APP_MANIFEST_BINARY_LENGTH + 1];
+            if (!app_manager_get_app_binary(handler_id, handler_binary, sizeof(handler_binary)) ||
+                app_binary_is_file(handler_binary)) {
+                LOG_E(TAG, "[instance %lu] Extension handler has no built-in binary", app_instance_id);
+                return ERROR_NOT_SUPPORTED;
+            }
+
+            char handler_directory[FILE_MAX_PATH_STRING_LENGTH];
+            char client_directory[FILE_MAX_PATH_STRING_LENGTH];
+            if (
+                app_paths_get_install_directory(handler_id, handler_directory, sizeof(handler_directory)) != ERROR_NONE ||
+                app_paths_get_install_directory(start_context->id, client_directory, sizeof(client_directory)) != ERROR_NONE
+            ) {
+                return ERROR_NOT_FOUND;
+            }
+
+            const std::string handler_path = app_resolve_binary_path(handler_directory, handler_binary);
+            if (handler_path.size() >= sizeof(resolved_binary)) {
+                return ERROR_BUFFER_OVERFLOW;
+            }
+            memcpy(resolved_binary, handler_path.c_str(), handler_path.size() + 1);
+            location = { APP_LOCATION_PATH, resolved_binary };
+
+            const std::string file_path = app_resolve_file_path(client_directory, client_binary);
+            if (file_path.size() >= sizeof(client_file)) {
+                return ERROR_BUFFER_OVERFLOW;
+            }
+            memcpy(client_file, file_path.c_str(), file_path.size() + 1);
+            if (!app_fs_is_file(client_file)) {
+                LOG_E(TAG, "[instance %lu] App file not found: %s", app_instance_id, client_file);
+                return ERROR_NOT_FOUND;
+            }
+
+            file_arguments.reserve(static_cast<size_t>(argc) + 1);
+            file_arguments.push_back(client_file);
+            for (int i = 0; i < argc; i++) {
+                file_arguments.push_back(start_context->argv[i]);
+            }
+            argc += 1;
+            effective_argv = file_arguments.data();
+        }
+    }
 
     const AppLoaderApi* loader = find_loader_api(location.type);
     if (loader == nullptr) {
@@ -494,7 +518,7 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
     }
     size_t effective_stack_depth = stack.depth != 0 ? stack.depth : APP_DEFAULT_STACK_DEPTH;
 
-    char** argv = app_arguments_copy(argc, start_context->argv);
+    char** argv = app_arguments_copy(argc, effective_argv);
     if (argc > 0 && argv == nullptr) {
         LOG_W(TAG, "[instance %lu] Failed to allocate app", app_instance_id);
         vSemaphoreDelete(completion->semaphore);

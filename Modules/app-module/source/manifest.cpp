@@ -1,5 +1,6 @@
 #include <app/manifest.h>
 #include <app/private/package_manifest_parsing.h>
+#include <cctype>
 #include <stdlib.h>
 #include <string.h>
 

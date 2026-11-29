@@ -16,8 +16,6 @@ AppStartContext app_start_context_for_manifest(const AppManifest* manifest) {
     memcpy(context.id, manifest->id, sizeof(context.id));
     context.location = manifest->location;
     context.stack = manifest->stack;
-    memcpy(context.binary_package, manifest->binary_package, sizeof(context.binary_package));
-    memcpy(context.binary, manifest->binary, sizeof(context.binary));
     return context;
 }
 
@@ -45,14 +43,27 @@ error_t app_start_context_from_id(const char* id, AppStartContext* out_context) 
     memcpy(out_context->id, manifest->id, sizeof(out_context->id));
     out_context->location = manifest->location;
     out_context->stack = manifest->stack;
-    memcpy(
-        out_context->binary_package,
-        manifest->binary_package,
-        sizeof(out_context->binary_package)
-    );
-    memcpy(out_context->binary, manifest->binary, sizeof(out_context->binary));
     mutex_unlock(&ledger.mutex);
     return ERROR_NONE;
+}
+
+error_t app_start_file(const char* path, AppInstanceId* out_app_instance_id) {
+    if (path == nullptr) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    AppId handler {};
+    error_t error = app_manager_find_file_handler(path, &handler);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+
+    AppStartContext context;
+    error = app_start_context_from_id(handler, &context);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    app_start_context_set_arguments_ext(&context, 1, &path);
+    return app_start_with_context(&context, out_app_instance_id);
 }
 
 void app_start_context_set_stack(AppStartContext* context, AppStackConfig stack) {

@@ -4,6 +4,7 @@
 #include <app/loader.h>
 #include <app/paths.h>
 #include <app/manager.h>
+#include <app/private/manager_internal.h>
 #include <app/start.h>
 #include <app/scheduler.h>
 
@@ -772,4 +773,52 @@ TEST_CASE("a package listener that removes itself is not called again") {
     // It is not registered anymore, so registering it again works
     CHECK_EQ(app_manager_add_package_listener(selfRemovingListener, &selfRemovingListenerState), ERROR_NONE);
     app_manager_remove_package_listener(selfRemovingListener, &selfRemovingListenerState);
+}
+
+TEST_CASE("app_manager_find_extension_handler finds the app that registered an extension") {
+    AppManifestBinding runner {};
+    runner.manifest = AppManifest { "test.extension.runner", "Runner", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, nullptr } };
+    std::strcpy(runner.binary, "runner");
+    runner.extension_count = 1;
+    std::strcpy(runner.extensions[0], "lua");
+    AppManifest other { "test.extension.other", "Other", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, nullptr } };
+
+    REQUIRE_EQ(app_manager_add(&runner.manifest), ERROR_NONE);
+    app_manager_register_app_extras(&runner);
+    REQUIRE_EQ(app_manager_add(&other), ERROR_NONE);
+
+    AppId found {};
+    CHECK_EQ(app_manager_find_extension_handler("lua", &found), ERROR_NONE);
+    CHECK_EQ(std::string(found), "test.extension.runner");
+    CHECK_EQ(app_manager_find_extension_handler(".LUA", &found), ERROR_NONE);
+    CHECK_EQ(app_manager_find_extension_handler("png", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/lua/hello.lua", &found), ERROR_NONE);
+    CHECK_EQ(std::string(found), "test.extension.runner");
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/lua/hello", &found), ERROR_NOT_FOUND);
+
+    app_manager_remove("test.extension.runner");
+    app_manager_remove("test.extension.other");
+}
+
+TEST_CASE("app_start_file starts the extension handler with the file as its first argument") {
+    ensure_fake_loader_registered();
+
+    AppManifestBinding runner {};
+    runner.manifest = AppManifest { "test.file.runner", "File Runner", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    std::strcpy(runner.binary, "runner");
+    runner.extension_count = 1;
+    std::strcpy(runner.extensions[0], "lua");
+    REQUIRE_EQ(app_manager_add(&runner.manifest), ERROR_NONE);
+    app_manager_register_app_extras(&runner);
+
+    arguments_stashed.store(false);
+    AppInstanceId instance_id = 0;
+    REQUIRE_EQ(app_start_file("/sdcard/lua/hello.lua", &instance_id), ERROR_NONE);
+    CHECK(wait_for_arguments_stashed(1000));
+    CHECK_EQ(last_received_argc, 1);
+    REQUIRE_EQ(last_received_argv.size(), 1);
+    CHECK_EQ(last_received_argv[0], "/sdcard/lua/hello.lua");
+
+    CHECK_EQ(app_manager_stop(instance_id), ERROR_NONE);
+    app_manager_remove("test.file.runner");
 }

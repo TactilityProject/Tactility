@@ -4,11 +4,9 @@
 #include <app/manifest.h>
 #include <app/package_manifest.h>
 #include <app/private/binary_path.h>
-#include <app/private/install_paths.h>
 
 #include <tactility/Allocator.hpp>
 
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -27,24 +25,12 @@ struct AppManifestSet {
         locations.resize(count);
         for (size_t i = 0; i < count; i++) {
             manifests[i] = bindings[i].manifest;
-            std::memcpy(manifests[i].binary, bindings[i].binary, sizeof(manifests[i].binary));
-            std::memcpy(
-                manifests[i].binary_package,
-                bindings[i].binary_package,
-                sizeof(manifests[i].binary_package)
-            );
 
-            std::string binary_directory = install_dir;
-            if (bindings[i].binary_package[0] != '\0') {
-                std::string shared_path;
-                // Looks in both the installed and the boot-scanned registries, and records the
-                // provider's actual location (which can be on another mount).
-                if (app_paths_find_package_install_directory(bindings[i].binary_package, shared_path)) {
-                    binary_directory = shared_path;
-                }
+            if (app_binary_is_file(bindings[i].binary)) {
+                locations[i] = app_resolve_file_path(install_dir, bindings[i].binary);
+            } else {
+                locations[i] = app_resolve_binary_path(install_dir, bindings[i].binary);
             }
-
-            locations[i] = app_resolve_binary_path(binary_directory, bindings[i].binary);
             manifests[i].location = { APP_LOCATION_PATH, const_cast<char*>(locations[i].c_str()) };
         }
     }

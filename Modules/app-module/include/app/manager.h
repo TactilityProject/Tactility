@@ -37,6 +37,22 @@ error_t app_manager_remove(const char* id);
 error_t app_manager_find_manifest(const char* id, struct AppManifest* out_manifest);
 
 /**
+ * Finds a registered app that can open files with @a extension (case-insensitive). When more
+ * than one app registers the same extension, the lowest app id wins.
+ * @param[out] out_app_id the handler's app id on success
+ * @retval ERROR_NOT_FOUND no app registered this extension
+ * @retval ERROR_NONE on success
+ */
+error_t app_manager_find_extension_handler(const char* extension, AppId* out_app_id);
+
+/**
+ * Finds the registered handler for a file path's extension (the text after its last dot).
+ * @retval ERROR_NOT_FOUND no handler or no extension
+ * @retval ERROR_NONE @a out_app_id is set
+ */
+error_t app_manager_find_file_handler(const char* path, AppId* out_app_id);
+
+/**
  * Calls `@a` visitor once for every registered manifest. Iteration order is unspecified.
  * `@warning` `@a` visitor runs with app-module's internal registry lock held. Do not call any
  * app_manager_*() function from inside `@a` visitor - copy out what you need and act on it after
@@ -91,14 +107,6 @@ void app_manager_remove_package_listener(AppPackageListenerFn listener, void* co
  * @retval ERROR_NONE on success
  */
 error_t app_manager_find_package(const char* package_id, struct PackageSummary* out_package);
-
-/**
- * Reports whether a registered package is compatible with this device, using the same check
- * that gates its module loading.
- * @retval ERROR_NOT_FOUND the package isn't registered
- * @retval ERROR_NONE @a out_compatible is set
- */
-error_t app_manager_get_package_compatibility(const char* package_id, bool* out_compatible);
 
 /** One registered package, handed to AppPackageVisitorFn - see app_manager_for_each_package(). */
 struct AppPackage {

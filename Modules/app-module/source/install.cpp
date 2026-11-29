@@ -296,6 +296,9 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
         }
 
         error_t add_result = app_manager_add(&manifests[i]);
+        if (add_result == ERROR_NONE) {
+            app_manager_register_app_extras(&bindings[i]);
+        }
         if (add_result != ERROR_NONE) {
             LOG_E(TAG, "Failed to register app '%s': %s", manifests[i].id, error_to_string(add_result));
             // All-or-nothing: unregister whatever this package already added before failing.
@@ -408,25 +411,6 @@ error_t uninstall_locked(const std::string& package_id) {
 
 bool app_install_find_app_path(const char* app_id, std::string& out_path) {
     return app_install_find_app_path_internal(app_id, out_path);
-}
-
-bool app_install_find_package_path(const char* package_id, std::string& out_path) {
-    auto& registry = install_registry();
-    recursive_mutex_lock(&registry.mutex);
-    const auto iterator = registry.apps.find(package_id);
-    const bool found = iterator != registry.apps.end();
-    if (found) {
-        out_path = iterator->second->path;
-    }
-    recursive_mutex_unlock(&registry.mutex);
-    return found;
-}
-
-bool app_paths_find_package_install_directory(const char* package_id, std::string& out_path) {
-    if (app_install_find_package_path(package_id, out_path)) {
-        return true;
-    }
-    return app_manager_find_scanned_package_path(package_id, out_path);
 }
 
 extern "C" {

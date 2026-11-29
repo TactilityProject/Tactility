@@ -39,11 +39,6 @@ struct AppStartContext {
     AppInstanceId parent_id;
     /** NULL-terminated array of "KEY=VALUE" strings, like POSIX environ. */
     char* const* environment;
-    /** Mirrors AppManifest::binary_package. The scheduler resolves the location from the
-     * provider at launch, so a provider installed after registration is picked up. */
-    char binary_package[APP_MANIFEST_BINARY_PACKAGE_LENGTH + 1];
-    /** Mirrors AppManifest::binary, used with binary_package. */
-    char binary[APP_MANIFEST_BINARY_LENGTH + 1];
 };
 
 /** Builds a context for starting a manifest already registered via app_manager_add(). */
@@ -60,6 +55,14 @@ struct AppStartContext app_start_context_for_location(struct AppLocation locatio
  * @retval ERROR_NONE on success
  */
 error_t app_start_context_from_id(const char* id, struct AppStartContext* out_context);
+
+/**
+ * Starts the app that registered the file's extension, passing @a path as its first argument.
+ * Used by file browsers and other file pickers.
+ * @retval ERROR_NOT_FOUND no app handles this extension
+ * @retval ERROR_NONE on success
+ */
+error_t app_start_file(const char* path, AppInstanceId* out_app_instance_id);
 
 /** Overrides the task's stack allocation config (defaults to the manifest's own, or zeroed/
  * scheduler-default for a location-based context). See AppStackConfig. */

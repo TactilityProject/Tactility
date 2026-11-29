@@ -143,6 +143,57 @@ bool app_package_manifest_is_valid_binary_name(const std::string& value) {
     });
 }
 
+bool app_package_manifest_is_valid_app_binary(const std::string& value) {
+    if (value.empty() || value.size() > APP_MANIFEST_BINARY_LENGTH) {
+        return false;
+    }
+    if (value.front() == '/' || value.back() == '/' || value.find("//") != std::string::npos) {
+        return false;
+    }
+
+    bool has_slash = false;
+    size_t segment_start = 0;
+    while (segment_start <= value.size()) {
+        const size_t segment_end = value.find('/', segment_start);
+        const size_t length = (segment_end == std::string::npos ? value.size() : segment_end) - segment_start;
+        if (length == 0) {
+            return false;
+        }
+        if (length == 2 && value.compare(segment_start, 2, "..") == 0) {
+            return false;
+        }
+        if (segment_end == std::string::npos) {
+            break;
+        }
+        has_slash = true;
+        segment_start = segment_end + 1;
+    }
+
+    if (!validate_string(value, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '.' || c == '_' || c == '-' || c == '/';
+        })) {
+        return false;
+    }
+
+    const size_t slash = value.rfind('/');
+    const size_t basename_start = slash == std::string::npos ? 0 : slash + 1;
+    const size_t dot = value.rfind('.');
+    const bool has_extension = dot != std::string::npos && dot > basename_start;
+    if (has_slash && !has_extension) {
+        return false;
+    }
+    if (has_extension) {
+        const std::string extension = value.substr(dot + 1);
+        if (extension.empty() || extension.size() > APP_MANIFEST_EXTENSION_LENGTH) {
+            return false;
+        }
+        return validate_string(extension, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) != 0;
+        });
+    }
+    return true;
+}
+
 bool app_package_manifest_copy_bounded(char* dest, size_t dest_size, const std::string& value) {
     if (value.size() >= dest_size) {
         return false;
