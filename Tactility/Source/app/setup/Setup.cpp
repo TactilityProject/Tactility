@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string_view>
 #include <strings.h>
 
@@ -430,7 +431,8 @@ void updateLanguageNames(Context* ctx) {
 }
 
 /** Sets the language and loads its fonts, which restarts LVGL when they change. Runs on the app task. */
-bool applyLanguage(Context* ctx, settings::Language language) {
+/** @param[in] request the languageRequest of the pick that set it, or 0 when it wasn't picked */
+bool applyLanguage(Context* ctx, settings::Language language, uint32_t request = 0) {
     lvgl_lock();
     ctx->busy = true;
     lvgl_unlock();
@@ -446,7 +448,8 @@ bool applyLanguage(Context* ctx, settings::Language language) {
     ctx->activeLanguage = static_cast<int32_t>(current);
     updateLanguageNames(ctx);
     for (size_t i = 0; i < ctx->languageOrder.size(); i++) {
-        if (ctx->languageOrder[i] == ctx->activeLanguage && !switched) {
+        // A language that was picked after this one keeps its selection
+        if (ctx->languageOrder[i] == ctx->activeLanguage && !switched && (request == 0 || request == ctx->languageRequest)) {
             ctx->languageStep.choice = static_cast<int32_t>(i);
         }
     }
@@ -618,6 +621,7 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.rebuildSteps = [&ctx, &locationEnabled] {
         tt::std::vector<StepConfiguration> steps = {
             {
+                .id = "wifi",
                 .title = tr("Wi-Fi Setup"),
                 .description = tr("Let's connect to a Wi-Fi access point."),
                 .run = [&ctx] { enterWifiSetup(&ctx); },
@@ -639,6 +643,7 @@ int32_t appMain(int argc, char* argv[]) {
                 settings::getDisplayName(static_cast<settings::Language>(pendingPackLanguage))
             });
             steps.push_back({
+                .id = "languagepack",
                 .title = tr("Language pack"),
                 .description = packStatus.empty() ? tt::std::string(question.c_str()) : packStatus,
                 // A status that isn't shown while busy is an error
@@ -655,6 +660,7 @@ int32_t appMain(int argc, char* argv[]) {
 #endif
 
         steps.push_back({
+            .id = "location",
             .title = tr("Location Services"),
             .description = tr("Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"),
             .run = [&ctx, &locationEnabled] {
@@ -676,6 +682,7 @@ int32_t appMain(int argc, char* argv[]) {
 
         // Setting the time zone also sets the radio region, as both depend on where the device is
         steps.push_back({
+            .id = "timezone",
             .title = tr("Time Zone"),
             .description = "",
             .run = [&ctx] {
@@ -687,6 +694,7 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (device_exists_of_type(&GPS_TYPE)) {
             steps.push_back({
+                .id = "satellitetime",
                 .title = tr("Time from satellite"),
                 .description = tr("Set time from satellite at boot?"),
                 .run = [&ctx] {
@@ -726,6 +734,7 @@ int32_t appMain(int argc, char* argv[]) {
                 }
             }
             steps.push_back({
+                .id = "mesh",
                 .title = "Mesh",
                 .description = tr("Enable Mesh?"),
                 .run = [&ctx, backendIds] {
@@ -746,11 +755,11 @@ int32_t appMain(int argc, char* argv[]) {
             });
         }
         lvgl_lock();
-        // The steps are the same each time, so a choice that was picked is kept at its index
-        if (steps.size() == ctx.steps.size()) {
-            for (size_t i = 0; i < steps.size(); i++) {
-                if (ctx.steps[i].choice >= 0) {
-                    steps[i].choice = ctx.steps[i].choice;
+        // A choice that was picked is kept with its step, also when the language pack step was added or removed
+        for (auto& step : steps) {
+            for (const auto& previous : ctx.steps) {
+                if (strcmp(previous.id, step.id) == 0 && previous.choice >= 0) {
+                    step.choice = previous.choice;
                 }
             }
         }
@@ -794,7 +803,7 @@ int32_t appMain(int argc, char* argv[]) {
                 i18n::refreshAppDomains();
             }
 #endif
-            applyLanguage(&ctx, language);
+            applyLanguage(&ctx, language, request);
             renderAgain(&ctx);
         });
     };

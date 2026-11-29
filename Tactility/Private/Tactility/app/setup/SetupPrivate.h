@@ -47,6 +47,8 @@ enum class Phase {
 };
 
 struct StepConfiguration {
+    /** Identifies the step when the steps are made again, as the title is translated */
+    const char* id = "";
     tt::std::string title {};
     tt::std::string description {};
     /** Optional: the text of the Continue button of the intro page, e.g. "Retry" after the step failed */

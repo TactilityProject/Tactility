@@ -226,6 +226,8 @@ static void renderLayout(Context* ctx) {
 }
 
 void renderCurrent(Context* ctx) {
+    // The language pack step is added and removed while the Setup runs
+    lvgl_step_indicator_set_step_count(ctx->stepIndicator, getStepCount(ctx));
     lvgl_step_indicator_set_finished_count(ctx->stepIndicator, getFinishedStepCount(ctx));
     lv_obj_set_hidden(ctx->backButton, ctx->phase == Phase::Language || (!LANGUAGE_SELECTION && ctx->phase == Phase::Welcome));
     lv_label_set_text(lv_obj_get_child(ctx->backButton, 0), tr("Back"));
