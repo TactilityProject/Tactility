@@ -123,6 +123,9 @@ void transmitQueued(Radio* radio) {
     }
 }
 
+constexpr int DEINIT_ATTEMPTS = 10;
+constexpr uint32_t DEINIT_RETRY_DELAY_MS = 200;
+
 /**
  * Runs @a work on the file operations task and waits for it. Starting and stopping the Wi-Fi radio accesses NVS in flash,
  * which this thread can't do, as its stack is in external RAM.
@@ -187,8 +190,21 @@ int32_t radioThread(void* context) {
 
     setState(radio, RADIO_STATE_OFF_PENDING);
     activeRadio.store(nullptr);
+    // The file operations task can fail to start when memory is low, which is usually temporary
+    bool ran = false;
     bool stopped = false;
-    runOnFileTask([&stopped] { stopped = backend::deinit(); });
+    for (int attempt = 0; attempt < DEINIT_ATTEMPTS && !ran; attempt++) {
+        if (attempt > 0) {
+            delay_millis(DEINIT_RETRY_DELAY_MS);
+        }
+        ran = runOnFileTask([&stopped] { stopped = backend::deinit(); });
+    }
+    if (!ran) {
+        // ESP-NOW is still initialized, so the radio isn't off
+        LOG_E(TAG, "Failed to run the ESP-NOW shutdown");
+        setState(radio, RADIO_STATE_ERROR);
+        return 1;
+    }
     if (!stopped) {
         LOG_E(TAG, "Failed to stop ESP-NOW");
     }

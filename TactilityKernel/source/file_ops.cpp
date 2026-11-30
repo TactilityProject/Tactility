@@ -220,7 +220,8 @@ error_t file_ops_queue(file_ops_work_fn_t work, void* context, FileOpsSubscripti
     }
     *item = { work, context, sub, link, nullptr, {} };
     if (sub != nullptr) {
-        memcpy(item->tag, sub->internal.tag, sizeof(item->tag));
+        memcpy(item->tag, sub->internal.tag, sizeof(item->tag) - 1);
+        item->tag[sizeof(item->tag) - 1] = '\0';
     }
 
     if (link != nullptr) {

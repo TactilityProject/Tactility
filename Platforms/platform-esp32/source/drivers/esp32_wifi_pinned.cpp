@@ -413,7 +413,9 @@ error_t stop_device(Device* device) {
         stop_child_work(ctx);
     });
     if (err != ERROR_NONE) {
+        // The child is still there, so the context is kept for another attempt
         LOG_E(TAG, "%s: failed to stop child wifi device on pinned task: %s", device->name, error_to_string(err));
+        return err;
     }
 
     // The task stopped after the call, as there is no child anymore
@@ -422,7 +424,7 @@ error_t stop_device(Device* device) {
 
     device_set_driver_data(device, nullptr);
     delete ctx;
-    return err;
+    return ERROR_NONE;
 }
 
 } // namespace

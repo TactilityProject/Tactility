@@ -65,6 +65,8 @@ constexpr auto* MESH_APP_ID = "tactility.mesh";
 constexpr uint64_t DUTY_CYCLE_WINDOW_MS = 3600 * 1000;
 constexpr int CHANNEL_BUSY_RETRIES = 3;
 constexpr uint32_t CALL_DONE_BIT = (1 << 0);
+constexpr int DESTROY_ATTEMPTS = 10;
+constexpr uint32_t DESTROY_RETRY_DELAY_MS = 200;
 // 2023-11-14: a system clock before this was never set
 constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
 
@@ -758,10 +760,20 @@ void* createBackend(const MeshBackendApi* api, MeshHost* host) {
     return backend;
 }
 
+/**
+ * The file operations task can fail to start when memory is low, which is usually temporary, so this tries again.
+ * The backend writes its pending changes when it is destroyed, so it is only given up after that kept failing.
+ */
 void destroyBackend(const MeshBackendApi* api, void* backend) {
-    if (!runFileWork([&] { api->destroy(backend); })) {
-        LOG_E(TAG, "Backend %s couldn't be destroyed", api->id);
+    for (int attempt = 0; attempt < DESTROY_ATTEMPTS; attempt++) {
+        if (attempt > 0) {
+            delay_millis(DESTROY_RETRY_DELAY_MS);
+        }
+        if (runFileWork([&] { api->destroy(backend); })) {
+            return;
+        }
     }
+    LOG_E(TAG, "Backend %s couldn't be destroyed", api->id);
 }
 
 void deactivateBackend(MeshHost* host) {
@@ -949,11 +961,16 @@ void configure(MeshHost* host) {
     MeshBackendSettings backendSettings {};
     if (api != nullptr) {
         // The settings of a backend are read on first use
-        runFileWork([&] {
+        const bool read = runFileWork([&] {
             lock();
             backendSettings = getBackendSettings(api);
             unlock();
         });
+        if (!read) {
+            // Defaults would configure the radio with a preset that the user didn't select
+            setStateLocked(host, MESH_STATE_ERROR);
+            return;
+        }
     }
     const size_t preset = (api != nullptr) ? findPreset(api, backendSettings.preset) : 0;
     if (api == nullptr) {

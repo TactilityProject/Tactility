@@ -248,6 +248,13 @@ static void stopWorkerTask(void*) {
     s_state->workerRunning.store(false);
 }
 
+/** Without a worker the work is dropped, as nothing would run it. Runs on the NimBLE host task. */
+static void dispatchToWorker(void (*work)(void*)) {
+    if (s_state->worker != nullptr) {
+        dispatcher_dispatch(s_state->dispatcher, nullptr, work);
+    }
+}
+
 // endregion
 
 // region Events
@@ -345,7 +352,7 @@ static void handleKeyboardReport(const uint8_t* data, uint16_t len) {
 static void handleMouseReport(const uint8_t* data, uint16_t len) {
     if (len < 3) return;
     if (!s_state->mouseActive.load()) {
-        dispatcher_dispatch(s_state->dispatcher, nullptr, constructMouseTask);
+        dispatchToWorker(constructMouseTask);
     }
     s_state->mouseButtons.store(data[0] & ((1 << MOUSE_BUTTON_COUNT) - 1));
     s_state->mouseDx.fetch_add((int8_t)data[1]);
@@ -659,10 +666,10 @@ static void hidHostSubscribeNext(HidHostConnection& conn) {
             }
         }
         if (has_keyboard_report) {
-            dispatcher_dispatch(s_state->dispatcher, nullptr, constructKeyboardTask);
+            dispatchToWorker(constructKeyboardTask);
         }
         if (has_mouse_report) {
-            dispatcher_dispatch(s_state->dispatcher, nullptr, constructMouseTask);
+            dispatchToWorker(constructMouseTask);
         }
 
         fireProfileState(conn.peerAddr, BT_PROFILE_STATE_CONNECTED);
@@ -826,7 +833,7 @@ static void onConnectionEnded() {
     resetInputState();
     setHostActive(false);
     fireProfileState(addr, BT_PROFILE_STATE_IDLE);
-    dispatcher_dispatch(s_state->dispatcher, nullptr, destructDevicesTask);
+    dispatchToWorker(destructDevicesTask);
 }
 
 static int hidHostGapCb(struct ble_gap_event* event, void*) {
@@ -1003,6 +1010,11 @@ error_t ble_hid_host_connect(Device* device, const BtAddr addr) {
     if (ctx->radio_state.load() != BT_RADIO_STATE_ON) {
         LOG_W(TAG, "connect: radio not on");
         return ERROR_INVALID_STATE;
+    }
+    if (s_state->worker == nullptr) {
+        // The keyboard and mouse devices couldn't be added
+        LOG_W(TAG, "connect: no worker");
+        return ERROR_RESOURCE;
     }
     if (s_state->connection) {
         LOG_W(TAG, "connect: already connecting or connected");

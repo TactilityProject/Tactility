@@ -17,6 +17,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,7 +29,7 @@ extern void lvgl_devices_detach();
 
 static bool initialized = false;
 /** Read by every fopen() */
-static TaskHandle_t lvgl_task = NULL;
+static _Atomic(TaskHandle_t) lvgl_task = NULL;
 
 FILE* __real_fopen(const char* path, const char* mode);
 
@@ -37,7 +38,8 @@ FILE* __real_fopen(const char* path, const char* mode);
  * which can't be used while the flash cache is off. Linked with --wrap=fopen.
  */
 FILE* __wrap_fopen(const char* path, const char* mode) {
-    if (lvgl_task != NULL && xTaskGetCurrentTaskHandle() == lvgl_task) {
+    const TaskHandle_t task = atomic_load_explicit(&lvgl_task, memory_order_relaxed);
+    if (task != NULL && xTaskGetCurrentTaskHandle() == task) {
         LOG_E(TAG, "+----------------------------------------------------------------------+");
         LOG_E(TAG, "| File opened on the LVGL task:                                        |");
         LOG_E(TAG, "| %-68s |", path);
@@ -85,7 +87,7 @@ error_t lvgl_arch_start() {
         return ERROR_RESOURCE;
     }
     // The port doesn't expose its task, so it is found by the name that the port gives it
-    lvgl_task = xTaskGetHandle("taskLVGL");
+    atomic_store_explicit(&lvgl_task, xTaskGetHandle("taskLVGL"), memory_order_relaxed);
 
     // We must have the state set to "initialized" so that the lvgl lock works
     // when we call listener functions. These functions could create new
@@ -116,11 +118,11 @@ error_t lvgl_arch_stop() {
 
     // The port deletes its mutex while deinitializing, so other tasks must stop locking first
     initialized = false;
-    lvgl_task = NULL;
+    atomic_store_explicit(&lvgl_task, NULL, memory_order_relaxed);
 
     if (lvgl_port_deinit() != ESP_OK) {
         initialized = true;
-        lvgl_task = xTaskGetHandle("taskLVGL");
+        atomic_store_explicit(&lvgl_task, xTaskGetHandle("taskLVGL"), memory_order_relaxed);
         // Recreate what stop() above tore down, then call on_start again to recover
         lvgl_keyboard_on_start_lvgl();
         if (lvgl_module_config.on_start) lvgl_module_config.on_start();

@@ -534,12 +534,21 @@ error_t MeshStore::setDelivery(uint32_t seq, enum MeshDeliveryState delivery) {
     if (entry == nullptr) {
         return ERROR_NOT_FOUND;
     }
+    const MeshDeliveryState previous = entry->delivery;
     entry->delivery = delivery;
     uint8_t payload[5];
     Writer writer(payload, sizeof(payload));
     writer.u32(seq);
     writer.u8((uint8_t)delivery);
-    return appendRecord(RECORD_TYPE_DELIVERY, payload, sizeof(payload), seq);
+    const error_t result = appendRecord(RECORD_TYPE_DELIVERY, payload, sizeof(payload), seq);
+    if (result != ERROR_NONE) {
+        // The index follows the log, which doesn't have the new state. A flush can remove entries, so it's looked up again.
+        auto* current = findEntry(seq);
+        if (current != nullptr) {
+            current->delivery = previous;
+        }
+    }
+    return result;
 }
 
 MeshStore::IndexEntry* MeshStore::findEntry(uint32_t seq) {

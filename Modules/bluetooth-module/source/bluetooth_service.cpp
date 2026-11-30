@@ -373,12 +373,15 @@ static int32_t thread_main(void* context) {
     return 0;
 }
 
-/** Starts the thread unless it is running. Called after the radio was turned on. */
-static void start_thread(BluetoothService* data) {
+/**
+ * Starts the thread unless it is running. Called after the radio was turned on.
+ * @return whether the thread runs
+ */
+static bool start_thread(BluetoothService* data) {
     mutex_lock(&data->thread_mutex);
     if (data->thread_active) {
         mutex_unlock(&data->thread_mutex);
-        return;
+        return true;
     }
     if (data->thread != nullptr) {
         // It ended by itself
@@ -399,7 +402,9 @@ static void start_thread(BluetoothService* data) {
     } else {
         data->thread_active = true;
     }
+    const bool active = data->thread_active;
     mutex_unlock(&data->thread_mutex);
+    return active;
 }
 
 static void stop_thread(BluetoothService* data) {
@@ -471,10 +476,12 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
     if (bluetooth_settings_get_enable()) {
         LOG_I(TAG, "Auto-enabling Bluetooth");
         data->managed = true;
-        if (bluetooth_set_radio_enabled(device, true) == ERROR_NONE) {
-            start_thread(data);
-        } else {
+        if (bluetooth_set_radio_enabled(device, true) != ERROR_NONE) {
             LOG_E(TAG, "Failed to enable Bluetooth radio");
+        } else if (!start_thread(data)) {
+            // Nothing would handle the radio's events
+            data->managed = false;
+            bluetooth_set_radio_enabled(device, false);
         }
     }
 
@@ -684,8 +691,11 @@ error_t bluetooth_service_set_radio_enabled(bool enabled) {
     error_t error = bluetooth_set_radio_enabled(service->device, enabled);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "service_set_radio_enabled(%d) failed: %s", enabled ? 1 : 0, error_to_string(error));
-    } else if (enabled) {
-        start_thread(service);
+    } else if (enabled && !start_thread(service)) {
+        // Nothing would handle the radio's events
+        service->managed = false;
+        bluetooth_set_radio_enabled(service->device, false);
+        error = ERROR_RESOURCE;
     }
     return error;
 }

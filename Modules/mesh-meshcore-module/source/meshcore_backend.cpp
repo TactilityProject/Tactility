@@ -234,14 +234,15 @@ void loadContacts(Backend* backend) {
     }
 }
 
+/** The contacts stay dirty when the write failed, so the next tick tries again */
 void saveContacts(Backend* backend) {
-    backend->contactsDirty = false;
-    runFileWork(backend, [backend] {
+    bool saved = false;
+    runFileWork(backend, [backend, &saved] {
         char path[FILE_MAX_PATH_STRING_LENGTH];
-        if (getPath(backend, "contacts.bin", path, sizeof(path))) {
+        saved = getPath(backend, "contacts.bin", path, sizeof(path)) &&
             writeFile(path, reinterpret_cast<const uint8_t*>(backend->contacts.data()), backend->contacts.size() * sizeof(Contact));
-        }
     });
+    backend->contactsDirty = !saved;
 }
 
 void loadManualPaths(Backend* backend) {
