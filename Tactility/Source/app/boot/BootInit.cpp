@@ -11,6 +11,7 @@
 #include <tactility/paths.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/vibration.h>
+#include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
@@ -24,6 +25,7 @@
 #include <Tactility/TactilityPrivate.h>
 #include <Tactility/app/boot/BootScreen.h>
 #include <Tactility/app/boot/BootScripts.h>
+#include <Tactility/file/File.h>
 #include <generated_assets.h>
 #include <Tactility/hal/usb/Usb.h>
 #include <Tactility/hal/usb/UsbHost.h>
@@ -94,6 +96,29 @@ BootLogo getLogo(const BootScreen& screen) {
         { asset_boot_logo_medium_png, asset_boot_logo_medium_png_SIZE },
         { asset_boot_logo_large_png, asset_boot_logo_large_png_SIZE }
     });
+}
+
+/**
+ * Reads the custom logo from boot.png in the data path.
+ * @param[out] data holds the PNG data of the returned logo
+ * @return the custom logo, or an empty one when there is none
+ */
+BootLogo loadCustomLogo(std::unique_ptr<uint8_t[]>& data) {
+    char path[128];
+    if (paths_get_data_path(path, sizeof(path)) != ERROR_NONE) {
+        return {};
+    }
+    const auto file_path = std::string(path) + "/boot.png";
+    if (!file_exists(file_path.c_str())) {
+        return {};
+    }
+    size_t size = 0;
+    data = file::readBinary(file_path, size);
+    if (data == nullptr) {
+        LOG_E(TAG, "Failed to read %s", file_path.c_str());
+        return {};
+    }
+    return { data.get(), size };
 }
 
 BootLogo getUsbLogo(const BootScreen& screen) {
@@ -326,7 +351,18 @@ bool bootInit(TickType_t startTime) {
 
     BootScreen screen;
     if (screen.begin()) {
-        screen.show(is_usb_boot ? getUsbLogo(screen) : getLogo(screen), {});
+        if (is_usb_boot) {
+            screen.show(getUsbLogo(screen), {});
+        } else {
+            const auto logo_start_time = get_millis();
+            std::unique_ptr<uint8_t[]> custom_logo_data;
+            const BootLogo custom_logo = loadCustomLogo(custom_logo_data);
+            screen.show(custom_logo.data != nullptr ? custom_logo : getLogo(screen), {});
+            const auto logo_duration = get_millis() - logo_start_time;
+            if (custom_logo.data != nullptr && logo_duration > 500) {
+                LOG_W(TAG, "Showing boot.png took %d ms, use a smaller image to boot faster", static_cast<int>(logo_duration));
+            }
+        }
     }
 
     LOG_I(TAG, "Init display");

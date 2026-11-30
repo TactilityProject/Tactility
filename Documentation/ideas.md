@@ -13,7 +13,6 @@
 
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
-- Make it possible to override boot logo.
 - Localize built-in app names.
 - Management for certificates (e.g. local/self-signed certificates)
 - Support for screenshots for apps. Ideally automated screenshot taking when apps update.
