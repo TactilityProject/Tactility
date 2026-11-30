@@ -685,10 +685,17 @@ error_t bluetooth_service_set_radio_enabled(bool enabled) {
     if (service == nullptr) {
         return ERROR_INVALID_STATE;
     }
+    error_t error;
     if (enabled) {
+        // An ending thread clears managed when it reads the radio as off. Held until the radio left that state,
+        // so the claim can't be cleared by a thread that read the state before it.
+        mutex_lock(&service->thread_mutex);
         service->managed = true;
+        error = bluetooth_set_radio_enabled(service->device, true);
+        mutex_unlock(&service->thread_mutex);
+    } else {
+        error = bluetooth_set_radio_enabled(service->device, false);
     }
-    error_t error = bluetooth_set_radio_enabled(service->device, enabled);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "service_set_radio_enabled(%d) failed: %s", enabled ? 1 : 0, error_to_string(error));
     } else if (enabled && !start_thread(service)) {

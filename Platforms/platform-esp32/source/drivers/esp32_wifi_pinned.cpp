@@ -16,6 +16,7 @@
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
 
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <new>
@@ -37,7 +38,8 @@ constexpr configSTACK_DEPTH_TYPE PINNED_THREAD_STACK_SIZE = 4096;
 struct Esp32WifiPinnedCtx {
     Device* device = nullptr;
     Device* child = nullptr;
-    Thread* thread = nullptr;
+    // Written under callMutex, and read without it to recognise calls from the task itself
+    std::atomic<Thread*> thread { nullptr };
     DispatcherHandle_t dispatcher = nullptr;
     volatile bool running = false;
     // Serializes the marshalled calls, so the task isn't stopped while a call waits for it
@@ -77,35 +79,37 @@ int32_t pinned_thread_main(void* context) {
 
 /** Requires callMutex */
 bool start_thread(Esp32WifiPinnedCtx* ctx) {
-    if (ctx->thread != nullptr) {
+    if (ctx->thread.load() != nullptr) {
         return true;
     }
     ctx->running = true;
-    ctx->thread = thread_alloc_full(
+    Thread* thread = thread_alloc_full(
         "esp32_wifi_pinned",
         PINNED_THREAD_STACK_SIZE,
         pinned_thread_main,
         ctx,
         WIFI_TASK_CORE_ID
     );
-    if (ctx->thread == nullptr || thread_start(ctx->thread) != ERROR_NONE) {
+    if (thread == nullptr || thread_start(thread) != ERROR_NONE) {
         LOG_E(TAG, "%s: failed to start pinned wifi task", ctx->device->name);
-        if (ctx->thread != nullptr) thread_free(ctx->thread);
-        ctx->thread = nullptr;
+        if (thread != nullptr) thread_free(thread);
         return false;
     }
+    // Before any work is dispatched, so the task recognises itself
+    ctx->thread.store(thread);
     return true;
 }
 
 /** Requires callMutex */
 void stop_thread(Esp32WifiPinnedCtx* ctx) {
-    if (ctx->thread == nullptr) {
+    Thread* thread = ctx->thread.load();
+    if (thread == nullptr) {
         return;
     }
     dispatcher_dispatch(ctx->dispatcher, ctx, request_stop);
-    thread_join(ctx->thread, portMAX_DELAY, 10);
-    thread_free(ctx->thread);
-    ctx->thread = nullptr;
+    thread_join(thread, portMAX_DELAY, 10);
+    thread_free(thread);
+    ctx->thread.store(nullptr);
 }
 
 /** Whether the radio or the access point is on, which the pinned task is kept for */
@@ -127,7 +131,8 @@ error_t run_on_pinned_thread(Esp32WifiPinnedCtx* ctx, const std::function<void()
     }
 
     // Avoid deadlocking when already running on the pinned thread (e.g. during device_start()).
-    if (ctx->thread != nullptr && thread_get_current() == ctx->thread) {
+    Thread* pinned = ctx->thread.load();
+    if (pinned != nullptr && thread_get_current() == pinned) {
         work();
         return ERROR_NONE;
     }
