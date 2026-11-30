@@ -15,7 +15,7 @@ alertdialog::start(id, tr("Are you sure?"), tt::i18n::format(tr("Delete {}?"), {
 
 ## Files
 
-`Translations/<domain>/<locale>.po` holds the translations of Tactility, for example `Translations/tactility/nl-NL.po`. The `tactility` domain is shared by every app. Each app of Tactility has its own domain, a folder named after it like `Translations/setup/`. A text that an app's domain lacks falls back to the `tactility` domain, so put texts that several apps use ("Brightness", "Never", colour names) there. They are standard PO files: edit them with a text editor or a tool like Poedit.
+`Translations/<domain>/<locale>.po` holds the translations of Tactility, for example `Translations/tactility/nl-NL.po`. The `tactility` domain is shared by every app. Each app of Tactility has its own domain, a folder named after it like `Translations/setup/`. A text that an app's domain lacks falls back to the `tactility` domain, so put texts that several apps use ("Brightness", "Never", colour names) there. The `apps` domain holds the names of the built-in apps, which the Launcher shows. They are standard PO files: edit them with a text editor or a tool like Poedit.
 English needs no file. A region falls back to the file of its language (`nl.po` serves `nl-NL`).
 
 They aren't part of the firmware: each language other than English is a language pack, a tar archive with a catalog per domain

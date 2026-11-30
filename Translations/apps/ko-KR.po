@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Appearance"
+msgstr "모양"
+
+msgid "Audio"
+msgstr "오디오"
+
+msgid "Bluetooth"
+msgstr "블루투스"
+
+msgid "Camera"
+msgstr "카메라"
+
+msgid "Development"
+msgstr "개발"
+
+msgid "Display"
+msgstr "디스플레이"
+
+msgid "Files"
+msgstr "파일"
+
+msgid "Grove"
+msgstr "Grove"
+
+msgid "I2C Scanner"
+msgstr "I2C 스캐너"
+
+msgid "Kernel"
+msgstr "커널"
+
+msgid "Keyboard"
+msgstr "키보드"
+
+msgid "Language"
+msgstr "언어"
+
+msgid "LED Strip"
+msgstr "LED 스트립"
+
+msgid "Location"
+msgstr "위치"
+
+msgid "Mesh"
+msgstr "메시"
+
+msgid "Notes"
+msgstr "메모"
+
+msgid "Notifications"
+msgstr "알림"
+
+msgid "Power"
+msgstr "전원"
+
+msgid "Software"
+msgstr "소프트웨어"
+
+msgid "Standby"
+msgstr "대기"
+
+msgid "System Info"
+msgstr "시스템 정보"
+
+msgid "Terminal"
+msgstr "터미널"
+
+msgid "Time & Date"
+msgstr "날짜 및 시간"
+
+msgid "Touch Calibration"
+msgstr "터치 보정"
+
+msgid "Trackball"
+msgstr "트랙볼"
+
+msgid "USB"
+msgstr "USB"
+
+msgid "Vibration"
+msgstr "진동"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

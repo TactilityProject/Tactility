@@ -41,6 +41,7 @@ constexpr AppTranslation APP_TRANSLATIONS[] = {
     { "tactility.kernelsettings", { "kernelsettings" } },
     { "tactility.keyboardsettings", { "keyboard" } },
     { "tactility.languagesettings", { "languagesettings" } },
+    { "tactility.launcher", { "apps" } },
     { "tactility.ledstripsettings", { "ledstripsettings" } },
     { "tactility.locationsettings", { "locationsettings" } },
     { "tactility.mesh", { "mesh" } },

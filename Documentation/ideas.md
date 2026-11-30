@@ -13,7 +13,6 @@
 
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
-- Localize built-in app names.
 - Management for certificates (e.g. local/self-signed certificates)
 - Support for screenshots for apps. Ideally automated screenshot taking when apps update.
 - When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.

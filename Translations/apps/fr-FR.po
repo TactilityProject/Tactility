@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr-FR\n"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Appearance"
+msgstr "Apparence"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Camera"
+msgstr "Caméra"
+
+msgid "Development"
+msgstr "Développement"
+
+msgid "Display"
+msgstr "Écran"
+
+msgid "Files"
+msgstr "Fichiers"
+
+msgid "Grove"
+msgstr "Grove"
+
+msgid "I2C Scanner"
+msgstr "Scanner I2C"
+
+msgid "Kernel"
+msgstr "Noyau"
+
+msgid "Keyboard"
+msgstr "Clavier"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "LED Strip"
+msgstr "Bandeau LED"
+
+msgid "Location"
+msgstr "Position"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Notes"
+msgstr "Notes"
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "Power"
+msgstr "Alimentation"
+
+msgid "Software"
+msgstr "Logiciel"
+
+msgid "Standby"
+msgstr "Veille"
+
+msgid "System Info"
+msgstr "Infos système"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Time & Date"
+msgstr "Heure et date"
+
+msgid "Touch Calibration"
+msgstr "Calibrage tactile"
+
+msgid "Trackball"
+msgstr "Trackball"
+
+msgid "USB"
+msgstr "USB"
+
+msgid "Vibration"
+msgstr "Vibration"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
