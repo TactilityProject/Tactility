@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <new>
 #include <string_view>
 
@@ -12,6 +13,7 @@ namespace {
 
 constexpr size_t MAX_RESPONSE_HEADER_BYTES = 8192;
 constexpr size_t MAX_FRAMING_HEADER_BYTES = 256;
+constexpr std::string_view METHODS[] = { "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" };
 
 tt::std::string to_lower(std::string_view input) {
     tt::std::string text(input);
@@ -63,7 +65,7 @@ error_t http_client_set_header(HttpClient* client, const char* name, const char*
         return ERROR_INVALID_ARGUMENT;
     }
     const auto lowerName = to_lower(name);
-    if (lowerName == "host" || lowerName == "connection") {
+    if (lowerName == "host" || lowerName == "connection" || lowerName == "content-length" || lowerName == "transfer-encoding") {
         return ERROR_INVALID_ARGUMENT;
     }
     for (auto& header : client->requestHeaders) {
@@ -92,8 +94,20 @@ void http_client_close(HttpClient* client) {
 }
 
 error_t http_client_open(HttpClient* client, const char* url) {
+    return http_client_send(client, "GET", url, nullptr, 0);
+}
+
+error_t http_client_send(HttpClient* client, const char* method, const char* url, const void* body, size_t body_size) {
     http_client_close(client);
     client->failure = HTTP_CLIENT_FAILURE_NONE;
+
+    const std::string_view verb = method != nullptr ? method : "";
+    const bool known = std::find(std::begin(METHODS), std::end(METHODS), verb) != std::end(METHODS);
+    const bool bodyless = verb == "GET" || verb == "HEAD";
+    if (!known || (body_size > 0 && (body == nullptr || bodyless || body_size > INT32_MAX))) {
+        client->failure = HTTP_CLIENT_FAILURE_REQUEST;
+        return ERROR_INVALID_ARGUMENT;
+    }
 
     HttpUrl parsed;
     if (url == nullptr || !http_parse_url(url, parsed)) {
@@ -106,7 +120,8 @@ error_t http_client_open(HttpClient* client, const char* url) {
     }
 
     client->backend = http_client_create_backend();
-    HttpClientFailure failure = client->backend == nullptr ? HTTP_CLIENT_FAILURE_MEMORY : client->backend->open(*client, url);
+    const std::string urlText = url;
+    HttpClientFailure failure = client->backend == nullptr ? HTTP_CLIENT_FAILURE_MEMORY : client->backend->open(*client, { verb, urlText, static_cast<const char*>(body), body_size });
     if (failure == HTTP_CLIENT_FAILURE_NONE) {
         if (client->cancelled) {
             failure = HTTP_CLIENT_FAILURE_CANCELLED;

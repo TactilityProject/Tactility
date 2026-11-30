@@ -12,6 +12,7 @@ class PosixBackend final : public HttpClientBackend {
     HttpPosixConnection connection;
     bool chunked = false;
     bool done = false;
+    bool head = false;
     // Bytes left of the current chunk, or of the body when it isn't chunked. -1 means until the server closes.
     long long remaining = -1;
     bool inChunk = false;
@@ -63,9 +64,10 @@ class PosixBackend final : public HttpClientBackend {
     }
 
 public:
-    HttpClientFailure open(HttpClient& client, const std::string& url) override {
+    HttpClientFailure open(HttpClient& client, const HttpClientRequest& wanted) override {
+        head = wanted.method == "HEAD";
         HttpUrl parsed;
-        if (!http_parse_url(url, parsed)) {
+        if (!http_parse_url(wanted.url, parsed)) {
             return HTTP_CLIENT_FAILURE_URL;
         }
         if (parsed.secure && !connection.loadCertificate(client.certificatePem != nullptr ? client.certificatePem : "")) {
@@ -80,13 +82,16 @@ public:
 
         const bool defaultPort = parsed.port == (parsed.secure ? "443" : "80");
         const bool ipv6 = parsed.host.find(':') != std::string::npos;
-        std::string request = "GET " + parsed.path + " HTTP/1.1\r\nHost: " + (ipv6 ? "[" + parsed.host + "]" : parsed.host) +
+        std::string request = std::string(wanted.method) + " " + parsed.path + " HTTP/1.1\r\nHost: " + (ipv6 ? "[" + parsed.host + "]" : parsed.host) +
             (defaultPort ? "" : ":" + parsed.port) + "\r\nConnection: close\r\n";
         for (const auto& header : client.requestHeaders) {
             request.append(header.first).append(": ").append(header.second).append("\r\n");
         }
+        if (wanted.needsLength()) {
+            request.append("Content-Length: ").append(std::to_string(wanted.bodySize)).append("\r\n");
+        }
         request += "\r\n";
-        if (!connection.writeAll(request)) {
+        if (!connection.writeAll(request) || (wanted.bodySize > 0 && !connection.writeAll(std::string(wanted.body, wanted.bodySize)))) {
             return HTTP_CLIENT_FAILURE_CONNECT;
         }
 
@@ -107,7 +112,7 @@ public:
             client.contentLength = parsedLength;
         }
         remaining = chunked ? 0 : client.contentLength;
-        done = client.statusCode == 204 || client.statusCode == 304 || client.contentLength == 0;
+        done = head || client.statusCode == 204 || client.statusCode == 304 || client.contentLength == 0;
         return HTTP_CLIENT_FAILURE_NONE;
     }
 

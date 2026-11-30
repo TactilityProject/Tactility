@@ -2,6 +2,10 @@
 
 #include <http/client.h>
 #include <http/private/http_parsing.h>
+#include <http/server.h>
+
+#include <iterator>
+#include <string>
 
 TEST_CASE("http_parse_url accepts http and https") {
     HttpUrl url;
@@ -33,4 +37,84 @@ TEST_CASE("http_client rejects bad headers and URLs") {
     CHECK_EQ(http_client_read(client, buffer, sizeof(buffer)), -1);
     CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_NOT_OPEN);
     http_client_free(client);
+}
+
+namespace {
+
+/** Answers with the method, content type and body of the request */
+error_t handle_echo(struct HttpServerRequest* request, void*) {
+    char type[64] {};
+    http_server_request_get_header(request, "Content-Type", type, sizeof(type));
+    std::string answer = std::string(http_method_to_string(http_server_request_get_method(request))) + " " + type + " ";
+    uint64_t left = http_server_request_get_content_length(request);
+    char buffer[64];
+    while (left > 0) {
+        const int received = http_server_request_receive(request, buffer, sizeof(buffer));
+        if (received <= 0) {
+            break;
+        }
+        answer.append(buffer, static_cast<size_t>(received));
+        left -= static_cast<uint64_t>(received);
+    }
+    return http_server_request_send(request, answer.data(), answer.size());
+}
+
+std::string read_all(HttpClient* client) {
+    std::string result;
+    char buffer[32];
+    int count;
+    while ((count = http_client_read(client, buffer, sizeof(buffer))) > 0) {
+        result.append(buffer, static_cast<size_t>(count));
+    }
+    CHECK_EQ(count, 0);
+    return result;
+}
+
+}
+
+TEST_CASE("http_client_send rejects unsupported methods and bodies") {
+    HttpClient* client = http_client_alloc();
+    REQUIRE(client != nullptr);
+    const char* url = "http://127.0.0.1:1/";
+    CHECK_EQ(http_client_send(client, "TRACE", url, nullptr, 0), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_REQUEST);
+    CHECK_EQ(http_client_send(client, "GET / HTTP/1.1\r\n", url, nullptr, 0), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(http_client_send(client, nullptr, url, nullptr, 0), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(http_client_send(client, "GET", url, "x", 1), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(http_client_send(client, "POST", url, nullptr, 1), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(http_client_set_header(client, "Content-Length", "5"), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(http_client_set_header(client, "transfer-encoding", "chunked"), ERROR_INVALID_ARGUMENT);
+    http_client_free(client);
+}
+
+TEST_CASE("http_client_send sends the method and body") {
+    const enum HttpMethod methods[] = { HTTP_METHOD_GET, HTTP_METHOD_HEAD, HTTP_METHOD_POST, HTTP_METHOD_PUT,
+        HTTP_METHOD_PATCH, HTTP_METHOD_DELETE, HTTP_METHOD_OPTIONS };
+    HttpServerRequestHandler handlers[std::size(methods)];
+    for (size_t i = 0; i < std::size(methods); i++) {
+        handlers[i] = { .uri = "/echo", .method = methods[i], .callback = handle_echo, .user_ctx = nullptr };
+    }
+    HttpServerConfig config { .port = 0, .address = "127.0.0.1", .stack_size = 0, .handlers = handlers, .handler_count = std::size(methods) };
+    HttpServer* server = http_server_alloc(&config);
+    REQUIRE(server != nullptr);
+    REQUIRE_EQ(http_server_start(server), ERROR_NONE);
+    const std::string url = "http://127.0.0.1:" + std::to_string(http_server_get_port(server)) + "/echo";
+
+    HttpClient* client = http_client_alloc();
+    REQUIRE(client != nullptr);
+    CHECK_EQ(http_client_set_header(client, "Content-Type", "text/plain"), ERROR_NONE);
+    for (const char* method : { "POST", "PUT", "PATCH", "DELETE", "OPTIONS" }) {
+        const std::string body = "a=1&b=\r\n\r\n2";
+        REQUIRE_EQ(http_client_send(client, method, url.c_str(), body.data(), body.size()), ERROR_NONE);
+        CHECK_EQ(http_client_get_status_code(client), 200);
+        CHECK_EQ(read_all(client), std::string(method) + " text/plain " + body);
+    }
+    REQUIRE_EQ(http_client_open(client, url.c_str()), ERROR_NONE);
+    CHECK_EQ(read_all(client), "GET text/plain ");
+    REQUIRE_EQ(http_client_send(client, "HEAD", url.c_str(), nullptr, 0), ERROR_NONE);
+    CHECK_EQ(read_all(client), "");
+
+    http_client_free(client);
+    http_server_stop(server);
+    http_server_free(server);
 }

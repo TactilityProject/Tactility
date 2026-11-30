@@ -9,7 +9,19 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
+
+/** What to send. The method is one that http_client_send() allows. */
+struct HttpClientRequest {
+    std::string_view method;
+    const std::string& url;
+    const char* body;
+    size_t bodySize;
+
+    /** Whether the length is sent even when there is nothing */
+    bool needsLength() const { return bodySize > 0 || method == "POST" || method == "PUT" || method == "PATCH"; }
+};
 
 /** The platform's part of an HttpClient: one request and its response */
 class HttpClientBackend {
@@ -17,7 +29,7 @@ public:
     virtual ~HttpClientBackend() = default;
 
     /** Sends the request and fills in the status code, content length and response headers */
-    virtual HttpClientFailure open(struct HttpClient& client, const std::string& url) = 0;
+    virtual HttpClientFailure open(struct HttpClient& client, const HttpClientRequest& request) = 0;
 
     /** See http_client_read() */
     virtual int read(struct HttpClient& client, void* buffer, size_t size) = 0;

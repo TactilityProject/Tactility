@@ -2,12 +2,13 @@
 #pragma once
 
 /**
- * A streaming HTTP(S) GET client.
+ * A streaming HTTP(S) client.
  *
  * All calls block and belong on one task, except http_client_cancel().
  * HTTPS servers are verified against the trusted root certificates of the platform: the certificate bundle on ESP32,
  * the system certificates on the simulator. http_client_set_certificate() replaces them with one root certificate.
- * Redirects are not followed: read the "location" header and call http_client_open() again.
+ * Redirects are not followed: read the "location" header and send again. What is sent then is up to the caller: after
+ * 301, 302 or 303 a GET without a body is customary, while 307 and 308 ask for the same method and body.
  */
 
 #include <tactility/error.h>
@@ -29,6 +30,7 @@ enum HttpClientFailure {
     HTTP_CLIENT_FAILURE_CANCELLED,
     HTTP_CLIENT_FAILURE_MEMORY,
     HTTP_CLIENT_FAILURE_NOT_OPEN, // there is no open response to read
+    HTTP_CLIENT_FAILURE_REQUEST, // not a supported method, or a body without data
 };
 
 struct HttpClient;
@@ -41,7 +43,8 @@ void http_client_free(struct HttpClient* client);
 
 /**
  * Adds a header to the requests that follow, replacing one with the same name. Both strings are copied.
- * "Host" and "Connection" are set by the client itself.
+ * "Host", "Connection", "Content-Length" and "Transfer-Encoding" are set by the client itself.
+ * A request with a body needs a "Content-Type" set here. Headers stay set until the client is freed.
  * @retval ERROR_NONE on success
  * @retval ERROR_INVALID_ARGUMENT the name or value contains characters that are not allowed in a header
  */
@@ -55,6 +58,18 @@ void http_client_set_timeout(struct HttpClient* client, uint32_t timeout_ms);
  * @param[in] certificate_pem PEM text that must stay valid while the client is used, or NULL for the trusted roots of the platform
  */
 void http_client_set_certificate(struct HttpClient* client, const char* certificate_pem);
+
+/**
+ * Sends a request and waits for the status and headers of the response. Closes any response that was open.
+ * Any status code counts as success. A response to HEAD has no body: http_client_read() returns 0.
+ * @param[in] method "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE" or "OPTIONS"
+ * @param[in] body what to send along, or NULL. Only used during the call. Not for GET and HEAD.
+ * @param[in] body_size the length of the body in bytes
+ * @retval ERROR_NONE a response arrived
+ * @retval ERROR_INVALID_ARGUMENT the method, URL or body is not valid
+ * @retval ERROR_RESOURCE the request failed, see http_client_get_failure()
+ */
+error_t http_client_send(struct HttpClient* client, const char* method, const char* url, const void* body, size_t body_size);
 
 /**
  * Sends a GET request and waits for the status and headers of the response. Closes any response that was open.
