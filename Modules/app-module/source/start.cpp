@@ -2,6 +2,7 @@
 #include <app/start.h>
 
 #include <app/manifest.h>
+#include <app/private/install_paths.h>
 #include <app/private/ledger.h>
 #include <app/private/manager_internal.h>
 
@@ -48,6 +49,9 @@ error_t app_start_context_from_id(const char* id, AppStartContext* out_context) 
 }
 
 error_t app_start_file(const char* path, AppInstanceId* out_app_instance_id) {
+    // The handler's location string lives in its package's manifest set; keep package
+    // takeover/uninstall out until the start has copied it into the scheduler.
+    AppPackageLifecycleGuard lifecycle_guard;
     if (path == nullptr) {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -104,6 +108,7 @@ error_t app_start_with_context(AppStartContext* context, AppInstanceId* out_app_
 }
 
 error_t app_start(const char* id, int argc, const char* const argv[], AppInstanceId* out_app_instance_id) {
+    AppPackageLifecycleGuard lifecycle_guard;
     AppStartContext context;
     error_t lookup_result = app_start_context_from_id(id, &context);
     if (lookup_result != ERROR_NONE) {
@@ -114,6 +119,7 @@ error_t app_start(const char* id, int argc, const char* const argv[], AppInstanc
 }
 
 error_t app_start_for_result(const char* id, int argc, const char* const argv[], AppInstanceId parent_instance_id, AppInstanceId* out_app_instance_id) {
+    AppPackageLifecycleGuard lifecycle_guard;
     AppStartContext context;
     error_t lookup_result = app_start_context_from_id(id, &context);
     if (lookup_result != ERROR_NONE) {
@@ -125,6 +131,7 @@ error_t app_start_for_result(const char* id, int argc, const char* const argv[],
 }
 
 error_t app_start_with_streams(const char* id, const AppStreamBinding* bindings, size_t binding_count, AppInstanceId* out_app_instance_id) {
+    AppPackageLifecycleGuard lifecycle_guard;
     AppStartContext context;
     error_t lookup_result = app_start_context_from_id(id, &context);
     if (lookup_result != ERROR_NONE) {
@@ -135,6 +142,7 @@ error_t app_start_with_streams(const char* id, const AppStreamBinding* bindings,
 }
 
 error_t app_start_for_result_with_streams(const char* id, int argc, const char* const argv[], const AppStreamBinding* bindings, size_t binding_count, AppInstanceId parent_instance_id, AppInstanceId* out_app_instance_id) {
+    AppPackageLifecycleGuard lifecycle_guard;
     AppStartContext context;
     error_t lookup_result = app_start_context_from_id(id, &context);
     if (lookup_result != ERROR_NONE) {

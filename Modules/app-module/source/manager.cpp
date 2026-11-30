@@ -347,6 +347,11 @@ void app_manager_for_each_package(AppPackageVisitorFn visitor, void* context) {
 }
 
 error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId* out_app_instance_id) {
+    // Package takeover/uninstall must not run between the compatibility check and the scheduler's
+    // location load; otherwise a replacement could free the context's location string or swap in
+    // an incompatible binary after the check.
+    AppPackageLifecycleGuard lifecycle_guard;
+
     const AppStreamBinding* bindings = context->bindings;
     size_t binding_count = context->binding_count;
     AppInstanceId parent_instance_id = context->parent_id;
