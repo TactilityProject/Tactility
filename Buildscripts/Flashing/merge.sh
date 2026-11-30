@@ -4,7 +4,7 @@
 #   merge.sh [chip]
 #
 # Arguments:
-#   chip - optional ESP32 SOC variant (e.g. esp32, esp32s3, esp32c6)
+#   chip - optional ESP32 SOC variant (e.g. esp32, esp32s3, esp32p4)
 #
 # Requirements:
 #   jq - run 'pip install jq'
