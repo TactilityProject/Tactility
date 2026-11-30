@@ -147,7 +147,8 @@ struct AudioStreamApi {
      * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
      * @param[in] enabled true to enable, false to disable
      * @retval ERROR_NONE on success
-     * @retval ERROR_NOT_SUPPORTED if no codec is bound for the given direction
+     * @retval ERROR_NOT_SUPPORTED if no codec is bound for the given direction. The state is kept for a codec
+     * that is bound later.
      */
     error_t (*set_enabled)(struct Device* device, enum AudioCodecDirection direction, bool enabled);
 

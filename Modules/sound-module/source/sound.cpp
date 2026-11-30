@@ -6,6 +6,7 @@
 
 #include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
 #include <tactility/device_listener.h>
@@ -63,6 +64,8 @@ struct Settings {
 
 struct State {
     Mutex mutex {};
+    /** Orders binding a device with applying its settings, see sound_apply_device_settings(). Taken before mutex. */
+    RecursiveMutex bindMutex {};
     bool loaded = false;
     bool saveQueued = false;
     Settings settings;
@@ -73,6 +76,7 @@ State& state() {
         auto* result = tt::newObject<State>();
         check(result != nullptr);
         mutex_construct(&result->mutex);
+        recursive_mutex_construct(&result->bindMutex);
         return result;
     }();
     return *instance;
@@ -111,6 +115,12 @@ bool toBool(const char* value) {
     return strcmp(value, "true") == 0;
 }
 
+struct LoadJob {
+    Settings settings;
+    /** False when the file couldn't be read, as opposed to a file that doesn't exist */
+    bool loaded = false;
+};
+
 void readProperty(const char* key, const char* value, void* context) {
     auto& settings = *static_cast<Settings*>(context);
     if (strcmp(key, KEY_SWITCH_TO_NEW_DEVICES) == 0) {
@@ -141,6 +151,7 @@ void readProperty(const char* key, const char* value, void* context) {
 
 /** File operation */
 void loadSettings(void* context) {
+    auto* job = static_cast<LoadJob*>(context);
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (service_paths_get_user_data_path(SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
         return;
@@ -150,8 +161,9 @@ void loadSettings(void* context) {
         LOG_E(TAG, "Failed to read %s", path);
         return;
     }
-    properties_file_for_each(file, readProperty, context);
+    properties_file_for_each(file, readProperty, &job->settings);
     properties_file_discard(file);
+    job->loaded = true;
 }
 
 void setDeviceProperty(PropertiesFile* file, const tt::std::string& name, const char* suffix, const char* value) {
@@ -208,26 +220,34 @@ void saveSettings(void*) {
     }
 }
 
-/** Runs @a work on the file operations task and waits for it */
-void runFileOperation(file_ops_work_fn_t work, void* context) {
+/**
+ * Runs @a work on the file operations task and waits for it
+ * @return false when it couldn't be queued
+ */
+bool runFileOperation(file_ops_work_fn_t work, void* context) {
     if (file_ops_is_worker()) {
         work(context);
-        return;
+        return true;
     }
     TaskEventGroup group {};
     task_event_group_construct(&group);
     FileOpsSubscription subscription {};
     file_ops_tag(&subscription, "sound");
+    bool completed = false;
     if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
         if (file_ops_queue(work, context, &subscription) == ERROR_NONE) {
-            file_ops_await(&subscription, portMAX_DELAY);
+            completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
         }
         file_ops_unsubscribe(&subscription);
     }
     task_event_group_destruct(&group);
+    return completed;
 }
 
-/** Locks the state, after the settings were loaded */
+/**
+ * Locks the state, after the settings were loaded. When they couldn't be read, the state has the defaults
+ * and isn't saved, so that the file keeps its settings. The next call tries to read them again.
+ */
 State& lockLoaded() {
     auto& current = state();
     mutex_lock(&current.mutex);
@@ -236,21 +256,26 @@ State& lockLoaded() {
     }
     mutex_unlock(&current.mutex);
     // Loaded without the lock, as the file operations task can wait for it in saveSettings()
-    auto* loaded = tt::newObject<Settings>();
-    check(loaded != nullptr);
-    runFileOperation(loadSettings, loaded);
+    auto* job = tt::newObject<LoadJob>();
+    check(job != nullptr);
+    const bool ran = runFileOperation(loadSettings, job);
     mutex_lock(&current.mutex);
-    if (!current.loaded) {
-        current.settings = *loaded;
+    if (!current.loaded && ran && job->loaded) {
+        current.settings = job->settings;
         current.loaded = true;
     }
-    tt::deleteObject(loaded);
+    tt::deleteObject(job);
     return current;
 }
 
 /** Queues saving the settings. Requires the lock. */
 void queueSave(State& current) {
     if (current.saveQueued) {
+        return;
+    }
+    // Saving the defaults would replace the settings that couldn't be read
+    if (!current.loaded) {
+        LOG_W(TAG, "Not saving, as the settings couldn't be read");
         return;
     }
     if (file_ops_queue(saveSettings, nullptr, nullptr) == ERROR_NONE) {
@@ -322,6 +347,9 @@ error_t sound_set_default_device(AudioCodecDirection direction, const char* name
     if (strlen(value) > SOUND_DEVICE_NAME_MAX_LENGTH) {
         return ERROR_INVALID_ARGUMENT;
     }
+    // The binding and the settings that the change callback applies for it don't interleave with another one
+    auto& bindState = state();
+    recursive_mutex_lock(&bindState.bindMutex);
     auto& current = lockLoaded();
     (isInput(direction) ? current.settings.defaultInput : current.settings.defaultOutput) = value;
     queueSave(current);
@@ -330,6 +358,7 @@ error_t sound_set_default_device(AudioCodecDirection direction, const char* name
     if (Device* stream = findStreamDevice()) {
         audio_stream_set_preferred_codec(stream, direction, value);
     }
+    recursive_mutex_unlock(&bindState.bindMutex);
     return ERROR_NONE;
 }
 
@@ -443,27 +472,44 @@ void sound_apply_settings() {
     if (stream == nullptr) {
         return;
     }
+    auto& bindState = state();
+    recursive_mutex_lock(&bindState.bindMutex);
     for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
         char name[SOUND_DEVICE_NAME_MAX_LENGTH + 1];
         if (sound_get_default_device(direction, name, sizeof(name)) == ERROR_NONE) {
             audio_stream_set_preferred_codec(stream, direction, name);
         }
-        // Fails for a direction without a device, which is fine
+        // The stream keeps it for a direction without a device too
         audio_stream_set_enabled(stream, direction, sound_get_direction_enabled(direction));
         sound_apply_device_settings(direction);
     }
+    recursive_mutex_unlock(&bindState.bindMutex);
 }
 
 void sound_apply_device_settings(AudioCodecDirection direction) {
     Device* stream = findStreamDevice();
-    Device* codec = nullptr;
-    if (stream == nullptr || audio_stream_get_codec(stream, direction, &codec) != ERROR_NONE || codec == nullptr) {
+    if (stream == nullptr) {
         return;
     }
-    SoundDeviceSettings settings;
-    sound_get_device_settings(codec->name, direction, &settings);
-    audio_stream_set_volume(stream, direction, settings.volume);
-    audio_stream_set_mute(stream, direction, settings.muted);
+    auto& bindState = state();
+    recursive_mutex_lock(&bindState.bindMutex);
+    // The stream sets the volume of the device that is bound when it's set. A device that is connected or
+    // disconnected meanwhile binds another one, which then gets its own settings.
+    Device* codec = nullptr;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (audio_stream_get_codec(stream, direction, &codec) != ERROR_NONE || codec == nullptr) {
+            break;
+        }
+        SoundDeviceSettings settings;
+        sound_get_device_settings(codec->name, direction, &settings);
+        audio_stream_set_volume(stream, direction, settings.volume);
+        audio_stream_set_mute(stream, direction, settings.muted);
+        Device* bound = nullptr;
+        if (audio_stream_get_codec(stream, direction, &bound) != ERROR_NONE || bound == codec) {
+            break;
+        }
+    }
+    recursive_mutex_unlock(&bindState.bindMutex);
 }
 
 /** A device that is connected becomes the default device of the directions that it supports */

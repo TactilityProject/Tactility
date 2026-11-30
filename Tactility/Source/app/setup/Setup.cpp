@@ -185,7 +185,15 @@ void onBackClicked(lv_event_t* event) {
             }
             break;
         case Phase::Done:
-            showEndOfStep(ctx, ctx->steps.size() - 1);
+            // An update can leave no configuration steps, e.g. when only the language step changed
+            if (ctx->steps.empty()) {
+                ctx->phase = Phase::Welcome;
+                lvgl_lock();
+                renderCurrent(ctx);
+                lvgl_unlock();
+            } else {
+                showEndOfStep(ctx, ctx->steps.size() - 1);
+            }
             break;
     }
 }

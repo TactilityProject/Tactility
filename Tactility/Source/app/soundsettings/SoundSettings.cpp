@@ -53,9 +53,14 @@ struct Context {
     DeviceChoice inputDevices;
     DeviceChoice outputDevices;
     bool switchToNewDevices = true;
-    /** The device that was picked for a direction, as an index of DeviceChoice::names, -1 for automatic, or -2 when none was picked */
-    int32_t pickedInput = -2;
-    int32_t pickedOutput = -2;
+    /** A device was picked for a direction and isn't set yet */
+    bool inputPicked = false;
+    bool outputPicked = false;
+    /** The name of the device that was picked, empty for automatic */
+    std::string pickedInputName;
+    std::string pickedOutputName;
+
+    // Valid while the window has widgets, see destroyWidgets()
 
     lv_obj_t* inputDeviceDropdown = nullptr;
     lv_obj_t* outputDeviceDropdown = nullptr;
@@ -120,9 +125,15 @@ void onOutputVolumeSlider(lv_event_t* event) {
 void onDeviceDropdown(lv_event_t* event, bool isInput) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* dropdown = static_cast<lv_obj_t*>(lv_event_get_target(event));
-    // The first option is "Automatic"
-    const int32_t picked = static_cast<int32_t>(lv_dropdown_get_selected(dropdown)) - 1;
-    (isInput ? ctx->pickedInput : ctx->pickedOutput) = picked;
+    // The first option is "Automatic". The name is kept, as the list can change before the app's task sets it.
+    const int32_t index = static_cast<int32_t>(lv_dropdown_get_selected(dropdown)) - 1;
+    const auto& choice = isInput ? ctx->inputDevices : ctx->outputDevices;
+    std::string name;
+    if (index >= 0 && index < static_cast<int32_t>(choice.names.size())) {
+        name = choice.names[index].c_str();
+    }
+    (isInput ? ctx->pickedInputName : ctx->pickedOutputName) = name;
+    (isInput ? ctx->inputPicked : ctx->outputPicked) = true;
     task_event_group_signal(ctx->eventGroup, ctx->selectBit);
 }
 
@@ -202,16 +213,12 @@ void setPickedDevices(Context* ctx) {
     for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
         const bool isInput = direction == AUDIO_CODEC_DIR_INPUT;
         lvgl_lock();
-        int32_t& picked = isInput ? ctx->pickedInput : ctx->pickedOutput;
-        const auto& choice = isInput ? ctx->inputDevices : ctx->outputDevices;
-        const int32_t index = picked;
-        picked = -2;
-        std::string name;
-        if (index >= 0 && index < static_cast<int32_t>(choice.names.size())) {
-            name = choice.names[index].c_str();
-        }
+        bool& picked = isInput ? ctx->inputPicked : ctx->outputPicked;
+        const bool hasPick = picked;
+        picked = false;
+        const std::string name = isInput ? ctx->pickedInputName : ctx->pickedOutputName;
         lvgl_unlock();
-        if (index != -2) {
+        if (hasPick) {
             sound_set_default_device(direction, name.c_str());
         }
     }
@@ -389,15 +396,21 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
 
     refresh(ctx);
+}
 
-    ctx->audioSubscription = service::sound::getPubsub()->subscribe([ctx](auto event) {
-        if (event == service::sound::SoundEvent::InputDeviceChanged || event == service::sound::SoundEvent::OutputDeviceChanged) {
-            task_event_group_signal(ctx->eventGroup, ctx->devicesBit);
-        }
-        lvgl_lock();
-        refresh(ctx);
-        lvgl_unlock();
-    });
+/** The widgets were deleted, e.g. while another window covers this one */
+void destroyWidgets(void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    ctx->inputDeviceDropdown = nullptr;
+    ctx->outputDeviceDropdown = nullptr;
+    ctx->inputEnabledSwitch = nullptr;
+    ctx->inputCard = nullptr;
+    ctx->inputMuteSwitch = nullptr;
+    ctx->inputVolumeSlider = nullptr;
+    ctx->outputEnabledSwitch = nullptr;
+    ctx->outputCard = nullptr;
+    ctx->outputMuteSwitch = nullptr;
+    ctx->outputVolumeSlider = nullptr;
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -417,7 +430,16 @@ int32_t appMain(int argc, char* argv[]) {
     // Before the widgets are made, which only show what was read
     loadDevices(&ctx);
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
+    ctx.audioSubscription = service::sound::getPubsub()->subscribe([&ctx](auto event) {
+        if (event == service::sound::SoundEvent::InputDeviceChanged || event == service::sound::SoundEvent::OutputDeviceChanged) {
+            task_event_group_signal(ctx.eventGroup, ctx.devicesBit);
+        }
+        lvgl_lock();
+        refresh(&ctx);
+        lvgl_unlock();
+    });
+
+    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
 
     bool shouldClose = false;
     while (!shouldClose) {

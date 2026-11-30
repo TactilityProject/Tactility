@@ -1,6 +1,7 @@
 #include <Tactility/app/boot/BootInit.h>
 
 #include <algorithm>
+#include <sys/stat.h>
 
 #include "Tactility/network/NtpPrivate.h"
 #include "Tactility/settings/TimePrivate.h"
@@ -11,8 +12,8 @@
 #include <tactility/paths.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/vibration.h>
-#include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 
@@ -98,6 +99,9 @@ BootLogo getLogo(const BootScreen& screen) {
     });
 }
 
+/** Larger images would take long to decode, and to load at boot */
+constexpr size_t MAX_CUSTOM_LOGO_SIZE = 512 * 1024;
+
 /**
  * Reads the custom logo from boot.png in the data path.
  * @param[out] data holds the PNG data of the returned logo
@@ -109,7 +113,15 @@ BootLogo loadCustomLogo(std::unique_ptr<uint8_t[]>& data) {
         return {};
     }
     const auto file_path = std::string(path) + "/boot.png";
-    if (!file_exists(file_path.c_str())) {
+    struct stat file_stat {};
+    if (stat(file_path.c_str(), &file_stat) != 0) {
+        return {};
+    }
+    // The read aborts when there isn't enough memory, so files that don't fit are skipped
+    const auto file_size = static_cast<size_t>(file_stat.st_size);
+    const size_t largest_block = std::max(memory_heap_largest_block(), memory_external_largest_block());
+    if (file_size > MAX_CUSTOM_LOGO_SIZE || (largest_block != 0 && file_size > largest_block)) {
+        LOG_W(TAG, "Skipped %s, which is too large (%u bytes)", file_path.c_str(), static_cast<unsigned>(file_size));
         return {};
     }
     size_t size = 0;
@@ -357,7 +369,9 @@ bool bootInit(TickType_t startTime) {
             const auto logo_start_time = get_millis();
             std::unique_ptr<uint8_t[]> custom_logo_data;
             const BootLogo custom_logo = loadCustomLogo(custom_logo_data);
-            screen.show(custom_logo.data != nullptr ? custom_logo : getLogo(screen), {});
+            if (custom_logo.data == nullptr || !screen.show(custom_logo, {})) {
+                screen.show(getLogo(screen), {});
+            }
             const auto logo_duration = get_millis() - logo_start_time;
             if (custom_logo.data != nullptr && logo_duration > 500) {
                 LOG_W(TAG, "Showing boot.png took %d ms, use a smaller image to boot faster", static_cast<int>(logo_duration));

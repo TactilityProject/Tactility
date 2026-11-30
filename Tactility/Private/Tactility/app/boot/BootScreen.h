@@ -73,8 +73,9 @@ public:
      * Shows a logo with text lines below it, centered on a black background.
      * @param[in] logo a PNG image, or empty for no logo
      * @param[in] lines text lines, wrapped when they're too long for the display
+     * @return false when the logo couldn't be decoded, which shows no logo
      */
-    void show(const BootLogo& logo, const std::vector<std::string>& lines);
+    bool show(const BootLogo& logo, const std::vector<std::string>& lines);
 
     /**
      * Shows a QR code with text lines below it, centered on a black background. The set modules are white.

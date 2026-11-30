@@ -156,6 +156,9 @@ struct AudioStreamData {
     bool output_muted = false;
     AudioStreamHandleImpl* open_input = nullptr;
     AudioStreamHandleImpl* open_output = nullptr;
+    // Handles that a re-bind took out of open_input/open_output while their codec stayed started. Their owner
+    // still has to close them, and they are invalidated when their codec stops before that.
+    std::vector<AudioStreamHandleImpl*> detached_handles;
     // Guards open_input/open_output and the closing/busy_count fields of any handle reachable
     // through them, so close (possibly forced by set_enabled) can't race with read/write.
     SemaphoreHandle_t mutex = nullptr;
@@ -392,6 +395,9 @@ void rebind_direction(AudioStreamData* data, AudioCodecDirection direction, Devi
         }
         open_handle->listener_closed = true;
         *open_slot = nullptr;
+        if (open_handle->codec != nullptr) {
+            data->detached_handles.push_back(open_handle);
+        }
     }
     *codec_slot = preferred;
     xSemaphoreGive(data->mutex);
@@ -430,6 +436,37 @@ void rebind_direction(AudioStreamData* data, AudioCodecDirection direction, Devi
     notify_change(data, data->self, direction, AUDIO_STREAM_CHANGE_CODEC);
 }
 
+/** Invalidates the detached handles of a codec that stopped, as its memory is freed after the event */
+void invalidate_detached_handles(AudioStreamData* data, Device* codec) {
+    std::vector<AudioStreamHandleImpl*> drained;
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    for (auto* handle : data->detached_handles) {
+        if (handle->codec != codec) {
+            continue;
+        }
+        handle->codec = nullptr;
+        // Same as for the open handle in rebind_direction(): I/O can still use the codec
+        if (handle->busy_count > 0) {
+            if (handle->listener_drain_semaphore == nullptr) {
+                handle->listener_drain_semaphore = xSemaphoreCreateBinary();
+            }
+            if (handle->listener_drain_semaphore != nullptr) {
+                handle->lifetime_refs++;
+                drained.push_back(handle);
+            }
+        }
+    }
+    std::erase_if(data->detached_handles, [](const AudioStreamHandleImpl* handle) { return handle->codec == nullptr; });
+    xSemaphoreGive(data->mutex);
+
+    for (auto* handle : drained) {
+        xSemaphoreTake(handle->listener_drain_semaphore, pdMS_TO_TICKS(2000));
+        if (release_lifetime_ref(data, handle)) {
+            delete handle;
+        }
+    }
+}
+
 void on_codec_device_event(Device* dev, DeviceEvent event, void* context) {
     auto* data = static_cast<AudioStreamData*>(context);
     if (data == nullptr || data->self == nullptr) {
@@ -442,6 +479,9 @@ void on_codec_device_event(Device* dev, DeviceEvent event, void* context) {
         return;
     }
 
+    if (event == DEVICE_EVENT_STOPPED) {
+        invalidate_detached_handles(data, dev);
+    }
     rebind_direction(data, AUDIO_CODEC_DIR_INPUT, event);
     rebind_direction(data, AUDIO_CODEC_DIR_OUTPUT, event);
 }
@@ -828,6 +868,7 @@ error_t close_stream(AudioStreamHandle handle_base) {
     if (*slot == handle) {
         *slot = nullptr;
     }
+    std::erase(data->detached_handles, handle);
     bool must_drain = (handle->busy_count > 0);
     // Close the codec this handle was opened against - NOT the current slot value, which may
     // since have been re-bound to a different codec by a device event. Read under the mutex:
@@ -968,15 +1009,17 @@ error_t set_enabled(Device* device, AudioCodecDirection direction, bool enabled)
 
     bool is_input = (direction == AUDIO_CODEC_DIR_INPUT);
     Device* codec = codec_for_direction(data, direction);
-    if (codec == nullptr) {
-        return ERROR_NOT_SUPPORTED;
-    }
 
+    // Kept without a codec too, so a codec that is connected later can't be opened while it's disabled
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     if (is_input) {
         data->input_enabled = enabled;
     } else {
         data->output_enabled = enabled;
+    }
+    if (codec == nullptr) {
+        xSemaphoreGive(data->mutex);
+        return ERROR_NOT_SUPPORTED;
     }
 
     // Capture and clear the slot under the lock so we hand close_stream() a pointer that
