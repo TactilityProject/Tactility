@@ -112,6 +112,27 @@ static bool lvgl_device_list_collect(struct Device* device, void* context) {
 // Only touched with the LVGL lock held. Stops a listener callback that was already in flight
 // when lvgl_devices_detach() ran from binding a device after the indevs were torn down.
 static bool devices_attached = false;
+/** Set by lvgl_pause_rendering_at_start(), until lvgl_resume_rendering() */
+static bool rendering_paused = false;
+
+void lvgl_pause_rendering_at_start(void) {
+    rendering_paused = true;
+}
+
+void lvgl_resume_rendering(void) {
+    if (!rendering_paused) {
+        return;
+    }
+    rendering_paused = false;
+    for (lv_display_t* display = lv_display_get_next(NULL); display != NULL; display = lv_display_get_next(display)) {
+        lv_display_enable_invalidation(display, true);
+        lv_timer_t* timer = lv_display_get_refr_timer(display);
+        if (timer != NULL) {
+            lv_timer_resume(timer);
+        }
+        lv_obj_invalidate(lv_display_get_screen_active(display));
+    }
+}
 
 static lv_indev_t* lvgl_find_indev_by_device(struct Device* device) {
     for (lv_indev_t* indev = lv_indev_get_next(NULL); indev != NULL; indev = lv_indev_get_next(indev)) {
@@ -280,6 +301,15 @@ void lvgl_devices_attach() {
         lv_disp_t* added_display = NULL;
         if (lvgl_display_add(kernel_display_device, &lvgl_display_config, &added_display) == ERROR_NONE) {
             LOG_I(TAG, "Bound %s to LVGL", kernel_display_device->name);
+            // Under the same lock as the creation of the display, so its first frame isn't drawn yet.
+            // Without invalidation, a change to a widget doesn't resume the refresh timer either.
+            if (rendering_paused) {
+                lv_display_enable_invalidation(added_display, false);
+                lv_timer_t* timer = lv_display_get_refr_timer(added_display);
+                if (timer != NULL) {
+                    lv_timer_pause(timer);
+                }
+            }
             // Slow-refresh panels accumulate ghosting from normal partial redraws over time, and
             // worse from content an app drew directly via draw_bitmap() outside LVGL's own screen
             // model, which LVGL has no way to know needs repainting. This function runs both at

@@ -11,6 +11,7 @@
 
 ## Medium Priority
 
+- Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
 - Management for certificates (e.g. local/self-signed certificates)

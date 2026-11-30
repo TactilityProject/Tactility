@@ -12,4 +12,7 @@ namespace tt::app::boot {
  */
 bool bootInit(TickType_t startTime);
 
+/** Removes the window with the logo that bootInit() shows while the launcher data loads */
+void bootRemoveLogo();
+
 }
