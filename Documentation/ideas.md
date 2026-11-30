@@ -11,11 +11,10 @@
 
 ## Medium Priority
 
+- Stop supporting ESP32-C6, remove CI/SDK support.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
 - Consider file_ops to support some kind of file operation queue (e.g. copy/move/etc and maybe custom one for downloads with cancellation)
-- Translate the remaining apps to both Chinese language variants.
-- Support Japanese and Korean.
 - Setup: when bumping setup version and setup shows again, show a different text than "It's time to set up your {}!", something like "Let's update some settings for your {}". Consider versioning each step of the setup and only show the steps that you haven't gone through in the latest version of that step.
 - OTA 5 taps for "up to date" and "channel" should also work with keyboard return key (make labels selectable)
 - Make it possible to override boot logo.
@@ -30,8 +29,6 @@
 - Delete fileselection app
 - Apps should be able to register compatible file extensions that they can open.
 - Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
-- Check if main mesh task stack (8kB) can move to external RAM when available. Shift file IO to file_ops?
-- SystemInfo is causing stack overflow when clicking on task to see its details
 - Sound settings: need API and UI for default playback and recording device selection
 - saveBacklightDuty() and similar settings should be bound to a device
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?
@@ -53,7 +50,6 @@
   Without exceptions, an app that calls exit() is never unloaded and the next app start waits the full timeout.
 - netutils-module: ping, wget, ifconfig, nslookup, etc.
 - Make it clearer to end-users that an SD card is required to run Tactility
-- Warn if file operations are done from prohibited tasks (e.g. lvgl task)
 - stopAppFromToolbar() in lvgl/Lvgl.cpp stops the top-most app. Change it so the toolbar knows for which app id it is created, so it can rely on that.
 - `struct Driver` has an `.owner`, but it's not always set. Either validate on Module construct that it matches, or otherwise set it during module start. The problem: NULL parent currently means that driver is not removable. This clashes with setting it dynamically. Consider some kind of flag to determine removability.
 - Consider moving certain drivers into separate modules: audio, bt, wifi, etc

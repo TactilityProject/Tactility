@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Reviews only run when requested with a "@coderabbitai review" or "@coderabbitai full review" comment.
+reviews:
+  auto_review:
+    enabled: false
+chat:
+  # Only members of the GitHub organization can request reviews and talk to CodeRabbit in comments
+  allow_non_org_members: false

@@ -83,6 +83,9 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=tcgetattr" APPEND)
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=tcsetattr" APPEND)
 
+    # Warns about files that are opened on the LVGL task. See Modules/lvgl-module/source/arch/lvgl_esp32.c.
+    idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=fopen" APPEND)
+
     # elf_loader's full D-cache write-back must not run concurrently with a cache operation on the other core.
     # See Modules/app-esp32-module/source/elf_cache.cpp.
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_elf_arch_flush" APPEND)

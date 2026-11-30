@@ -594,6 +594,7 @@ static void on_sync() {
     ble_spp_init_gatt_handles(ctx->serial_child);
     ble_midi_init_gatt_handles(ctx->midi_child);
 
+    ble_hid_host_start_worker();
     ctx->radio_state.store(BT_RADIO_STATE_ON);
     struct BtEvent e = {};
     e.type = BT_EVENT_RADIO_STATE_CHANGED;
@@ -1054,6 +1055,8 @@ static void dispatch_disable(BleCtx* ctx) {
             LOG_W(TAG, "host task did not signal completion in time");
         }
     }
+    // No NimBLE callback can dispatch to the worker anymore
+    ble_hid_host_stop_worker();
 
 #if CONFIG_IDF_TARGET_ESP32S31
     // The giveup event is allocated from the controller's OSAL mempool by ble_npl_event_init()

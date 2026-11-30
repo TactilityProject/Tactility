@@ -303,6 +303,7 @@ bool ble_run_file_operation(file_ops_work_fn_t work, void* context) {
     task_event_group_construct(&group);
     FileOpsSubscription subscription {};
     bool queued = false;
+    file_ops_tag(&subscription, "ble_identity");
     if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
         if (file_ops_queue(work, context, &subscription) == ERROR_NONE) {
             // The context usually lives on the caller's stack, so the work has to finish before returning

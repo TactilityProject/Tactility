@@ -84,6 +84,7 @@ bool wifi_run_file_operation(file_ops_work_fn_t work, void* context) {
     task_event_group_construct(&group);
     FileOpsSubscription subscription {};
     bool completed = false;
+    file_ops_tag(&subscription, "wifi_settings");
     if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
         if (file_ops_queue(work, context, &subscription) == ERROR_NONE) {
             completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;

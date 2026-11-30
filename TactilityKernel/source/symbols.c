@@ -620,6 +620,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(USB_MIDI_DEVICE_TYPE),
     // file_ops
     DEFINE_MODULE_SYMBOL(file_ops_subscribe),
+    DEFINE_MODULE_SYMBOL(file_ops_tag),
     DEFINE_MODULE_SYMBOL(file_ops_unsubscribe),
     DEFINE_MODULE_SYMBOL(file_ops_queue),
     DEFINE_MODULE_SYMBOL(file_ops_poll),

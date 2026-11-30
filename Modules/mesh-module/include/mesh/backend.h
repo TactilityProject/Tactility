@@ -14,6 +14,9 @@ extern "C" {
  *
  * The service calls every backend function on its own thread, and backends call the mesh_host_*() functions
  * only from those calls, so backends need no locking.
+ *
+ * The service thread can't access files, as its stack is in external RAM. create() and destroy() run on the file operations
+ * task while the service thread waits, so they can. Other functions access files with mesh_host_run_file_work().
  */
 
 /** The service, as seen by a backend */
@@ -37,10 +40,10 @@ struct MeshBackendApi {
     /** Unique id, at most MESH_BACKEND_ID_MAX_LENGTH characters */
     const char* id;
 
-    /** Create the backend state. Called when the backend becomes active. */
+    /** Create the backend state. Called on the file operations task when the backend becomes active. */
     void* (*create)(struct MeshHost* host);
 
-    /** Destroy the backend state. Called when another backend becomes active or the service stops. */
+    /** Destroy the backend state. Called on the file operations task when another backend becomes active or the service stops. */
     void (*destroy)(void* backend);
 
     /** Optional NULL-terminated list of selectable radio preset names. Index 0 is the default preset. */
@@ -208,7 +211,15 @@ void mesh_host_advert_heard(struct MeshHost* host, const struct MeshAddress* add
  */
 bool mesh_host_is_contact(struct MeshHost* host, const struct MeshAddress* address);
 
-/** Get a path in the backend's own data directory, which exists after this call */
+/**
+ * Runs @a work on the file operations task and waits until it has completed. The backend state can be used by @a work,
+ * as the service thread waits.
+ * @retval ERROR_NONE the work ran
+ * @retval ERROR_RESOURCE the work couldn't be started
+ */
+error_t mesh_host_run_file_work(struct MeshHost* host, void (*work)(void* context), void* context);
+
+/** Get a path in the backend's own data directory, which exists after this call. Accesses files: see mesh_host_run_file_work(). */
 error_t mesh_host_get_data_path(struct MeshHost* host, const char* child_path, char* out_path, size_t out_path_size);
 
 /** Get the network parameters that the backend runs with: the preset's values with the settings applied. The scope is empty for none. */

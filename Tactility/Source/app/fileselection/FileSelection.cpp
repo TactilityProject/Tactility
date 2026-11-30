@@ -146,6 +146,7 @@ int32_t appMain(int argc, char* argv[]) {
 
     // Subscribed up front, as the teardown has to wait for pending file operations
     FileOpsSubscription fileOpsSub {};
+    file_ops_tag(&fileOpsSub, "FileSelection");
     check(file_ops_subscribe(&fileOpsSub, &event_group) == ERROR_NONE);
 
     WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
