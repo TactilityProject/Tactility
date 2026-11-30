@@ -57,6 +57,10 @@ void preferences_put_int32(Preferences* preferences, const char* key, int32_t va
 void preferences_put_int64(Preferences* preferences, const char* key, int64_t value);
 void preferences_put_string(Preferences* preferences, const char* key, const char* value);
 
+/** Removes the key of any type from the in-memory cache, if it is there. Only persisted to the backing file by
+ * preferences_close(). */
+void preferences_remove(Preferences* preferences, const char* key);
+
 #ifdef __cplusplus
 }
 #endif

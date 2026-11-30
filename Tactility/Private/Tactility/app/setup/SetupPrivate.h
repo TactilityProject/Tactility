@@ -156,7 +156,6 @@ struct Context {
     ::std::unique_ptr<timezone::TimeZoneView> timeZoneView;
     // The time zone picked on the time zone page, guarded by the LVGL lock
     ::std::string timeZoneName;
-    ::std::string timeZoneCode;
 };
 
 // Setup.cpp

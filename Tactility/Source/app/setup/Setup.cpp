@@ -589,9 +589,8 @@ int32_t appMain(int argc, char* argv[]) {
             savedLocationChoice = location_get_precision() == LOCATION_PRECISION_APPROXIMATE ? 1 : 0;
         }
     }
-    ctx.timeZoneView = ::std::make_unique<timezone::TimeZoneView>([&ctx](const ::std::string& name, const ::std::string& code) {
+    ctx.timeZoneView = ::std::make_unique<timezone::TimeZoneView>([&ctx](const ::std::string& name, const ::std::string&) {
         ctx.timeZoneName = name;
-        ctx.timeZoneCode = code;
         if (ctx.continueButton != nullptr) {
             lv_obj_remove_state(ctx.continueButton, LV_STATE_DISABLED);
         }
@@ -599,7 +598,6 @@ int32_t appMain(int argc, char* argv[]) {
     // A time zone that was saved before the Setup ran, e.g. before an update, is picked and shown. Reads files.
     if (settings::hasTimeZone()) {
         ctx.timeZoneName = settings::getTimeZoneName();
-        ctx.timeZoneCode = settings::getTimeZoneCode();
         if (!ctx.timeZoneName.empty()) {
             ctx.timeZoneView->preselect(ctx.timeZoneName);
         }
@@ -715,7 +713,7 @@ int32_t appMain(int argc, char* argv[]) {
                 .title = tr("Time Zone"),
                 .description = "",
                 .run = [&ctx] {
-                    settings::setTimeZone(ctx.timeZoneName, ctx.timeZoneCode);
+                    settings::setTimeZone(ctx.timeZoneName);
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::TimeZones

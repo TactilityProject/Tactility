@@ -209,6 +209,10 @@ void properties_file_set(PropertiesFile* file, const char* key, const char* valu
     file->entries[key] = value;
 }
 
+void properties_file_remove(PropertiesFile* file, const char* key) {
+    file->entries.erase(key);
+}
+
 void properties_file_for_each(const PropertiesFile* file, PropertiesFileVisitorFn visitor, void* context) {
     for (const auto& [key, value] : file->entries) {
         visitor(key.c_str(), value.c_str(), context);

@@ -3,6 +3,7 @@
 #include <Tactility/settings/RadioSettings.h>
 #include <Tactility/settings/Time.h>
 #include <Tactility/settings/SystemSettings.h>
+#include <Tactility/settings/TimeZones.h>
 
 #include <tactility/paths.h>
 #include <tactility/preferences.h>
@@ -21,6 +22,8 @@ constexpr auto* TAG = "Time";
 
 constexpr auto* TIMEZONE_PREFERENCES_KEY_NAME = "tz_name";
 constexpr auto* TIMEZONE_PREFERENCES_KEY_CODE = "tz_code";
+/** The tzdata version of the timezones.csv that the code is from, see updateTimeZoneCode() */
+constexpr auto* TIMEZONE_PREFERENCES_KEY_VERSION = "tz_version";
 constexpr auto* TIMEZONE_PREFERENCES_KEY_TIME24 = "tz_time24";
 constexpr auto* GPS_SYNC_AT_BOOT_KEY = "gps_sync_boot";
 
@@ -40,9 +43,57 @@ bool getPreferencesPath(std::string& outPath) {
 
 } // namespace
 
+/**
+ * Saves the name with its code and the tzdata version of timezones.csv.
+ * @return false when the name isn't in timezones.csv
+ */
+static bool putTimeZone(Preferences* preferences, const std::string& name) {
+    std::string code;
+    if (!findTimeZoneCode(name, code)) {
+        return false;
+    }
+    preferences_put_string(preferences, TIMEZONE_PREFERENCES_KEY_NAME, name.c_str());
+    preferences_put_string(preferences, TIMEZONE_PREFERENCES_KEY_CODE, code.c_str());
+    preferences_put_string(preferences, TIMEZONE_PREFERENCES_KEY_VERSION, getTimeZoneDatabaseVersion().c_str());
+    return true;
+}
+
+/**
+ * The saved code is from the timezones.csv of the firmware that saved it. It's looked up again when that has another
+ * tzdata version, as the rules can have changed. A name that isn't in it anymore is removed.
+ */
+static void updateTimeZoneCode() {
+    std::string path;
+    if (!getPreferencesPath(path)) {
+        return;
+    }
+    Preferences* preferences = preferences_open(path.c_str());
+    if (preferences == nullptr) {
+        return;
+    }
+    char name[64];
+    char version[16] = "";
+    if (preferences_opt_string(preferences, TIMEZONE_PREFERENCES_KEY_NAME, name, sizeof(name)) == ERROR_NONE) {
+        preferences_opt_string(preferences, TIMEZONE_PREFERENCES_KEY_VERSION, version, sizeof(version));
+        if (getTimeZoneDatabaseVersion() != version) {
+            if (putTimeZone(preferences, name)) {
+                LOG_I(TAG, "Updated the time zone %s from version %s", name, version);
+            } else {
+                LOG_W(TAG, "Removed the time zone %s, which isn't known", name);
+                preferences_remove(preferences, TIMEZONE_PREFERENCES_KEY_NAME);
+                preferences_remove(preferences, TIMEZONE_PREFERENCES_KEY_CODE);
+                preferences_remove(preferences, TIMEZONE_PREFERENCES_KEY_VERSION);
+            }
+        }
+    }
+    preferences_close(preferences);
+}
+
 void initTimeZone() {
+    updateTimeZoneCode();
 #ifdef ESP_PLATFORM
-    auto code= getTimeZoneCode();
+    // Without a time zone, TZ stays unset, which is UTC
+    const auto code = getTimeZoneCode();
     if (!code.empty()) {
         setenv("TZ", code.c_str(), 1);
         tzset();
@@ -50,19 +101,20 @@ void initTimeZone() {
 #endif
 }
 
-void setTimeZone(const std::string& name, const std::string& code) {
+void setTimeZone(const std::string& name) {
     std::string path;
     if (getPreferencesPath(path)) {
         Preferences* preferences = preferences_open(path.c_str());
         if (preferences != nullptr) {
-            preferences_put_string(preferences, TIMEZONE_PREFERENCES_KEY_NAME, name.c_str());
-            preferences_put_string(preferences, TIMEZONE_PREFERENCES_KEY_CODE, code.c_str());
+            if (!putTimeZone(preferences, name)) {
+                LOG_E(TAG, "Time zone %s isn't known", name.c_str());
+            }
             preferences_close(preferences);
         }
     }
 
 #ifdef ESP_PLATFORM
-    setenv("TZ", code.c_str(), 1);
+    setenv("TZ", getTimeZoneCode().c_str(), 1);
     tzset();
 #endif
 
@@ -90,7 +142,7 @@ std::string getTimeZoneName() {
             }
         }
     }
-    return "Europe/Amsterdam";
+    return {};
 }
 
 bool hasTimeZone() {
@@ -120,7 +172,7 @@ std::string getTimeZoneCode() {
             }
         }
     }
-    return "CET-1CEST,M3.5.0,M10.5.0/3";  // Default: Europe/Amsterdam
+    return {};
 }
 
 bool isTimeFormat24Hour() {

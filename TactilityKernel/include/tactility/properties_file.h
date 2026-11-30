@@ -60,6 +60,9 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
  * properties_file_close(). */
 void properties_file_set(PropertiesFile* file, const char* key, const char* value);
 
+/** Removes the key from the in-memory cache, if it is there. Only persisted to the backing file by properties_file_close(). */
+void properties_file_remove(PropertiesFile* file, const char* key);
+
 typedef void (*PropertiesFileVisitorFn)(const char* key, const char* value, void* context);
 
 /** Invokes @a visitor for every key currently cached, in unspecified order. */

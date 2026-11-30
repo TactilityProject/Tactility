@@ -735,6 +735,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(preferences_put_int32),
     DEFINE_MODULE_SYMBOL(preferences_put_int64),
     DEFINE_MODULE_SYMBOL(preferences_put_string),
+    DEFINE_MODULE_SYMBOL(preferences_remove),
     // properties_file
     DEFINE_MODULE_SYMBOL(properties_file_open),
     DEFINE_MODULE_SYMBOL(properties_file_close),
@@ -742,6 +743,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(properties_file_has),
     DEFINE_MODULE_SYMBOL(properties_file_get),
     DEFINE_MODULE_SYMBOL(properties_file_set),
+    DEFINE_MODULE_SYMBOL(properties_file_remove),
     DEFINE_MODULE_SYMBOL(properties_file_for_each),
     // radio_settings
     DEFINE_MODULE_SYMBOL(radio_settings_load_region),
