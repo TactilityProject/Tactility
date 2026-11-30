@@ -25,6 +25,7 @@
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
+#include <lvgl/widgets/focus_container.h>
 #include <lvgl/widgets/spinner.h>
 #include <lvgl/widgets/toolbar.h>
 
@@ -167,7 +168,7 @@ bool countTap(Context::TapCounter& counter) {
     return true;
 }
 
-/** Tapping the status label 5 times within 3 seconds offers to install the published build even when it isn't newer, to test updating */
+/** Tapping the status texts or pressing Enter on them 5 times within 3 seconds offers to install the published build even when it isn't newer, to test updating */
 void onStatusPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     if (countTap(ctx->statusTaps)) {
@@ -176,7 +177,7 @@ void onStatusPressed(lv_event_t* event) {
     }
 }
 
-/** Tapping the channel label 5 times within 3 seconds offers the develop channel, which isn't listed otherwise */
+/** Tapping the channel texts or pressing Enter on them 5 times within 3 seconds offers the develop channel, which isn't listed otherwise */
 void onChannelLabelPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     if (countTap(ctx->channelTaps) && ctx->snapshot.channel != firmwareupdate::Channel::Develop) {
@@ -228,6 +229,24 @@ lv_obj_t* createTexts(lv_obj_t* row) {
     lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(texts, 0, LV_STATE_DEFAULT);
     lv_obj_set_scrollable(texts, false);
+    return texts;
+}
+
+/** Texts that take taps, and Enter when the keys selected them, as they are a grid navigation group of their own */
+lv_obj_t* createSelectableTexts(lv_obj_t* row, lv_event_cb_t callback, Context* ctx) {
+    auto* group = createRow(row);
+    lv_obj_set_flex_grow(group, 1);
+    // The focus ring is drawn outside the texts
+    lv_obj_add_flag(group, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lvgl_grid_navigation_add(group);
+    auto* texts = lvgl_focus_container_create(group);
+    lv_obj_set_height(texts, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(texts, 1);
+    lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(texts, 0, LV_STATE_DEFAULT);
+    lv_obj_set_scrollable(texts, false);
+    lv_obj_add_event_cb(texts, callback, LV_EVENT_SHORT_CLICKED, ctx);
     return texts;
 }
 
@@ -358,10 +377,8 @@ void createFirmwareCard(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_style_pad_row(card, LV_DPX(8), LV_STATE_DEFAULT);
 
     auto* updateRow = createRow(card);
-    auto* updateTexts = createTexts(updateRow);
+    auto* updateTexts = createSelectableTexts(updateRow, onStatusPressed, ctx);
     ctx->statusLabel = createLabel(updateTexts, false);
-    lv_obj_set_clickable(ctx->statusLabel, true);
-    lv_obj_add_event_cb(ctx->statusLabel, onStatusPressed, LV_EVENT_SHORT_CLICKED, ctx);
     ctx->detailLabel = createLabel(updateTexts, true);
     ctx->actionButton = createTextButton(createButtonGroup(updateRow), "", onActionPressed, ctx);
     ctx->actionLabel = lv_obj_get_child(ctx->actionButton, 0);
@@ -372,11 +389,9 @@ void createFirmwareCard(lv_obj_t* parent, Context* ctx) {
     ctx->progressSpinner = lvgl_spinner_create(card);
 
     auto* channelRow = createRow(card);
-    auto* channelTexts = createTexts(channelRow);
+    auto* channelTexts = createSelectableTexts(channelRow, onChannelLabelPressed, ctx);
     lv_label_set_text(createLabel(channelTexts, false), tr("Update channel"));
     ctx->channelLabel = createLabel(channelTexts, true);
-    lv_obj_set_clickable(channelTexts, true);
-    lv_obj_add_event_cb(channelTexts, onChannelLabelPressed, LV_EVENT_SHORT_CLICKED, ctx);
     ctx->channelButton = createTextButton(createButtonGroup(channelRow), LV_SYMBOL_LIST, onChannelPressed, ctx);
 
     updateFirmwareWidgets(ctx);
