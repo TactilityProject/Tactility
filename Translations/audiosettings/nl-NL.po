@@ -23,3 +23,15 @@ msgstr "Luidspreker"
 
 msgid "Volume"
 msgstr "Volume"
+
+msgid "Device"
+msgstr "Apparaat"
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "{} (disconnected)"
+msgstr "{} (losgekoppeld)"
+
+msgid "Switch to connected devices"
+msgstr "Overschakelen naar verbonden apparaten"

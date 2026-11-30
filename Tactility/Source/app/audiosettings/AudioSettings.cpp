@@ -4,6 +4,8 @@
 #include <Tactility/PubSub.h>
 #include <Tactility/service/audio/Audio.h>
 
+#include <audio/audio.h>
+
 #include <app/event.h>
 #include <app/manager.h>
 #include <app/manifest.h>
@@ -12,6 +14,11 @@
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
+#include <tactility/device.h>
+#include <tactility/std/string.hpp>
+#include <tactility/std/vector.hpp>
+
+#include <string>
 
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
@@ -24,9 +31,34 @@ extern const ::AppManifest manifest;
 
 namespace {
 
+/** The devices of a direction that can be picked */
+struct DeviceChoice {
+    /** The device names. The connected devices are first, followed by the default device when it is disconnected. */
+    tt::std::vector<tt::std::string> names;
+    size_t connectedCount = 0;
+    /** The index in names of the default device, -1 when it is picked automatically */
+    int32_t selected = -1;
+};
+
 struct Context {
     uint32_t appInstanceId;
     PubSub<service::audio::AudioEvent>::SubscriptionHandle audioSubscription = nullptr;
+    TaskEventGroup* eventGroup = nullptr;
+    /** Signalled when the devices changed, so the app's task reads them again */
+    uint32_t devicesBit = 0;
+    /** Signalled when a device was picked, so the app's task sets it */
+    uint32_t selectBit = 0;
+
+    // Read on the app's task, guarded by the LVGL lock
+    DeviceChoice inputDevices;
+    DeviceChoice outputDevices;
+    bool switchToNewDevices = true;
+    /** The device that was picked for a direction, as an index of DeviceChoice::names, -1 for automatic, or -2 when none was picked */
+    int32_t pickedInput = -2;
+    int32_t pickedOutput = -2;
+
+    lv_obj_t* inputDeviceDropdown = nullptr;
+    lv_obj_t* outputDeviceDropdown = nullptr;
 
     lv_obj_t* inputEnabledSwitch = nullptr;
     lv_obj_t* inputCard = nullptr;
@@ -85,6 +117,107 @@ void onOutputVolumeSlider(lv_event_t* event) {
     service::audio::setOutputVolume(percent);
 }
 
+void onDeviceDropdown(lv_event_t* event, bool isInput) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    auto* dropdown = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    // The first option is "Automatic"
+    const int32_t picked = static_cast<int32_t>(lv_dropdown_get_selected(dropdown)) - 1;
+    (isInput ? ctx->pickedInput : ctx->pickedOutput) = picked;
+    task_event_group_signal(ctx->eventGroup, ctx->selectBit);
+}
+
+void onInputDeviceDropdown(lv_event_t* event) {
+    onDeviceDropdown(event, true);
+}
+
+void onOutputDeviceDropdown(lv_event_t* event) {
+    onDeviceDropdown(event, false);
+}
+
+void onSwitchToNewDevicesSwitch(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    auto* sw = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    ctx->switchToNewDevices = lv_obj_has_state(sw, LV_STATE_CHECKED);
+    // Queues saving the setting, which doesn't block
+    audio_set_switch_to_new_devices(ctx->switchToNewDevices);
+}
+
+/** Reads the devices of a direction. Runs on the app's task. */
+DeviceChoice loadDeviceChoice(AudioCodecDirection direction) {
+    DeviceChoice choice;
+    audio_for_each_device(direction, &choice.names, [](Device* device, void* context) -> bool {
+        static_cast<tt::std::vector<tt::std::string>*>(context)->emplace_back(device->name);
+        return true;
+    });
+    choice.connectedCount = choice.names.size();
+    char name[AUDIO_DEVICE_NAME_MAX_LENGTH + 1];
+    if (audio_get_default_device(direction, name, sizeof(name)) == ERROR_NONE && name[0] != '\0') {
+        for (size_t i = 0; i < choice.names.size(); i++) {
+            if (choice.names[i] == name) {
+                choice.selected = static_cast<int32_t>(i);
+            }
+        }
+        if (choice.selected < 0) {
+            choice.names.emplace_back(name);
+            choice.selected = static_cast<int32_t>(choice.names.size()) - 1;
+        }
+    }
+    return choice;
+}
+
+/** Shows the devices in the dropdown. Requires the LVGL lock. */
+void renderDeviceDropdown(Context* ctx, lv_obj_t* dropdown, const DeviceChoice& choice) {
+    if (dropdown == nullptr) {
+        return;
+    }
+    std::string options = tr("Automatic");
+    for (size_t i = 0; i < choice.names.size(); i++) {
+        options += "\n";
+        if (i < choice.connectedCount) {
+            options += choice.names[i].c_str();
+        } else {
+            options += i18n::format(tr("{} (disconnected)"), { std::string(choice.names[i].c_str()) });
+        }
+    }
+    lv_dropdown_set_options(dropdown, options.c_str());
+    lv_dropdown_set_selected(dropdown, static_cast<uint32_t>(choice.selected + 1));
+}
+
+/** Reads the devices and shows them. Runs on the app's task. */
+void loadDevices(Context* ctx) {
+    auto input = loadDeviceChoice(AUDIO_CODEC_DIR_INPUT);
+    auto output = loadDeviceChoice(AUDIO_CODEC_DIR_OUTPUT);
+    const bool switchToNewDevices = audio_get_switch_to_new_devices();
+    lvgl_lock();
+    ctx->inputDevices = ::std::move(input);
+    ctx->outputDevices = ::std::move(output);
+    ctx->switchToNewDevices = switchToNewDevices;
+    renderDeviceDropdown(ctx, ctx->inputDeviceDropdown, ctx->inputDevices);
+    renderDeviceDropdown(ctx, ctx->outputDeviceDropdown, ctx->outputDevices);
+    lvgl_unlock();
+}
+
+/** Sets the devices that were picked. Runs on the app's task. */
+void setPickedDevices(Context* ctx) {
+    for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
+        const bool isInput = direction == AUDIO_CODEC_DIR_INPUT;
+        lvgl_lock();
+        int32_t& picked = isInput ? ctx->pickedInput : ctx->pickedOutput;
+        const auto& choice = isInput ? ctx->inputDevices : ctx->outputDevices;
+        const int32_t index = picked;
+        picked = -2;
+        std::string name;
+        if (index >= 0 && index < static_cast<int32_t>(choice.names.size())) {
+            name = choice.names[index].c_str();
+        }
+        lvgl_unlock();
+        if (index != -2) {
+            audio_set_default_device(direction, name.c_str());
+        }
+    }
+    loadDevices(ctx);
+}
+
 // An unstyled container, so the rows don't paint over the card
 lv_obj_t* createRow(lv_obj_t* parent) {
     auto* row = lv_obj_create(parent);
@@ -132,6 +265,20 @@ lv_obj_t* createSwitchRow(lv_obj_t* parent, const char* label, lv_event_cb_t cb,
     lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, userData);
 
     return sw;
+}
+
+lv_obj_t* createDeviceRow(lv_obj_t* parent, lv_event_cb_t cb, void* userData) {
+    auto* row = createRow(parent);
+
+    auto* row_label = lv_label_create(row);
+    lv_label_set_text(row_label, tr("Device"));
+    lv_obj_set_flex_grow(row_label, 1);
+
+    auto* dropdown = lv_dropdown_create(row);
+    lv_obj_set_width(dropdown, LV_PCT(60));
+    lv_obj_add_event_cb(dropdown, cb, LV_EVENT_VALUE_CHANGED, userData);
+
+    return dropdown;
 }
 
 lv_obj_t* createSliderRow(lv_obj_t* parent, const char* label, int32_t initialValue, lv_event_cb_t cb, void* userData) {
@@ -208,6 +355,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         const auto input_section = createSection(main_wrapper, tr("Microphone"), service::audio::isInputEnabled(), onInputEnabledSwitch, ctx);
         ctx->inputEnabledSwitch = input_section.enabledSwitch;
         ctx->inputCard = input_section.card;
+        ctx->inputDeviceDropdown = createDeviceRow(input_section.card, onInputDeviceDropdown, ctx);
+        renderDeviceDropdown(ctx, ctx->inputDeviceDropdown, ctx->inputDevices);
         ctx->inputMuteSwitch = createSwitchRow(input_section.card, tr("Mute"), onInputMuteSwitch, ctx);
         ctx->inputVolumeSlider = createSliderRow(input_section.card, tr("Volume"), static_cast<int32_t>(service::audio::getInputVolume()), onInputVolumeSlider, ctx);
     }
@@ -216,6 +365,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         const auto output_section = createSection(main_wrapper, tr("Speaker"), service::audio::isOutputEnabled(), onOutputEnabledSwitch, ctx);
         ctx->outputEnabledSwitch = output_section.enabledSwitch;
         ctx->outputCard = output_section.card;
+        ctx->outputDeviceDropdown = createDeviceRow(output_section.card, onOutputDeviceDropdown, ctx);
+        renderDeviceDropdown(ctx, ctx->outputDeviceDropdown, ctx->outputDevices);
         ctx->outputMuteSwitch = createSwitchRow(output_section.card, tr("Mute"), onOutputMuteSwitch, ctx);
         ctx->outputVolumeSlider = createSliderRow(output_section.card, tr("Volume"), static_cast<int32_t>(service::audio::getOutputVolume()), onOutputVolumeSlider, ctx);
     }
@@ -229,11 +380,20 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         auto* label = lv_label_create(main_wrapper);
         lv_label_set_text(label, tr("No supported audio controls"));
         lv_obj_center(label);
+    } else {
+        auto* card = lvgl_card_create(main_wrapper);
+        lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        auto* sw = createSwitchRow(card, tr("Switch to connected devices"), onSwitchToNewDevicesSwitch, ctx);
+        lv_obj_set_state(sw, LV_STATE_CHECKED, ctx->switchToNewDevices);
     }
 
     refresh(ctx);
 
-    ctx->audioSubscription = service::audio::getPubsub()->subscribe([ctx](auto) {
+    ctx->audioSubscription = service::audio::getPubsub()->subscribe([ctx](auto event) {
+        if (event == service::audio::AudioEvent::InputDeviceChanged || event == service::audio::AudioEvent::OutputDeviceChanged) {
+            task_event_group_signal(ctx->eventGroup, ctx->devicesBit);
+        }
         lvgl_lock();
         refresh(ctx);
         lvgl_unlock();
@@ -250,12 +410,24 @@ int32_t appMain(int argc, char* argv[]) {
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
+    ctx.eventGroup = &event_group;
+    check(task_event_group_claim_bit(&event_group, &ctx.devicesBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.selectBit) == ERROR_NONE);
+
+    // Before the widgets are made, which only show what was read
+    loadDevices(&ctx);
 
     WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
 
     bool shouldClose = false;
     while (!shouldClose) {
-        task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+        uint32_t flags = 0;
+        task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
+        if ((flags & ctx.selectBit) != 0) {
+            setPickedDevices(&ctx);
+        } else if ((flags & ctx.devicesBit) != 0) {
+            loadDevices(&ctx);
+        }
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {

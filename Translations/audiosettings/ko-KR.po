@@ -23,3 +23,15 @@ msgstr "스피커"
 
 msgid "Volume"
 msgstr "볼륨"
+
+msgid "Device"
+msgstr "장치"
+
+msgid "Automatic"
+msgstr "자동"
+
+msgid "{} (disconnected)"
+msgstr "{} (연결 끊김)"
+
+msgid "Switch to connected devices"
+msgstr "연결된 장치로 전환"

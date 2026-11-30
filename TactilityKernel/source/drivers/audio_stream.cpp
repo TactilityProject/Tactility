@@ -72,6 +72,16 @@ error_t audio_stream_set_change_callback(Device* device, AudioStreamChangeCallba
     return AUDIO_STREAM_DRIVER_API(driver)->set_change_callback(device, callback, user_data);
 }
 
+error_t audio_stream_set_preferred_codec(Device* device, AudioCodecDirection direction, const char* codec_name) {
+    const auto* driver = device_get_driver(device);
+    return AUDIO_STREAM_DRIVER_API(driver)->set_preferred_codec(device, direction, codec_name);
+}
+
+error_t audio_stream_get_codec(Device* device, AudioCodecDirection direction, Device** out_codec) {
+    const auto* driver = device_get_driver(device);
+    return AUDIO_STREAM_DRIVER_API(driver)->get_codec(device, direction, out_codec);
+}
+
 const struct DeviceType AUDIO_STREAM_TYPE {
     .name = "audio-stream"
 };

@@ -23,3 +23,15 @@ msgstr "喇叭"
 
 msgid "Volume"
 msgstr "音量"
+
+msgid "Device"
+msgstr "裝置"
+
+msgid "Automatic"
+msgstr "自動"
+
+msgid "{} (disconnected)"
+msgstr "{}（已中斷連線）"
+
+msgid "Switch to connected devices"
+msgstr "切換到新連接的裝置"

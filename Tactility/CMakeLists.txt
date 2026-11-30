@@ -35,6 +35,7 @@ list(APPEND REQUIRES_LIST
     lvgl-window-manager-module
     app-module
     app-hub-module
+    audio-module
     coreutils-module
     binfont-module
     lodepng-module

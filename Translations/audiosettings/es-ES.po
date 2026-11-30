@@ -23,3 +23,15 @@ msgstr "Altavoz"
 
 msgid "Volume"
 msgstr "Volumen"
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "Automatic"
+msgstr "Automático"
+
+msgid "{} (disconnected)"
+msgstr "{} (desconectado)"
+
+msgid "Switch to connected devices"
+msgstr "Cambiar a dispositivos conectados"

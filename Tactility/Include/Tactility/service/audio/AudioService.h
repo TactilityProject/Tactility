@@ -2,7 +2,6 @@
 
 #include <Tactility/Mutex.h>
 #include <Tactility/PubSub.h>
-#include <Tactility/Timer.h>
 #include <Tactility/service/Service.h>
 #include <Tactility/service/ServiceContext.h>
 #include <Tactility/service/audio/Audio.h>
@@ -20,14 +19,9 @@ class AudioService final : public Service {
     Mutex mutex;
     Device* streamDevice = nullptr;
     std::shared_ptr<PubSub<AudioEvent>> pubsub = std::make_shared<PubSub<AudioEvent>>();
-    std::unique_ptr<Timer> persistTimer;
-    bool persistPending = false;
 
     void findStreamDevice();
-    void primeFromSettings() const;
-    void schedulePersist();
-    void persistIfPending();
-    void onDriverChanged(enum AudioCodecDirection direction, enum AudioStreamChange change);
+    void onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change);
     static void onDriverChangedCallback(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change, void* userData);
 
 public:

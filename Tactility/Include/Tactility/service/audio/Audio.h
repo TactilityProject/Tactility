@@ -12,7 +12,10 @@ enum class AudioEvent {
     InputVolumeChanged,
     OutputVolumeChanged,
     InputMuteChanged,
-    OutputMuteChanged
+    OutputMuteChanged,
+    /** The device that is used for input changed, e.g. when a USB headset was connected */
+    InputDeviceChanged,
+    OutputDeviceChanged
 };
 
 /** @return the audio pubsub that broadcasts AudioEvent objects */

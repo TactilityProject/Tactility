@@ -23,3 +23,15 @@ msgstr "スピーカー"
 
 msgid "Volume"
 msgstr "音量"
+
+msgid "Device"
+msgstr "デバイス"
+
+msgid "Automatic"
+msgstr "自動"
+
+msgid "{} (disconnected)"
+msgstr "{}（未接続）"
+
+msgid "Switch to connected devices"
+msgstr "接続したデバイスに切り替える"

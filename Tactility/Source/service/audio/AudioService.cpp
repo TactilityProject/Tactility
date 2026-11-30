@@ -2,7 +2,8 @@
 
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
-#include <Tactility/settings/AudioSettings.h>
+
+#include <audio/audio.h>
 
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
@@ -13,8 +14,6 @@ namespace tt::service::audio {
 
 constexpr auto* TAG = "AudioService";
 extern const ServiceManifest manifest;
-
-constexpr TickType_t PERSIST_INTERVAL_TICKS = pdMS_TO_TICKS(2000);
 
 void AudioService::findStreamDevice() {
     streamDevice = nullptr;
@@ -27,65 +26,39 @@ void AudioService::findStreamDevice() {
     });
 }
 
-void AudioService::primeFromSettings() const {
-    if (streamDevice == nullptr) {
-        return;
-    }
-
-    auto settings = settings::audio::loadOrGetDefault();
-
-    audio_stream_set_enabled(streamDevice, AUDIO_CODEC_DIR_INPUT, settings.inputEnabled);
-    audio_stream_set_enabled(streamDevice, AUDIO_CODEC_DIR_OUTPUT, settings.outputEnabled);
-    audio_stream_set_mute(streamDevice, AUDIO_CODEC_DIR_INPUT, settings.inputMuted);
-    audio_stream_set_mute(streamDevice, AUDIO_CODEC_DIR_OUTPUT, settings.outputMuted);
-    audio_stream_set_volume(streamDevice, AUDIO_CODEC_DIR_INPUT, settings.inputVolume);
-    audio_stream_set_volume(streamDevice, AUDIO_CODEC_DIR_OUTPUT, settings.outputVolume);
-}
-
-void AudioService::schedulePersist() {
-    auto lock = mutex.asScopedLock();
-    lock.lock();
-    persistPending = true;
-}
-
-void AudioService::persistIfPending() {
-    bool shouldPersist;
-    Device* device;
-    {
-        auto lock = mutex.asScopedLock();
-        lock.lock();
-        shouldPersist = persistPending;
-        persistPending = false;
-        device = streamDevice;
-    }
-
-    if (!shouldPersist || device == nullptr) {
-        return;
-    }
-
-    // audio_stream_get_*() leave their out-param untouched (not zeroed) when the
-    // direction has no codec bound, returning ERROR_NOT_SUPPORTED instead -- starting
-    // from a freshly default-constructed (uninitialized) AudioSettings and ignoring
-    // those return values would persist garbage stack memory for the unsupported side.
-    // Start from the existing saved settings so an unsupported direction's fields are
-    // left at their last known-good value instead.
-    settings::audio::AudioSettings settings = settings::audio::loadOrGetDefault();
-    if (audio_stream_get_enabled(device, AUDIO_CODEC_DIR_INPUT, &settings.inputEnabled) == ERROR_NONE
-        && audio_stream_get_mute(device, AUDIO_CODEC_DIR_INPUT, &settings.inputMuted) == ERROR_NONE) {
-        audio_stream_get_volume(device, AUDIO_CODEC_DIR_INPUT, &settings.inputVolume);
-    }
-    if (audio_stream_get_enabled(device, AUDIO_CODEC_DIR_OUTPUT, &settings.outputEnabled) == ERROR_NONE
-        && audio_stream_get_mute(device, AUDIO_CODEC_DIR_OUTPUT, &settings.outputMuted) == ERROR_NONE) {
-        audio_stream_get_volume(device, AUDIO_CODEC_DIR_OUTPUT, &settings.outputVolume);
-    }
-    settings::audio::save(settings);
-}
-
 void AudioService::onDriverChangedCallback(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change, void* userData) {
-    static_cast<AudioService*>(userData)->onDriverChanged(direction, change);
+    static_cast<AudioService*>(userData)->onDriverChanged(device, direction, change);
 }
 
-void AudioService::onDriverChanged(enum AudioCodecDirection direction, enum AudioStreamChange change) {
+/** Saves the change, or applies the settings of the device that became active */
+static void saveChange(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change) {
+    if (change == AUDIO_STREAM_CHANGE_CODEC) {
+        audio_apply_device_settings(direction);
+        return;
+    }
+    if (change == AUDIO_STREAM_CHANGE_ENABLED) {
+        bool enabled = true;
+        if (audio_stream_get_enabled(device, direction, &enabled) == ERROR_NONE) {
+            audio_set_direction_enabled(direction, enabled);
+        }
+        return;
+    }
+    Device* codec = nullptr;
+    if (audio_stream_get_codec(device, direction, &codec) != ERROR_NONE || codec == nullptr) {
+        return;
+    }
+    // Only the field that changed, as the other one can still be that of the previous device while its settings are applied
+    AudioDeviceSettings settings;
+    audio_get_device_settings(codec->name, direction, &settings);
+    if (change == AUDIO_STREAM_CHANGE_VOLUME) {
+        audio_stream_get_volume(device, direction, &settings.volume);
+    } else {
+        audio_stream_get_mute(device, direction, &settings.muted);
+    }
+    audio_set_device_settings(codec->name, direction, &settings);
+}
+
+void AudioService::onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change) {
     bool isInput = (direction == AUDIO_CODEC_DIR_INPUT);
     AudioEvent event;
     switch (change) {
@@ -94,6 +67,9 @@ void AudioService::onDriverChanged(enum AudioCodecDirection direction, enum Audi
             break;
         case AUDIO_STREAM_CHANGE_MUTE:
             event = isInput ? AudioEvent::InputMuteChanged : AudioEvent::OutputMuteChanged;
+            break;
+        case AUDIO_STREAM_CHANGE_CODEC:
+            event = isInput ? AudioEvent::InputDeviceChanged : AudioEvent::OutputDeviceChanged;
             break;
         case AUDIO_STREAM_CHANGE_ENABLED:
         default:
@@ -105,9 +81,8 @@ void AudioService::onDriverChanged(enum AudioCodecDirection direction, enum Audi
     // released mutex (see setInputEnabled() etc.) -- pubsub->publish() below re-enters this
     // service (e.g. a subscriber's refresh() calling getOutputVolume()) on the same task,
     // which would deadlock on the non-recursive Mutex type if we were still holding it here.
-    // Set the flag directly rather than via schedulePersist() to avoid taking mutex at all
-    // in this already-sensitive path.
-    persistPending = true;
+    // The audio module queues the saving of the settings, which doesn't block.
+    saveChange(device, direction, change);
     pubsub->publish(event);
 }
 
@@ -119,23 +94,14 @@ bool AudioService::onStart(ServiceContext& serviceContext) {
         return true;
     }
 
-    primeFromSettings();
+    // Reads the settings file
+    audio_apply_settings();
     audio_stream_set_change_callback(streamDevice, &onDriverChangedCallback, this);
-
-    persistTimer = std::make_unique<Timer>(Timer::Type::Periodic, PERSIST_INTERVAL_TICKS, [this] {
-        persistIfPending();
-    });
-    persistTimer->start();
 
     return true;
 }
 
 void AudioService::onStop(ServiceContext& serviceContext) {
-    if (persistTimer) {
-        persistTimer->stop();
-        persistTimer.reset();
-    }
-    persistIfPending();
     {
         auto lock = mutex.asScopedLock();
         lock.lock();

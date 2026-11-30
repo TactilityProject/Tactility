@@ -11,6 +11,7 @@
 #include <Tactility/settings/RadioSettings.h>
 
 #include <generated_assets.h>
+#include <audio/module.h>
 #include <location/module.h>
 #include <app_hub/module.h>
 #include <development/module.h>
@@ -90,6 +91,8 @@ namespace service {
 // endregion
 
 void registerAndStartServices() {
+    // Started after the devices of the device tree, so only devices that are connected later are switched to
+    check(module_ensure_started(&audio_module) == ERROR_NONE);
     if (device_exists_of_type(&AUDIO_STREAM_TYPE)) {
         addService(service::audio::manifest);
     }

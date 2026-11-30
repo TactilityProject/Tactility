@@ -23,3 +23,15 @@ msgstr "Lautsprecher"
 
 msgid "Volume"
 msgstr "Lautstärke"
+
+msgid "Device"
+msgstr "Gerät"
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "{} (disconnected)"
+msgstr "{} (getrennt)"
+
+msgid "Switch to connected devices"
+msgstr "Zu verbundenen Geräten wechseln"

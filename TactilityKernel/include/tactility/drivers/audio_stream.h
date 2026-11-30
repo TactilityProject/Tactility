@@ -165,6 +165,27 @@ struct AudioStreamApi {
 
     /** @brief See audio_stream_set_change_callback. */
     error_t (*set_change_callback)(struct Device* device, AudioStreamChangeCallback callback, void* user_data);
+
+    /**
+     * @brief Sets the codec that is bound for the given direction while it is started.
+     * Without it, or while it isn't started, a codec is picked automatically.
+     * An open stream of that direction is closed when the bound codec changes.
+     * @param[in] device the audio stream device
+     * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
+     * @param[in] codec_name the name of the AUDIO_CODEC_TYPE device, or NULL to pick one automatically
+     * @retval ERROR_NONE on success
+     * @retval ERROR_INVALID_ARGUMENT if the name is too long
+     */
+    error_t (*set_preferred_codec)(struct Device* device, enum AudioCodecDirection direction, const char* codec_name);
+
+    /**
+     * @brief Gets the codec that is bound for the given direction.
+     * @param[in] device the audio stream device
+     * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
+     * @param[out] out_codec the bound codec, or NULL when none is bound
+     * @retval ERROR_NONE on success
+     */
+    error_t (*get_codec)(struct Device* device, enum AudioCodecDirection direction, struct Device** out_codec);
 };
 
 /** @brief See AudioStreamApi::open_input */
@@ -205,6 +226,12 @@ error_t audio_stream_is_supported(struct Device* device, enum AudioCodecDirectio
 
 /** @brief See AudioStreamApi::set_change_callback */
 error_t audio_stream_set_change_callback(struct Device* device, AudioStreamChangeCallback callback, void* user_data);
+
+/** @brief See AudioStreamApi::set_preferred_codec */
+error_t audio_stream_set_preferred_codec(struct Device* device, enum AudioCodecDirection direction, const char* codec_name);
+
+/** @brief See AudioStreamApi::get_codec */
+error_t audio_stream_get_codec(struct Device* device, enum AudioCodecDirection direction, struct Device** out_codec);
 
 extern const struct DeviceType AUDIO_STREAM_TYPE;
 

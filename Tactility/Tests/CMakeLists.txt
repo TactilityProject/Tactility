@@ -77,6 +77,7 @@ target_link_libraries(TactilityTests PRIVATE
     app-module
     app-hub-module
     coreutils-module
+    audio-module
     audio-decoder-module
     c-symbols-module
     cjson-module

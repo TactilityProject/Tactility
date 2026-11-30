@@ -158,6 +158,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(audio_stream_get_enabled),
     DEFINE_MODULE_SYMBOL(audio_stream_is_supported),
     DEFINE_MODULE_SYMBOL(audio_stream_set_change_callback),
+    DEFINE_MODULE_SYMBOL(audio_stream_set_preferred_codec),
+    DEFINE_MODULE_SYMBOL(audio_stream_get_codec),
     DEFINE_MODULE_SYMBOL(AUDIO_STREAM_TYPE),
     // drivers/adc_controller
     DEFINE_MODULE_SYMBOL(adc_controller_read_raw),
