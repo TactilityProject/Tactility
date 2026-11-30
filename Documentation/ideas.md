@@ -11,6 +11,7 @@
 
 ## Medium Priority
 
+- Stop supporting ESP32-C6, remove CI/SDK support.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
 - Consider file_ops to support some kind of file operation queue (e.g. copy/move/etc and maybe custom one for downloads with cancellation)
