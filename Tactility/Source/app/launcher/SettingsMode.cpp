@@ -34,7 +34,6 @@ struct SettingsIconAsset {
 
 const SettingsIconAsset SETTINGS_ICONS[] = {
     SETTINGS_ICON("tactility.appearance", tactility_appearance),
-    SETTINGS_ICON("tactility.audiosettings", tactility_audiosettings),
     SETTINGS_ICON("tactility.btmanage", tactility_btmanage),
     SETTINGS_ICON("tactility.development", tactility_development),
     SETTINGS_ICON("tactility.display", tactility_display),
@@ -49,6 +48,7 @@ const SettingsIconAsset SETTINGS_ICONS[] = {
     SETTINGS_ICON("tactility.power", tactility_power),
     SETTINGS_ICON("tactility.simulator", tactility_simulator),
     SETTINGS_ICON("tactility.softwaresettings", tactility_softwaresettings),
+    SETTINGS_ICON("tactility.soundsettings", tactility_soundsettings),
     SETTINGS_ICON("tactility.standbysettings", tactility_standbysettings),
     SETTINGS_ICON("tactility.timedatesettings", tactility_timedatesettings),
     SETTINGS_ICON("tactility.touchcalibration", tactility_touchcalibration),

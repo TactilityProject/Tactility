@@ -3,8 +3,8 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: fr-FR\n"
 
-msgid "Audio"
-msgstr "Audio"
+msgid "Sound"
+msgstr "Son"
 
 msgid "Microphone"
 msgstr "Microphone"

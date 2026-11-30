@@ -1,6 +1,5 @@
 app-module
 app-hub-module
-audio-module
 audio-decoder-module
 cjson-module
 crypt-module
@@ -11,6 +10,7 @@ location-module
 lvgl-module
 lvgl-window-manager-module
 service-module
+sound-module
 graphics-module
 bluetooth-module
 wifi-module

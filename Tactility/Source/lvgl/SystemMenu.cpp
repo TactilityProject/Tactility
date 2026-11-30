@@ -3,7 +3,7 @@
 #include <Tactility/TactilityPrivate.h>
 #include <Tactility/lvgl/SystemMenuPower.h>
 #include <Tactility/lvgl/NotificationPanel.h>
-#include <Tactility/service/audio/Audio.h>
+#include <Tactility/service/sound/Sound.h>
 #include <Tactility/settings/DisplaySettings.h>
 #include <Tactility/settings/RadioSettings.h>
 
@@ -627,7 +627,7 @@ static void onLevelStep(lv_event_t* event) {
 }
 
 static void applyVolume(int32_t level) {
-    tt::service::audio::setOutputVolume(static_cast<float>(level));
+    tt::service::sound::setOutputVolume(static_cast<float>(level));
 }
 
 static void applyBrightness(int32_t level) {
@@ -645,13 +645,13 @@ static void applyBrightness(int32_t level) {
 
 // Checked while the sound is on, like the other toggles
 static void updateVolumeMuteToggle() {
-    const bool on = !tt::service::audio::isOutputMuted();
+    const bool on = !tt::service::sound::isOutputMuted();
     lv_obj_set_state(menu->volumeMute, LV_STATE_CHECKED, on);
     lv_label_set_text(menu->volumeMuteIcon, on ? LVGL_ICON_SHARED_VOLUME_UP : LVGL_ICON_SHARED_VOLUME_OFF);
 }
 
 static void onVolumeMuteChanged(lv_event_t* /*event*/) {
-    tt::service::audio::setOutputMuted(!lv_obj_has_state(menu->volumeMute, LV_STATE_CHECKED));
+    tt::service::sound::setOutputMuted(!lv_obj_has_state(menu->volumeMute, LV_STATE_CHECKED));
     updateVolumeMuteToggle();
 }
 
@@ -725,7 +725,7 @@ static void createVolumeControl(lv_obj_t* parent) {
     lv_obj_add_event_cb(menu->volumeMute, onVolumeMuteChanged, LV_EVENT_VALUE_CHANGED, nullptr);
     updateVolumeMuteToggle();
 
-    addLevelControls(menu->volume, static_cast<int32_t>(tt::service::audio::getOutputVolume()));
+    addLevelControls(menu->volume, static_cast<int32_t>(tt::service::sound::getOutputVolume()));
 }
 
 /** Creates "[display] [-] [slider] [+]", where the icon only shows what the control is for */
@@ -860,7 +860,7 @@ static void onDisplayResolutionChanged(lv_event_t* /*event*/) {
 
 /** Creates the volume and brightness controls, for what the device has. They are arranged when the card is sized. */
 static void createControls(lv_obj_t* parent) {
-    const bool hasVolume = tt::service::audio::isOutputAvailable();
+    const bool hasVolume = tt::service::sound::isOutputAvailable();
     auto* backlight = settings::display::getBacklight();
     const bool hasBrightness = backlight != nullptr && settings::display::backlightSupportsBrightness(backlight);
     int32_t brightnessLevel = 100;

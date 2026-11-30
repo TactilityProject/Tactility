@@ -59,7 +59,7 @@ typedef void (*AudioStreamChangeCallback)(struct Device* device, enum AudioCodec
  *
  * Implementations bind to one input-capable and/or one output-capable AUDIO_CODEC_TYPE
  * device, and provide resampling plus shared volume/mute/enable state on top. This is
- * the API apps (including ELF side-loaded apps) and AudioService should use — most code
+ * the API apps (including ELF side-loaded apps) and SoundService should use — most code
  * should not talk to AUDIO_CODEC_TYPE devices directly.
  *
  * read/write are blocking and must be called from the caller's own task, never from the
@@ -121,7 +121,7 @@ struct AudioStreamApi {
 
     /**
      * @brief Sets the shared volume for the given direction. Visible to all consumers
-     * (other apps, AudioService, Settings UI) since the state lives on the bound codec.
+     * (other apps, SoundService, Settings UI) since the state lives on the bound codec.
      * @param[in] device the audio stream device
      * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
      * @param[in] volume_percent volume in the range 0..100
@@ -142,7 +142,7 @@ struct AudioStreamApi {
     /**
      * @brief Enables or disables the given direction. A disabled direction cannot be
      * opened (open_input/open_output return ERROR_NOT_ALLOWED) and any open stream in
-     * that direction is closed. Used by Settings UI / AudioService to govern access.
+     * that direction is closed. Used by Settings UI / SoundService to govern access.
      * @param[in] device the audio stream device
      * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
      * @param[in] enabled true to enable, false to disable

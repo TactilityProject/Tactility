@@ -1,37 +1,37 @@
 msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
-"Language: zh-CN\n"
+"Language: zh-TW\n"
 
-msgid "Audio"
-msgstr "音频"
+msgid "Sound"
+msgstr "聲音"
 
 msgid "Microphone"
-msgstr "麦克风"
+msgstr "麥克風"
 
 msgid "Mute"
-msgstr "静音"
+msgstr "靜音"
 
 msgid "No audio hardware available"
-msgstr "没有可用的音频硬件"
+msgstr "沒有可用的音訊硬體"
 
 msgid "No supported audio controls"
-msgstr "没有支持的音频控制项"
+msgstr "沒有支援的音訊控制項"
 
 msgid "Speaker"
-msgstr "扬声器"
+msgstr "喇叭"
 
 msgid "Volume"
 msgstr "音量"
 
 msgid "Device"
-msgstr "设备"
+msgstr "裝置"
 
 msgid "Automatic"
-msgstr "自动"
+msgstr "自動"
 
 msgid "{} (disconnected)"
-msgstr "{}（已断开）"
+msgstr "{}（已中斷連線）"
 
 msgid "Switch to connected devices"
-msgstr "切换到新连接的设备"
+msgstr "切換到新連接的裝置"

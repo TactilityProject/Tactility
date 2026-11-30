@@ -9,9 +9,6 @@ msgstr "App Hub"
 msgid "Appearance"
 msgstr "모양"
 
-msgid "Audio"
-msgstr "오디오"
-
 msgid "Bluetooth"
 msgstr "블루투스"
 
@@ -62,6 +59,9 @@ msgstr "전원"
 
 msgid "Software"
 msgstr "소프트웨어"
+
+msgid "Sound"
+msgstr "사운드"
 
 msgid "Standby"
 msgstr "대기"

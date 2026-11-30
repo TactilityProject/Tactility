@@ -1,21 +1,21 @@
-#include <Tactility/service/audio/AudioService.h>
+#include <Tactility/service/sound/SoundService.h>
 
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
 
-#include <audio/audio.h>
+#include <sound/sound.h>
 
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_stream.h>
 #include <tactility/log.h>
 
-namespace tt::service::audio {
+namespace tt::service::sound {
 
-constexpr auto* TAG = "AudioService";
+constexpr auto* TAG = "SoundService";
 extern const ServiceManifest manifest;
 
-void AudioService::findStreamDevice() {
+void SoundService::findStreamDevice() {
     streamDevice = nullptr;
     device_for_each_of_type(&AUDIO_STREAM_TYPE, &streamDevice, [](Device* device, void* context) -> bool {
         if (device_is_ready(device)) {
@@ -26,20 +26,20 @@ void AudioService::findStreamDevice() {
     });
 }
 
-void AudioService::onDriverChangedCallback(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change, void* userData) {
-    static_cast<AudioService*>(userData)->onDriverChanged(device, direction, change);
+void SoundService::onDriverChangedCallback(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change, void* userData) {
+    static_cast<SoundService*>(userData)->onDriverChanged(device, direction, change);
 }
 
 /** Saves the change, or applies the settings of the device that became active */
 static void saveChange(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change) {
     if (change == AUDIO_STREAM_CHANGE_CODEC) {
-        audio_apply_device_settings(direction);
+        sound_apply_device_settings(direction);
         return;
     }
     if (change == AUDIO_STREAM_CHANGE_ENABLED) {
         bool enabled = true;
         if (audio_stream_get_enabled(device, direction, &enabled) == ERROR_NONE) {
-            audio_set_direction_enabled(direction, enabled);
+            sound_set_direction_enabled(direction, enabled);
         }
         return;
     }
@@ -48,32 +48,32 @@ static void saveChange(Device* device, enum AudioCodecDirection direction, enum 
         return;
     }
     // Only the field that changed, as the other one can still be that of the previous device while its settings are applied
-    AudioDeviceSettings settings;
-    audio_get_device_settings(codec->name, direction, &settings);
+    SoundDeviceSettings settings;
+    sound_get_device_settings(codec->name, direction, &settings);
     if (change == AUDIO_STREAM_CHANGE_VOLUME) {
         audio_stream_get_volume(device, direction, &settings.volume);
     } else {
         audio_stream_get_mute(device, direction, &settings.muted);
     }
-    audio_set_device_settings(codec->name, direction, &settings);
+    sound_set_device_settings(codec->name, direction, &settings);
 }
 
-void AudioService::onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change) {
+void SoundService::onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change) {
     bool isInput = (direction == AUDIO_CODEC_DIR_INPUT);
-    AudioEvent event;
+    SoundEvent event;
     switch (change) {
         case AUDIO_STREAM_CHANGE_VOLUME:
-            event = isInput ? AudioEvent::InputVolumeChanged : AudioEvent::OutputVolumeChanged;
+            event = isInput ? SoundEvent::InputVolumeChanged : SoundEvent::OutputVolumeChanged;
             break;
         case AUDIO_STREAM_CHANGE_MUTE:
-            event = isInput ? AudioEvent::InputMuteChanged : AudioEvent::OutputMuteChanged;
+            event = isInput ? SoundEvent::InputMuteChanged : SoundEvent::OutputMuteChanged;
             break;
         case AUDIO_STREAM_CHANGE_CODEC:
-            event = isInput ? AudioEvent::InputDeviceChanged : AudioEvent::OutputDeviceChanged;
+            event = isInput ? SoundEvent::InputDeviceChanged : SoundEvent::OutputDeviceChanged;
             break;
         case AUDIO_STREAM_CHANGE_ENABLED:
         default:
-            event = isInput ? AudioEvent::InputEnabledChanged : AudioEvent::OutputEnabledChanged;
+            event = isInput ? SoundEvent::InputEnabledChanged : SoundEvent::OutputEnabledChanged;
             break;
     }
 
@@ -86,7 +86,7 @@ void AudioService::onDriverChanged(Device* device, enum AudioCodecDirection dire
     pubsub->publish(event);
 }
 
-bool AudioService::onStart(ServiceContext& serviceContext) {
+bool SoundService::onStart(ServiceContext& serviceContext) {
     findStreamDevice();
 
     if (streamDevice == nullptr) {
@@ -95,13 +95,13 @@ bool AudioService::onStart(ServiceContext& serviceContext) {
     }
 
     // Reads the settings file
-    audio_apply_settings();
+    sound_apply_settings();
     audio_stream_set_change_callback(streamDevice, &onDriverChangedCallback, this);
 
     return true;
 }
 
-void AudioService::onStop(ServiceContext& serviceContext) {
+void SoundService::onStop(ServiceContext& serviceContext) {
     {
         auto lock = mutex.asScopedLock();
         lock.lock();
@@ -112,13 +112,13 @@ void AudioService::onStop(ServiceContext& serviceContext) {
     }
 }
 
-bool AudioService::isAvailable() const {
+bool SoundService::isAvailable() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     return streamDevice != nullptr;
 }
 
-bool AudioService::isInputAvailable() const {
+bool SoundService::isInputAvailable() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     bool supported = false;
@@ -128,7 +128,7 @@ bool AudioService::isInputAvailable() const {
     return supported;
 }
 
-bool AudioService::isOutputAvailable() const {
+bool SoundService::isOutputAvailable() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     bool supported = false;
@@ -138,7 +138,7 @@ bool AudioService::isOutputAvailable() const {
     return supported;
 }
 
-bool AudioService::isInputEnabled() const {
+bool SoundService::isInputEnabled() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     bool enabled = false;
@@ -148,7 +148,7 @@ bool AudioService::isInputEnabled() const {
     return enabled;
 }
 
-void AudioService::setInputEnabled(bool enabled) {
+void SoundService::setInputEnabled(bool enabled) {
     Device* device;
     {
         auto lock = mutex.asScopedLock();
@@ -165,7 +165,7 @@ void AudioService::setInputEnabled(bool enabled) {
     audio_stream_set_enabled(device, AUDIO_CODEC_DIR_INPUT, enabled);
 }
 
-bool AudioService::isOutputEnabled() const {
+bool SoundService::isOutputEnabled() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     bool enabled = false;
@@ -175,7 +175,7 @@ bool AudioService::isOutputEnabled() const {
     return enabled;
 }
 
-void AudioService::setOutputEnabled(bool enabled) {
+void SoundService::setOutputEnabled(bool enabled) {
     Device* device;
     {
         auto lock = mutex.asScopedLock();
@@ -189,7 +189,7 @@ void AudioService::setOutputEnabled(bool enabled) {
     audio_stream_set_enabled(device, AUDIO_CODEC_DIR_OUTPUT, enabled);
 }
 
-float AudioService::getInputVolume() const {
+float SoundService::getInputVolume() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     float volume = 0.0f;
@@ -199,7 +199,7 @@ float AudioService::getInputVolume() const {
     return volume;
 }
 
-void AudioService::setInputVolume(float percent) {
+void SoundService::setInputVolume(float percent) {
     Device* device;
     {
         auto lock = mutex.asScopedLock();
@@ -213,7 +213,7 @@ void AudioService::setInputVolume(float percent) {
     audio_stream_set_volume(device, AUDIO_CODEC_DIR_INPUT, percent);
 }
 
-float AudioService::getOutputVolume() const {
+float SoundService::getOutputVolume() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     float volume = 0.0f;
@@ -223,7 +223,7 @@ float AudioService::getOutputVolume() const {
     return volume;
 }
 
-void AudioService::setOutputVolume(float percent) {
+void SoundService::setOutputVolume(float percent) {
     Device* device;
     {
         auto lock = mutex.asScopedLock();
@@ -237,7 +237,7 @@ void AudioService::setOutputVolume(float percent) {
     audio_stream_set_volume(device, AUDIO_CODEC_DIR_OUTPUT, percent);
 }
 
-bool AudioService::isInputMuted() const {
+bool SoundService::isInputMuted() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     bool muted = false;
@@ -247,7 +247,7 @@ bool AudioService::isInputMuted() const {
     return muted;
 }
 
-void AudioService::setInputMuted(bool muted) {
+void SoundService::setInputMuted(bool muted) {
     Device* device;
     {
         auto lock = mutex.asScopedLock();
@@ -261,7 +261,7 @@ void AudioService::setInputMuted(bool muted) {
     audio_stream_set_mute(device, AUDIO_CODEC_DIR_INPUT, muted);
 }
 
-bool AudioService::isOutputMuted() const {
+bool SoundService::isOutputMuted() const {
     auto lock = mutex.asScopedLock();
     lock.lock();
     bool muted = false;
@@ -271,7 +271,7 @@ bool AudioService::isOutputMuted() const {
     return muted;
 }
 
-void AudioService::setOutputMuted(bool muted) {
+void SoundService::setOutputMuted(bool muted) {
     Device* device;
     {
         auto lock = mutex.asScopedLock();
@@ -285,18 +285,18 @@ void AudioService::setOutputMuted(bool muted) {
     audio_stream_set_mute(device, AUDIO_CODEC_DIR_OUTPUT, muted);
 }
 
-// Precondition: AudioService must already be registered and started. Audio.cpp's wrapper
+// Precondition: SoundService must already be registered and started. Audio.cpp's wrapper
 // functions do NOT use this (they must tolerate the service never having been registered
 // on devices without audio hardware) - this is for callers that require the service to exist.
-std::shared_ptr<AudioService> findAudioService() {
+std::shared_ptr<SoundService> findSoundService() {
     auto service = findServiceById(manifest.id);
     assert(service != nullptr);
-    return std::static_pointer_cast<AudioService>(service);
+    return std::static_pointer_cast<SoundService>(service);
 }
 
 extern const ServiceManifest manifest = {
-    .id = "tactility.audio",
-    .createService = create<AudioService>
+    .id = "tactility.sound",
+    .createService = create<SoundService>
 };
 
-} // namespace tt::service::audio
+} // namespace tt::service::sound

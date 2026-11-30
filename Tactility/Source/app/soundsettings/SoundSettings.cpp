@@ -1,10 +1,10 @@
-#define L10N_APP "audiosettings"
+#define L10N_APP "soundsettings"
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/Tactility.h>
 #include <Tactility/PubSub.h>
-#include <Tactility/service/audio/Audio.h>
+#include <Tactility/service/sound/Sound.h>
 
-#include <audio/audio.h>
+#include <sound/sound.h>
 
 #include <app/event.h>
 #include <app/manager.h>
@@ -25,7 +25,7 @@
 #include <lvgl/widgets/sliderbox.h>
 #include <lvgl/widgets/toolbar.h>
 
-namespace tt::app::audiosettings {
+namespace tt::app::soundsettings {
 
 extern const ::AppManifest manifest;
 
@@ -42,7 +42,7 @@ struct DeviceChoice {
 
 struct Context {
     uint32_t appInstanceId;
-    PubSub<service::audio::AudioEvent>::SubscriptionHandle audioSubscription = nullptr;
+    PubSub<service::sound::SoundEvent>::SubscriptionHandle audioSubscription = nullptr;
     TaskEventGroup* eventGroup = nullptr;
     /** Signalled when the devices changed, so the app's task reads them again */
     uint32_t devicesBit = 0;
@@ -81,7 +81,7 @@ void onInputEnabledSwitch(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* sw = static_cast<lv_obj_t*>(lv_event_get_target(event));
     bool enabled = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    service::audio::setInputEnabled(enabled);
+    service::sound::setInputEnabled(enabled);
     lv_obj_set_hidden(ctx->inputCard, !enabled);
 }
 
@@ -89,32 +89,32 @@ void onOutputEnabledSwitch(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* sw = static_cast<lv_obj_t*>(lv_event_get_target(event));
     bool enabled = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    service::audio::setOutputEnabled(enabled);
+    service::sound::setOutputEnabled(enabled);
     lv_obj_set_hidden(ctx->outputCard, !enabled);
 }
 
 void onInputMuteSwitch(lv_event_t* event) {
     auto* sw = static_cast<lv_obj_t*>(lv_event_get_target(event));
     bool muted = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    service::audio::setInputMuted(muted);
+    service::sound::setInputMuted(muted);
 }
 
 void onOutputMuteSwitch(lv_event_t* event) {
     auto* sw = static_cast<lv_obj_t*>(lv_event_get_target(event));
     bool muted = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    service::audio::setOutputMuted(muted);
+    service::sound::setOutputMuted(muted);
 }
 
 void onInputVolumeSlider(lv_event_t* event) {
     auto* sliderBox = static_cast<lv_obj_t*>(lv_event_get_target(event));
     float percent = static_cast<float>(lvgl_sliderbox_get_value(sliderBox));
-    service::audio::setInputVolume(percent);
+    service::sound::setInputVolume(percent);
 }
 
 void onOutputVolumeSlider(lv_event_t* event) {
     auto* sliderBox = static_cast<lv_obj_t*>(lv_event_get_target(event));
     float percent = static_cast<float>(lvgl_sliderbox_get_value(sliderBox));
-    service::audio::setOutputVolume(percent);
+    service::sound::setOutputVolume(percent);
 }
 
 void onDeviceDropdown(lv_event_t* event, bool isInput) {
@@ -139,19 +139,19 @@ void onSwitchToNewDevicesSwitch(lv_event_t* event) {
     auto* sw = static_cast<lv_obj_t*>(lv_event_get_target(event));
     ctx->switchToNewDevices = lv_obj_has_state(sw, LV_STATE_CHECKED);
     // Queues saving the setting, which doesn't block
-    audio_set_switch_to_new_devices(ctx->switchToNewDevices);
+    sound_set_switch_to_new_devices(ctx->switchToNewDevices);
 }
 
 /** Reads the devices of a direction. Runs on the app's task. */
 DeviceChoice loadDeviceChoice(AudioCodecDirection direction) {
     DeviceChoice choice;
-    audio_for_each_device(direction, &choice.names, [](Device* device, void* context) -> bool {
+    sound_for_each_device(direction, &choice.names, [](Device* device, void* context) -> bool {
         static_cast<tt::std::vector<tt::std::string>*>(context)->emplace_back(device->name);
         return true;
     });
     choice.connectedCount = choice.names.size();
-    char name[AUDIO_DEVICE_NAME_MAX_LENGTH + 1];
-    if (audio_get_default_device(direction, name, sizeof(name)) == ERROR_NONE && name[0] != '\0') {
+    char name[SOUND_DEVICE_NAME_MAX_LENGTH + 1];
+    if (sound_get_default_device(direction, name, sizeof(name)) == ERROR_NONE && name[0] != '\0') {
         for (size_t i = 0; i < choice.names.size(); i++) {
             if (choice.names[i] == name) {
                 choice.selected = static_cast<int32_t>(i);
@@ -187,7 +187,7 @@ void renderDeviceDropdown(Context* ctx, lv_obj_t* dropdown, const DeviceChoice& 
 void loadDevices(Context* ctx) {
     auto input = loadDeviceChoice(AUDIO_CODEC_DIR_INPUT);
     auto output = loadDeviceChoice(AUDIO_CODEC_DIR_OUTPUT);
-    const bool switchToNewDevices = audio_get_switch_to_new_devices();
+    const bool switchToNewDevices = sound_get_switch_to_new_devices();
     lvgl_lock();
     ctx->inputDevices = ::std::move(input);
     ctx->outputDevices = ::std::move(output);
@@ -212,7 +212,7 @@ void setPickedDevices(Context* ctx) {
         }
         lvgl_unlock();
         if (index != -2) {
-            audio_set_default_device(direction, name.c_str());
+            sound_set_default_device(direction, name.c_str());
         }
     }
     loadDevices(ctx);
@@ -299,29 +299,29 @@ lv_obj_t* createSliderRow(lv_obj_t* parent, const char* label, int32_t initialVa
 
 void refresh(Context* ctx) {
     if (ctx->inputEnabledSwitch) {
-        const bool enabled = service::audio::isInputEnabled();
+        const bool enabled = service::sound::isInputEnabled();
         lv_obj_set_state(ctx->inputEnabledSwitch, LV_STATE_CHECKED, enabled);
         lv_obj_set_hidden(ctx->inputCard, !enabled);
     }
     if (ctx->inputMuteSwitch) {
-        if (service::audio::isInputMuted()) lv_obj_add_state(ctx->inputMuteSwitch, LV_STATE_CHECKED);
+        if (service::sound::isInputMuted()) lv_obj_add_state(ctx->inputMuteSwitch, LV_STATE_CHECKED);
         else lv_obj_remove_state(ctx->inputMuteSwitch, LV_STATE_CHECKED);
     }
     if (ctx->inputVolumeSlider) {
-        lvgl_sliderbox_set_value(ctx->inputVolumeSlider, static_cast<int32_t>(service::audio::getInputVolume()), LV_ANIM_OFF);
+        lvgl_sliderbox_set_value(ctx->inputVolumeSlider, static_cast<int32_t>(service::sound::getInputVolume()), LV_ANIM_OFF);
     }
 
     if (ctx->outputEnabledSwitch) {
-        const bool enabled = service::audio::isOutputEnabled();
+        const bool enabled = service::sound::isOutputEnabled();
         lv_obj_set_state(ctx->outputEnabledSwitch, LV_STATE_CHECKED, enabled);
         lv_obj_set_hidden(ctx->outputCard, !enabled);
     }
     if (ctx->outputMuteSwitch) {
-        if (service::audio::isOutputMuted()) lv_obj_add_state(ctx->outputMuteSwitch, LV_STATE_CHECKED);
+        if (service::sound::isOutputMuted()) lv_obj_add_state(ctx->outputMuteSwitch, LV_STATE_CHECKED);
         else lv_obj_remove_state(ctx->outputMuteSwitch, LV_STATE_CHECKED);
     }
     if (ctx->outputVolumeSlider) {
-        lvgl_sliderbox_set_value(ctx->outputVolumeSlider, static_cast<int32_t>(service::audio::getOutputVolume()), LV_ANIM_OFF);
+        lvgl_sliderbox_set_value(ctx->outputVolumeSlider, static_cast<int32_t>(service::sound::getOutputVolume()), LV_ANIM_OFF);
     }
 }
 
@@ -331,7 +331,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Audio"));
+    auto* toolbar = lvgl_toolbar_create(parent, tr("Sound"));
     // The global toolbar nav callback only knows how to stop old-model apps.
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
 
@@ -341,7 +341,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_width(main_wrapper, LV_PCT(100));
     lv_obj_set_flex_grow(main_wrapper, 1);
 
-    if (!service::audio::isAvailable()) {
+    if (!service::sound::isAvailable()) {
         auto* label = lv_label_create(main_wrapper);
         lv_label_set_text(label, tr("No audio hardware available"));
         lv_obj_center(label);
@@ -351,24 +351,24 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     // Gated per-direction, not just isAvailable() - a mic-only or speaker-only
     // device (e.g. a dedicated input codec with no output codec bound) should
     // only show the section it actually has, not a dead section for the other.
-    if (service::audio::isInputAvailable()) {
-        const auto input_section = createSection(main_wrapper, tr("Microphone"), service::audio::isInputEnabled(), onInputEnabledSwitch, ctx);
+    if (service::sound::isInputAvailable()) {
+        const auto input_section = createSection(main_wrapper, tr("Microphone"), service::sound::isInputEnabled(), onInputEnabledSwitch, ctx);
         ctx->inputEnabledSwitch = input_section.enabledSwitch;
         ctx->inputCard = input_section.card;
         ctx->inputDeviceDropdown = createDeviceRow(input_section.card, onInputDeviceDropdown, ctx);
         renderDeviceDropdown(ctx, ctx->inputDeviceDropdown, ctx->inputDevices);
         ctx->inputMuteSwitch = createSwitchRow(input_section.card, tr("Mute"), onInputMuteSwitch, ctx);
-        ctx->inputVolumeSlider = createSliderRow(input_section.card, tr("Volume"), static_cast<int32_t>(service::audio::getInputVolume()), onInputVolumeSlider, ctx);
+        ctx->inputVolumeSlider = createSliderRow(input_section.card, tr("Volume"), static_cast<int32_t>(service::sound::getInputVolume()), onInputVolumeSlider, ctx);
     }
 
-    if (service::audio::isOutputAvailable()) {
-        const auto output_section = createSection(main_wrapper, tr("Speaker"), service::audio::isOutputEnabled(), onOutputEnabledSwitch, ctx);
+    if (service::sound::isOutputAvailable()) {
+        const auto output_section = createSection(main_wrapper, tr("Speaker"), service::sound::isOutputEnabled(), onOutputEnabledSwitch, ctx);
         ctx->outputEnabledSwitch = output_section.enabledSwitch;
         ctx->outputCard = output_section.card;
         ctx->outputDeviceDropdown = createDeviceRow(output_section.card, onOutputDeviceDropdown, ctx);
         renderDeviceDropdown(ctx, ctx->outputDeviceDropdown, ctx->outputDevices);
         ctx->outputMuteSwitch = createSwitchRow(output_section.card, tr("Mute"), onOutputMuteSwitch, ctx);
-        ctx->outputVolumeSlider = createSliderRow(output_section.card, tr("Volume"), static_cast<int32_t>(service::audio::getOutputVolume()), onOutputVolumeSlider, ctx);
+        ctx->outputVolumeSlider = createSliderRow(output_section.card, tr("Volume"), static_cast<int32_t>(service::sound::getOutputVolume()), onOutputVolumeSlider, ctx);
     }
 
     // isAvailable() only reflects that the audio-stream device exists, not that any
@@ -376,7 +376,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     // at module-start time, before devicetree codecs exist, and binds lazily on first
     // use) -- so a board with no input or output codec at all reaches here with both
     // sections skipped above and would otherwise show an empty page.
-    if (!service::audio::isInputAvailable() && !service::audio::isOutputAvailable()) {
+    if (!service::sound::isInputAvailable() && !service::sound::isOutputAvailable()) {
         auto* label = lv_label_create(main_wrapper);
         lv_label_set_text(label, tr("No supported audio controls"));
         lv_obj_center(label);
@@ -390,8 +390,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
     refresh(ctx);
 
-    ctx->audioSubscription = service::audio::getPubsub()->subscribe([ctx](auto event) {
-        if (event == service::audio::AudioEvent::InputDeviceChanged || event == service::audio::AudioEvent::OutputDeviceChanged) {
+    ctx->audioSubscription = service::sound::getPubsub()->subscribe([ctx](auto event) {
+        if (event == service::sound::SoundEvent::InputDeviceChanged || event == service::sound::SoundEvent::OutputDeviceChanged) {
             task_event_group_signal(ctx->eventGroup, ctx->devicesBit);
         }
         lvgl_lock();
@@ -443,7 +443,7 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     if (ctx.audioSubscription != nullptr) {
-        service::audio::getPubsub()->unsubscribe(ctx.audioSubscription);
+        service::sound::getPubsub()->unsubscribe(ctx.audioSubscription);
         ctx.audioSubscription = nullptr;
     }
 
@@ -457,12 +457,12 @@ int32_t appMain(int argc, char* argv[]) {
 } // namespace
 
 extern const ::AppManifest manifest = {
-    .id = "tactility.audiosettings",
-    .name = "Audio",
+    .id = "tactility.soundsettings",
+    .name = "Sound",
     .category = APP_CATEGORY_SETTINGS,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
     .flags = 0,
     .stack = {}
 };
 
-} // namespace tt::app::audiosettings
+} // namespace tt::app::soundsettings

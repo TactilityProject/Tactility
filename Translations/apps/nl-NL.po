@@ -9,9 +9,6 @@ msgstr "App Hub"
 msgid "Appearance"
 msgstr "Uiterlijk"
 
-msgid "Audio"
-msgstr "Audio"
-
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
@@ -62,6 +59,9 @@ msgstr "Voeding"
 
 msgid "Software"
 msgstr "Software"
+
+msgid "Sound"
+msgstr "Geluid"
 
 msgid "Standby"
 msgstr "Stand-by"

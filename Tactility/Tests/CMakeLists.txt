@@ -77,7 +77,6 @@ target_link_libraries(TactilityTests PRIVATE
     app-module
     app-hub-module
     coreutils-module
-    audio-module
     audio-decoder-module
     c-symbols-module
     cjson-module
@@ -100,6 +99,7 @@ target_link_libraries(TactilityTests PRIVATE
     gps-generic-module
     gps-meshtastic-module
     service-module
+    sound-module
     bluetooth-module
     wifi-module
     lv_screenshot

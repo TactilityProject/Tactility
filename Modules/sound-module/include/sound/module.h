@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-extern struct Module audio_module;
+extern struct Module sound_module;
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <audio/audio.h>
+#include <sound/sound.h>
+#include <tactility/audio_service.h>
 
 #include <service/paths.h>
 
@@ -19,14 +20,15 @@
 #include <tactility/std/vector.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 namespace {
 
-constexpr auto* TAG = "audio";
-constexpr auto* SERVICE_ID = "tactility.audio";
+constexpr auto* TAG = "sound";
+constexpr auto* SERVICE_ID = "tactility.sound";
 constexpr auto* SETTINGS_FILE_NAME = "settings.properties";
 
 constexpr auto* KEY_SWITCH_TO_NEW_DEVICES = "switchToNewDevices";
@@ -41,13 +43,13 @@ constexpr auto* SUFFIX_INPUT_MUTED = ".input.muted";
 constexpr auto* SUFFIX_OUTPUT_VOLUME = ".output.volume";
 constexpr auto* SUFFIX_OUTPUT_MUTED = ".output.muted";
 
-constexpr AudioDeviceSettings DEFAULT_INPUT_SETTINGS = { .volume = 90.0f, .muted = false };
-constexpr AudioDeviceSettings DEFAULT_OUTPUT_SETTINGS = { .volume = 50.0f, .muted = false };
+constexpr SoundDeviceSettings DEFAULT_INPUT_SETTINGS = { .volume = 90.0f, .muted = false };
+constexpr SoundDeviceSettings DEFAULT_OUTPUT_SETTINGS = { .volume = 50.0f, .muted = false };
 
 struct DeviceEntry {
     tt::std::string name;
-    AudioDeviceSettings input = DEFAULT_INPUT_SETTINGS;
-    AudioDeviceSettings output = DEFAULT_OUTPUT_SETTINGS;
+    SoundDeviceSettings input = DEFAULT_INPUT_SETTINGS;
+    SoundDeviceSettings output = DEFAULT_OUTPUT_SETTINGS;
 };
 
 struct Settings {
@@ -215,7 +217,7 @@ void runFileOperation(file_ops_work_fn_t work, void* context) {
     TaskEventGroup group {};
     task_event_group_construct(&group);
     FileOpsSubscription subscription {};
-    file_ops_tag(&subscription, "audio");
+    file_ops_tag(&subscription, "sound");
     if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
         if (file_ops_queue(work, context, &subscription) == ERROR_NONE) {
             file_ops_await(&subscription, portMAX_DELAY);
@@ -260,6 +262,8 @@ void queueSave(State& current) {
 
 // endregion
 
+std::atomic<bool> playPauseRequested(false);
+
 Device* findStreamDevice() {
     Device* found = nullptr;
     device_for_each_of_type(&AUDIO_STREAM_TYPE, &found, [](Device* device, void* context) -> bool {
@@ -285,11 +289,11 @@ int getCapabilities(Device* device) {
 
 extern "C" {
 
-void audio_for_each_device(AudioCodecDirection direction, void* context, AudioDeviceCallback callback) {
+void sound_for_each_device(AudioCodecDirection direction, void* context, SoundDeviceCallback callback) {
     struct Search {
         AudioCodecDirection direction;
         void* context;
-        AudioDeviceCallback callback;
+        SoundDeviceCallback callback;
     } search = { direction, context, callback };
     device_for_each_of_type(&AUDIO_CODEC_TYPE, &search, [](Device* device, void* searchContext) -> bool {
         auto* search = static_cast<Search*>(searchContext);
@@ -300,7 +304,7 @@ void audio_for_each_device(AudioCodecDirection direction, void* context, AudioDe
     });
 }
 
-error_t audio_get_default_device(AudioCodecDirection direction, char* out_name, size_t out_name_size) {
+error_t sound_get_default_device(AudioCodecDirection direction, char* out_name, size_t out_name_size) {
     auto& current = lockLoaded();
     const auto& name = isInput(direction) ? current.settings.defaultInput : current.settings.defaultOutput;
     error_t result = ERROR_NONE;
@@ -313,9 +317,9 @@ error_t audio_get_default_device(AudioCodecDirection direction, char* out_name, 
     return result;
 }
 
-error_t audio_set_default_device(AudioCodecDirection direction, const char* name) {
+error_t sound_set_default_device(AudioCodecDirection direction, const char* name) {
     const char* value = (name != nullptr) ? name : "";
-    if (strlen(value) > AUDIO_DEVICE_NAME_MAX_LENGTH) {
+    if (strlen(value) > SOUND_DEVICE_NAME_MAX_LENGTH) {
         return ERROR_INVALID_ARGUMENT;
     }
     auto& current = lockLoaded();
@@ -329,21 +333,21 @@ error_t audio_set_default_device(AudioCodecDirection direction, const char* name
     return ERROR_NONE;
 }
 
-bool audio_get_switch_to_new_devices() {
+bool sound_get_switch_to_new_devices() {
     auto& current = lockLoaded();
     const bool enabled = current.settings.switchToNewDevices;
     mutex_unlock(&current.mutex);
     return enabled;
 }
 
-void audio_set_switch_to_new_devices(bool enabled) {
+void sound_set_switch_to_new_devices(bool enabled) {
     auto& current = lockLoaded();
     current.settings.switchToNewDevices = enabled;
     queueSave(current);
     mutex_unlock(&current.mutex);
 }
 
-Device* audio_get_active_device(AudioCodecDirection direction) {
+Device* sound_get_active_device(AudioCodecDirection direction) {
     Device* stream = findStreamDevice();
     Device* codec = nullptr;
     if (stream == nullptr || audio_stream_get_codec(stream, direction, &codec) != ERROR_NONE) {
@@ -352,7 +356,7 @@ Device* audio_get_active_device(AudioCodecDirection direction) {
     return codec;
 }
 
-void audio_get_device_settings(const char* name, AudioCodecDirection direction, AudioDeviceSettings* out_settings) {
+void sound_get_device_settings(const char* name, AudioCodecDirection direction, SoundDeviceSettings* out_settings) {
     auto& current = lockLoaded();
     *out_settings = isInput(direction) ? DEFAULT_INPUT_SETTINGS : DEFAULT_OUTPUT_SETTINGS;
     for (const auto& entry : current.settings.devices) {
@@ -364,7 +368,7 @@ void audio_get_device_settings(const char* name, AudioCodecDirection direction, 
     mutex_unlock(&current.mutex);
 }
 
-void audio_set_device_settings(const char* name, AudioCodecDirection direction, const AudioDeviceSettings* settings) {
+void sound_set_device_settings(const char* name, AudioCodecDirection direction, const SoundDeviceSettings* settings) {
     auto& current = lockLoaded();
     auto& entry = findOrAddDevice(current.settings, name, strlen(name));
     auto& target = isInput(direction) ? entry.input : entry.output;
@@ -375,14 +379,14 @@ void audio_set_device_settings(const char* name, AudioCodecDirection direction, 
     mutex_unlock(&current.mutex);
 }
 
-bool audio_get_direction_enabled(AudioCodecDirection direction) {
+bool sound_get_direction_enabled(AudioCodecDirection direction) {
     auto& current = lockLoaded();
     const bool enabled = isInput(direction) ? current.settings.inputEnabled : current.settings.outputEnabled;
     mutex_unlock(&current.mutex);
     return enabled;
 }
 
-void audio_set_direction_enabled(AudioCodecDirection direction, bool enabled) {
+void sound_set_direction_enabled(AudioCodecDirection direction, bool enabled) {
     auto& current = lockLoaded();
     bool& target = isInput(direction) ? current.settings.inputEnabled : current.settings.outputEnabled;
     if (target != enabled) {
@@ -392,46 +396,114 @@ void audio_set_direction_enabled(AudioCodecDirection direction, bool enabled) {
     mutex_unlock(&current.mutex);
 }
 
-void audio_apply_settings() {
+float sound_get_output_volume() {
+    float volume = 0.0f;
+    if (Device* stream = findStreamDevice()) {
+        audio_stream_get_volume(stream, AUDIO_CODEC_DIR_OUTPUT, &volume);
+    }
+    return volume;
+}
+
+void sound_set_output_volume(float percent) {
+    if (Device* stream = findStreamDevice()) {
+        audio_stream_set_volume(stream, AUDIO_CODEC_DIR_OUTPUT, percent);
+    }
+}
+
+bool sound_is_output_muted() {
+    bool muted = false;
+    if (Device* stream = findStreamDevice()) {
+        audio_stream_get_mute(stream, AUDIO_CODEC_DIR_OUTPUT, &muted);
+    }
+    return muted;
+}
+
+void sound_set_output_muted(bool muted) {
+    if (Device* stream = findStreamDevice()) {
+        audio_stream_set_mute(stream, AUDIO_CODEC_DIR_OUTPUT, muted);
+    }
+}
+
+void sound_request_play_pause() {
+    // Each call is one press, so two presses before the request is consumed cancel out
+    bool expected = playPauseRequested.load();
+    while (!playPauseRequested.compare_exchange_weak(expected, !expected)) {}
+}
+
+bool sound_consume_play_pause_request() {
+    return playPauseRequested.exchange(false);
+}
+
+void sound_clear_play_pause_request() {
+    playPauseRequested.store(false);
+}
+
+void sound_apply_settings() {
     Device* stream = findStreamDevice();
     if (stream == nullptr) {
         return;
     }
     for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
-        char name[AUDIO_DEVICE_NAME_MAX_LENGTH + 1];
-        if (audio_get_default_device(direction, name, sizeof(name)) == ERROR_NONE) {
+        char name[SOUND_DEVICE_NAME_MAX_LENGTH + 1];
+        if (sound_get_default_device(direction, name, sizeof(name)) == ERROR_NONE) {
             audio_stream_set_preferred_codec(stream, direction, name);
         }
         // Fails for a direction without a device, which is fine
-        audio_stream_set_enabled(stream, direction, audio_get_direction_enabled(direction));
-        audio_apply_device_settings(direction);
+        audio_stream_set_enabled(stream, direction, sound_get_direction_enabled(direction));
+        sound_apply_device_settings(direction);
     }
 }
 
-void audio_apply_device_settings(AudioCodecDirection direction) {
+void sound_apply_device_settings(AudioCodecDirection direction) {
     Device* stream = findStreamDevice();
     Device* codec = nullptr;
     if (stream == nullptr || audio_stream_get_codec(stream, direction, &codec) != ERROR_NONE || codec == nullptr) {
         return;
     }
-    AudioDeviceSettings settings;
-    audio_get_device_settings(codec->name, direction, &settings);
+    SoundDeviceSettings settings;
+    sound_get_device_settings(codec->name, direction, &settings);
     audio_stream_set_volume(stream, direction, settings.volume);
     audio_stream_set_mute(stream, direction, settings.muted);
 }
 
 /** A device that is connected becomes the default device of the directions that it supports */
-void audio_on_device_event(Device* device, DeviceEvent event, void*) {
-    if (event != DEVICE_EVENT_STARTED || device_get_type(device) != &AUDIO_CODEC_TYPE || !audio_get_switch_to_new_devices()) {
+void sound_on_device_event(Device* device, DeviceEvent event, void*) {
+    if (event != DEVICE_EVENT_STARTED || device_get_type(device) != &AUDIO_CODEC_TYPE || !sound_get_switch_to_new_devices()) {
         return;
     }
     const int capabilities = getCapabilities(device);
     for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
         if ((capabilities & direction) == direction) {
             LOG_I(TAG, "Switching %s to %s", isInput(direction) ? "input" : "output", device->name);
-            audio_set_default_device(direction, device->name);
+            sound_set_default_device(direction, device->name);
         }
     }
+}
+
+// Deprecated names, see <tactility/audio_service.h>
+
+float tactility_audio_get_output_volume() {
+    return sound_get_output_volume();
+}
+
+void tactility_audio_set_output_volume(float percent) {
+    sound_set_output_volume(percent);
+}
+
+bool tactility_audio_is_output_muted() {
+    return sound_is_output_muted();
+}
+
+void tactility_audio_set_output_muted(bool muted) {
+    sound_set_output_muted(muted);
+}
+
+bool tactility_audio_consume_play_pause_request() {
+    return sound_consume_play_pause_request();
+}
+
+void tactility_audio_clear_play_pause_request() {
+    sound_clear_play_pause_request();
 }
 
 }

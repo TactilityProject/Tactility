@@ -4,7 +4,7 @@
 #include <Tactility/PubSub.h>
 #include <Tactility/service/Service.h>
 #include <Tactility/service/ServiceContext.h>
-#include <Tactility/service/audio/Audio.h>
+#include <Tactility/service/sound/Sound.h>
 
 #include <tactility/drivers/audio_stream.h>
 
@@ -12,13 +12,13 @@
 
 struct Device;
 
-namespace tt::service::audio {
+namespace tt::service::sound {
 
-class AudioService final : public Service {
+class SoundService final : public Service {
 
     Mutex mutex;
     Device* streamDevice = nullptr;
-    std::shared_ptr<PubSub<AudioEvent>> pubsub = std::make_shared<PubSub<AudioEvent>>();
+    std::shared_ptr<PubSub<SoundEvent>> pubsub = std::make_shared<PubSub<SoundEvent>>();
 
     void findStreamDevice();
     void onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change);
@@ -54,9 +54,9 @@ public:
     bool isOutputMuted() const;
     void setOutputMuted(bool muted);
 
-    std::shared_ptr<PubSub<AudioEvent>> getPubsub() const { return pubsub; }
+    std::shared_ptr<PubSub<SoundEvent>> getPubsub() const { return pubsub; }
 };
 
-std::shared_ptr<AudioService> findAudioService();
+std::shared_ptr<SoundService> findSoundService();
 
-} // namespace tt::service::audio
+} // namespace tt::service::sound

@@ -9,9 +9,6 @@ msgstr "App Hub"
 msgid "Appearance"
 msgstr "外观"
 
-msgid "Audio"
-msgstr "音频"
-
 msgid "Bluetooth"
 msgstr "蓝牙"
 
@@ -62,6 +59,9 @@ msgstr "电源"
 
 msgid "Software"
 msgstr "软件"
+
+msgid "Sound"
+msgstr "声音"
 
 msgid "Standby"
 msgstr "待机"
