@@ -27,6 +27,9 @@ msgstr "完了"
 msgid "It's time to set up your {}!"
 msgstr "{} をセットアップしましょう!"
 
+msgid "Let's update some settings for your {}."
+msgstr "{} の設定をいくつか更新しましょう。"
+
 msgid "Let's connect to a Wi-Fi access point."
 msgstr "Wi-Fiアクセスポイントに接続しましょう。"
 

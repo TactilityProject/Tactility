@@ -21,6 +21,9 @@ msgstr "Willkommen"
 msgid "It's time to set up your {}!"
 msgstr "Zeit, dein {} einzurichten!"
 
+msgid "Let's update some settings for your {}."
+msgstr "Lass uns einige Einstellungen deines {} aktualisieren."
+
 msgid "Setup Complete"
 msgstr "Einrichtung abgeschlossen"
 

@@ -13,8 +13,6 @@
 
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
-- Consider file_ops to support some kind of file operation queue (e.g. copy/move/etc and maybe custom one for downloads with cancellation)
-- Setup: when bumping setup version and setup shows again, show a different text than "It's time to set up your {}!", something like "Let's update some settings for your {}". Consider versioning each step of the setup and only show the steps that you haven't gone through in the latest version of that step.
 - OTA 5 taps for "up to date" and "channel" should also work with keyboard return key (make labels selectable)
 - Make it possible to override boot logo.
 - Localize built-in app names.

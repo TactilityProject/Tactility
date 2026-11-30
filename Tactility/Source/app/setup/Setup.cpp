@@ -163,7 +163,7 @@ void onBackClicked(lv_event_t* event) {
         case Phase::Language:
             break;
         case Phase::Welcome:
-            if (LANGUAGE_SELECTION) {
+            if (isStepShown(ctx, "language")) {
                 ctx->phase = Phase::Language;
                 lvgl_lock();
                 renderCurrent(ctx);
@@ -574,8 +574,12 @@ int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
     ctx.appInstanceId = appInstanceId;
-    // Whether the location step enabled location services, which is not the case when it was skipped
-    bool locationEnabled = false;
+    // Reads a file
+    ctx.isUpdate = loadPendingSteps(ctx.pendingSteps);
+    ctx.phase = isStepShown(&ctx, "language") ? Phase::Language : Phase::Welcome;
+    // Whether the location step enabled location services, which is not the case when it was skipped.
+    // Without the location step it's the saved setting. Reads a file.
+    bool locationEnabled = !isStepShown(&ctx, "location") && location_is_enabled();
     // The choice of the location step that was saved before the Setup ran, e.g. before an update, or -1. Reads a file.
     int32_t savedLocationChoice = -1;
     if (location_is_configured()) {
@@ -639,15 +643,16 @@ int32_t appMain(int argc, char* argv[]) {
     }
     lvgl_unlock();
     ctx.rebuildSteps = [&ctx, &locationEnabled, savedLocationChoice] {
-        tt::std::vector<StepConfiguration> steps = {
-            {
+        tt::std::vector<StepConfiguration> steps;
+        if (isStepShown(&ctx, "wifi")) {
+            steps.push_back({
                 .id = "wifi",
                 .title = tr("Wi-Fi Setup"),
                 .description = tr("Let's connect to a Wi-Fi access point."),
                 .run = [&ctx] { enterWifiSetup(&ctx); },
                 .showLast = [&ctx] { enterWifiSetup(&ctx); }
-            }
-        };
+            });
+        }
 
 #ifdef TT_LANGUAGE_PACKS
         // A picked language whose pack must be downloaded, which needs the Wi-Fi of the step before
@@ -679,41 +684,45 @@ int32_t appMain(int argc, char* argv[]) {
         }
 #endif
 
-        steps.push_back({
-            .id = "location",
-            .title = tr("Location Services"),
-            .description = tr("Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"),
-            .run = [&ctx, &locationEnabled] {
-                // The order of the choices: precise, approximate, disabled
-                const int32_t choice = ctx.steps[ctx.stepIndex].choice;
-                locationEnabled = choice == 0 || choice == 1;
-                if (locationEnabled) {
-                    location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
-                    location_set_enabled(true);
-                } else {
-                    location_set_enabled(false);
-                }
-                advanceTo(&ctx, ctx.stepIndex + 1);
-            },
-            .content = StepConfiguration::Content::Choice,
-            .choiceTitle = tr("App location access:"),
-            .choices = { tr("Precise"), tr("Approximate"), tr("Disabled") },
-            .choice = savedLocationChoice
-        });
+        if (isStepShown(&ctx, "location")) {
+            steps.push_back({
+                .id = "location",
+                .title = tr("Location Services"),
+                .description = tr("Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"),
+                .run = [&ctx, &locationEnabled] {
+                    // The order of the choices: precise, approximate, disabled
+                    const int32_t choice = ctx.steps[ctx.stepIndex].choice;
+                    locationEnabled = choice == 0 || choice == 1;
+                    if (locationEnabled) {
+                        location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
+                        location_set_enabled(true);
+                    } else {
+                        location_set_enabled(false);
+                    }
+                    advanceTo(&ctx, ctx.stepIndex + 1);
+                },
+                .content = StepConfiguration::Content::Choice,
+                .choiceTitle = tr("App location access:"),
+                .choices = { tr("Precise"), tr("Approximate"), tr("Disabled") },
+                .choice = savedLocationChoice
+            });
+        }
 
         // Setting the time zone also sets the radio region, as both depend on where the device is
-        steps.push_back({
-            .id = "timezone",
-            .title = tr("Time Zone"),
-            .description = "",
-            .run = [&ctx] {
-                settings::setTimeZone(ctx.timeZoneName, ctx.timeZoneCode);
-                advanceTo(&ctx, ctx.stepIndex + 1);
-            },
-            .content = StepConfiguration::Content::TimeZones
-        });
+        if (isStepShown(&ctx, "timezone")) {
+            steps.push_back({
+                .id = "timezone",
+                .title = tr("Time Zone"),
+                .description = "",
+                .run = [&ctx] {
+                    settings::setTimeZone(ctx.timeZoneName, ctx.timeZoneCode);
+                    advanceTo(&ctx, ctx.stepIndex + 1);
+                },
+                .content = StepConfiguration::Content::TimeZones
+            });
+        }
 
-        if (device_exists_of_type(&GPS_TYPE)) {
+        if (isStepShown(&ctx, "satellitetime")) {
             steps.push_back({
                 .id = "satellitetime",
                 .title = tr("Time from satellite"),
@@ -732,7 +741,7 @@ int32_t appMain(int argc, char* argv[]) {
             });
         }
 
-        if (isMeshSupported()) {
+        if (isStepShown(&ctx, "mesh")) {
             // The first choice is "Disabled", followed by the backends
             auto backendIds = ::std::make_shared<tt::std::vector<tt::std::string>>();
             tt::std::vector<tt::std::string> labels = { tr("Disabled") };
@@ -884,6 +893,18 @@ int32_t appMain(int argc, char* argv[]) {
 }
 
 } // namespace
+
+bool isStepAvailable(const char* id) {
+    const ::std::string_view name = id;
+    if (name == "language") return LANGUAGE_SELECTION;
+    if (name == "satellitetime") return device_exists_of_type(&GPS_TYPE);
+    if (name == "mesh") return isMeshSupported();
+    return true;
+}
+
+bool isStepShown(const Context* ctx, const char* id) {
+    return ::std::ranges::any_of(ctx->pendingSteps, [id](const char* pending) { return strcmp(pending, id) == 0; });
+}
 
 void start() {
     uint32_t instanceId = 0;
