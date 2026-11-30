@@ -25,12 +25,7 @@ struct AppManifestSet {
         locations.resize(count);
         for (size_t i = 0; i < count; i++) {
             manifests[i] = bindings[i].manifest;
-
-            if (app_binary_is_file(bindings[i].binary)) {
-                locations[i] = app_resolve_file_path(install_dir, bindings[i].binary);
-            } else {
-                locations[i] = app_resolve_binary_path(install_dir, bindings[i].binary);
-            }
+            locations[i] = app_resolve_binary_path(install_dir, bindings[i].binary);
             manifests[i].location = { APP_LOCATION_PATH, const_cast<char*>(locations[i].c_str()) };
         }
     }

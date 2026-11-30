@@ -24,12 +24,6 @@ bool app_package_manifest_is_valid_device_id_list(const std::string& value);
 /** Validates a binary filename stem (AppManifestBinding::binary): alphanumeric plus '.', '_', '-'. */
 bool app_package_manifest_is_valid_binary_name(const std::string& value);
 
-/**
- * App binaries can be a built-in filename ("lua_runner") or a relative file path whose file
- * extension selects a handler app ("lua/main.lua").
- */
-bool app_package_manifest_is_valid_app_binary(const std::string& value);
-
 /** Copies @a value into @a dest (a fixed-size buffer of @a dest_size bytes, including the NULL
  * terminator) if it fits.
  * @retval false @a value doesn't fit in @a dest_size bytes - @a dest is left untouched */
@@ -54,7 +48,7 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
  * @retval ERROR_NONE on success
  * @retval ERROR_INVALID_ARGUMENT a binary name is invalid, or the entries have a gap
  * @retval ERROR_BUFFER_OVERFLOW more than PACKAGE_MANIFEST_MAX_APP_MANIFESTS modules are declared */
-error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, std::string>& properties, std::vector<std::string>& out_binaries);
+error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, std::string>& properties, std::vector<std::string>& out_binaries, std::vector<bool>* out_lazy = nullptr);
 
 bool app_package_manifest_validate_string(const std::string& value, bool (*is_valid_char)(char));
 
@@ -72,4 +66,4 @@ error_t app_package_manifest_parse_into(const char* path, struct PackageManifest
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND the file doesn't exist / couldn't be opened
  * @retval ERROR_INVALID_ARGUMENT the file isn't a valid manifest, or a module entry is invalid */
-error_t app_package_manifest_parse_module_binaries(const char* path, std::vector<std::string>& out_binaries);
+error_t app_package_manifest_parse_module_binaries(const char* path, std::vector<std::string>& out_binaries, std::vector<bool>* out_lazy = nullptr);

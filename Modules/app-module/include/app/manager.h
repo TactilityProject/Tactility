@@ -183,6 +183,38 @@ error_t app_manager_get_topmost_instance_id(AppInstanceId* out_app_instance_id);
 error_t app_manager_get_topmost_app_id(char* buffer, size_t buffer_size);
 
 /**
+ * Resolves an instance id to the manifest id of the app it was started from.
+ *
+ * Use this instead of app_manager_get_topmost_app_id() when a component needs its own app's
+ * identity: the topmost app can change while a dialog or another instance is started, while the
+ * instance id is stable for the lifetime of the task.
+ *
+ * @param[in] app_instance_id the instance id (see app_scheduler_current_app_id())
+ * @param[out] buffer always NULL-terminated on return, even on failure (empty string if
+ * @a buffer_size == 0 - nothing is written in that case; otherwise at least "" is written)
+ * @retval ERROR_NOT_FOUND the instance is unknown, or it has no manifest (a location-only start)
+ * @retval ERROR_BUFFER_OVERFLOW @a buffer_size is too small to hold the id (including the NULL
+ * terminator)
+ * @retval ERROR_NONE on success
+ */
+error_t app_manager_get_app_id(AppInstanceId app_instance_id, char* buffer, size_t buffer_size);
+
+/**
+ * Loads a package's on-demand modules (manifest `module.N.lazy=true`) if they are not loaded yet.
+ *
+ * A package can ship modules that must be loaded after another module (the Lua runtime module
+ * needs LVGL, and package modules are otherwise loaded during the boot scan, before LVGL starts).
+ * Such a package marks the module lazy; its apps call this before resolving the module's symbols.
+ * Idempotent, and safe to call from any task.
+ *
+ * @retval ERROR_NONE the modules are loaded, or the package has no lazy modules
+ * @retval ERROR_NOT_FOUND the package is not installed
+ * @retval ERROR_NOT_SUPPORTED the package is marked incompatible with this device
+ * @return the module loader's error when loading failed
+ */
+error_t app_module_load_package(const char* package_id);
+
+/**
  * @param[in] app_id the manifest id of an app
  * @return true when an instance of the app is starting or active, whether or not it is the topmost app
  */

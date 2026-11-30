@@ -218,6 +218,23 @@ TEST_CASE("package manifest v3: an invalid module binary name rejects the manife
     }
 }
 
+TEST_CASE("package manifest v3: module lazy flags parse") {
+    auto properties = minimal_v3_properties();
+    properties["module.0.binary"] = "first";
+    properties["module.1.binary"] = "second";
+    properties["module.1.lazy"] = "true";
+    std::vector<std::string> binaries;
+    std::vector<bool> lazy;
+    REQUIRE_EQ(package_manifest_parse_module_binaries_v3(properties, binaries, &lazy), ERROR_NONE);
+    REQUIRE_EQ(binaries.size(), 2);
+    REQUIRE_EQ(lazy.size(), 2);
+    CHECK_FALSE(lazy[0]);
+    CHECK(lazy[1]);
+
+    properties["module.0.lazy"] = "yes";
+    CHECK_EQ(package_manifest_parse_module_binaries_v3(properties, binaries, &lazy), ERROR_INVALID_ARGUMENT);
+}
+
 TEST_CASE("package manifest v3: app extensions parse single and indexed values") {
     auto properties = minimal_v3_properties();
     properties["app.0.extension"] = "LUA";
@@ -245,15 +262,6 @@ TEST_CASE("package manifest v3: an invalid extension rejects the manifest") {
     properties["app.0.extension.00"] = "lua";
     PackageManifest package {};
     CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
-}
-
-TEST_CASE("package manifest v3: an app binary can be a file path with an extension") {
-    auto properties = minimal_v3_properties();
-    properties["app.0.binary"] = "lua/main.lua";
-    PackageManifest package {};
-    AppManifestBinding bindings[1] {};
-    REQUIRE_EQ(package_manifest_parse_v3(properties, package, bindings, 1), ERROR_NONE);
-    CHECK_EQ(std::string(bindings[0].binary), "lua/main.lua");
 }
 
 TEST_CASE("package manifest v3: invalid app binary paths reject the manifest") {

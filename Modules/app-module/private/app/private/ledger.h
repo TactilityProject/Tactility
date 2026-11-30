@@ -102,13 +102,20 @@ struct AppPackageListener {
 
 /** Package-side metadata that isn't part of the public AppManifest ABI. */
 struct AppExtras {
-    std::string binary;
     std::vector<std::string> extensions;
+};
+
+/** Modules that are loaded on demand (manifest `module.N.lazy=true`). */
+struct AppLazyModules {
+    std::string install_dir;
+    std::vector<std::string> binaries;
+    bool loaded = false;
 };
 
 struct AppLedger {
     std::unordered_map<std::string, const AppManifest*> manifests;
     std::unordered_map<std::string, AppExtras> extras;
+    std::unordered_map<std::string, AppLazyModules> lazy_modules;
     std::unordered_map<std::string, AppPackageRecord, std::hash<std::string>, std::equal_to<std::string>, tt::OptExternalAllocator<std::pair<const std::string, AppPackageRecord>>> packages;
     std::unordered_map<uint32_t, AppInstanceRecord, std::hash<uint32_t>, std::equal_to<uint32_t>, tt::OptExternalAllocator<std::pair<const uint32_t, AppInstanceRecord>>> instances;
     std::vector<AppPackageListener, tt::OptExternalAllocator<AppPackageListener>> package_listeners;

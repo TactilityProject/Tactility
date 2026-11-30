@@ -5,7 +5,6 @@
 #include <app/private/fd_table.h>
 #include <app/private/fs.h>
 #include <app/private/ledger.h>
-#include <app/private/binary_path.h>
 #include <app/private/install_paths.h>
 #include <app/private/manager_internal.h>
 #include <app/private/manifest_set.h>
@@ -116,7 +115,6 @@ void app_manager_register_app_extras(const AppManifestBinding* binding) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     AppExtras extras;
-    extras.binary = binding->binary;
     const uint8_t count = binding->extension_count < APP_MANIFEST_MAX_EXTENSIONS
         ? binding->extension_count
         : APP_MANIFEST_MAX_EXTENSIONS;
@@ -126,22 +124,6 @@ void app_manager_register_app_extras(const AppManifestBinding* binding) {
     }
     ledger.extras[binding->manifest.id] = std::move(extras);
     mutex_unlock(&ledger.mutex);
-}
-
-bool app_manager_get_app_binary(const char* app_id, char* out_binary, size_t out_binary_size) {
-    if (app_id == nullptr || out_binary == nullptr || out_binary_size == 0) {
-        return false;
-    }
-
-    auto& ledger = app_ledger();
-    mutex_lock(&ledger.mutex);
-    const auto iterator = ledger.extras.find(app_id);
-    const bool found = iterator != ledger.extras.end() && iterator->second.binary.size() < out_binary_size;
-    if (found) {
-        std::memcpy(out_binary, iterator->second.binary.c_str(), iterator->second.binary.size() + 1);
-    }
-    mutex_unlock(&ledger.mutex);
-    return found;
 }
 
 error_t app_manager_find_manifest(const char* id, AppManifest* out_manifest) {
@@ -219,8 +201,8 @@ error_t app_manager_find_extension_handler(const char* extension, AppId* out_app
     mutex_lock(&ledger.mutex);
     const std::string* best = nullptr;
     for (const auto& [id, extras] : ledger.extras) {
-        // A handler has to be a built-in binary, and its package has to run on this device.
-        if (app_binary_is_file(extras.binary) || !app_is_compatible_locked(ledger, id)) {
+        // A handler's package has to run on this device.
+        if (!app_is_compatible_locked(ledger, id)) {
             continue;
         }
         for (const auto& registered : extras.extensions) {
@@ -321,6 +303,7 @@ error_t app_manager_remove_package_no_notify(const char* package_id) {
     for (const auto& app_id : iterator->second.app_ids) {
         ledger.extras.erase(app_id);
     }
+    ledger.lazy_modules.erase(package_id);
     ledger.packages.erase(iterator);
     mutex_unlock(&ledger.mutex);
 
@@ -384,6 +367,25 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         }
     }
     mutex_unlock(&ledger.mutex);
+
+    // A package can defer its modules until an app starts (e.g. when they need LVGL, which is
+    // not up yet when package modules load during the boot scan). Load them before the task.
+    std::string owning_package;
+    mutex_lock(&ledger.mutex);
+    for (const auto& [package_id, record] : ledger.packages) {
+        if (std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
+            owning_package = package_id;
+            break;
+        }
+    }
+    mutex_unlock(&ledger.mutex);
+    if (!owning_package.empty()) {
+        error_t module_result = app_module_load_package(owning_package.c_str());
+        if (module_result != ERROR_NONE && module_result != ERROR_NOT_FOUND) {
+            LOG_E(TAG, "Failed to load on-demand modules of %s: %s", owning_package.c_str(), error_to_string(module_result));
+            return module_result;
+        }
+    }
 
     mutex_lock(&ledger.mutex);
     AppInstanceId target_id = ledger.next_instance_id++;
@@ -548,6 +550,102 @@ error_t app_manager_get_topmost_app_id(char* buffer, size_t buffer_size) {
     return ERROR_NONE;
 }
 
+error_t app_manager_get_app_id(AppInstanceId app_instance_id, char* buffer, size_t buffer_size) {    if (buffer == nullptr || buffer_size == 0) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    buffer[0] = '\0';
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    if (iterator == ledger.instances.end() || iterator->second.manifestId.empty()) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_NOT_FOUND;
+    }
+    const std::string& manifest_id = iterator->second.manifestId;
+    if (manifest_id.size() >= buffer_size) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    memcpy(buffer, manifest_id.c_str(), manifest_id.size() + 1);
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
+void app_manager_register_package_modules(
+    const char* package_id,
+    const std::string& install_dir,
+    const std::vector<std::string>& lazy_binaries
+) {
+    if (package_id == nullptr) {
+        return;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    AppLazyModules modules;
+    modules.install_dir = install_dir;
+    modules.binaries = lazy_binaries;
+    modules.loaded = lazy_binaries.empty();
+    ledger.lazy_modules[package_id] = std::move(modules);
+    mutex_unlock(&ledger.mutex);
+}
+
+error_t app_module_load_package(const char* package_id) {
+    if (package_id == nullptr || package_id[0] == '\0') {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
+    // Serialized with package takeover/uninstall, exactly like an app start.
+    AppPackageLifecycleGuard lifecycle_guard;
+
+    std::string install_dir;
+    std::vector<std::string> binaries;
+    {
+        auto& ledger = app_ledger();
+        mutex_lock(&ledger.mutex);
+        auto iterator = ledger.lazy_modules.find(package_id);
+        if (iterator == ledger.lazy_modules.end()) {
+            mutex_unlock(&ledger.mutex);
+            return ERROR_NOT_FOUND;
+        }
+        if (iterator->second.loaded || iterator->second.binaries.empty()) {
+            mutex_unlock(&ledger.mutex);
+            return ERROR_NONE;
+        }
+        auto package_iterator = ledger.packages.find(package_id);
+        if (package_iterator == ledger.packages.end()) {
+            mutex_unlock(&ledger.mutex);
+            return ERROR_NOT_FOUND;
+        }
+        if (!package_iterator->second.compatible) {
+            mutex_unlock(&ledger.mutex);
+            LOG_E(TAG, "On-demand modules of %s are not compatible with this device", package_id);
+            return ERROR_NOT_SUPPORTED;
+        }
+        install_dir = iterator->second.install_dir;
+        binaries = iterator->second.binaries;
+        mutex_unlock(&ledger.mutex);
+    }
+
+    LOG_I(TAG, "Loading on-demand modules of %s", package_id);
+    const error_t result = app_module_loader_load_package(package_id, install_dir, binaries);
+    // Another task can win the race; the loader reports INVALID_STATE when they are loaded.
+    if (result != ERROR_NONE && result != ERROR_INVALID_STATE) {
+        LOG_E(TAG, "Failed to load on-demand modules of %s: %s", package_id, error_to_string(result));
+        return result;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.lazy_modules.find(package_id);
+    if (iterator != ledger.lazy_modules.end()) {
+        iterator->second.loaded = true;
+    }
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
 } // extern "C"
 
 namespace {
@@ -699,7 +797,8 @@ void app_manager_install_path_scan(void) {
     std::vector<std::unique_ptr<ScannedPackageManifest>> new_records;
     std::vector<std::string> new_package_ids;
     std::vector<PackageManifest> new_packages;
-    std::vector<std::vector<std::string>> new_module_binaries;
+    std::vector<std::vector<std::string>> new_eager_modules;
+    std::vector<std::vector<std::string>> new_lazy_modules;
     for (const auto& app_dir : found_app_dirs) {
         auto manifest_path = app_dir + "/manifest.properties";
         if (!app_fs_is_file(manifest_path)) {
@@ -723,15 +822,26 @@ void app_manager_install_path_scan(void) {
         }
 
         std::vector<std::string> module_binaries;
-        if (app_package_manifest_parse_module_binaries(manifest_path.c_str(), module_binaries) != ERROR_NONE) {
+        std::vector<bool> module_lazy;
+        if (app_package_manifest_parse_module_binaries(manifest_path.c_str(), module_binaries, &module_lazy) != ERROR_NONE) {
             LOG_W(TAG, "Invalid module entries in manifest at %s", manifest_path.c_str());
             continue;
+        }
+        std::vector<std::string> eager_modules;
+        std::vector<std::string> lazy_modules;
+        for (size_t i = 0; i < module_binaries.size(); i++) {
+            if (i < module_lazy.size() && module_lazy[i]) {
+                lazy_modules.push_back(module_binaries[i]);
+            } else {
+                eager_modules.push_back(module_binaries[i]);
+            }
         }
 
         auto record = std::make_unique<ScannedPackageManifest>(app_dir, app_bindings.data(), app_bindings.size());
         new_package_ids.emplace_back(package.id);
         new_packages.push_back(package);
-        new_module_binaries.push_back(std::move(module_binaries));
+        new_eager_modules.push_back(std::move(eager_modules));
+        new_lazy_modules.push_back(std::move(lazy_modules));
         new_records.push_back(std::move(record));
     }
 
@@ -797,9 +907,10 @@ void app_manager_install_path_scan(void) {
         for (const auto& binding : record->bindings) {
             app_manager_register_app_extras(&binding);
         }
+        app_manager_register_package_modules(new_package_ids[r].c_str(), record->path, new_lazy_modules[r]);
 
         if (app_package_manifest_is_compatible(&new_packages[r]) &&
-            app_module_loader_load_package(new_package_ids[r], record->path, new_module_binaries[r]) != ERROR_NONE) {
+            app_module_loader_load_package(new_package_ids[r], record->path, new_eager_modules[r]) != ERROR_NONE) {
             LOG_E(TAG, "Failed to load modules of package %s", new_packages[r].id);
             for (const auto& app_manifest : manifests) {
                 app_manager_remove(app_manifest.id);

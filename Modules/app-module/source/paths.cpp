@@ -3,7 +3,6 @@
 #include <app/location.h>
 #include <app/manager.h>
 #include <app/paths.h>
-#include <app/private/install_paths.h>
 #include <tactility/paths.h>
 
 #include <cstdio>
@@ -58,21 +57,6 @@ error_t app_paths_get_user_data_path(const char* app_id, const char* child_path,
 }
 
 error_t app_paths_get_install_directory(const char* app_id, char* out_path, size_t out_path_size) {
-    // Installed packages record this separately because an app's binary may be shared
-    // from another package, in which case the binary path is not under the app's dir.
-    std::string install_dir;
-    if (!app_install_find_app_path(app_id, install_dir) &&
-        !app_manager_find_scanned_app_path(app_id, install_dir)) {
-        install_dir.clear();
-    }
-    if (!install_dir.empty()) {
-        int written = std::snprintf(out_path, out_path_size, "%s", install_dir.c_str());
-        if (written < 0 || (size_t)written >= out_path_size) {
-            return ERROR_BUFFER_OVERFLOW;
-        }
-        return ERROR_NONE;
-    }
-
     AppManifest manifest;
     error_t error = app_manager_find_manifest(app_id, &manifest);
     if (error != ERROR_NONE) {
@@ -83,6 +67,7 @@ error_t app_paths_get_install_directory(const char* app_id, char* out_path, size
         return ERROR_NOT_FOUND;
     }
 
+    std::string install_dir;
     if (!app_get_install_dir_from_binary_path(static_cast<const char*>(manifest.location.location), install_dir)) {
         return ERROR_NOT_FOUND;
     }

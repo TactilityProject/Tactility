@@ -4,6 +4,9 @@
 #include <app/manager.h>
 #include <app/start.h>
 
+#include <string>
+#include <vector>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,13 +44,20 @@ error_t app_manager_remove_package_no_notify(const char* package_id);
 void app_manager_notify_package_listeners(void);
 
 /**
- * Records the package-side binary and extension metadata for an app that was registered with
- * app_manager_add(). Kept separate from AppManifest so the public app ABI doesn't grow.
+ * Stores the modules that are loaded on demand for a package. Called after the package record
+ * was registered; an empty list means the package has no lazy modules.
+ */
+void app_manager_register_package_modules(
+    const char* package_id,
+    const std::string& install_dir,
+    const std::vector<std::string>& lazy_binaries
+);
+
+/**
+ * Records the extension metadata for an app that was registered with app_manager_add().
+ * Kept separate from AppManifest so the public app ABI doesn't grow.
  */
 void app_manager_register_app_extras(const struct AppManifestBinding* binding);
-
-/** @return the registered app's package-side binary, when it has extras. */
-bool app_manager_get_app_binary(const char* app_id, char* out_binary, size_t out_binary_size);
 
 #ifdef __cplusplus
 }

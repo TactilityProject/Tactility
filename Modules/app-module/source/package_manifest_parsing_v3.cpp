@@ -98,7 +98,7 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
     if (!app_package_manifest_get_value(properties, prefix + "binary", binary)) {
         return ERROR_INVALID_ARGUMENT;
     }
-    if (!app_package_manifest_is_valid_app_binary(binary)) {
+    if (!app_package_manifest_is_valid_binary_name(binary)) {
         LOG_E(TAG, "Invalid %sbinary", prefix.c_str());
         return ERROR_INVALID_ARGUMENT;
     }
@@ -372,8 +372,11 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
     return ERROR_NONE;
 }
 
-error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, std::string>& properties, std::vector<std::string>& out_binaries) {
+error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, std::string>& properties, std::vector<std::string>& out_binaries, std::vector<bool>* out_lazy) {
     out_binaries.clear();
+    if (out_lazy != nullptr) {
+        out_lazy->clear();
+    }
 
     size_t count = 0;
     while (properties.contains(tt::string::format("module.%zu.binary", count))) {
@@ -408,6 +411,19 @@ error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, st
             return ERROR_INVALID_ARGUMENT;
         }
         out_binaries.push_back(binary);
+
+        if (out_lazy != nullptr) {
+            bool lazy = false;
+            const auto lazy_iterator = properties.find(tt::string::format("module.%zu.lazy", i));
+            if (lazy_iterator != properties.end()) {
+                if (!app_package_manifest_is_valid_bool(lazy_iterator->second)) {
+                    LOG_E(TAG, "Invalid module.%zu.lazy", i);
+                    return ERROR_INVALID_ARGUMENT;
+                }
+                lazy = lazy_iterator->second == "true";
+            }
+            out_lazy->push_back(lazy);
+        }
     }
 
     return ERROR_NONE;

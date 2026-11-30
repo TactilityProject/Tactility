@@ -849,6 +849,29 @@ TEST_CASE("app_start_file starts the extension handler with the file as its firs
     app_manager_remove("test.file.runner");
 }
 
+TEST_CASE("app_manager_get_app_id resolves an instance to its manifest id") {
+    ensure_fake_loader_registered();
+
+    AppManifest manifest { "test.instance.id", "Instance Id", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+
+    AppInstanceId instance_id = 0;
+    REQUIRE_EQ(app_start("test.instance.id", 0, nullptr, &instance_id), ERROR_NONE);
+
+    AppId app_id {};
+    CHECK_EQ(app_manager_get_app_id(instance_id, app_id, sizeof(app_id)), ERROR_NONE);
+    CHECK_EQ(std::string(app_id), "test.instance.id");
+
+    // Unknown instances and too-small buffers fail without writing a partial id
+    CHECK_EQ(app_manager_get_app_id(0, app_id, sizeof(app_id)), ERROR_NOT_FOUND);
+    char tiny[4] = {};
+    CHECK_EQ(app_manager_get_app_id(instance_id, tiny, sizeof(tiny)), ERROR_BUFFER_OVERFLOW);
+    CHECK_EQ(tiny[0], '\0');
+
+    CHECK_EQ(app_manager_stop(instance_id), ERROR_NONE);
+    app_manager_remove("test.instance.id");
+}
+
 TEST_CASE("a start holds the package lifecycle lock while the binary loads") {
     ensure_fake_loader_registered();
 

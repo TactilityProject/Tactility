@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <app/instance.h>
 #include <app/loader.h>
-#include <app/manager.h>
 #include <app/memory.h>
-#include <app/paths.h>
 #include <app/private/arguments.h>
-#include <app/private/binary_path.h>
 #include <app/private/event.h>
 #include <app/private/fd_table.h>
-#include <app/private/fs.h>
 #include <app/private/install_paths.h>
-#include <app/private/manager_internal.h>
 #include <app/private/ledger.h>
 #include <app/private/resources.h>
 #include <app/private/scheduler.h>
@@ -26,17 +21,13 @@
 #include <tactility/log.h>
 #include <tactility/delay.h>
 #include <tactility/memory.h>
-#include <tactility/paths.h>
 #include <tactility/time.h>
 
 #include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <new>
-#include <string>
-#include <vector>
 
 constexpr auto* TAG = "app_scheduler";
 
@@ -426,78 +417,13 @@ bool has_cleanup_flag(const char* manifest_id) {
 extern "C" {
 
 error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext* start_context) {
-    // Package takeover/uninstall is serialized with the resolution below: an install must not be
-    // able to replace the handler (or the app itself) between selecting the binary and loading it.
+    // Package takeover/uninstall is serialized with the load below: an install must not be able
+    // to replace the binary between the caller resolving its location and this load.
     AppPackageLifecycleGuard lifecycle_guard;
 
-    AppLocation location = start_context->location;
+    const AppLocation location = start_context->location;
     const AppStackConfig stack = start_context->stack;
-    int argc = start_context->argc;
-    const char* const* effective_argv = start_context->argv;
-
-    char resolved_binary[FILE_MAX_PATH_STRING_LENGTH];
-    char client_file[FILE_MAX_PATH_STRING_LENGTH];
-    std::vector<const char*> file_arguments;
-
-    // An app whose package-side binary is a file (lua/main.lua) starts the app that registered
-    // the file's extension and passes the app's own file as the handler's first argument.
-    char client_binary[APP_MANIFEST_BINARY_LENGTH + 1];
-    if (app_manager_get_app_binary(start_context->id, client_binary, sizeof(client_binary))) {
-        const char* extension = app_binary_file_extension(client_binary);
-        if (extension != nullptr) {
-            AppId handler_id {};
-            if (app_manager_find_extension_handler(extension, &handler_id) != ERROR_NONE) {
-                LOG_E(
-                    TAG,
-                    "[instance %lu] No app registered for .%s",
-                    app_instance_id,
-                    extension
-                );
-                return ERROR_NOT_FOUND;
-            }
-
-            char handler_binary[APP_MANIFEST_BINARY_LENGTH + 1];
-            if (!app_manager_get_app_binary(handler_id, handler_binary, sizeof(handler_binary)) ||
-                app_binary_is_file(handler_binary)) {
-                LOG_E(TAG, "[instance %lu] Extension handler has no built-in binary", app_instance_id);
-                return ERROR_NOT_SUPPORTED;
-            }
-
-            char handler_directory[FILE_MAX_PATH_STRING_LENGTH];
-            char client_directory[FILE_MAX_PATH_STRING_LENGTH];
-            if (
-                app_paths_get_install_directory(handler_id, handler_directory, sizeof(handler_directory)) != ERROR_NONE ||
-                app_paths_get_install_directory(start_context->id, client_directory, sizeof(client_directory)) != ERROR_NONE
-            ) {
-                return ERROR_NOT_FOUND;
-            }
-
-            const std::string handler_path = app_resolve_binary_path(handler_directory, handler_binary);
-            if (handler_path.size() >= sizeof(resolved_binary)) {
-                return ERROR_BUFFER_OVERFLOW;
-            }
-            memcpy(resolved_binary, handler_path.c_str(), handler_path.size() + 1);
-            location = { APP_LOCATION_PATH, resolved_binary };
-
-            const std::string file_path = app_resolve_file_path(client_directory, client_binary);
-            if (file_path.size() >= sizeof(client_file)) {
-                return ERROR_BUFFER_OVERFLOW;
-            }
-            memcpy(client_file, file_path.c_str(), file_path.size() + 1);
-            if (!app_fs_is_file(client_file)) {
-                LOG_E(TAG, "[instance %lu] App file not found: %s", app_instance_id, client_file);
-                return ERROR_NOT_FOUND;
-            }
-
-            file_arguments.reserve(static_cast<size_t>(argc) + 1);
-            file_arguments.push_back(client_file);
-            for (int i = 0; i < argc; i++) {
-                file_arguments.push_back(start_context->argv[i]);
-            }
-            argc += 1;
-            effective_argv = file_arguments.data();
-        }
-    }
+    const int argc = start_context->argc;
 
     const AppLoaderApi* loader = find_loader_api(location.type);
     if (loader == nullptr) {
@@ -535,7 +461,7 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
     }
     size_t effective_stack_depth = stack.depth != 0 ? stack.depth : APP_DEFAULT_STACK_DEPTH;
 
-    char** argv = app_arguments_copy(argc, effective_argv);
+    char** argv = app_arguments_copy(argc, start_context->argv);
     if (argc > 0 && argv == nullptr) {
         LOG_W(TAG, "[instance %lu] Failed to allocate app", app_instance_id);
         vSemaphoreDelete(completion->semaphore);
@@ -555,6 +481,16 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
     if (stack_buffer == nullptr) {
         MemoryPolicy internal_policy = { .required = MEMORY_CAPABILITY_INTERNAL, .desired = 0, .alignment = 0 };
         stack_buffer = static_cast<StackType_t*>(memory_alloc_with_policy(effective_stack_depth * sizeof(StackType_t), &internal_policy));
+    }
+    if (stack_buffer == nullptr) {
+        // Internal RAM is preferred, but it is tight on devices with a loaded runtime module.
+        // PSRAM-backed task stacks are allowed on those devices (CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM),
+        // so a fragmented internal heap must not stop the app from starting.
+        MemoryPolicy external_policy = { .required = MEMORY_CAPABILITY_EXTERNAL, .desired = 0, .alignment = 0 };
+        stack_buffer = static_cast<StackType_t*>(memory_alloc_with_policy(effective_stack_depth * sizeof(StackType_t), &external_policy));
+        if (stack_buffer != nullptr) {
+            LOG_W(TAG, "[instance %lu] Using external memory for the app stack (internal heap is full)", app_instance_id);
+        }
     }
     if (stack_buffer == nullptr) {
         LOG_E(TAG, "[instance %lu] Failed to allocate app", app_instance_id);
