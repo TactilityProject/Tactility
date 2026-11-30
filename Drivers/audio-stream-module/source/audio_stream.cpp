@@ -876,6 +876,19 @@ error_t close_stream(AudioStreamHandle handle_base) {
     // codec Device's memory is freed, so reading it unlocked could race and capture a pointer
     // that's about to dangle.
     Device* codec = handle->codec;
+    // A handle that a re-bind detached can share its codec with a newer stream, e.g. after switching away from
+    // the codec and back. That stream owns the codec now, so it stays open.
+    if (handle->listener_closed && codec != nullptr) {
+        auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+        for (auto* other : { data->open_input, data->open_output }) {
+            if (other != nullptr && other != reservation && other != handle && other->codec == codec) {
+                codec = nullptr;
+            }
+        }
+        if (data->input_reservation_codec == handle->codec || data->output_reservation_codec == handle->codec) {
+            codec = nullptr;
+        }
+    }
     xSemaphoreGive(data->mutex);
 
     if (must_drain && handle->drain_semaphore != nullptr) {
@@ -1019,6 +1032,8 @@ error_t set_enabled(Device* device, AudioCodecDirection direction, bool enabled)
     }
     if (codec == nullptr) {
         xSemaphoreGive(data->mutex);
+        // The state changed, so it's saved like with a codec
+        notify_change(data, device, direction, AUDIO_STREAM_CHANGE_ENABLED);
         return ERROR_NOT_SUPPORTED;
     }
 
@@ -1045,10 +1060,7 @@ error_t get_enabled(Device* device, AudioCodecDirection direction, bool* enabled
     if (data == nullptr) {
         return ERROR_RESOURCE;
     }
-    Device* codec = codec_for_direction(data, direction);
-    if (codec == nullptr) {
-        return ERROR_NOT_SUPPORTED;
-    }
+    // Kept without a codec too, see set_enabled()
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     *enabled = (direction == AUDIO_CODEC_DIR_INPUT) ? data->input_enabled : data->output_enabled;
     xSemaphoreGive(data->mutex);

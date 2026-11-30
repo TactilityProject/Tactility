@@ -152,7 +152,7 @@ struct AudioStreamApi {
      */
     error_t (*set_enabled)(struct Device* device, enum AudioCodecDirection direction, bool enabled);
 
-    /** @brief Gets the enabled state for the given direction. See set_enabled. */
+    /** @brief Gets the enabled state for the given direction, also when no codec is bound. See set_enabled. */
     error_t (*get_enabled)(struct Device* device, enum AudioCodecDirection direction, bool* enabled);
 
     /**

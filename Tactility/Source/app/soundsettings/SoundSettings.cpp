@@ -48,17 +48,22 @@ struct Context {
     uint32_t devicesBit = 0;
     /** Signalled when a device was picked, so the app's task sets it */
     uint32_t selectBit = 0;
+    /** Signalled when a setting changed, so the app's task shows it */
+    uint32_t refreshBit = 0;
 
     // Read on the app's task, guarded by the LVGL lock
     DeviceChoice inputDevices;
     DeviceChoice outputDevices;
     bool switchToNewDevices = true;
+    /** Whether a device exists for a direction, which decides which sections the window has */
+    bool inputAvailable = false;
+    bool outputAvailable = false;
     /** A device was picked for a direction and isn't set yet */
     bool inputPicked = false;
     bool outputPicked = false;
     /** The name of the device that was picked, empty for automatic */
-    std::string pickedInputName;
-    std::string pickedOutputName;
+    tt::std::string pickedInputName;
+    tt::std::string pickedOutputName;
 
     // Valid while the window has widgets, see destroyWidgets()
 
@@ -128,7 +133,7 @@ void onDeviceDropdown(lv_event_t* event, bool isInput) {
     // The first option is "Automatic". The name is kept, as the list can change before the app's task sets it.
     const int32_t index = static_cast<int32_t>(lv_dropdown_get_selected(dropdown)) - 1;
     const auto& choice = isInput ? ctx->inputDevices : ctx->outputDevices;
-    std::string name;
+    tt::std::string name;
     if (index >= 0 && index < static_cast<int32_t>(choice.names.size())) {
         name = choice.names[index].c_str();
     }
@@ -194,35 +199,47 @@ void renderDeviceDropdown(Context* ctx, lv_obj_t* dropdown, const DeviceChoice& 
     lv_dropdown_set_selected(dropdown, static_cast<uint32_t>(choice.selected + 1));
 }
 
-/** Reads the devices and shows them. Runs on the app's task. */
-void loadDevices(Context* ctx) {
+/**
+ * Reads the devices and shows them. Runs on the app's task.
+ * @return true when a direction got or lost its device, which changes the sections of the window
+ */
+bool loadDevices(Context* ctx) {
     auto input = loadDeviceChoice(AUDIO_CODEC_DIR_INPUT);
     auto output = loadDeviceChoice(AUDIO_CODEC_DIR_OUTPUT);
     const bool switchToNewDevices = sound_get_switch_to_new_devices();
+    const bool inputAvailable = service::sound::isInputAvailable();
+    const bool outputAvailable = service::sound::isOutputAvailable();
     lvgl_lock();
+    const bool sectionsChanged = inputAvailable != ctx->inputAvailable || outputAvailable != ctx->outputAvailable;
+    ctx->inputAvailable = inputAvailable;
+    ctx->outputAvailable = outputAvailable;
     ctx->inputDevices = ::std::move(input);
     ctx->outputDevices = ::std::move(output);
     ctx->switchToNewDevices = switchToNewDevices;
     renderDeviceDropdown(ctx, ctx->inputDeviceDropdown, ctx->inputDevices);
     renderDeviceDropdown(ctx, ctx->outputDeviceDropdown, ctx->outputDevices);
     lvgl_unlock();
+    return sectionsChanged;
 }
 
-/** Sets the devices that were picked. Runs on the app's task. */
-void setPickedDevices(Context* ctx) {
+/**
+ * Sets the devices that were picked. Runs on the app's task.
+ * @return true when a direction got or lost its device, see loadDevices()
+ */
+bool setPickedDevices(Context* ctx) {
     for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
         const bool isInput = direction == AUDIO_CODEC_DIR_INPUT;
         lvgl_lock();
         bool& picked = isInput ? ctx->inputPicked : ctx->outputPicked;
         const bool hasPick = picked;
         picked = false;
-        const std::string name = isInput ? ctx->pickedInputName : ctx->pickedOutputName;
+        const tt::std::string name = isInput ? ctx->pickedInputName : ctx->pickedOutputName;
         lvgl_unlock();
         if (hasPick) {
             sound_set_default_device(direction, name.c_str());
         }
     }
-    loadDevices(ctx);
+    return loadDevices(ctx);
 }
 
 // An unstyled container, so the rows don't paint over the card
@@ -358,7 +375,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     // Gated per-direction, not just isAvailable() - a mic-only or speaker-only
     // device (e.g. a dedicated input codec with no output codec bound) should
     // only show the section it actually has, not a dead section for the other.
-    if (service::sound::isInputAvailable()) {
+    if (ctx->inputAvailable) {
         const auto input_section = createSection(main_wrapper, tr("Microphone"), service::sound::isInputEnabled(), onInputEnabledSwitch, ctx);
         ctx->inputEnabledSwitch = input_section.enabledSwitch;
         ctx->inputCard = input_section.card;
@@ -368,7 +385,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         ctx->inputVolumeSlider = createSliderRow(input_section.card, tr("Volume"), static_cast<int32_t>(service::sound::getInputVolume()), onInputVolumeSlider, ctx);
     }
 
-    if (service::sound::isOutputAvailable()) {
+    if (ctx->outputAvailable) {
         const auto output_section = createSection(main_wrapper, tr("Speaker"), service::sound::isOutputEnabled(), onOutputEnabledSwitch, ctx);
         ctx->outputEnabledSwitch = output_section.enabledSwitch;
         ctx->outputCard = output_section.card;
@@ -383,7 +400,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     // at module-start time, before devicetree codecs exist, and binds lazily on first
     // use) -- so a board with no input or output codec at all reaches here with both
     // sections skipped above and would otherwise show an empty page.
-    if (!service::sound::isInputAvailable() && !service::sound::isOutputAvailable()) {
+    if (!ctx->inputAvailable && !ctx->outputAvailable) {
         auto* label = lv_label_create(main_wrapper);
         lv_label_set_text(label, tr("No supported audio controls"));
         lv_obj_center(label);
@@ -426,17 +443,18 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.devicesBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.selectBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.refreshBit) == ERROR_NONE);
 
     // Before the widgets are made, which only show what was read
     loadDevices(&ctx);
 
+    // Publishing holds the lock of the pubsub, which a task with the LVGL lock can wait for. So the callback only
+    // signals the app's task, which shows the change.
     ctx.audioSubscription = service::sound::getPubsub()->subscribe([&ctx](auto event) {
         if (event == service::sound::SoundEvent::InputDeviceChanged || event == service::sound::SoundEvent::OutputDeviceChanged) {
             task_event_group_signal(ctx.eventGroup, ctx.devicesBit);
         }
-        lvgl_lock();
-        refresh(&ctx);
-        lvgl_unlock();
+        task_event_group_signal(ctx.eventGroup, ctx.refreshBit);
     });
 
     WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
@@ -445,10 +463,22 @@ int32_t appMain(int argc, char* argv[]) {
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
+        bool sectionsChanged = false;
         if ((flags & ctx.selectBit) != 0) {
-            setPickedDevices(&ctx);
-        } else if ((flags & ctx.devicesBit) != 0) {
-            loadDevices(&ctx);
+            sectionsChanged = setPickedDevices(&ctx);
+        }
+        if ((flags & ctx.devicesBit) != 0) {
+            sectionsChanged = loadDevices(&ctx) || sectionsChanged;
+        }
+        if (sectionsChanged) {
+            // A section was added or removed. The picked devices are kept by name.
+            window_manager_remove(window);
+            window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+        }
+        if ((flags & ctx.refreshBit) != 0) {
+            lvgl_lock();
+            refresh(&ctx);
+            lvgl_unlock();
         }
 
         AppEvent event {};
