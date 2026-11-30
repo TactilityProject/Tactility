@@ -237,8 +237,8 @@ lv_obj_t* createSelectableTexts(lv_obj_t* row, lv_event_cb_t callback, Context* 
     auto* group = createRow(row);
     lv_obj_set_flex_grow(group, 1);
     // The focus ring is drawn outside the texts
-    lv_obj_add_flag(group, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-    lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_set_overflow_visible(group, true);
+    lv_obj_set_overflow_visible(row, true);
     lvgl_grid_navigation_add(group);
     auto* texts = lvgl_focus_container_create(group);
     lv_obj_set_height(texts, LV_SIZE_CONTENT);
