@@ -103,12 +103,21 @@ struct BluezCtx {
 
 // region D-Bus helpers
 
-Message call(DBusConnection* connection, DBusMessage* message) {
+struct CallError {
+    char name[64] = {};
+    char message[96] = {};
+};
+
+Message call(DBusConnection* connection, DBusMessage* message, CallError* call_error = nullptr) {
     DBusError error;
     dbus_error_init(&error);
     DBusMessage* reply = dbus_connection_send_with_reply_and_block(connection, message, CALL_TIMEOUT_MS, &error);
     if (reply == nullptr) {
         LOG_W(TAG, "%s.%s failed: %s", dbus_message_get_interface(message), dbus_message_get_member(message), error.message);
+        if (call_error != nullptr) {
+            snprintf(call_error->name, sizeof(call_error->name), "%s", error.name != nullptr ? error.name : "");
+            snprintf(call_error->message, sizeof(call_error->message), "%s", error.message != nullptr ? error.message : "");
+        }
         dbus_error_free(&error);
     }
     dbus_message_unref(message);
@@ -369,28 +378,40 @@ void publish_pair_result(BluezCtx* ctx, const BtAddr addr, BtPairResult result) 
 
 // region Asynchronous calls
 
-void start_async_call(BluezCtx* ctx, const char* path, const BtAddr addr, bool is_pair) {
+/** Reserves the pending slot for a call of the API. Stays reserved from Pair through the following Connect. */
+bool reserve_pending(BluezCtx* ctx, const char* path, const BtAddr addr, bool is_pair) {
+    mutex_lock(&ctx->mutex);
+    const bool free = !ctx->pending.active;
+    if (free) {
+        ctx->pending = PendingCall();
+        ctx->pending.active = true;
+        memcpy(ctx->pending.addr, addr, BT_ADDR_LEN);
+        strncpy(ctx->pending.path, path, PATH_LENGTH - 1);
+        ctx->pending.is_pair = is_pair;
+    }
+    mutex_unlock(&ctx->mutex);
+    return free;
+}
+
+void release_pending(BluezCtx* ctx) {
     mutex_lock(&ctx->mutex);
     ctx->pending = PendingCall();
-    ctx->pending.active = true;
-    memcpy(ctx->pending.addr, addr, BT_ADDR_LEN);
-    strncpy(ctx->pending.path, path, PATH_LENGTH - 1);
-    ctx->pending.is_pair = is_pair;
     mutex_unlock(&ctx->mutex);
+}
 
+/** Sends the call of the reserved pending slot */
+void send_async_call(BluezCtx* ctx, const char* path, const BtAddr addr, bool is_pair) {
     DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, path, DEVICE_INTERFACE, is_pair ? "Pair" : "Connect");
     DBusPendingCall* pending = nullptr;
     const bool sent = dbus_connection_send_with_reply(ctx->connection, message, &pending, PAIR_TIMEOUT_MS) && pending != nullptr;
     dbus_message_unref(message);
 
-    mutex_lock(&ctx->mutex);
     if (sent) {
+        mutex_lock(&ctx->mutex);
         ctx->pending.call = pending;
+        mutex_unlock(&ctx->mutex);
     } else {
-        ctx->pending = PendingCall();
-    }
-    mutex_unlock(&ctx->mutex);
-    if (!sent) {
+        release_pending(ctx);
         if (is_pair) {
             publish_pair_result(ctx, addr, BT_PAIR_RESULT_FAILED);
         }
@@ -404,7 +425,8 @@ void complete_async_call(BluezCtx* ctx) {
     PendingCall pending = ctx->pending;
     const bool completed = pending.call != nullptr && dbus_pending_call_get_completed(pending.call);
     if (completed) {
-        ctx->pending = PendingCall();
+        // The slot stays reserved until the result is handled
+        ctx->pending.call = nullptr;
     }
     mutex_unlock(&ctx->mutex);
     if (!completed) {
@@ -426,10 +448,14 @@ void complete_async_call(BluezCtx* ctx) {
         if (succeeded) {
             // Trusted devices may connect by themselves, e.g. a keyboard after a key press
             set_bool_property(ctx->connection, pending.path, DEVICE_INTERFACE, "Trusted", true);
-            start_async_call(ctx, pending.path, pending.addr, false);
+            mutex_lock(&ctx->mutex);
+            ctx->pending.is_pair = false;
+            mutex_unlock(&ctx->mutex);
+            send_async_call(ctx, pending.path, pending.addr, false);
             return;
         }
     }
+    release_pending(ctx);
     if (!succeeded) {
         publish_profile_state(ctx, pending.addr, BT_PROFILE_STATE_IDLE);
     }
@@ -528,10 +554,6 @@ bool register_agent(BluezCtx* ctx) {
     if (call(ctx->connection, message) == nullptr) {
         return false;
     }
-    // The default agent also answers the requests of pairings that the peer starts
-    message = dbus_message_new_method_call(BLUEZ_SERVICE, "/org/bluez", AGENT_MANAGER_INTERFACE, "RequestDefaultAgent");
-    dbus_message_append_args(message, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID);
-    call(ctx->connection, message);
     return true;
 }
 
@@ -611,10 +633,16 @@ void refresh(BluezCtx* ctx);
  * @return true when the adapter doesn't discover for this driver anymore
  */
 bool stop_discovery(BluezCtx* ctx) {
-    if (call_no_args(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "StopDiscovery") != nullptr) {
+    CallError error;
+    DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, ctx->adapter_path, ADAPTER_INTERFACE, "StopDiscovery");
+    if (call(ctx->connection, message, &error) != nullptr) {
         return true;
     }
-    // The session can already have ended, e.g. when the radio turned off
+    // This client has no session. Discovering is then caused by another client.
+    if (strstr(error.message, "No discovery started") != nullptr) {
+        return true;
+    }
+    // The sessions can already have ended, e.g. when the radio turned off
     refresh(ctx);
     mutex_lock(&ctx->mutex);
     const bool discovering = ctx->snapshot.discovering;
@@ -765,14 +793,11 @@ error_t api_host_connect(Device* device, const BtAddr addr) {
     if (find_peer_path(ctx, addr, path, &paired) == nullptr) {
         return ERROR_NOT_FOUND;
     }
-    mutex_lock(&ctx->mutex);
-    const bool busy = ctx->pending.active;
-    mutex_unlock(&ctx->mutex);
-    if (busy) {
+    if (!reserve_pending(ctx, path, addr, !paired)) {
         return ERROR_RESOURCE_BUSY;
     }
     publish_profile_state(ctx, addr, BT_PROFILE_STATE_CONNECTING);
-    start_async_call(ctx, path, addr, !paired);
+    send_async_call(ctx, path, addr, !paired);
     return ERROR_NONE;
 }
 

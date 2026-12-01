@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <ifaddrs.h>
 #include <memory>
@@ -35,6 +36,7 @@ constexpr auto* NM_INTERFACE = "org.freedesktop.NetworkManager";
 constexpr auto* DEVICE_INTERFACE = "org.freedesktop.NetworkManager.Device";
 constexpr auto* WIRELESS_INTERFACE = "org.freedesktop.NetworkManager.Device.Wireless";
 constexpr auto* ACCESS_POINT_INTERFACE = "org.freedesktop.NetworkManager.AccessPoint";
+constexpr auto* ACTIVE_CONNECTION_INTERFACE = "org.freedesktop.NetworkManager.Connection.Active";
 constexpr auto* SETTINGS_PATH = "/org/freedesktop/NetworkManager/Settings";
 constexpr auto* SETTINGS_INTERFACE = "org.freedesktop.NetworkManager.Settings";
 constexpr auto* CONNECTION_INTERFACE = "org.freedesktop.NetworkManager.Settings.Connection";
@@ -46,7 +48,11 @@ constexpr uint32_t SCAN_TIMEOUT_MS = 15000;
 constexpr uint32_t CONNECT_TIMEOUT_MS = 30000;
 constexpr size_t PATH_LENGTH = 128;
 constexpr size_t MAX_ACCESS_POINTS = 64;
+constexpr size_t MAX_SAVED_CONNECTIONS = 4;
 
+// NMActiveConnectionState
+constexpr uint32_t NM_ACTIVE_CONNECTION_STATE_ACTIVATED = 2;
+constexpr uint32_t NM_ACTIVE_CONNECTION_STATE_DEACTIVATED = 4;
 // NMDeviceType
 constexpr uint32_t NM_DEVICE_TYPE_WIFI = 2;
 // NMDeviceState
@@ -77,8 +83,15 @@ struct Snapshot {
     int64_t last_scan = -1;
     char ssid[33] = {};
     uint8_t strength = 0;
+    /** NMActiveConnectionState of NmWifiCtx::active_connection_path, 0 when there is none */
+    uint32_t active_state = 0;
     /** NmWifiCtx::connect_generation when the reading started */
     uint32_t connect_generation = 0;
+};
+
+struct SavedConnections {
+    char paths[MAX_SAVED_CONNECTIONS][PATH_LENGTH] = {};
+    size_t count = 0;
 };
 
 struct AccessPointInfo {
@@ -106,12 +119,17 @@ struct NmWifiCtx {
     char target_ssid[33] = {};
     /** A connection attempt of Tactility awaits its result */
     bool connect_pending = false;
-    bool connect_seen_activating = false;
+    /** The activation of the attempt was accepted by NetworkManager */
+    bool connect_submitted = false;
     TickType_t connect_start_ticks = 0;
-    /** Incremented by each connection attempt, so that a snapshot read before an attempt can't complete it */
+    /** Incremented when an attempt starts and when its activation is accepted, so that older snapshots can't complete it */
     uint32_t connect_generation = 0;
+    /** The active connection of the attempt, which decides its result */
+    char active_connection_path[PATH_LENGTH] = {};
     /** The connection that new credentials created. It replaces the saved ones of the SSID when it connects. */
     char new_connection_path[PATH_LENGTH] = {};
+    /** The saved connections of the SSID from before the attempt, which new credentials replace */
+    SavedConnections replaced_connections {};
 
     Mutex subscriptions_mutex {};
     WifiEventSubscription* subscriptions = nullptr;
@@ -356,7 +374,7 @@ bool read_access_point(DBusConnection* connection, const char* path, AccessPoint
 }
 
 /** Reads the state that the worker compares between polls */
-bool read_snapshot(NmWifiCtx* ctx, Snapshot* snapshot) {
+bool read_snapshot(NmWifiCtx* ctx, Snapshot* snapshot, const char* active_connection_path) {
     DBusConnection* connection = ctx->connection;
     if (!get_bool_property(connection, NM_PATH, NM_INTERFACE, "WirelessEnabled", &snapshot->wireless_enabled)) {
         return false;
@@ -377,6 +395,14 @@ bool read_snapshot(NmWifiCtx* ctx, Snapshot* snapshot) {
     dbus_int64_t last_scan = -1;
     get_basic_property(connection, ctx->device_path, WIRELESS_INTERFACE, "LastScan", DBUS_TYPE_INT64, &last_scan);
     snapshot->last_scan = last_scan;
+
+    // An active connection that NetworkManager removed has ended
+    snapshot->active_state = 0;
+    if (active_connection_path[0] != '\0') {
+        uint32_t active_state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATED;
+        get_basic_property(connection, active_connection_path, ACTIVE_CONNECTION_INTERFACE, "State", DBUS_TYPE_UINT32, &active_state);
+        snapshot->active_state = active_state;
+    }
 
     char access_point_path[PATH_LENGTH] = {};
     snapshot->ssid[0] = '\0';
@@ -532,12 +558,12 @@ void for_each_saved_connection(NmWifiCtx* ctx, const char* ssid, Function functi
     });
 }
 
-/** @param[out] path the first saved connection of the SSID, empty when there is none */
-void find_saved_connection(NmWifiCtx* ctx, const char* ssid, char* path) {
-    path[0] = '\0';
+/** Lists the saved connections of an SSID, as far as they fit */
+void find_saved_connections(NmWifiCtx* ctx, const char* ssid, SavedConnections* saved) {
+    saved->count = 0;
     for_each_saved_connection(ctx, ssid, [&](const char* connection_path) {
-        if (path[0] == '\0') {
-            strncpy(path, connection_path, PATH_LENGTH - 1);
+        if (saved->count < MAX_SAVED_CONNECTIONS) {
+            snprintf(saved->paths[saved->count++], PATH_LENGTH, "%s", connection_path);
         }
     });
 }
@@ -546,16 +572,8 @@ void delete_connection(NmWifiCtx* ctx, const char* connection_path) {
     call_no_args(ctx->connection, connection_path, CONNECTION_INTERFACE, "Delete");
 }
 
-/** Removes the saved connections of an SSID that new credentials replaced */
-void delete_saved_connections_except(NmWifiCtx* ctx, const char* ssid, const char* keep_path) {
-    for_each_saved_connection(ctx, ssid, [&](const char* connection_path) {
-        if (strcmp(connection_path, keep_path) != 0) {
-            delete_connection(ctx, connection_path);
-        }
-    });
-}
-
-bool activate_saved_connection(NmWifiCtx* ctx, const char* connection_path) {
+/** @param[out] active_path the active connection of the activation */
+bool activate_saved_connection(NmWifiCtx* ctx, const char* connection_path, char* active_path) {
     DBusMessage* message = dbus_message_new_method_call(NM_SERVICE, NM_PATH, NM_INTERFACE, "ActivateConnection");
     const char* device_path = ctx->device_path;
     const char* specific_object = "/";
@@ -564,14 +582,21 @@ bool activate_saved_connection(NmWifiCtx* ctx, const char* connection_path) {
         DBUS_TYPE_OBJECT_PATH, &device_path,
         DBUS_TYPE_OBJECT_PATH, &specific_object,
         DBUS_TYPE_INVALID);
-    return call(ctx->connection, message) != nullptr;
+    Message reply = call(ctx->connection, message);
+    const char* path = nullptr;
+    if (reply == nullptr || !dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) {
+        return false;
+    }
+    snprintf(active_path, PATH_LENGTH, "%s", path);
+    return true;
 }
 
 /**
  * Saves a new connection and activates it
  * @param[out] connection_path the new connection
+ * @param[out] active_path the active connection of the activation
  */
-bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* password, const char* access_point_path, const AccessPointInfo& access_point, char* connection_path) {
+bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* password, const char* access_point_path, const AccessPointInfo& access_point, char* connection_path, char* active_path) {
     DBusMessage* message = dbus_message_new_method_call(NM_SERVICE, NM_PATH, NM_INTERFACE, "AddAndActivateConnection");
     DBusMessageIter iter, settings, entry, values;
     dbus_message_iter_init_append(message, &iter);
@@ -603,10 +628,13 @@ bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* p
     Message reply = call(ctx->connection, message);
     connection_path[0] = '\0';
     const char* path = nullptr;
-    if (reply == nullptr || !dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) {
-        return reply != nullptr;
+    const char* active = nullptr;
+    if (reply == nullptr ||
+        !dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_OBJECT_PATH, &active, DBUS_TYPE_INVALID)) {
+        return false;
     }
-    strncpy(connection_path, path, PATH_LENGTH - 1);
+    snprintf(connection_path, PATH_LENGTH, "%s", path);
+    snprintf(active_path, PATH_LENGTH, "%s", active);
     return true;
 }
 
@@ -668,19 +696,15 @@ void apply_snapshot(NmWifiCtx* ctx, const Snapshot& snapshot, PendingEvents* pen
         pending->add(event);
     }
 
-    // A snapshot of before the connection attempt says nothing about its result
-    if (ctx->connect_pending && snapshot.connect_generation == ctx->connect_generation) {
-        if (station_state == WIFI_STATION_STATE_CONNECTION_PENDING) {
-            ctx->connect_seen_activating = true;
-        }
+    // A snapshot of before the activation of the attempt says nothing about its result
+    if (ctx->connect_pending && ctx->connect_submitted && snapshot.connect_generation == ctx->connect_generation) {
         WifiEvent result = {};
         result.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
-        if (ctx->connect_seen_activating && station_state == WIFI_STATION_STATE_CONNECTED && strcmp(snapshot.ssid, ctx->target_ssid) == 0) {
+        if (snapshot.active_state == NM_ACTIVE_CONNECTION_STATE_ACTIVATED) {
             result.connection_error = WIFI_STATION_CONNECTION_ERROR_NONE;
             ctx->connect_pending = false;
             pending->add(result);
-        } else if (ctx->connect_seen_activating &&
-                   (snapshot.device_state == NM_DEVICE_STATE_FAILED || station_state == WIFI_STATION_STATE_DISCONNECTED)) {
+        } else if (snapshot.active_state == NM_ACTIVE_CONNECTION_STATE_DEACTIVATED) {
             result.connection_error = to_connection_error(snapshot.state_reason);
             ctx->connect_pending = false;
             pending->add(result);
@@ -690,7 +714,7 @@ void apply_snapshot(NmWifiCtx* ctx, const Snapshot& snapshot, PendingEvents* pen
         strcpy(ctx->target_ssid, snapshot.ssid);
     }
 
-    if (ctx->scanning && snapshot.last_scan != ctx->scan_start_last_scan) {
+    if (ctx->scanning && snapshot.last_scan > ctx->scan_start_last_scan) {
         ctx->scanning = false;
         WifiEvent event = {};
         event.type = WIFI_EVENT_TYPE_SCAN_FINISHED;
@@ -718,34 +742,39 @@ void apply_deadlines(NmWifiCtx* ctx, PendingEvents* pending) {
 /** Reads the state of NetworkManager and fires the events of its changes */
 void refresh(NmWifiCtx* ctx) {
     Snapshot snapshot;
+    char active_connection_path[PATH_LENGTH];
     mutex_lock(&ctx->mutex);
     snapshot.connect_generation = ctx->connect_generation;
+    snprintf(active_connection_path, sizeof(active_connection_path), "%s", ctx->active_connection_path);
     mutex_unlock(&ctx->mutex);
-    const bool read = read_snapshot(ctx, &snapshot);
+    const bool read = read_snapshot(ctx, &snapshot, active_connection_path);
 
     PendingEvents pending;
     char new_connection_path[PATH_LENGTH] = {};
-    char ssid[33] = {};
+    SavedConnections replaced;
     bool connected = false;
     mutex_lock(&ctx->mutex);
     if (read) {
         apply_snapshot(ctx, snapshot, &pending);
     }
     apply_deadlines(ctx, &pending);
-    // The result of an attempt with new credentials decides which saved connection stays
+    // The result of an attempt with new credentials decides which saved connections stay
     for (size_t i = 0; i < pending.count && ctx->new_connection_path[0] != '\0'; i++) {
         if (pending.events[i].type == WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT) {
-            strcpy(new_connection_path, ctx->new_connection_path);
-            strcpy(ssid, ctx->target_ssid);
+            snprintf(new_connection_path, sizeof(new_connection_path), "%s", ctx->new_connection_path);
+            replaced = ctx->replaced_connections;
             connected = pending.events[i].connection_error == WIFI_STATION_CONNECTION_ERROR_NONE;
             ctx->new_connection_path[0] = '\0';
+            ctx->replaced_connections.count = 0;
         }
     }
     mutex_unlock(&ctx->mutex);
 
     if (new_connection_path[0] != '\0') {
         if (connected) {
-            delete_saved_connections_except(ctx, ssid, new_connection_path);
+            for (size_t i = 0; i < replaced.count; i++) {
+                delete_connection(ctx, replaced.paths[i]);
+            }
         } else {
             delete_connection(ctx, new_connection_path);
         }
@@ -946,36 +975,55 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     strncpy(ctx->target_ssid, ssid, sizeof(ctx->target_ssid) - 1);
     ctx->target_ssid[sizeof(ctx->target_ssid) - 1] = '\0';
     ctx->connect_pending = true;
-    ctx->connect_seen_activating = false;
+    ctx->connect_submitted = false;
     ctx->connect_start_ticks = get_ticks();
-    ctx->connect_generation++;
+    const uint32_t attempt = ++ctx->connect_generation;
+    ctx->active_connection_path[0] = '\0';
     ctx->new_connection_path[0] = '\0';
+    ctx->replaced_connections.count = 0;
     mutex_unlock(&ctx->mutex);
 
     char access_point_path[PATH_LENGTH] = "/";
     AccessPointInfo access_point;
     find_access_point(ctx, ssid, access_point_path, &access_point);
 
+    SavedConnections saved;
+    find_saved_connections(ctx, ssid, &saved);
+    char new_connection_path[PATH_LENGTH] = {};
+    char active_path[PATH_LENGTH] = {};
     bool activated;
-    char saved_path[PATH_LENGTH];
-    find_saved_connection(ctx, ssid, saved_path);
-    if (saved_path[0] != '\0' && password[0] == '\0') {
-        activated = activate_saved_connection(ctx, saved_path);
+    if (saved.count > 0 && password[0] == '\0') {
+        activated = activate_saved_connection(ctx, saved.paths[0], active_path);
     } else {
-        // New credentials replace the saved connections once they connect
-        char new_connection_path[PATH_LENGTH];
-        activated = add_and_activate_connection(ctx, ssid, password, access_point_path, access_point, new_connection_path);
-        if (activated && saved_path[0] != '\0') {
-            mutex_lock(&ctx->mutex);
-            strcpy(ctx->new_connection_path, new_connection_path);
-            mutex_unlock(&ctx->mutex);
-        }
+        activated = add_and_activate_connection(ctx, ssid, password, access_point_path, access_point, new_connection_path, active_path);
     }
 
-    if (!activated) {
-        mutex_lock(&ctx->mutex);
+    // The attempt can have ended meanwhile, e.g. by a disconnect
+    bool cancelled = false;
+    bool failed = false;
+    mutex_lock(&ctx->mutex);
+    const bool current = ctx->connect_pending && ctx->connect_generation == attempt;
+    if (activated && current) {
+        snprintf(ctx->active_connection_path, sizeof(ctx->active_connection_path), "%s", active_path);
+        snprintf(ctx->new_connection_path, sizeof(ctx->new_connection_path), "%s", new_connection_path);
+        // New credentials replace the saved connections once they connect
+        if (new_connection_path[0] != '\0') {
+            ctx->replaced_connections = saved;
+        }
+        ctx->connect_submitted = true;
+        ctx->connect_generation++;
+    } else if (activated) {
+        cancelled = true;
+    } else if (current) {
         ctx->connect_pending = false;
-        mutex_unlock(&ctx->mutex);
+        failed = true;
+    }
+    mutex_unlock(&ctx->mutex);
+
+    if (cancelled && new_connection_path[0] != '\0') {
+        delete_connection(ctx, new_connection_path);
+    }
+    if (failed) {
         WifiEvent result = {};
         result.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
         result.connection_error = WIFI_STATION_CONNECTION_ERROR_TARGET_NOT_FOUND;
@@ -1132,7 +1180,7 @@ error_t start_device(Device* device) {
 
     // The state is known before the first API call, without events for it
     Snapshot snapshot;
-    if (read_snapshot(ctx, &snapshot)) {
+    if (read_snapshot(ctx, &snapshot, "")) {
         PendingEvents ignored;
         apply_snapshot(ctx, snapshot, &ignored);
     }

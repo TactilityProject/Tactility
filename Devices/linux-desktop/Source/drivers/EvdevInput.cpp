@@ -59,6 +59,13 @@ struct InputDevice {
     int32_t x_max = 1;
     int32_t y_min = 0;
     int32_t y_max = 1;
+
+    // What this device holds, so a removal releases only its own input
+    bool touch_pressed = false;
+    uint8_t mouse_buttons = 0;
+    uint8_t modifiers = 0;
+    /** The key that each pressed key code reported, so that its release reports the same key */
+    uint32_t pressed_keys[KEY_MAX + 1] = {};
 };
 
 struct EvdevState {
@@ -77,8 +84,6 @@ struct EvdevState {
     uint8_t mouse_buttons = 0;
 
     uint8_t modifiers = 0;
-    /** The key that each pressed key code reported, so that its release reports the same key */
-    uint32_t pressed_keys[KEY_MAX + 1] = {};
     KeyboardKeyData key_queue[KEY_QUEUE_CAPACITY] = {};
     size_t key_head = 0;
     size_t key_count = 0;
@@ -238,30 +243,37 @@ int32_t scale(int32_t value, int32_t min, int32_t max, uint16_t size) {
     return std::clamp((value - min) * (size - 1) / (max - min), 0, size - 1);
 }
 
-/** Releases what a removed device held, e.g. a key of a keyboard that disconnected. Call with the mutex held. */
-void release_state(EvdevState& evdev, const InputDevice& device) {
-    if (device.kinds & KIND_TOUCH) {
-        evdev.touch_pressed = false;
-    }
-    if (device.kinds & KIND_MOUSE) {
-        evdev.mouse_buttons = 0;
-    }
-    if (device.kinds & KIND_KEYBOARD) {
-        evdev.modifiers = 0;
-        for (uint32_t& key : evdev.pressed_keys) {
-            if (key != 0) {
-                KeyboardKeyData data = {};
-                data.key = key;
-                data.pressed = false;
-                push_key(evdev, data);
-                key = 0;
-            }
-        }
+/** Combines what the devices hold. Call with the mutex held. */
+void update_held(EvdevState& evdev) {
+    evdev.touch_pressed = false;
+    evdev.mouse_buttons = 0;
+    evdev.modifiers = 0;
+    for (const InputDevice& device : evdev.devices) {
+        evdev.touch_pressed = evdev.touch_pressed || device.touch_pressed;
+        evdev.mouse_buttons |= device.mouse_buttons;
+        evdev.modifiers |= device.modifiers;
     }
 }
 
+/** Releases what a removed device held, e.g. a key of a keyboard that disconnected. Call with the mutex held. */
+void release_state(EvdevState& evdev, InputDevice& device) {
+    device.touch_pressed = false;
+    device.mouse_buttons = 0;
+    device.modifiers = 0;
+    for (uint32_t& key : device.pressed_keys) {
+        if (key != 0) {
+            KeyboardKeyData data = {};
+            data.key = key;
+            data.pressed = false;
+            push_key(evdev, data);
+            key = 0;
+        }
+    }
+    update_held(evdev);
+}
+
 /** Applies an event. Call with the mutex held. */
-void handle_event(EvdevState& evdev, const InputDevice& device, const input_event& event) {
+void handle_event(EvdevState& evdev, InputDevice& device, const input_event& event) {
     if (event.type == EV_ABS && (device.kinds & KIND_TOUCH)) {
         if (event.code == ABS_X || event.code == ABS_MT_POSITION_X) {
             evdev.touch_x = scale(event.value, device.x_min, device.x_max, evdev.width);
@@ -281,14 +293,17 @@ void handle_event(EvdevState& evdev, const InputDevice& device, const input_even
         }
         const bool pressed = event.value == 1;
         if (event.code == BTN_TOUCH && (device.kinds & KIND_TOUCH)) {
-            evdev.touch_pressed = pressed;
+            device.touch_pressed = pressed;
+            update_held(evdev);
         } else if (event.code >= BTN_LEFT && event.code <= BTN_MIDDLE && (device.kinds & KIND_MOUSE)) {
             const uint8_t bit = 1 << (event.code - BTN_LEFT);
-            evdev.mouse_buttons = pressed ? (evdev.mouse_buttons | bit) : (evdev.mouse_buttons & ~bit);
+            device.mouse_buttons = pressed ? (device.mouse_buttons | bit) : (device.mouse_buttons & ~bit);
+            update_held(evdev);
         } else if ((device.kinds & KIND_KEYBOARD) && event.code <= KEY_MAX) {
             const uint8_t modifier = to_modifier(event.code);
             if (modifier != 0) {
-                evdev.modifiers = pressed ? (evdev.modifiers | modifier) : (evdev.modifiers & ~modifier);
+                device.modifiers = pressed ? (device.modifiers | modifier) : (device.modifiers & ~modifier);
+                update_held(evdev);
                 return;
             }
             KeyboardKeyData data = {};
@@ -298,10 +313,10 @@ void handle_event(EvdevState& evdev, const InputDevice& device, const input_even
             data.alt = (evdev.modifiers & KEYBOARD_MODIFIER_ALT) != 0;
             if (pressed) {
                 data.key = to_key(event.code, (evdev.modifiers & KEYBOARD_MODIFIER_SHIFT) != 0);
-                evdev.pressed_keys[event.code] = data.key;
+                device.pressed_keys[event.code] = data.key;
             } else {
-                data.key = evdev.pressed_keys[event.code];
-                evdev.pressed_keys[event.code] = 0;
+                data.key = device.pressed_keys[event.code];
+                device.pressed_keys[event.code] = 0;
             }
             if (data.key != 0) {
                 push_key(evdev, data);
@@ -379,6 +394,7 @@ int32_t reader_main(void*) {
                 release_state(evdev, device);
                 close(device.fd);
                 device = InputDevice();
+                update_held(evdev);
                 continue;
             }
             for (ssize_t e = 0; e < length / static_cast<ssize_t>(sizeof(input_event)); e++) {

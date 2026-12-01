@@ -164,7 +164,12 @@ static error_t set_flags(GpioDescriptor* descriptor, gpio_flags_t flags) {
         // Without an output value the kernel drives an output low, so an output keeps its level
         gpio_v2_line_values values = {};
         values.mask = 1;
-        if ((line_flags & GPIO_V2_LINE_FLAG_OUTPUT) && ioctl(line_fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &values) == 0) {
+        if (line_flags & GPIO_V2_LINE_FLAG_OUTPUT) {
+            if (ioctl(line_fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &values) != 0) {
+                result = errno_to_error(errno);
+                mutex_unlock(&internal->mutex);
+                return result;
+            }
             line_config.num_attrs = 1;
             line_config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES;
             line_config.attrs[0].attr.values = values.bits & 1;
