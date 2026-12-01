@@ -8,7 +8,6 @@
 
 #include <tactility/check.h>
 #include <tactility/delay.h>
-#include <tactility/file_ops.h>
 #include <tactility/drivers/backlight.h>
 #include <tactility/drivers/display.h>
 #include <tactility/paths.h>
@@ -123,25 +122,13 @@ void destroyLogoWidgets(void*) {
     system_bars_set_statusbar_visible(true);
 }
 
-/** Rasterizes the icons of the launcher, so it shows them right away */
-void loadLauncherIcons(void*) {
+/**
+ * Rasterizes the icons of the launcher, so it shows them right away. Runs on the boot task, as rasterizing needs more
+ * stack than the file operations task has.
+ */
+void loadLauncherIcons() {
     launcher::loadPackageIcons(nullptr);
     launcher::loadSettingsIcons(nullptr);
-}
-
-/** Runs @a work on the file operations task, which also loads the icons for the launcher, and waits for it */
-void runFileOperation(file_ops_work_fn_t work) {
-    TaskEventGroup group {};
-    task_event_group_construct(&group);
-    FileOpsSubscription subscription {};
-    file_ops_tag(&subscription, "Boot");
-    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
-        if (file_ops_queue(work, nullptr, &subscription) == ERROR_NONE) {
-            file_ops_await(&subscription, portMAX_DELAY);
-        }
-        file_ops_unsubscribe(&subscription);
-    }
-    task_event_group_destruct(&group);
 }
 
 /** Reads the size from the IHDR chunk of a PNG image */
@@ -573,7 +560,7 @@ bool bootInit(TickType_t startTime) {
     lvgl_resume_rendering();
     lvgl_unlock();
     LOG_I(TAG, "Loading launcher icons");
-    runFileOperation(loadLauncherIcons);
+    loadLauncherIcons();
 
     size_t total_time = get_millis() - start_time;
     LOG_I(TAG, "Finished in %lu ms", static_cast<uint32_t>(total_time));
