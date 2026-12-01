@@ -37,6 +37,23 @@ error_t app_manager_remove(const char* id);
 error_t app_manager_find_manifest(const char* id, struct AppManifest* out_manifest);
 
 /**
+ * Registers a registered app as a handler for files with @a extension (without the dot, case-insensitive).
+ * app_manager_remove() removes the registration.
+ * @retval ERROR_INVALID_ARGUMENT the extension is empty, longer than APP_FILE_EXTENSION_LENGTH or not alphanumeric
+ * @retval ERROR_NOT_FOUND no manifest with this id is registered
+ * @retval ERROR_NONE on success, also when the app handles the extension already
+ */
+error_t app_manager_add_file_extension(const char* app_id, const char* extension);
+
+/**
+ * Finds the app that handles the extension of the file at @a path. When several apps handle it, the lowest app id wins.
+ * @param[out] out_app_id the app id on success
+ * @retval ERROR_NOT_FOUND the file has no extension or no app handles it
+ * @retval ERROR_NONE on success
+ */
+error_t app_manager_find_file_handler(const char* path, AppId* out_app_id);
+
+/**
  * Calls `@a` visitor once for every registered manifest. Iteration order is unspecified.
  * `@warning` `@a` visitor runs with app-module's internal registry lock held. Do not call any
  * app_manager_*() function from inside `@a` visitor - copy out what you need and act on it after

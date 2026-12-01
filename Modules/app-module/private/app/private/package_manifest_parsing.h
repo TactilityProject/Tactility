@@ -24,6 +24,12 @@ bool app_package_manifest_is_valid_device_id_list(const std::string& value);
 /** Validates a binary filename stem (AppManifestBinding::binary): alphanumeric plus '.', '_', '-'. */
 bool app_package_manifest_is_valid_binary_name(const std::string& value);
 
+/** Validates a file extension without the dot: alphanumeric, up to APP_FILE_EXTENSION_LENGTH characters. */
+bool app_package_manifest_is_valid_extension(const std::string& value);
+
+/** Validates a comma-separated list of file extensions (see app_package_manifest_is_valid_extension()). */
+bool app_package_manifest_is_valid_extension_list(const std::string& value);
+
 /** Copies @a value into @a dest (a fixed-size buffer of @a dest_size bytes, including the NULL
  * terminator) if it fits.
  * @retval false @a value doesn't fit in @a dest_size bytes - @a dest is left untouched */

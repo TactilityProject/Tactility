@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <strings.h>
 #include <ranges>
 #include <unordered_map>
 #include <vector>
@@ -97,10 +98,77 @@ error_t app_manager_remove(const char* id) {
         mutex_unlock(&ledger.mutex);
         return ERROR_NOT_FOUND;
     }
+    std::erase_if(ledger.file_handlers, [id](const AppFileHandler& handler) {
+        return strcmp(handler.app_id, id) == 0;
+    });
     ledger.manifests.erase(iterator);
     mutex_unlock(&ledger.mutex);
 
     return ERROR_NONE;
+}
+
+error_t app_manager_add_file_extension(const char* app_id, const char* extension) {
+    if (!app_package_manifest_is_valid_extension(extension)) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    AppFileHandler handler {};
+    strcpy(handler.extension, extension);
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.manifests.find(app_id);
+    if (iterator == ledger.manifests.end()) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_NOT_FOUND;
+    }
+    memcpy(handler.app_id, iterator->second->id, sizeof(handler.app_id));
+    const bool exists = std::ranges::any_of(ledger.file_handlers, [&handler](const AppFileHandler& existing) {
+        return strcmp(existing.app_id, handler.app_id) == 0 && strcasecmp(existing.extension, handler.extension) == 0;
+    });
+    if (!exists) {
+        ledger.file_handlers.push_back(handler);
+    }
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
+void app_manager_add_file_extensions(const AppManifestBinding* binding) {
+    const std::string extensions = binding->extensions;
+    size_t start = 0;
+    while (start < extensions.size()) {
+        auto end = extensions.find(',', start);
+        if (end == std::string::npos) {
+            end = extensions.size();
+        }
+        const auto extension = extensions.substr(start, end - start);
+        if (app_manager_add_file_extension(binding->manifest.id, extension.c_str()) != ERROR_NONE) {
+            LOG_W(TAG, "Failed to register extension '%s' of %s", extension.c_str(), binding->manifest.id);
+        }
+        start = end + 1;
+    }
+}
+
+error_t app_manager_find_file_handler(const char* path, AppId* out_app_id) {
+    const char* name = strrchr(path, '/');
+    name = name == nullptr ? path : name + 1;
+    const char* dot = strrchr(name, '.');
+    if (dot == nullptr) {
+        return ERROR_NOT_FOUND;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    const AppFileHandler* found = nullptr;
+    for (const auto& handler : ledger.file_handlers) {
+        if (strcasecmp(handler.extension, dot + 1) == 0 && (found == nullptr || strcmp(handler.app_id, found->app_id) < 0)) {
+            found = &handler;
+        }
+    }
+    if (found != nullptr) {
+        memcpy(*out_app_id, found->app_id, sizeof(AppId));
+    }
+    mutex_unlock(&ledger.mutex);
+    return found != nullptr ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
 error_t app_manager_find_manifest(const char* id, AppManifest* out_manifest) {
@@ -477,6 +545,7 @@ void app_manager_install_path_scan(void) {
     std::vector<std::string> new_package_ids;
     std::vector<PackageManifest> new_packages;
     std::vector<std::vector<std::string>> new_module_binaries;
+    std::vector<std::vector<AppManifestBinding, tt::OptExternalAllocator<AppManifestBinding>>> new_bindings;
     for (const auto& app_dir : found_app_dirs) {
         auto manifest_path = app_dir + "/manifest.properties";
         if (!app_fs_is_file(manifest_path)) {
@@ -509,6 +578,7 @@ void app_manager_install_path_scan(void) {
         new_package_ids.emplace_back(package.id);
         new_packages.push_back(package);
         new_module_binaries.push_back(std::move(module_binaries));
+        new_bindings.push_back(std::move(app_bindings));
         new_records.push_back(std::move(record));
     }
 
@@ -578,6 +648,12 @@ void app_manager_install_path_scan(void) {
             }
             app_manager_remove_package(new_packages[r].id);
             continue;
+        }
+
+        if (app_package_manifest_is_compatible(&new_packages[r])) {
+            for (const auto& binding : new_bindings[r]) {
+                app_manager_add_file_extensions(&binding);
+            }
         }
 
         added_package_ids.push_back(new_package_ids[r]);

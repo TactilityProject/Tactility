@@ -3,6 +3,7 @@
 #include <tactility/check.h>
 #include <app/execute.h>
 #include <app/install.h>
+#include <app/manager.h>
 #include <app/start.h>
 #include <app/stream.h>
 
@@ -221,6 +222,16 @@ void runWork(void* context) {
     delete job;
 }
 
+// Starting the app that handles a file can load that app from a file
+void startFileWork(void* context) {
+    auto* job = static_cast<RunJob*>(context);
+    AppInstanceId instance_id = 0;
+    if (app_start_file(job->path.c_str(), &instance_id) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to open %s", job->path.c_str());
+    }
+    delete job;
+}
+
 } // namespace
 
 void View::beginOperation() {
@@ -348,6 +359,8 @@ void View::viewFile(const ::std::string& path, const ::std::string& filename) {
         if (dialog::alert(appInstanceId, tr("Install?"), message, { tr("Yes"), tr("No") }, onAlertClosed, this) != ERROR_NONE) {
             dialogOwner = DialogOwner::None;
         }
+    } else if (AppId handler {}; app_manager_find_file_handler(file_path.c_str(), &handler) == ERROR_NONE) {
+        startFile(file_path);
     } else if (isSupportedImageFile(filename)) {
         imageviewer::start(file_path);
     } else if (isSupportedTextFile(filename)) {
@@ -359,6 +372,14 @@ void View::viewFile(const ::std::string& path, const ::std::string& filename) {
     }
 
     onNavigate();
+}
+
+void View::startFile(const ::std::string& file_path) {
+    auto* job = new (::std::nothrow) RunJob { appInstanceId, file_path };
+    if (job == nullptr || file_ops_queue(startFileWork, job, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue opening %s", file_path.c_str());
+        delete job;
+    }
 }
 
 void View::runFile(const ::std::string& file_path) {
