@@ -2,7 +2,7 @@
 
 #
 # Usage: release-linux-desktop.sh [builddir] [target_path]
-# Example: release-linux-desktop.sh build-linux-arm64 release/Tactility-linux-desktop-arm64
+# Example: release-linux-desktop.sh build-linux-aarch64 release/Tactility-linux-desktop-aarch64
 # Description: Releases the linux-desktop build files in the specified folder.
 #
 

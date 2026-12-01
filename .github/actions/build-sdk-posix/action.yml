@@ -55,11 +55,11 @@ runs:
     - name: 'Cross Build'
       if: ${{ inputs.cross_platform == 'linux-aarch64' }}
       shell: bash
-      run: Buildscripts/build-linux-arm64.sh simulator build-sdk-linux-arm64 TactilityKernel lvgl minitar minmea $(cat Buildscripts/release-sdk-modules.txt)
+      run: Buildscripts/build-linux.sh aarch64 simulator build-sdk-linux-aarch64 TactilityKernel lvgl minitar minmea $(cat Buildscripts/release-sdk-modules.txt)
     - name: 'Cross Release'
       if: ${{ inputs.cross_platform == 'linux-aarch64' }}
       shell: bash
-      run: python3 Buildscripts/release-sdk-posix.py release/TactilitySDK build-sdk-linux-arm64 Buildscripts/linux-arm64
+      run: python3 Buildscripts/release-sdk-posix.py release/TactilitySDK build-sdk-linux-aarch64 Buildscripts/linux
     - name: 'Test Integration Prep'
       shell: bash
       env:

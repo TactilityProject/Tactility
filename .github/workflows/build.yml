@@ -65,7 +65,10 @@ jobs:
         with:
           os_name: ${{ matrix.target.os_name }}
           architecture: ${{ matrix.target.architecture }}
-  BuildLinuxDesktopArm64:
+  BuildLinuxDesktop:
+    strategy:
+      matrix:
+        architecture: [ aarch64, x86_64 ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -74,20 +77,21 @@ jobs:
           submodules: recursive
       # The container's sysroot stage runs arm64 packages
       - uses: docker/setup-qemu-action@v3
+        if: ${{ matrix.architecture == 'aarch64' }}
         with:
           platforms: arm64
       - name: "Build"
-        run: Buildscripts/build-linux-arm64.sh linux-desktop build-linux-arm64
+        run: Buildscripts/build-linux.sh ${{ matrix.architecture }} linux-desktop build-linux-${{ matrix.architecture }}
       - name: "Release"
         # A tarball keeps the executable permissions, which artifacts drop
         run: |
-          Buildscripts/release-linux-desktop.sh build-linux-arm64 release/Tactility-linux-desktop-arm64
-          tar -czf release/Tactility-linux-desktop-arm64.tar.gz -C release Tactility-linux-desktop-arm64
+          Buildscripts/release-linux-desktop.sh build-linux-${{ matrix.architecture }} release/Tactility-linux-desktop-${{ matrix.architecture }}
+          tar -czf release/Tactility-linux-desktop-${{ matrix.architecture }}.tar.gz -C release Tactility-linux-desktop-${{ matrix.architecture }}
       - name: "Upload Artifact"
         uses: actions/upload-artifact@v4
         with:
-          name: Tactility-linux-desktop-arm64
-          path: release/Tactility-linux-desktop-arm64.tar.gz
+          name: Tactility-linux-desktop-${{ matrix.architecture }}
+          path: release/Tactility-linux-desktop-${{ matrix.architecture }}.tar.gz
   BuildTools:
     runs-on: ubuntu-latest
     steps:

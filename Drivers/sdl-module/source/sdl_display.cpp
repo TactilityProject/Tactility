@@ -180,7 +180,7 @@ static bool sdl_display_lazy_init(Device* device, SdlDisplayInternal* internal) 
     // Only the window's initial on-screen footprint scales here - the render/logical resolution
     // (config->horizontal_resolution/vertical_resolution, used below for the texture and
     // SDL_RenderSetLogicalSize()) is unaffected, same as any other resize the user does by hand.
-    const float dpi_scale = sdl_display_get_dpi_scale();
+    const float dpi_scale = config->native_pixels ? 1.0f : sdl_display_get_dpi_scale();
     internal->shown_swap_xy = internal->requested_swap_xy.load();
     int view_width, view_height;
     sdl_display_compute_view_size(config, internal->shown_swap_xy, &view_width, &view_height);

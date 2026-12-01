@@ -157,11 +157,18 @@ static LoadResult loadUnlocked(DisplaySettings& settings) {
     return LoadResult::Loaded;
 }
 
+#ifdef ESP_PLATFORM
+constexpr uint8_t DEFAULT_BACKLIGHT_DUTY = 200;
+#else
+// The screen of a computer has its own brightness setting
+constexpr uint8_t DEFAULT_BACKLIGHT_DUTY = 255;
+#endif
+
 DisplaySettings getDefault() {
     return DisplaySettings {
         .orientation = getDefaultOrientation(),
         .gammaCurve = 1,
-        .backlightDuty = 200,
+        .backlightDuty = DEFAULT_BACKLIGHT_DUTY,
         .autoRotateEnabled = false
     };
 }

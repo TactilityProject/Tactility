@@ -36,7 +36,7 @@ def main():
     if len(sys.argv) < 2:
         print("Usage: release-sdk-posix.py [target_path] [build_path] [toolchain_path]")
         print("Example: release-sdk-posix.py release/TactilitySDK")
-        print("Example: release-sdk-posix.py release/TactilitySDK build-linux-arm64 Buildscripts/linux-arm64")
+        print("Example: release-sdk-posix.py release/TactilitySDK build-sdk-linux-aarch64 Buildscripts/linux")
         print("  build_path: the POSIX build to package, buildsim by default")
         print("  toolchain_path: the container recipe of a cross build, which tt uses to build apps")
         sys.exit(1)

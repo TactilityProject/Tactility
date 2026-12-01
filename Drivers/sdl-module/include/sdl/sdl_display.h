@@ -18,6 +18,8 @@ struct SdlDisplayConfig {
     bool grayscale;
     /** The window covers the whole desktop of its display */
     bool fullscreen;
+    /** One pixel of the display is one pixel of the screen. Otherwise the window has the physical size of the display at the DPI of the screen. */
+    bool native_pixels;
 };
 
 /**

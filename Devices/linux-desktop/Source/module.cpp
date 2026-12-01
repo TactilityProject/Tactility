@@ -128,7 +128,8 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
             linux_desktop::getWidth(),
             linux_desktop::getHeight(),
             false,
-            linux_desktop::isFullscreen()
+            linux_desktop::isFullscreen(),
+            true
         };
         construct_add_start(&display_device, device, "display0", &sdl_display_config, "tactility,sdl-display");
         construct_add_start(&backlight_device, &display_device, "backlight0", nullptr, "tactility,sdl-backlight");
