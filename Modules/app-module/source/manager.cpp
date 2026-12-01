@@ -107,45 +107,50 @@ error_t app_manager_remove(const char* id) {
     return ERROR_NONE;
 }
 
-error_t app_manager_add_file_extension(const char* app_id, const char* extension) {
-    if (!app_package_manifest_is_valid_extension(extension)) {
+error_t app_manager_set_file_extensions(const char* app_id, const char* extensions) {
+    if (extensions[0] != '\0' && !app_package_manifest_is_valid_extension_list(extensions)) {
         return ERROR_INVALID_ARGUMENT;
     }
-    AppFileHandler handler {};
-    strcpy(handler.extension, extension);
 
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
-    auto iterator = ledger.manifests.find(app_id);
-    if (iterator == ledger.manifests.end()) {
+    if (!ledger.manifests.contains(app_id)) {
         mutex_unlock(&ledger.mutex);
         return ERROR_NOT_FOUND;
     }
-    memcpy(handler.app_id, iterator->second->id, sizeof(handler.app_id));
-    const bool exists = std::ranges::any_of(ledger.file_handlers, [&handler](const AppFileHandler& existing) {
-        return strcmp(existing.app_id, handler.app_id) == 0 && strcasecmp(existing.extension, handler.extension) == 0;
+    std::erase_if(ledger.file_handlers, [app_id](const AppFileHandler& handler) {
+        return strcmp(handler.app_id, app_id) == 0;
     });
-    if (!exists) {
-        ledger.file_handlers.push_back(handler);
+    if (extensions[0] != '\0') {
+        AppFileHandler& handler = ledger.file_handlers.emplace_back();
+        strncpy(handler.app_id, app_id, sizeof(handler.app_id) - 1);
+        handler.extensions = extensions;
     }
     mutex_unlock(&ledger.mutex);
     return ERROR_NONE;
 }
 
-void app_manager_add_file_extensions(const AppManifestBinding* binding) {
-    const std::string extensions = binding->extensions;
+void app_manager_set_file_extensions_of(const AppManifestBinding* binding) {
+    if (binding->extensions[0] != '\0' && app_manager_set_file_extensions(binding->manifest.id, binding->extensions) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to register the extensions of %s", binding->manifest.id);
+    }
+}
+
+/** Whether the comma-separated @a extensions contain @a extension, ignoring case */
+static bool contains_extension(const tt::std::string& extensions, const char* extension) {
+    const size_t length = strlen(extension);
     size_t start = 0;
-    while (start < extensions.size()) {
-        auto end = extensions.find(',', start);
-        if (end == std::string::npos) {
+    while (start <= extensions.size()) {
+        size_t end = extensions.find(',', start);
+        if (end == tt::std::string::npos) {
             end = extensions.size();
         }
-        const auto extension = extensions.substr(start, end - start);
-        if (app_manager_add_file_extension(binding->manifest.id, extension.c_str()) != ERROR_NONE) {
-            LOG_W(TAG, "Failed to register extension '%s' of %s", extension.c_str(), binding->manifest.id);
+        if (end - start == length && strncasecmp(extensions.c_str() + start, extension, length) == 0) {
+            return true;
         }
         start = end + 1;
     }
+    return false;
 }
 
 error_t app_manager_find_file_handler(const char* path, AppId* out_app_id) {
@@ -160,7 +165,7 @@ error_t app_manager_find_file_handler(const char* path, AppId* out_app_id) {
     mutex_lock(&ledger.mutex);
     const AppFileHandler* found = nullptr;
     for (const auto& handler : ledger.file_handlers) {
-        if (strcasecmp(handler.extension, dot + 1) == 0 && (found == nullptr || strcmp(handler.app_id, found->app_id) < 0)) {
+        if ((found == nullptr || strcmp(handler.app_id, found->app_id) < 0) && contains_extension(handler.extensions, dot + 1)) {
             found = &handler;
         }
     }
@@ -652,7 +657,7 @@ void app_manager_install_path_scan(void) {
 
         if (app_package_manifest_is_compatible(&new_packages[r])) {
             for (const auto& binding : new_bindings[r]) {
-                app_manager_add_file_extensions(&binding);
+                app_manager_set_file_extensions_of(&binding);
             }
         }
 

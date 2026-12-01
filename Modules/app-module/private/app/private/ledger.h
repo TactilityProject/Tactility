@@ -9,6 +9,7 @@
 #include <app/private/fd_table.h>
 
 #include <tactility/Allocator.hpp>
+#include <tactility/std/string.hpp>
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/recursive_mutex.h>
@@ -100,10 +101,11 @@ struct AppPackageListener {
     void* context;
 };
 
-/** An app that opens files with an extension, see app_manager_add_file_extension(). */
+/** An app that opens files with certain extensions, see app_manager_set_file_extensions() */
 struct AppFileHandler {
-    char extension[APP_FILE_EXTENSION_LENGTH + 1];
     AppId app_id;
+    /** Comma-separated, without dots, e.g. "txt,md" */
+    tt::std::string extensions;
 };
 
 struct AppLedger {

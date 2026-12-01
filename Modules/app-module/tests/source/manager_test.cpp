@@ -780,27 +780,42 @@ TEST_CASE("app_manager_find_file_handler finds the app that handles an extension
     REQUIRE_EQ(app_manager_add(&viewer), ERROR_NONE);
     REQUIRE_EQ(app_manager_add(&editor), ERROR_NONE);
 
-    CHECK_EQ(app_manager_add_file_extension("test.handler.missing", "lua"), ERROR_NOT_FOUND);
-    CHECK_EQ(app_manager_add_file_extension("test.handler.viewer", ""), ERROR_INVALID_ARGUMENT);
-    CHECK_EQ(app_manager_add_file_extension("test.handler.viewer", ".lua"), ERROR_INVALID_ARGUMENT);
-    REQUIRE_EQ(app_manager_add_file_extension("test.handler.viewer", "lua"), ERROR_NONE);
-    CHECK_EQ(app_manager_add_file_extension("test.handler.viewer", "LUA"), ERROR_NONE);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.missing", "lua"), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.viewer", ","), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.viewer", ".lua"), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua,"), ERROR_INVALID_ARGUMENT);
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua,txt,c"), ERROR_NONE);
 
     AppId found {};
     CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.LUA", &found), ERROR_NONE);
     CHECK_EQ(std::string(found), "test.handler.viewer");
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.txt", &found), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.c", &found), ERROR_NONE);
     CHECK_EQ(app_manager_find_file_handler("/sdcard/hello", &found), ERROR_NOT_FOUND);
     CHECK_EQ(app_manager_find_file_handler("/sdcard.lua/hello", &found), ERROR_NOT_FOUND);
     CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.png", &found), ERROR_NOT_FOUND);
+    // Part of a listed extension doesn't match
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.lu", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.cc", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.", &found), ERROR_NOT_FOUND);
+
+    // Setting the extensions again replaces them
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua"), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("hello.txt", &found), ERROR_NOT_FOUND);
 
     // The lowest app id wins, and the other handler takes over when it is removed
-    REQUIRE_EQ(app_manager_add_file_extension("test.handler.editor", "lua"), ERROR_NONE);
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.editor", "md,lua"), ERROR_NONE);
     CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NONE);
     CHECK_EQ(std::string(found), "test.handler.editor");
     app_manager_remove("test.handler.editor");
     CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NONE);
     CHECK_EQ(std::string(found), "test.handler.viewer");
 
+    // An empty list removes the extensions
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", ""), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NOT_FOUND);
+
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua"), ERROR_NONE);
     app_manager_remove("test.handler.viewer");
     CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NOT_FOUND);
 }
@@ -810,7 +825,7 @@ TEST_CASE("app_start_file starts the handler with the file as its argument") {
 
     AppManifest runner { "test.handler.runner", "Runner", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
     REQUIRE_EQ(app_manager_add(&runner), ERROR_NONE);
-    REQUIRE_EQ(app_manager_add_file_extension("test.handler.runner", "lua"), ERROR_NONE);
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.runner", "lua"), ERROR_NONE);
 
     AppInstanceId instance_id = 0;
     CHECK_EQ(app_start_file("/sdcard/hello.txt", &instance_id), ERROR_NOT_FOUND);

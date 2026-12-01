@@ -75,7 +75,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_manager_stop),
     DEFINE_MODULE_SYMBOL(app_manager_get_state),
     DEFINE_MODULE_SYMBOL(app_manager_find_manifest),
-    DEFINE_MODULE_SYMBOL(app_manager_add_file_extension),
+    DEFINE_MODULE_SYMBOL(app_manager_set_file_extensions),
     DEFINE_MODULE_SYMBOL(app_manager_find_file_handler),
     DEFINE_MODULE_SYMBOL(app_manager_for_each_manifest),
     DEFINE_MODULE_SYMBOL(app_manager_add),

@@ -37,13 +37,14 @@ error_t app_manager_remove(const char* id);
 error_t app_manager_find_manifest(const char* id, struct AppManifest* out_manifest);
 
 /**
- * Registers a registered app as a handler for files with @a extension (without the dot, case-insensitive).
- * app_manager_remove() removes the registration.
- * @retval ERROR_INVALID_ARGUMENT the extension is empty, longer than APP_FILE_EXTENSION_LENGTH or not alphanumeric
+ * Sets the extensions of the files that a registered app opens, replacing the ones it had.
+ * app_manager_remove() removes them.
+ * @param[in] extensions comma-separated, without dots and case-insensitive, e.g. "txt,md". Empty removes them.
+ * @retval ERROR_INVALID_ARGUMENT an extension is empty, longer than APP_FILE_EXTENSION_LENGTH or not alphanumeric
  * @retval ERROR_NOT_FOUND no manifest with this id is registered
- * @retval ERROR_NONE on success, also when the app handles the extension already
+ * @retval ERROR_NONE on success
  */
-error_t app_manager_add_file_extension(const char* app_id, const char* extension);
+error_t app_manager_set_file_extensions(const char* app_id, const char* extensions);
 
 /**
  * Finds the app that handles the extension of the file at @a path. When several apps handle it, the lowest app id wins.

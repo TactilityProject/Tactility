@@ -25,8 +25,6 @@
 
 #include <Tactility/app/files/SupportedFiles.h>
 #include <Tactility/app/dialog/Dialog.h>
-#include <Tactility/app/imageviewer/ImageViewer.h>
-#include <Tactility/app/notes/Notes.h>
 #include <Tactility/file/File.h>
 #include <Tactility/StringUtils.h>
 #include <Tactility/i18n/Localisation.h>
@@ -361,10 +359,6 @@ void View::viewFile(const ::std::string& path, const ::std::string& filename) {
         }
     } else if (AppId handler {}; app_manager_find_file_handler(file_path.c_str(), &handler) == ERROR_NONE) {
         startFile(file_path);
-    } else if (isSupportedImageFile(filename)) {
-        imageviewer::start(file_path);
-    } else if (isSupportedTextFile(filename)) {
-        notes::start(file_path);
     } else if (isExecutable(filename)) {
         runFile(file_path);
     } else {
@@ -584,8 +578,9 @@ void View::onDirEntryLongPressed(const ::std::string& name) {
 
 bool View::canOpen(const dirent& dir_entry) const {
     const ::std::string name = dir_entry.d_name;
+    AppId handler {};
     return dir_entry.d_type == file::TT_DT_DIR || dir_entry.d_type == file::TT_DT_CHR ||
-        isSupportedAppFile(name) || isSupportedImageFile(name) || isSupportedTextFile(name) || isExecutable(name);
+        isSupportedAppFile(name) || isExecutable(name) || app_manager_find_file_handler(name.c_str(), &handler) == ERROR_NONE;
 }
 
 void View::showEntryMenu(const dirent& dir_entry) {
