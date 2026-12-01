@@ -169,6 +169,11 @@ struct AudioStreamData {
     Device* input_reservation_codec = nullptr;
     Device* output_reservation_codec = nullptr;
 
+    // A codec whose detached handle closed while an open of this direction reserved it. The handle left it open
+    // for that open, which closes it when it fails. See close_stream().
+    Device* input_deferred_close_codec = nullptr;
+    Device* output_deferred_close_codec = nullptr;
+
     // The audio-stream device this state belongs to; used by on_codec_device_event (which
     // only receives the state as context) for notify_change(). Nulled during stop_device so
     // a late listener invocation becomes a no-op.
@@ -192,6 +197,37 @@ void notify_change(AudioStreamData* data, Device* device, AudioCodecDirection di
 }
 
 #define GET_DATA(device) (static_cast<AudioStreamData*>(device_get_driver_data(device)))
+
+/** @return true when an open stream other than @a except, or an open that reserved it, uses @a codec. Requires the mutex. */
+bool is_codec_owned(const AudioStreamData* data, const Device* codec, const AudioStreamHandleImpl* except) {
+    auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+    for (auto* other : { data->open_input, data->open_output }) {
+        if (other != nullptr && other != reservation && other != except && other->codec == codec) {
+            return true;
+        }
+    }
+    return data->input_reservation_codec == codec || data->output_reservation_codec == codec;
+}
+
+/**
+ * Ends the reservation of a failed open. The codec is closed when a detached handle left it open for this open
+ * and nothing else uses it.
+ */
+void release_failed_reservation(AudioStreamData* data, bool is_input, Device* codec) {
+    AudioStreamHandleImpl** slot = is_input ? &data->open_input : &data->open_output;
+    Device** reservation_codec = is_input ? &data->input_reservation_codec : &data->output_reservation_codec;
+    Device** deferred = is_input ? &data->input_deferred_close_codec : &data->output_deferred_close_codec;
+    auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    if (*slot == reservation) { *slot = nullptr; }
+    *reservation_codec = nullptr;
+    const bool must_close = *deferred == codec && !is_codec_owned(data, codec, nullptr);
+    *deferred = nullptr;
+    xSemaphoreGive(data->mutex);
+    if (must_close) {
+        audio_codec_close(codec);
+    }
+}
 
 struct CodecSearchContext {
     AudioCodecDirection wanted_direction;
@@ -536,10 +572,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
 
     uint32_t codec_rate = 0;
     if (audio_codec_get_native_sample_rate(codec, direction, &codec_rate) != ERROR_NONE || codec_rate == 0) {
-        xSemaphoreTake(data->mutex, portMAX_DELAY);
-        if (*slot == reservation) { *slot = nullptr; }
-        *reservation_codec = nullptr;
-        xSemaphoreGive(data->mutex);
+        release_failed_reservation(data, is_input, codec);
         return ERROR_RESOURCE;
     }
 
@@ -560,10 +593,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
 
     if (audio_codec_open(codec, &codec_config) != ERROR_NONE) {
         LOG_E(TAG, "Failed to open codec for %s", is_input ? "input" : "output");
-        xSemaphoreTake(data->mutex, portMAX_DELAY);
-        if (*slot == reservation) { *slot = nullptr; }
-        *reservation_codec = nullptr;
-        xSemaphoreGive(data->mutex);
+        release_failed_reservation(data, is_input, codec);
         return ERROR_RESOURCE;
     }
 
@@ -598,6 +628,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
         xSemaphoreTake(data->mutex, portMAX_DELAY);
         if (*slot == reservation) { *slot = nullptr; }
         *reservation_codec = nullptr;
+        (is_input ? data->input_deferred_close_codec : data->output_deferred_close_codec) = nullptr;
         xSemaphoreGive(data->mutex);
         return ERROR_OUT_OF_MEMORY;
     }
@@ -613,6 +644,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
             *slot = nullptr;
         }
         *reservation_codec = nullptr;
+        (is_input ? data->input_deferred_close_codec : data->output_deferred_close_codec) = nullptr;
         xSemaphoreGive(data->mutex);
         audio_codec_close(codec);
         vSemaphoreDelete(handle->drain_semaphore);
@@ -621,6 +653,8 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
     }
     *slot = handle;
     *reservation_codec = nullptr;
+    // The new stream owns the codec that a detached handle left open for it
+    (is_input ? data->input_deferred_close_codec : data->output_deferred_close_codec) = nullptr;
     xSemaphoreGive(data->mutex);
 
     *out_handle = handle;
@@ -877,17 +911,16 @@ error_t close_stream(AudioStreamHandle handle_base) {
     // that's about to dangle.
     Device* codec = handle->codec;
     // A handle that a re-bind detached can share its codec with a newer stream, e.g. after switching away from
-    // the codec and back. That stream owns the codec now, so it stays open.
-    if (handle->listener_closed && codec != nullptr) {
-        auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
-        for (auto* other : { data->open_input, data->open_output }) {
-            if (other != nullptr && other != reservation && other != handle && other->codec == codec) {
-                codec = nullptr;
-            }
+    // the codec and back. That stream owns the codec now, so it stays open. An open that only reserved it
+    // closes it when it fails.
+    if (handle->listener_closed && codec != nullptr && is_codec_owned(data, codec, handle)) {
+        if (data->input_reservation_codec == codec) {
+            data->input_deferred_close_codec = codec;
         }
-        if (data->input_reservation_codec == handle->codec || data->output_reservation_codec == handle->codec) {
-            codec = nullptr;
+        if (data->output_reservation_codec == codec) {
+            data->output_deferred_close_codec = codec;
         }
+        codec = nullptr;
     }
     xSemaphoreGive(data->mutex);
 
