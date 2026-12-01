@@ -22,8 +22,8 @@ def print_help():
     print("")
     print("Options:")
     print("  --index-only                   Upload only index.json")
-    print(f"  --keep-builds N                Keep the app images of the N newest builds per device (default {DEFAULT_KEEP_BUILDS})")
-    print("  --no-cleanup                   Don't delete app images of older builds")
+    print(f"  --keep-builds N                Keep the files of the N newest builds per device (default {DEFAULT_KEEP_BUILDS})")
+    print("  --no-cleanup                   Don't delete the files of older builds")
 
 def exit_with_error(message):
     print_error(message)
@@ -37,10 +37,10 @@ def get_upload_args(file_name: str):
 
 def select_obsolete(objects: list, device_id: str, current_file: str, keep: int) -> list:
     """
-    The app images of a device that can be deleted. Every build has an image named <device>-<build id>-<name>.
+    The files of a device that can be deleted. Every build has files named <device>-<build id>-<name>.
     @param objects (key, last modified) of the files in the channel's folder, keys without the folder
-    @param current_file the image that the new manifest refers to, which is always kept
-    @return the keys to delete: images beyond the newest `keep` builds. The image named <device>-<name>, without a build id, counts as a build too.
+    @param current_file the file that a new manifest refers to, which is always kept
+    @return the keys to delete: the files with the same name beyond the newest `keep` builds. The file named <device>-<name>, without a build id, counts as a build too.
     """
     prefix = f"{device_id}-"
     if not current_file.startswith(prefix):
@@ -60,20 +60,34 @@ def select_obsolete(objects: list, device_id: str, current_file: str, keep: int)
     )
     return [key for key, _ in images[max(keep - 1, 0):]]
 
+def list_objects(s3, folder: str) -> list:
+    """@return (key, last modified) of the files in the folder, keys without the folder"""
+    objects = []
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=folder):
+        objects.extend((item["Key"][len(folder):], item["LastModified"]) for item in page.get("Contents", []))
+    return objects
+
+def get_current_files(path: str, device_id: str) -> set:
+    """The files that the new OTA manifest and installer manifest of a device refer to"""
+    with open(os.path.join(path, f"{device_id}-ota.json")) as ota_manifest_file:
+        files = {json.load(ota_manifest_file)["file"]}
+    with open(os.path.join(path, f"{device_id}.json")) as manifest_file:
+        for build in json.load(manifest_file)["builds"]:
+            files.update(part["path"] for part in build["parts"])
+    return files
+
 def clean_up(s3, path: str, version: str, keep: int):
-    """Deletes the app images of older builds. A failure is only reported, as the upload succeeded already."""
+    """Deletes the files of older builds. A failure is only reported, as the upload succeeded already."""
     folder = f"firmware/{version}/"
     try:
-        objects = []
-        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=folder):
-            objects.extend((item["Key"][len(folder):], item["LastModified"]) for item in page.get("Contents", []))
+        objects = list_objects(s3, folder)
         obsolete = []
         for file_name in sorted(os.listdir(path)):
             if not file_name.endswith("-ota.json"):
                 continue
-            with open(os.path.join(path, file_name)) as manifest_file:
-                current_file = json.load(manifest_file)["file"]
-            obsolete.extend(select_obsolete(objects, file_name.removesuffix("-ota.json"), current_file, keep))
+            device_id = file_name.removesuffix("-ota.json")
+            for current_file in sorted(get_current_files(path, device_id)):
+                obsolete.extend(select_obsolete(objects, device_id, current_file, keep))
         deleted = 0
         for start in range(0, len(obsolete), 1000):
             batch = obsolete[start:start + 1000]
@@ -85,9 +99,9 @@ def clean_up(s3, path: str, version: str, keep: int):
             for error in errors:
                 print_warning(f"Failed to delete {error.get('Key')}: {error.get('Code')} {error.get('Message')}")
             deleted += len(batch) - len(errors)
-        print(f"Deleted {deleted}/{len(obsolete)} app images of older builds")
+        print(f"Deleted {deleted}/{len(obsolete)} files of older builds")
     except Exception as e:
-        print_warning(f"Failed to delete the app images of older builds: {str(e)}")
+        print_warning(f"Failed to delete the files of older builds: {str(e)}")
 
 def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: str, cloudflare_token_value: str, index_only: bool, keep_builds: int, cleanup: bool):
     if not os.path.exists(path):
@@ -101,11 +115,20 @@ def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: 
     )
     # The manifests go last, so a device never finds a manifest that refers to a binary that isn't uploaded yet
     files_to_upload = sorted(os.listdir(path), key=lambda name: name.endswith(".json"))
+    # Only the manifests are replaced. The other files have the build in their name, so an existing file is from the same build.
+    try:
+        existing = {key for key, _ in list_objects(s3, f"firmware/{version}/")} if not index_only else set()
+    except Exception as e:
+        exit_with_error(f"Failed to list the existing files: {str(e)}")
     counter = 1
     total = len(files_to_upload)
     for file_name in files_to_upload:
         if not index_only or file_name == 'index.json':
             object_path = f"firmware/{version}/{file_name}"
+            if not file_name.endswith(".json") and file_name in existing:
+                print(f"[{counter}/{total}] Skipping {file_name}: {object_path} exists already")
+                counter += 1
+                continue
             print(f"[{counter}/{total}] Uploading {file_name} to {object_path}")
             file_path = os.path.join(path, file_name)
             try:
