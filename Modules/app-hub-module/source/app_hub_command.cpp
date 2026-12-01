@@ -18,6 +18,7 @@ constexpr size_t DESCRIPTION_MAX_SIZE = 2048;
 static void print_usage() {
     printf(
         "usage: apphub <command>\n"
+        "  list\n"
         "  refresh\n"
         "  search [query]\n"
         "  updates\n"
@@ -132,8 +133,14 @@ static int command_refresh() {
     return 0;
 }
 
-static int command_search(int argc, char* argv[], bool updates_only) {
-    if (argc > 3 || (updates_only && argc > 2)) {
+enum class SearchFilter {
+    All,
+    Installed,
+    Updates
+};
+
+static int command_search(int argc, char* argv[], SearchFilter filter) {
+    if (argc > 3 || (filter != SearchFilter::All && argc > 2)) {
         print_usage();
         return 1;
     }
@@ -141,14 +148,25 @@ static int command_search(int argc, char* argv[], bool updates_only) {
     const auto apps = search(argc == 3 ? argv[2] : nullptr);
     size_t count = 0;
     for (const auto& app : apps) {
-        if (!updates_only || app.update_available) {
-            print_app(app);
-            count++;
+        if ((filter == SearchFilter::Installed && !app.installed) || (filter == SearchFilter::Updates && !app.update_available)) {
+            continue;
         }
+        print_app(app);
+        count++;
     }
     if (count == 0) {
-        printf(updates_only ? "No updates available\n" : "No apps found. Run 'apphub refresh' to download the catalog.\n");
-    } else if (!updates_only) {
+        switch (filter) {
+            case SearchFilter::All:
+                printf("No apps found. Run 'apphub refresh' to download the catalog.\n");
+                break;
+            case SearchFilter::Installed:
+                printf("No apps installed\n");
+                break;
+            case SearchFilter::Updates:
+                printf("No updates available\n");
+                break;
+        }
+    } else if (filter != SearchFilter::Updates) {
         printf("(* = installed, ^ = update available)\n");
     }
     return 0;
@@ -392,12 +410,14 @@ static int32_t app_hub_command_main(int argc, char* argv[]) {
     }
 
     const char* command = argv[1];
-    if (strcmp(command, "refresh") == 0) {
+    if (strcmp(command, "list") == 0) {
+        return command_search(argc, argv, SearchFilter::Installed);
+    } else if (strcmp(command, "refresh") == 0) {
         return command_refresh();
     } else if (strcmp(command, "search") == 0) {
-        return command_search(argc, argv, false);
+        return command_search(argc, argv, SearchFilter::All);
     } else if (strcmp(command, "updates") == 0) {
-        return command_search(argc, argv, true);
+        return command_search(argc, argv, SearchFilter::Updates);
     } else if (strcmp(command, "info") == 0) {
         return command_info(argc, argv);
     } else if (strcmp(command, "install") == 0) {
