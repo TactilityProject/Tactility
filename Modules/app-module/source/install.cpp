@@ -4,6 +4,7 @@
 #include <app/manager.h>
 #include <app/package_manifest.h>
 
+#include <app/private/binary_path.h>
 #include <app/private/fs.h>
 #include <app/private/ledger.h>
 #include <app/private/manager_internal.h>
@@ -440,6 +441,14 @@ static error_t install_package(const char* source_path) {
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
         return ERROR_INVALID_ARGUMENT;
+    }
+
+    // A package with binaries needs them for this platform, whatever its manifest claims
+    if (app_fs_is_directory(staging_path + "/bin") && !app_fs_is_directory(app_resolve_platform_binary_directory(staging_path))) {
+        LOG_E(TAG, "Install failed: %s has no binaries for this platform", package.id);
+        delete_recursively(staging_path);
+        release_staging_lock(staging_path);
+        return ERROR_NOT_SUPPORTED;
     }
 
     auto& registry = install_registry();

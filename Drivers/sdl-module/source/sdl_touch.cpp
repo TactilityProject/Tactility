@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sdl_input.h"
+#include <sdl/sdl_input.h>
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -51,8 +51,6 @@ static const TouchApi sdl_touch_api = {
     .set_mirror_y = nullptr,
     .get_mirror_y = nullptr,
 };
-
-extern Module simulator_module;
 
 Driver sdl_touch_driver = {
     .name = "sdl-touch",

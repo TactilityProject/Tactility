@@ -12,6 +12,8 @@ struct LvglMouseCtx {
     int32_t x = 0;
     int32_t y = 0;
     lv_obj_t* cursor = nullptr;
+    /** Some keyboards report a mouse that never moves, so the mouse is ignored until it moves */
+    bool moved = false;
 };
 
 static inline int32_t clamp(int32_t value, int32_t min_value, int32_t max_value) {
@@ -34,6 +36,17 @@ static void lvgl_mouse_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     if (display == nullptr) {
         data->state = LV_INDEV_STATE_RELEASED;
         return;
+    }
+
+    if (!ctx->moved) {
+        if (dx == 0 && dy == 0) {
+            data->state = LV_INDEV_STATE_RELEASED;
+            return;
+        }
+        ctx->moved = true;
+        if (ctx->cursor != nullptr) {
+            lv_obj_remove_flag(ctx->cursor, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 
     int32_t width = lv_display_get_horizontal_resolution(display);
@@ -114,6 +127,7 @@ error_t lvgl_mouse_add(struct Device* device, lv_display_t* display, lv_indev_t*
     ctx->cursor = lv_image_create(lv_layer_sys());
     if (ctx->cursor != nullptr) {
         lv_obj_set_clickable(ctx->cursor, false);
+        lv_obj_add_flag(ctx->cursor, LV_OBJ_FLAG_HIDDEN);
         lv_image_set_src(ctx->cursor, lvgl_get_cursor_image());
         lv_indev_set_cursor(indev, ctx->cursor);
     }

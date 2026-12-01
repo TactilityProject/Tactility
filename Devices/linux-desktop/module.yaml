@@ -1,0 +1,7 @@
+dependencies:
+  - Platforms/platform-posix
+  - Drivers/sdl-module
+  - Drivers/networkmanager-module
+  - Drivers/bluez-module
+  - Drivers/audio-stream-module
+dts: linux-desktop.dts

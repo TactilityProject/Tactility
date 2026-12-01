@@ -33,14 +33,20 @@ jobs:
   BuildSdkPosix:
     strategy:
       matrix:
-        runner: [ ubuntu-latest, macos-latest ]
-    runs-on: ${{ matrix.runner }}
+        target: [
+          { runner: ubuntu-latest, cross_platform: '' },
+          { runner: ubuntu-latest, cross_platform: linux-aarch64 },
+          { runner: macos-latest, cross_platform: '' },
+        ]
+    runs-on: ${{ matrix.target.runner }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: "Build SDK"
         uses: ./.github/actions/build-sdk-posix
+        with:
+          cross_platform: ${{ matrix.target.cross_platform }}
   # The simulators are published with the SDK of their version (see "tt simulator"), so they are named like the SDK platforms
   BuildSimulator:
     strategy:
@@ -59,6 +65,29 @@ jobs:
         with:
           os_name: ${{ matrix.target.os_name }}
           architecture: ${{ matrix.target.architecture }}
+  BuildLinuxDesktopArm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      # The container's sysroot stage runs arm64 packages
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: "Build"
+        run: Buildscripts/build-linux-arm64.sh linux-desktop build-linux-arm64
+      - name: "Release"
+        # A tarball keeps the executable permissions, which artifacts drop
+        run: |
+          Buildscripts/release-linux-desktop.sh build-linux-arm64 release/Tactility-linux-desktop-arm64
+          tar -czf release/Tactility-linux-desktop-arm64.tar.gz -C release Tactility-linux-desktop-arm64
+      - name: "Upload Artifact"
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tactility-linux-desktop-arm64
+          path: release/Tactility-linux-desktop-arm64.tar.gz
   BuildTools:
     runs-on: ubuntu-latest
     steps:

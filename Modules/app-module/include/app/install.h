@@ -40,6 +40,7 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size);
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND @a source_path doesn't exist / can't be read
  * @retval ERROR_INVALID_ARGUMENT the tarball has no valid manifest.properties at its root
+ * @retval ERROR_NOT_SUPPORTED the package has binaries, but none for this platform
  * @retval ERROR_RESOURCE_BUSY the package replaces an installed one that has a kernel module in use
  */
 error_t app_install(const char* source_path);

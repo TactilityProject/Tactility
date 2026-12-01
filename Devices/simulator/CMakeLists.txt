@@ -12,6 +12,9 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
         PUBLIC ${HEADERS}
     )
 
+    # DeviceMain.h is included by Tactility's Main.cpp
+    target_include_directories(simulator PUBLIC Source)
+
     target_link_libraries(simulator
         PRIVATE TactilityKernel
         PRIVATE TactilityFreeRtos
@@ -19,6 +22,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
         PRIVATE app-module
         PRIVATE lvgl-module
         PRIVATE lvgl-window-manager-module
+        PRIVATE sdl-module
         PRIVATE SDL2-static
     )
 

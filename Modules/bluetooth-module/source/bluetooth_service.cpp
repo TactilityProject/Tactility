@@ -11,6 +11,7 @@
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
+#include <tactility/device_listener.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/bluetooth_hid_device.h>
 #include <tactility/drivers/bluetooth_midi.h>
@@ -448,14 +449,8 @@ static void release_resources(BluetoothService* data) {
     data->device = nullptr;
 }
 
-static error_t on_start(ServiceInstance* /*instance*/, void* context) {
-    auto* data = static_cast<BluetoothService*>(context);
-
-    Device* device = nullptr;
-    if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &device) != ERROR_NONE) {
-        LOG_W(TAG, "No Bluetooth device found");
-        return ERROR_NONE;
-    }
+/** Starts using a Bluetooth device. The device is referenced. */
+static error_t attach_device(BluetoothService* data, Device* device) {
     data->device = device;
 
     task_event_group_construct(&data->event_group);
@@ -473,6 +468,7 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
     // Runs here instead of after boot, so the radio comes up before Wi-Fi does. Both bring up the same co-processor
     // transport on boards with ESP-Hosted, and doing it concurrently makes both fail.
     data->running = true;
+    BtRadioState radio_state = BT_RADIO_STATE_OFF;
     if (bluetooth_settings_get_enable()) {
         LOG_I(TAG, "Auto-enabling Bluetooth");
         data->managed = true;
@@ -483,21 +479,56 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
             data->managed = false;
             bluetooth_set_radio_enabled(device, false);
         }
+    } else if (bluetooth_get_radio_state(device, &radio_state) == ERROR_NONE && radio_state == BT_RADIO_STATE_ON) {
+        // A radio that is on already (e.g. of the host OS) has events too, but it isn't managed: no automatic scans
+        start_thread(data);
     }
 
     service = data;
     return ERROR_NONE;
 }
 
-static void on_stop(ServiceInstance* /*instance*/, void* context) {
-    auto* data = static_cast<BluetoothService*>(context);
+static void detach_device(BluetoothService* data) {
     if (data->device == nullptr) {
         return;
     }
-
     service = nullptr;
     stop_thread(data);
     release_resources(data);
+}
+
+// A device that is probed starts after the service, and can stop and start again
+static void on_device_event(Device* device, DeviceEvent event, void* context) {
+    auto* data = static_cast<BluetoothService*>(context);
+    if (device_get_type(device) != &BLUETOOTH_TYPE) {
+        return;
+    }
+    if (event == DEVICE_EVENT_STARTED && data->device == nullptr && device_get(device) == ERROR_NONE) {
+        LOG_I(TAG, "Bluetooth device %s started", device->name);
+        if (attach_device(data, device) != ERROR_NONE) {
+            data->device = nullptr;
+        }
+    } else if (event == DEVICE_EVENT_STOPPING && data->device == device) {
+        detach_device(data);
+    }
+}
+
+static error_t on_start(ServiceInstance* /*instance*/, void* context) {
+    auto* data = static_cast<BluetoothService*>(context);
+    device_listener_add(on_device_event, data);
+
+    Device* device = nullptr;
+    if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &device) != ERROR_NONE) {
+        LOG_I(TAG, "No Bluetooth device yet");
+        return ERROR_NONE;
+    }
+    return attach_device(data, device);
+}
+
+static void on_stop(ServiceInstance* /*instance*/, void* context) {
+    auto* data = static_cast<BluetoothService*>(context);
+    device_listener_remove(on_device_event, data);
+    detach_device(data);
 }
 
 // endregion

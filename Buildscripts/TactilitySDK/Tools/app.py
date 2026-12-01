@@ -466,6 +466,53 @@ def get_posix_build_env(sdk_dir):
     env["TACTILITY_SDK_PATH"] = sdk_dir
     return env
 
+# The app project folder, which a containerized build mounts
+project_root = None
+
+def get_host_posix_platform():
+    machine = os.uname().machine
+    return f"macos-{machine}" if sys.platform == "darwin" else f"linux-{machine}"
+
+def get_container_recipe_dir(sdk_dir):
+    return os.path.join(sdk_dir, "Toolchain")
+
+# A POSIX SDK with a container recipe cross-compiles apps for a platform other than this computer
+def needs_container(sdk_dir, platform):
+    return platform != get_host_posix_platform() and os.path.isfile(os.path.join(get_container_recipe_dir(sdk_dir), "Containerfile"))
+
+def get_container_engine():
+    for engine in ("podman", "docker"):
+        if shutil.which(engine) is not None:
+            return engine
+    return None
+
+def ensure_container_image(engine, sdk_dir, version, platform):
+    image = f"tactility-sdk-{platform}:{version}"
+    inspect_result = subprocess.run([engine, "image", "inspect", image], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if inspect_result.returncode == 0:
+        return image
+    print_status_busy(f"Creating the {platform} build container")
+    build_result = subprocess.run([engine, "build", "-t", image, get_container_recipe_dir(sdk_dir)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if build_result.returncode != 0:
+        print(build_result.stdout.decode("UTF-8"), end="")
+        print_status_error(f"Creating the {platform} build container")
+        return None
+    print_status_success(f"Creating the {platform} build container")
+    return image
+
+def wrap_in_container(engine, image, sdk_dir, command):
+    # The folders keep their paths in the container, so the paths in the CMake cache stay valid
+    relabel = ":Z" if os.path.isdir("/sys/fs/selinux") else ""
+    mounts = []
+    for path in sorted({os.path.abspath(project_root or os.getcwd()), os.path.abspath(sdk_root_path)}):
+        mounts += ["-v", f"{path}:{path}{relabel}"]
+    # The build runs as the user, so the files that it writes stay theirs
+    user = ["--user", f"{os.getuid()}:{os.getgid()}"]
+    if engine == "podman":
+        user.append("--userns=keep-id")
+    environment = ["-e", f"TACTILITY_SDK_PATH={sdk_dir}", "-e", "HOME=/tmp"]
+    return [engine, "run", "--rm", *mounts, "-w", os.getcwd(), *user, *environment, image, *command]
+
 def build_posix(version, platform, skip_build):
     sdk_dir = get_sdk_dir(version, platform)
     if verbose:
@@ -476,6 +523,18 @@ def build_posix(version, platform, skip_build):
     cmake_path = get_cmake_path(platform)
     print_status_busy(f"Building {platform}")
     configure_command = ["cmake", "-S", ".", "-B", cmake_path, "-G", "Ninja"]
+    build_command = ["cmake", "--build", cmake_path]
+    if needs_container(sdk_dir, platform):
+        engine = get_container_engine()
+        if engine is None:
+            print_status_error(f"Building {platform} on this computer requires podman or docker")
+            return False
+        image = ensure_container_image(engine, sdk_dir, version, platform)
+        if image is None:
+            return False
+        toolchain_file = os.path.join(get_container_recipe_dir(sdk_dir), "toolchain.cmake")
+        configure_command = wrap_in_container(engine, image, sdk_dir, configure_command + [f"-DCMAKE_TOOLCHAIN_FILE={toolchain_file}"])
+        build_command = wrap_in_container(engine, image, sdk_dir, build_command)
     if verbose:
         print(f"Running command: {' '.join(configure_command)}")
     configure_result = subprocess.run(configure_command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -483,7 +542,6 @@ def build_posix(version, platform, skip_build):
         print(configure_result.stdout.decode("UTF-8"), end="")
         print_status_error(f"Configuring {platform}")
         return False
-    build_command = ["cmake", "--build", cmake_path]
     if verbose:
         print(f"Running command: {' '.join(build_command)}")
     with subprocess.Popen(build_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env) as process:
@@ -725,7 +783,9 @@ def build_action(manifest, arguments):
     # A multi-binary app builds each of its binaries in its own subdirectory as an independent
     # CMake project; a single-binary app has exactly one binary, built at the app root
     # ("." from get_binary_dirs()), matching the tool's original single-binary behavior exactly.
+    global project_root
     original_cwd = os.getcwd()
+    project_root = original_cwd
     for binary, directory in get_binary_dirs(manifest):
         os.chdir(directory)
         try:

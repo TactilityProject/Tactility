@@ -1,0 +1,8 @@
+description: WiFi of a Linux host, managed by NetworkManager through D-Bus
+
+compatible: "freedesktop,networkmanager-wifi"
+
+properties:
+  _unused:
+    type: int
+    default: 0
