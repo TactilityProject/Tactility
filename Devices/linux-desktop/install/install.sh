@@ -45,9 +45,13 @@ profile="$HOME/.profile"
 kiosk_begin="# >>> Tactility kiosk >>>"
 kiosk_end="# <<< Tactility kiosk <<<"
 
+# The block of older versions, which started Tactility with --wm
+legacy_begin="# >>> Tactility window manager >>>"
+legacy_end="# <<< Tactility window manager <<<"
+
 remove_kiosk_block() {
     if [ -f "$profile" ]; then
-        sed -i "/^$kiosk_begin\$/,/^$kiosk_end\$/d" "$profile"
+        sed -i "/^$kiosk_begin\$/,/^$kiosk_end\$/d; /^$legacy_begin\$/,/^$legacy_end\$/d" "$profile"
     fi
 }
 

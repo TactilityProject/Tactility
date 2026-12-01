@@ -159,6 +159,25 @@ static void chooseScale() {
     LOG_I(TAG, "UI at %u DPI with font size %u", dpi, font_size);
 }
 
+/** An unknown option must not start another mode than the user meant */
+[[noreturn]] static void exitWithUsage(const char* option) {
+    if (strcmp(option, "--wm") == 0) {
+        LOG_E(TAG, "The option --wm was renamed to --kiosk. Run install.sh --kiosk to update the start at login.");
+    } else {
+        LOG_E(TAG, "Unknown option: %s", option);
+    }
+    LOG_E(TAG, "Usage: Tactility [--windowed] [--kiosk] [--dpi <number>]");
+    exit(2);
+}
+
+/** SDL falls back to drawing on the console itself without a desktop, which has no usable input */
+static void requireDesktop() {
+    if (getenv("DISPLAY") == nullptr && getenv("WAYLAND_DISPLAY") == nullptr && getenv("SDL_VIDEODRIVER") == nullptr) {
+        LOG_E(TAG, "No desktop found: DISPLAY and WAYLAND_DISPLAY are not set. Use --kiosk to run without a desktop.");
+        exit(1);
+    }
+}
+
 void prepare(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--windowed") == 0) {
@@ -167,7 +186,12 @@ void prepare(int argc, char** argv) {
             mode = Mode::Kiosk;
         } else if (strcmp(argv[i], "--dpi") == 0 && i + 1 < argc) {
             requested_dpi = static_cast<uint16_t>(std::clamp(atoi(argv[++i]), 0, 1000));
+        } else {
+            exitWithUsage(argv[i]);
         }
+    }
+    if (mode == Mode::Desktop) {
+        requireDesktop();
     }
     prepareDataFolder();
     if (mode == Mode::Kiosk) {
