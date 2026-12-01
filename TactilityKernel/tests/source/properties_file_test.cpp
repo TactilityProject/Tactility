@@ -280,3 +280,22 @@ TEST_CASE("properties_file_discard releases the file without writing what was re
     CHECK_EQ(std::string(value), "2");
     properties_file_discard(check);
 }
+
+TEST_CASE("properties_file_remove removes a key, and is persisted by close") {
+    ScratchFile scratch;
+
+    PropertiesFile* file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    properties_file_set(file, "a", "1");
+    properties_file_set(file, "b", "2");
+    properties_file_remove(file, "a");
+    properties_file_remove(file, "missing");
+    CHECK_FALSE(properties_file_has(file, "a"));
+    CHECK_EQ(properties_file_close(file), ERROR_NONE);
+
+    file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    CHECK_FALSE(properties_file_has(file, "a"));
+    CHECK(properties_file_has(file, "b"));
+    properties_file_discard(file);
+}

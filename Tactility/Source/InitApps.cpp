@@ -11,7 +11,7 @@
 
 #include <Tactility/TactilityConfig.h>
 #include <Tactility/file/File.h>
-#include <Tactility/service/audio/Audio.h>
+#include <Tactility/service/sound/Sound.h>
 #include <Tactility/settings/RadioSettings.h>
 
 #include <app/install.h>
@@ -48,7 +48,7 @@ namespace app {
     namespace appearancesettings { extern const ::AppManifest manifest; }
     namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
-    namespace audiosettings { extern const ::AppManifest manifest; }
+    namespace soundsettings { extern const ::AppManifest manifest; }
     namespace boot { extern const ::AppManifest manifest; }
     namespace development { extern const ::AppManifest manifest; }
     namespace developmentprompt { extern const ::AppManifest manifest; }
@@ -120,8 +120,8 @@ static void registerInternalApps() {
     app_manager_add(&app::alertdialog::manifest);
     app_manager_add(&app::apphub::manifest);
     app_manager_add(&app::apphubdetails::manifest);
-    if (service::audio::isAvailable()) {
-        app_manager_add(&app::audiosettings::manifest);
+    if (service::sound::isAvailable()) {
+        app_manager_add(&app::soundsettings::manifest);
     }
     if (device_exists_of_type(&DISPLAY_TYPE)) {
         app_manager_add(&app::appearancesettings::manifest);

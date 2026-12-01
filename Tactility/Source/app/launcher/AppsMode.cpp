@@ -1,3 +1,7 @@
+// The names of the built-in apps
+#define L10N_APP "apps"
+#include <Tactility/i18n/AppDomain.h>
+
 #include <Tactility/app/launcher/Favourites.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 
@@ -206,7 +210,7 @@ std::vector<TileGridItem> collectItems() {
             }
         }
         // The glyph is shown when the SVG icons are disabled or the image failed to load
-        items.push_back({ manifest.id, manifest.name, LVGL_ICON_SHARED_DEPLOYED_CODE, Favourites::contains(favouriteIds, manifest.id), image, recolor });
+        items.push_back({ manifest.id, getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, Favourites::contains(favouriteIds, manifest.id), image, recolor });
     }
     ::std::ranges::sort(items, [](const TileGridItem& a, const TileGridItem& b) {
         if (a.highlighted != b.highlighted) {
@@ -220,6 +224,15 @@ std::vector<TileGridItem> collectItems() {
     });
     return items;
 }
+
+} // namespace
+
+const char* getAppName(const ::AppManifest& manifest) {
+    // Apps from packages have names of their own
+    return manifest.location.type == APP_LOCATION_MEMORY ? tr(manifest.name) : manifest.name;
+}
+
+namespace {
 
 void toggleFavourite(lv_obj_t* grid, const char* appId, bool keepSelection) {
     auto* job = new (::std::nothrow) SaveFavouritesJob();

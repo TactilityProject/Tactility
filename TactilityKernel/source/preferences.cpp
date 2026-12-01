@@ -285,4 +285,8 @@ void preferences_put_string(Preferences* preferences, const char* key, const cha
     properties_file_set(preferences->file, key, tagged.c_str());
 }
 
+void preferences_remove(Preferences* preferences, const char* key) {
+    properties_file_remove(preferences->file, key);
+}
+
 } // extern "C"

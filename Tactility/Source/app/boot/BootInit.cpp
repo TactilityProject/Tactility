@@ -1,10 +1,12 @@
 #include <Tactility/app/boot/BootInit.h>
 
 #include <algorithm>
+#include <sys/stat.h>
 
 #include "Tactility/network/NtpPrivate.h"
 #include "Tactility/settings/TimePrivate.h"
 
+#include <tactility/check.h>
 #include <tactility/delay.h>
 #include <tactility/drivers/backlight.h>
 #include <tactility/drivers/display.h>
@@ -12,10 +14,18 @@
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/vibration.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
+#include <tactility/Memory.hpp>
+
+#include <lvgl.h>
+#include <lvgl/lvgl.h>
+#include <lvgl_window_manager/system_bars.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <app/manager.h>
+#include <app/scheduler.h>
 #include <notification/notification.h>
 #include <app/manifest.h>
 #include <app/start.h>
@@ -24,6 +34,8 @@
 #include <Tactility/TactilityPrivate.h>
 #include <Tactility/app/boot/BootScreen.h>
 #include <Tactility/app/boot/BootScripts.h>
+#include <Tactility/app/launcher/LauncherMode.h>
+#include <Tactility/file/File.h>
 #include <generated_assets.h>
 #include <Tactility/hal/usb/Usb.h>
 #include <Tactility/hal/usb/UsbHost.h>
@@ -51,6 +63,73 @@ constexpr auto* TAG = "Boot";
 constexpr auto* DEFAULT_LAUNCHER_ID = "tactility.launcher";
 
 namespace {
+
+/** The logo of the boot screen, which is shown again with LVGL while the data of the launcher loads */
+struct LvglLogo {
+    /** The data of a custom logo, empty for a built-in one */
+    std::unique_ptr<uint8_t[]> customData;
+    BootLogo logo;
+    lv_image_dsc_t image {};
+    WindowId window = 0;
+};
+
+LvglLogo& lvglLogo() {
+    static LvglLogo* instance = tt::newObject<LvglLogo>();
+    check(instance != nullptr);
+    return *instance;
+}
+
+bool getPngSize(const BootLogo& logo, uint32_t& width, uint32_t& height);
+
+/** Like the boot screen: the logo at its own size, centered on a black background */
+void createLogoWidgets(lv_obj_t* parent, void*) {
+    system_bars_set_statusbar_visible(false);
+    lv_obj_set_style_bg_color(parent, lv_color_black(), LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, LV_STATE_DEFAULT);
+    auto& state = lvglLogo();
+    if (state.logo.data == nullptr) {
+        return;
+    }
+    state.image.header.magic = LV_IMAGE_HEADER_MAGIC;
+    state.image.header.cf = LV_COLOR_FORMAT_RAW;
+    state.image.data = state.logo.data;
+    state.image.data_size = static_cast<uint32_t>(state.logo.size);
+    auto* image = lv_image_create(parent);
+    lv_image_set_src(image, &state.image);
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (!getPngSize(state.logo, width, height)) {
+        lv_obj_center(image);
+        return;
+    }
+    // At the screen position of BootScreen::draw(), which centers the logo by rounding down. Relative to the
+    // content of the window, which needn't start at the top left of the screen.
+    lv_display_t* display = lv_obj_get_display(parent);
+    const auto screen_width = lv_display_get_horizontal_resolution(display);
+    const auto screen_height = lv_display_get_vertical_resolution(display);
+    const int left = static_cast<int>((screen_width - static_cast<int>(width)) * 0.5f);
+    const int top = static_cast<int>((screen_height - static_cast<int>(height)) * 0.5f);
+    lv_obj_update_layout(parent);
+    lv_area_t content;
+    lv_obj_get_content_coords(parent, &content);
+    lv_obj_set_ignore_layout(image, true);
+    lv_obj_set_pos(image, left - content.x1, top - content.y1);
+    // A logo that is larger than the window must not make it scroll
+    lv_obj_set_scrollable(parent, false);
+}
+
+void destroyLogoWidgets(void*) {
+    system_bars_set_statusbar_visible(true);
+}
+
+/**
+ * Rasterizes the icons of the launcher, so it shows them right away. Runs on the boot task, as rasterizing needs more
+ * stack than the file operations task has.
+ */
+void loadLauncherIcons() {
+    launcher::loadPackageIcons(nullptr);
+    launcher::loadSettingsIcons(nullptr);
+}
 
 /** Reads the size from the IHDR chunk of a PNG image */
 bool getPngSize(const BootLogo& logo, uint32_t& width, uint32_t& height) {
@@ -94,6 +173,40 @@ BootLogo getLogo(const BootScreen& screen) {
         { asset_boot_logo_medium_png, asset_boot_logo_medium_png_SIZE },
         { asset_boot_logo_large_png, asset_boot_logo_large_png_SIZE }
     });
+}
+
+/** Larger images would take long to decode, and to load at boot */
+constexpr size_t MAX_CUSTOM_LOGO_SIZE = 512 * 1024;
+
+/**
+ * Reads the custom logo from boot.png in the data path.
+ * @param[out] data holds the PNG data of the returned logo
+ * @return the custom logo, or an empty one when there is none
+ */
+BootLogo loadCustomLogo(std::unique_ptr<uint8_t[]>& data) {
+    char path[128];
+    if (paths_get_data_path(path, sizeof(path)) != ERROR_NONE) {
+        return {};
+    }
+    const auto file_path = std::string(path) + "/boot.png";
+    struct stat file_stat {};
+    if (stat(file_path.c_str(), &file_stat) != 0) {
+        return {};
+    }
+    // The read aborts when there isn't enough memory, so files that don't fit are skipped
+    const auto file_size = static_cast<size_t>(file_stat.st_size);
+    const size_t largest_block = std::max(memory_heap_largest_block(), memory_external_largest_block());
+    if (file_size > MAX_CUSTOM_LOGO_SIZE || (largest_block != 0 && file_size > largest_block)) {
+        LOG_W(TAG, "Skipped %s, which is too large (%u bytes)", file_path.c_str(), static_cast<unsigned>(file_size));
+        return {};
+    }
+    size_t size = 0;
+    data = file::readBinary(file_path, size);
+    if (data == nullptr) {
+        LOG_E(TAG, "Failed to read %s", file_path.c_str());
+        return {};
+    }
+    return { data.get(), size };
 }
 
 BootLogo getUsbLogo(const BootScreen& screen) {
@@ -282,7 +395,7 @@ void startNextApp() {
 }
 
 #ifdef CONFIG_TT_VIBRATION_ON_BOOT
-/** Short "the device is ready" buzz, using the strength chosen in the Vibration settings. */
+/** Short buzz when the device starts, using the strength chosen in the Vibration settings. */
 void playBootVibration() {
     const auto settings = settings::vibration::loadOrGetDefault();
     if (!settings.enabled || settings.strength == 0) {
@@ -322,11 +435,34 @@ bool bootInit(TickType_t startTime) {
 #endif
     const bool is_usb_boot = hal::usb::isUsbBootMode();
 
+#ifdef CONFIG_TT_VIBRATION_ON_BOOT
+    if (!is_usb_boot) {
+        playBootVibration();
+    }
+#endif
+
     auto start_time = get_millis();
 
     BootScreen screen;
     if (screen.begin()) {
-        screen.show(is_usb_boot ? getUsbLogo(screen) : getLogo(screen), {});
+        if (is_usb_boot) {
+            screen.show(getUsbLogo(screen), {});
+        } else {
+            const auto logo_start_time = get_millis();
+            auto& lvgl_logo = lvglLogo();
+            const BootLogo custom_logo = loadCustomLogo(lvgl_logo.customData);
+            if (custom_logo.data != nullptr && screen.show(custom_logo, {})) {
+                lvgl_logo.logo = custom_logo;
+            } else {
+                lvgl_logo.customData.reset();
+                lvgl_logo.logo = getLogo(screen);
+                screen.show(lvgl_logo.logo, {});
+            }
+            const auto logo_duration = get_millis() - logo_start_time;
+            if (custom_logo.data != nullptr && logo_duration > 500) {
+                LOG_W(TAG, "Showing boot.png took %d ms, use a smaller image to boot faster", static_cast<int>(logo_duration));
+            }
+        }
     }
 
     LOG_I(TAG, "Init display");
@@ -414,17 +550,24 @@ bool bootInit(TickType_t startTime) {
 
     screen.end();
 
-#ifdef CONFIG_TT_VIBRATION_ON_BOOT
-    playBootVibration();
-#endif
+    LOG_I(TAG, "Starting LVGL");
+    // The panel keeps the logo until LVGL draws it again, so the screen doesn't flash
+    lvgl_pause_rendering_at_start();
+    lvgl::start();
+    // Keeps the logo on the screen while the launcher data loads
+    lvglLogo().window = window_manager_create_ext(app_scheduler_current_app_id(), createLogoWidgets, destroyLogoWidgets, nullptr);
+    lvgl_lock();
+    lvgl_resume_rendering();
+    lvgl_unlock();
+    LOG_I(TAG, "Loading launcher icons");
+    loadLauncherIcons();
 
     size_t total_time = get_millis() - start_time;
     LOG_I(TAG, "Finished in %lu ms", static_cast<uint32_t>(total_time));
 
+    // The logo is shown at least this long, also while LVGL shows it
     waitForMinimalSplashDuration(startTime);
 
-    LOG_I(TAG, "Starting LVGL");
-    lvgl::start();
     startNextApp();
 
     // This event will likely block as other systems are initialized
@@ -433,6 +576,16 @@ bool bootInit(TickType_t startTime) {
     system_event_emit(KERNEL_EVENT_BOOT_COMPLETED, nullptr, 0);
 
     return true;
+}
+
+void bootRemoveLogo() {
+    auto& state = lvglLogo();
+    if (state.window != 0) {
+        window_manager_remove(state.window);
+        state.window = 0;
+    }
+    state.customData.reset();
+    state.logo = {};
 }
 
 }

@@ -81,7 +81,7 @@ int32_t appMain(int argc, char* argv[]) {
     // Picking a time zone, or detecting one, closes the app with it
     ctx.view = std::make_unique<TimeZoneView>([&ctx](const std::string& name, const std::string& code) {
         if (ctx.saveTimeZone) {
-            settings::setTimeZone(name, code);
+            settings::setTimeZone(name);
         }
         lastName = name;
         lastCode = code;

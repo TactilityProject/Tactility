@@ -5,7 +5,7 @@ dependencies:
   espressif/esp_video:
     version: "2.6.0"
     rules:
-      - if: "target in [esp32s3, esp32c6, esp32p4]"
+      - if: "target in [esp32s3, esp32p4]"
   espressif/esp_new_jpeg:
     version: "^1.0.2"
     rules:

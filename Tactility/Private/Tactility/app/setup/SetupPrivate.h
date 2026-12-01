@@ -83,7 +83,11 @@ struct StepConfiguration {
 struct Context {
     uint32_t appInstanceId;
 
-    Phase phase = LANGUAGE_SELECTION ? Phase::Language : Phase::Welcome;
+    Phase phase = Phase::Welcome;
+    /** The setup completed before, and shows the steps that changed since */
+    bool isUpdate = false;
+    /** The ids of the steps that weren't completed in their latest version, see loadPendingSteps() */
+    tt::std::vector<const char*> pendingSteps;
     size_t stepIndex = 0;
     tt::std::vector<StepConfiguration> steps;
     /** The page that picks the language: its choices are the language names and its choice the picked language */
@@ -152,11 +156,23 @@ struct Context {
     ::std::unique_ptr<timezone::TimeZoneView> timeZoneView;
     // The time zone picked on the time zone page, guarded by the LVGL lock
     ::std::string timeZoneName;
-    ::std::string timeZoneCode;
 };
+
+// Setup.cpp
+
+/** @return true when this device has the step with @a id */
+bool isStepAvailable(const char* id);
+/** @return true when the step with @a id is available and wasn't completed in its latest version */
+bool isStepShown(const Context* ctx, const char* id);
 
 // SetupCompletion.cpp
 
+/**
+ * @param[out] pending the ids of the available steps that weren't completed in their latest version
+ * @return false when the setup never completed
+ */
+bool loadPendingSteps(tt::std::vector<const char*>& pending);
+/** Saves the latest version of each available step as completed */
 void markCompleted();
 
 // SetupLayout.cpp

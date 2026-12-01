@@ -140,15 +140,17 @@ int BootScreen::getSmallestDimension() const {
     return std::min(panelWidth, panelHeight);
 }
 
-void BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& lines) {
+bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& lines) {
     if (target == nullptr) {
-        return;
+        return true;
     }
 
     Logo logo;
+    bool decoded = true;
     if (bootLogo.data != nullptr) {
         const unsigned error = lodepng_decode32(&logo.rgba, &logo.width, &logo.height, bootLogo.data, bootLogo.size);
         if (error != 0) {
+            decoded = false;
             LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
             lodepng_free(logo.rgba);
             logo.rgba = nullptr;
@@ -167,6 +169,7 @@ void BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& 
         color = toRgb565(pixel[0] * alpha / 255, pixel[1] * alpha / 255, pixel[2] * alpha / 255);
         return true;
     }, lines);
+    return decoded;
 }
 
 void BootScreen::showQrCode(int moduleCount, const std::function<bool(int x, int y)>& isModuleSet, const std::vector<std::string>& lines) {

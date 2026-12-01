@@ -44,6 +44,7 @@ int32_t appMain(int argc, char* argv[]) {
         if (shouldClose) break;
     }
 
+    bootRemoveLogo();
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

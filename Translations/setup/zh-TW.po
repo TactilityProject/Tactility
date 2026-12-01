@@ -27,6 +27,9 @@ msgstr "完成"
 msgid "It's time to set up your {}!"
 msgstr "開始設定您的 {}！"
 
+msgid "Let's update some settings for your {}."
+msgstr "讓我們更新您的 {} 的一些設定。"
+
 msgid "Let's connect to a Wi-Fi access point."
 msgstr "現在連線到 Wi-Fi 接入點。"
 

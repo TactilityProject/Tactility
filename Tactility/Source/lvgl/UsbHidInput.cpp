@@ -4,7 +4,8 @@
 
 #include <lvgl/ui_assets.h>
 #include <Tactility/Mutex.h>
-#include <Tactility/service/audio/Audio.h>
+#include <Tactility/service/sound/Sound.h>
+#include <sound/sound.h>
 
 #include <tactility/device.h>
 #include <tactility/device_listener.h>
@@ -147,17 +148,17 @@ static void handleConsumerUsage(uint16_t usage, bool pressed) {
         case HID_CONSUMER_USAGE_VOLUME_INCREMENT:
         case HID_CONSUMER_USAGE_VOLUME_DECREMENT: {
             // Free-function API: no-ops when the audio service is not registered.
-            float volume = service::audio::getOutputVolume();
+            float volume = service::sound::getOutputVolume();
             volume += (usage == HID_CONSUMER_USAGE_VOLUME_INCREMENT)
                 ? MEDIA_VOLUME_STEP_PERCENT
                 : -MEDIA_VOLUME_STEP_PERCENT;
             if (volume < 0.0f) volume = 0.0f;
             if (volume > 100.0f) volume = 100.0f;
-            service::audio::setOutputVolume(volume);
+            service::sound::setOutputVolume(volume);
             break;
         }
         case HID_CONSUMER_USAGE_PLAY_PAUSE:
-            service::audio::requestPlayPause();
+            sound_request_play_pause();
             break;
         default:
             LOG_D(TAG, "unhandled consumer usage 0x%02X", usage);

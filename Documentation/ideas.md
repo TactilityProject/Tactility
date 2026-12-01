@@ -11,31 +11,22 @@
 
 ## Medium Priority
 
-- Stop supporting ESP32-C6, remove CI/SDK support.
+- Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.
-- Consider file_ops to support some kind of file operation queue (e.g. copy/move/etc and maybe custom one for downloads with cancellation)
-- Setup: when bumping setup version and setup shows again, show a different text than "It's time to set up your {}!", something like "Let's update some settings for your {}". Consider versioning each step of the setup and only show the steps that you haven't gone through in the latest version of that step.
-- OTA 5 taps for "up to date" and "channel" should also work with keyboard return key (make labels selectable)
-- Make it possible to override boot logo.
-- Localize built-in app names.
-- Localize external apps.
 - Management for certificates (e.g. local/self-signed certificates)
 - Support for screenshots for apps. Ideally automated screenshot taking when apps update.
 - When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
-- Drop support for LilyGO T-Display
 - Build P4 firmware flasher into main OS. Support firmware updates from Software app. Offer several versions/variants of the Wi-Fi firmware.
 - Do system update check in Setup to see if OTA firmware update is available. Ask user if they want to update if available.
 - Delete fileselection app
 - Apps should be able to register compatible file extensions that they can open.
 - Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
-- Sound settings: need API and UI for default playback and recording device selection
 - saveBacklightDuty() and similar settings should be bound to a device
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?
 - Copy/paste buffer
 - Add "Downloading Apps" step in Setup that downloads useful apps.
   It's an optional step at the end that only shows if wifi is connected.
-- Improve watch interface. Consider adding some sort of device classification so UI in apps can choose to optimize for the watch.
 - Update timezones.csv wrt 2026e, write tests for related code
 - Try https://github.com/bootdsc/Fastwave-Eink-Driver with CL-32 e-paper.
 - Pick different font to improve monochrome screen readability (or change the weight).

@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Sound"
+msgstr "사운드"
+
+msgid "Microphone"
+msgstr "마이크"
+
+msgid "Mute"
+msgstr "음소거"
+
+msgid "No audio hardware available"
+msgstr "오디오 하드웨어가 없습니다"
+
+msgid "No supported audio controls"
+msgstr "지원되는 오디오 제어가 없습니다"
+
+msgid "Speaker"
+msgstr "스피커"
+
+msgid "Volume"
+msgstr "볼륨"
+
+msgid "Device"
+msgstr "장치"
+
+msgid "Automatic"
+msgstr "자동"
+
+msgid "{} (disconnected)"
+msgstr "{} (연결 끊김)"
+
+msgid "Switch to connected devices"
+msgstr "연결된 장치로 전환"

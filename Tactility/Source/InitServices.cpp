@@ -11,6 +11,7 @@
 #include <Tactility/settings/RadioSettings.h>
 
 #include <generated_assets.h>
+#include <sound/module.h>
 #include <location/module.h>
 #include <app_hub/module.h>
 #include <development/module.h>
@@ -74,7 +75,7 @@ static const DevelopmentRemoteUiHandlers remoteUiHandlers = {
 // region Default services
 namespace service {
     // Primary
-    namespace audio { extern const ServiceManifest manifest; }
+    namespace sound { extern const ServiceManifest manifest; }
     namespace buttonactions { extern const ::ServiceManifest manifest; }
     namespace firmwareupdate { extern const ::ServiceManifest manifest; }
     namespace gpstime { extern const ServiceManifest manifest; }
@@ -90,8 +91,10 @@ namespace service {
 // endregion
 
 void registerAndStartServices() {
+    // Started after the devices of the device tree, so only devices that are connected later are switched to
+    check(module_ensure_started(&sound_module) == ERROR_NONE);
     if (device_exists_of_type(&AUDIO_STREAM_TYPE)) {
-        addService(service::audio::manifest);
+        addService(service::sound::manifest);
     }
     if (device_exists_of_type(&BUTTON_TYPE)) {
         check(service_manager_add(&service::buttonactions::manifest, true) == ERROR_NONE);

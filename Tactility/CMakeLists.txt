@@ -59,6 +59,7 @@ list(APPEND REQUIRES_LIST
     gps-generic-module
     gps-meshtastic-module
     service-module
+    sound-module
     bluetooth-module
     wifi-module
     # Libraries/*

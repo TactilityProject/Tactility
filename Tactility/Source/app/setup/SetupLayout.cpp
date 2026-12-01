@@ -25,7 +25,7 @@ namespace tt::app::setup {
 
 /** The language and welcome pages count as the first two steps, followed by the configuration steps */
 uint32_t getStepCount(const Context* ctx) {
-    return static_cast<uint32_t>(ctx->steps.size()) + (LANGUAGE_SELECTION ? 2 : 1);
+    return static_cast<uint32_t>(ctx->steps.size()) + (isStepShown(ctx, "language") ? 2 : 1);
 }
 
 /** The steps before the current one, or all of them once setup is done */
@@ -34,11 +34,11 @@ static uint32_t getFinishedStepCount(const Context* ctx) {
         case Phase::Language:
             return 0;
         case Phase::Welcome:
-            return LANGUAGE_SELECTION ? 1 : 0;
+            return isStepShown(ctx, "language") ? 1 : 0;
         case Phase::StepIntro:
         case Phase::StepChoice:
         case Phase::WifiSetup:
-            return static_cast<uint32_t>(ctx->stepIndex) + (LANGUAGE_SELECTION ? 2 : 1);
+            return static_cast<uint32_t>(ctx->stepIndex) + (isStepShown(ctx, "language") ? 2 : 1);
         case Phase::Done:
             return getStepCount(ctx);
     }
@@ -243,7 +243,7 @@ void renderCurrent(Context* ctx) {
     // The language pack step is added and removed while the Setup runs
     lvgl_step_indicator_set_step_count(ctx->stepIndicator, getStepCount(ctx));
     lvgl_step_indicator_set_finished_count(ctx->stepIndicator, getFinishedStepCount(ctx));
-    lv_obj_set_hidden(ctx->backButton, ctx->phase == Phase::Language || (!LANGUAGE_SELECTION && ctx->phase == Phase::Welcome));
+    lv_obj_set_hidden(ctx->backButton, ctx->phase == Phase::Language || (!isStepShown(ctx, "language") && ctx->phase == Phase::Welcome));
     lv_label_set_text(lv_obj_get_child(ctx->backButton, 0), tr("Back"));
     switch (ctx->phase) {
         case Phase::Language:
@@ -254,7 +254,8 @@ void renderCurrent(Context* ctx) {
         case Phase::Welcome: {
             lv_label_set_text(ctx->titleLabel, tr("Welcome"));
             auto device_names = string::split(::std::string(CONFIG_TT_DEVICE_NAME_SIMPLE), ",");
-            lv_label_set_text(ctx->descriptionLabel, i18n::format(tr("It's time to set up your {}!"), { device_names.front() }).c_str());
+            const char* text = ctx->isUpdate ? tr("Let's update some settings for your {}.") : tr("It's time to set up your {}!");
+            lv_label_set_text(ctx->descriptionLabel, i18n::format(text, { device_names.front() }).c_str());
             lv_obj_set_hidden(ctx->skipButton, true);
             lv_label_set_text(lv_obj_get_child(ctx->continueButton, 0), tr("Continue"));
             break;

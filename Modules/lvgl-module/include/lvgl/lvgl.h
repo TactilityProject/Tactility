@@ -51,6 +51,19 @@ void lvgl_unlock(void);
 void lvgl_run_on_task(void (*function)(void* argument), void* argument);
 
 /**
+ * @brief Keeps the displays that LVGL binds from rendering until lvgl_resume_rendering() is called.
+ * The panel then keeps what was drawn on it without LVGL, e.g. a boot logo, until the first LVGL screen is ready.
+ * @warning Call it before the LVGL module starts.
+ */
+void lvgl_pause_rendering_at_start(void);
+
+/**
+ * @brief Lets the displays render after lvgl_pause_rendering_at_start(), and redraws them completely.
+ * Requires the LVGL lock.
+ */
+void lvgl_resume_rendering(void);
+
+/**
  * @brief Checks if the LVGL module is currently running.
  *
  * @return true if running, false otherwise.

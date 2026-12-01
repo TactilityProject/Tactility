@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Bluetooth"
+msgstr "蓝牙"
+
+msgid "Camera"
+msgstr "相机"
+
+msgid "Development"
+msgstr "开发"
+
+msgid "Display"
+msgstr "显示"
+
+msgid "Files"
+msgstr "文件"
+
+msgid "Grove"
+msgstr "Grove"
+
+msgid "I2C Scanner"
+msgstr "I2C 扫描器"
+
+msgid "Kernel"
+msgstr "内核"
+
+msgid "Keyboard"
+msgstr "键盘"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "LED Strip"
+msgstr "LED 灯带"
+
+msgid "Location"
+msgstr "位置"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Notes"
+msgstr "笔记"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "Power"
+msgstr "电源"
+
+msgid "Software"
+msgstr "软件"
+
+msgid "Sound"
+msgstr "声音"
+
+msgid "Standby"
+msgstr "待机"
+
+msgid "System Info"
+msgstr "系统信息"
+
+msgid "Terminal"
+msgstr "终端"
+
+msgid "Time & Date"
+msgstr "时间和日期"
+
+msgid "Touch Calibration"
+msgstr "触摸校准"
+
+msgid "Trackball"
+msgstr "轨迹球"
+
+msgid "USB"
+msgstr "USB"
+
+msgid "Vibration"
+msgstr "振动"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

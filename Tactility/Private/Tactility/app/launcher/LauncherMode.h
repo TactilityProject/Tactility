@@ -2,6 +2,8 @@
 
 #include <Tactility/app/TileGrid.h>
 
+#include <app/manifest.h>
+
 #include <cstdint>
 #include <vector>
 
@@ -53,6 +55,9 @@ bool areSettingsIconsCurrent();
  * @param[out] recolor true when the icon is single colour and should be painted in the theme's icon colour
  */
 const lv_image_dsc_t* defaultAppIcon(bool* recolor);
+
+/** @return the name of the app, which is translated for the built-in apps. Doesn't read files. */
+const char* getAppName(const ::AppManifest& manifest);
 
 extern const LauncherMode APPS_MODE;
 extern const LauncherMode SETTINGS_MODE;

@@ -243,3 +243,24 @@ TEST_CASE("preferences_open creates missing parent directories (recursively) and
     rmdir(nested_dir_b);
     rmdir(nested_dir_a);
 }
+
+TEST_CASE("preferences_remove removes a key of any type, and is persisted by close") {
+    ScratchFile scratch;
+
+    Preferences* preferences = preferences_open(TEST_PATH);
+    preferences_put_string(preferences, "text", "hello");
+    preferences_put_int32(preferences, "count", 3);
+    preferences_put_bool(preferences, "flag", true);
+    preferences_remove(preferences, "text");
+    preferences_remove(preferences, "count");
+    preferences_remove(preferences, "missing");
+    CHECK_FALSE(preferences_has_string(preferences, "text"));
+    CHECK_FALSE(preferences_has_int32(preferences, "count"));
+    preferences_close(preferences);
+
+    preferences = preferences_open(TEST_PATH);
+    CHECK_FALSE(preferences_has_string(preferences, "text"));
+    CHECK_FALSE(preferences_has_int32(preferences, "count"));
+    CHECK(preferences_has_bool(preferences, "flag"));
+    preferences_close(preferences);
+}

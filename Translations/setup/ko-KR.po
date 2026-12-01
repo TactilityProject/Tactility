@@ -27,6 +27,9 @@ msgstr "완료"
 msgid "It's time to set up your {}!"
 msgstr "{}을(를) 설정할 시간입니다!"
 
+msgid "Let's update some settings for your {}."
+msgstr "{}의 일부 설정을 업데이트해 보겠습니다."
+
 msgid "Let's connect to a Wi-Fi access point."
 msgstr "Wi-Fi 액세스 포인트에 연결해 보겠습니다."
 

@@ -10,6 +10,7 @@ location-module
 lvgl-module
 lvgl-window-manager-module
 service-module
+sound-module
 graphics-module
 bluetooth-module
 wifi-module
