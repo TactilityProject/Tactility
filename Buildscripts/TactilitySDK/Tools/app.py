@@ -492,7 +492,10 @@ def ensure_container_image(engine, sdk_dir, version, platform):
     if inspect_result.returncode == 0:
         return image
     print_status_busy(f"Creating the {platform} build container")
-    build_result = subprocess.run([engine, "build", "-t", image, get_container_recipe_dir(sdk_dir)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # The recipe builds the image for the architecture of the platform (linux-aarch64 -> aarch64)
+    architecture = platform.removeprefix("linux-")
+    build_script = os.path.join(get_container_recipe_dir(sdk_dir), "build-image.sh")
+    build_result = subprocess.run(["sh", build_script, engine, architecture, image], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if build_result.returncode != 0:
         print(build_result.stdout.decode("UTF-8"), end="")
         print_status_error(f"Creating the {platform} build container")

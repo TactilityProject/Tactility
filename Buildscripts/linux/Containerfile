@@ -3,32 +3,8 @@
 # The compiler is GCC 14 from Debian trixie, as C++23 needs it. The binary links against the libraries of Debian bookworm,
 # so it needs glibc 2.36 or newer and runs on Debian bookworm and newer. libstdc++ is linked statically.
 #
+# Build it with build-image.sh, which builds Containerfile.sysroot first and copies its result to the "sysroot" folder of the build context.
 # Build arguments for x86_64: DEBIAN_ARCH=amd64 TRIPLET=x86_64-linux-gnu COMPILER_PACKAGE=g++
-
-ARG DEBIAN_ARCH=arm64
-
-# The libraries to link against. This stage runs emulated (qemu binfmt) when the architecture isn't the host's.
-FROM --platform=linux/${DEBIAN_ARCH} docker.io/library/debian:bookworm AS sysroot
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libc6-dev linux-libc-dev \
-        libasound2-dev libpulse-dev libpipewire-0.3-dev \
-        libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev \
-        libwayland-dev libdecor-0-dev \
-        libdrm-dev libgbm-dev libegl-dev libgles-dev libgl-dev \
-        libdbus-1-dev libudev-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-ARG TRIPLET=aarch64-linux-gnu
-
-# Only the headers, the libraries and the dynamic loader
-RUN mkdir -p /out/usr/lib /out/usr/share \
-    && cp -a /usr/include /out/usr/ \
-    && cp -a /usr/lib/${TRIPLET} /out/usr/lib/ \
-    && cp -a /usr/share/pkgconfig /out/usr/share/ \
-    && for loader in /usr/lib/ld-linux-*.so.* /usr/lib64/ld-linux-*.so.*; do \
-        if [ -e "$loader" ]; then cp -a --parents "$loader" /out; fi; \
-    done
 
 FROM --platform=linux/amd64 docker.io/library/debian:trixie
 
@@ -51,7 +27,7 @@ RUN for package in libc6-${DEBIAN_ARCH}-cross libc6-dev-${DEBIAN_ARCH}-cross lin
         fi; \
     done
 
-COPY --from=sysroot /out /sysroot
+COPY sysroot /sysroot
 # Bookworm has a merged /usr
 RUN ln -s usr/lib /sysroot/lib && if [ -d /sysroot/usr/lib64 ]; then ln -s usr/lib64 /sysroot/lib64; fi
 # Absolute symlinks point outside the sysroot, which makes the linker fall back to static libraries

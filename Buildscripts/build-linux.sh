@@ -15,19 +15,6 @@ device=${2:-linux-desktop}
 build_dir=${3:-build-linux-$architecture}
 if [ $# -ge 3 ]; then shift 3; else shift $#; fi
 targets=${*:-Tactility}
-
-case "$architecture" in
-    aarch64)
-        build_arguments="--build-arg DEBIAN_ARCH=arm64 --build-arg TRIPLET=aarch64-linux-gnu --build-arg COMPILER_PACKAGE=g++-aarch64-linux-gnu"
-        ;;
-    x86_64)
-        build_arguments="--build-arg DEBIAN_ARCH=amd64 --build-arg TRIPLET=x86_64-linux-gnu --build-arg COMPILER_PACKAGE=g++"
-        ;;
-    *)
-        echo "Unsupported architecture: $architecture"
-        exit 1
-        ;;
-esac
 image=tactility-linux-$architecture
 
 if command -v podman > /dev/null; then
@@ -41,8 +28,7 @@ fi
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 
-# shellcheck disable=SC2086
-$engine build $build_arguments -t "$image" "$repo_root/Buildscripts/linux"
+"$repo_root/Buildscripts/linux/build-image.sh" "$engine" "$architecture" "$image"
 
 # :Z relabels the folder for SELinux hosts. The build runs as the host user, so the files it writes stay theirs.
 $engine run --rm \
