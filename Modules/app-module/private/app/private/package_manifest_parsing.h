@@ -48,7 +48,7 @@ error_t package_manifest_parse_v3(const std::map<std::string, std::string>& prop
  * @retval ERROR_NONE on success
  * @retval ERROR_INVALID_ARGUMENT a binary name is invalid, or the entries have a gap
  * @retval ERROR_BUFFER_OVERFLOW more than PACKAGE_MANIFEST_MAX_APP_MANIFESTS modules are declared */
-error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, std::string>& properties, std::vector<std::string>& out_binaries, std::vector<bool>* out_lazy = nullptr);
+error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, std::string>& properties, std::vector<std::string>& out_binaries);
 
 bool app_package_manifest_validate_string(const std::string& value, bool (*is_valid_char)(char));
 
@@ -66,4 +66,4 @@ error_t app_package_manifest_parse_into(const char* path, struct PackageManifest
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND the file doesn't exist / couldn't be opened
  * @retval ERROR_INVALID_ARGUMENT the file isn't a valid manifest, or a module entry is invalid */
-error_t app_package_manifest_parse_module_binaries(const char* path, std::vector<std::string>& out_binaries, std::vector<bool>* out_lazy = nullptr);
+error_t app_package_manifest_parse_module_binaries(const char* path, std::vector<std::string>& out_binaries);

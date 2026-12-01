@@ -533,28 +533,14 @@ static error_t install_package(const char* source_path) {
 
     // app_bindings.size(), not package.app_manifest_count - the safe bound to index by.
     error_t add_result = register_installed_package_locked(package, final_path, app_bindings.data(), app_bindings.size());
-    if (add_result == ERROR_NONE) {
+    if (add_result == ERROR_NONE && app_package_manifest_is_compatible(&package)) {
         std::vector<std::string> module_binaries;
-        std::vector<bool> module_lazy;
         error_t module_result = app_package_manifest_parse_module_binaries(
             (final_path + "/manifest.properties").c_str(),
-            module_binaries,
-            &module_lazy
+            module_binaries
         );
-        std::vector<std::string> eager_modules;
-        std::vector<std::string> lazy_modules;
-        for (size_t i = 0; i < module_binaries.size(); i++) {
-            if (i < module_lazy.size() && module_lazy[i]) {
-                lazy_modules.push_back(module_binaries[i]);
-            } else {
-                eager_modules.push_back(module_binaries[i]);
-            }
-        }
         if (module_result == ERROR_NONE) {
-            app_manager_register_package_modules(package.id, final_path, lazy_modules);
-        }
-        if (module_result == ERROR_NONE && app_package_manifest_is_compatible(&package)) {
-            module_result = app_module_loader_load_package(package.id, final_path, eager_modules);
+            module_result = app_module_loader_load_package(package.id, final_path, module_binaries);
         }
         if (module_result != ERROR_NONE) {
             LOG_E(TAG, "Install failed: modules of %s did not load", package.id);

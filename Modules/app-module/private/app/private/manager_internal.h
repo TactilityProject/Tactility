@@ -44,16 +44,6 @@ error_t app_manager_remove_package_no_notify(const char* package_id);
 void app_manager_notify_package_listeners(void);
 
 /**
- * Stores the modules that are loaded on demand for a package. Called after the package record
- * was registered; an empty list means the package has no lazy modules.
- */
-void app_manager_register_package_modules(
-    const char* package_id,
-    const std::string& install_dir,
-    const std::vector<std::string>& lazy_binaries
-);
-
-/**
  * Records the extension metadata for an app that was registered with app_manager_add().
  * Kept separate from AppManifest so the public app ABI doesn't grow.
  */

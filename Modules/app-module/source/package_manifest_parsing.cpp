@@ -215,11 +215,8 @@ error_t app_package_manifest_parse_into(const char* path, PackageManifest& out_p
     return ERROR_NONE;
 }
 
-error_t app_package_manifest_parse_module_binaries(const char* path, std::vector<std::string>& out_binaries, std::vector<bool>* out_lazy) {
+error_t app_package_manifest_parse_module_binaries(const char* path, std::vector<std::string>& out_binaries) {
     out_binaries.clear();
-    if (out_lazy != nullptr) {
-        out_lazy->clear();
-    }
 
     std::map<std::string, std::string> properties;
     if (!load_properties(path, properties)) {
@@ -233,7 +230,7 @@ error_t app_package_manifest_parse_module_binaries(const char* path, std::vector
     }
 
     if (format_version == "0.3") {
-        return package_manifest_parse_module_binaries_v3(properties, out_binaries, out_lazy);
+        return package_manifest_parse_module_binaries_v3(properties, out_binaries);
     }
     return ERROR_NONE;
 }

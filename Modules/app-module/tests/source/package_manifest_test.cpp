@@ -218,23 +218,6 @@ TEST_CASE("package manifest v3: an invalid module binary name rejects the manife
     }
 }
 
-TEST_CASE("package manifest v3: module lazy flags parse") {
-    auto properties = minimal_v3_properties();
-    properties["module.0.binary"] = "first";
-    properties["module.1.binary"] = "second";
-    properties["module.1.lazy"] = "true";
-    std::vector<std::string> binaries;
-    std::vector<bool> lazy;
-    REQUIRE_EQ(package_manifest_parse_module_binaries_v3(properties, binaries, &lazy), ERROR_NONE);
-    REQUIRE_EQ(binaries.size(), 2);
-    REQUIRE_EQ(lazy.size(), 2);
-    CHECK_FALSE(lazy[0]);
-    CHECK(lazy[1]);
-
-    properties["module.0.lazy"] = "yes";
-    CHECK_EQ(package_manifest_parse_module_binaries_v3(properties, binaries, &lazy), ERROR_INVALID_ARGUMENT);
-}
-
 TEST_CASE("package manifest v3: app extensions parse single and indexed values") {
     auto properties = minimal_v3_properties();
     properties["app.0.extension"] = "LUA";

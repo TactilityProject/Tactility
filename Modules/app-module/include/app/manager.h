@@ -200,21 +200,6 @@ error_t app_manager_get_topmost_app_id(char* buffer, size_t buffer_size);
 error_t app_manager_get_app_id(AppInstanceId app_instance_id, char* buffer, size_t buffer_size);
 
 /**
- * Loads a package's on-demand modules (manifest `module.N.lazy=true`) if they are not loaded yet.
- *
- * A package can ship modules that must be loaded after another module (the Lua runtime module
- * needs LVGL, and package modules are otherwise loaded during the boot scan, before LVGL starts).
- * Such a package marks the module lazy; its apps call this before resolving the module's symbols.
- * Idempotent, and safe to call from any task.
- *
- * @retval ERROR_NONE the modules are loaded, or the package has no lazy modules
- * @retval ERROR_NOT_FOUND the package is not installed
- * @retval ERROR_NOT_SUPPORTED the package is marked incompatible with this device
- * @return the module loader's error when loading failed
- */
-error_t app_module_load_package(const char* package_id);
-
-/**
  * @param[in] app_id the manifest id of an app
  * @return true when an instance of the app is starting or active, whether or not it is the topmost app
  */
