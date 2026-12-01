@@ -43,7 +43,11 @@ error_t sdl_bridge_present(Device* device, void* internal, int32_t x_start, int3
     return pending_job.result;
 }
 
+// Flushes that keep arriving back to back (e.g. a slow animation) still show at this rate
+constexpr auto MAX_PRESENT_INTERVAL = std::chrono::milliseconds(33);
+
 void sdl_bridge_run_main_loop() {
+    auto last_present = std::chrono::steady_clock::now();
     while (true) {
         sdl_input_pump();
 
@@ -52,6 +56,7 @@ void sdl_bridge_run_main_loop() {
             lock.unlock();
             // The flushes of a frame arrive back to back, so a frame is complete when no flush follows
             sdl_display_present_if_requested();
+            last_present = std::chrono::steady_clock::now();
         } else {
             PresentJob job = pending_job;
             lock.unlock();
@@ -64,6 +69,11 @@ void sdl_bridge_run_main_loop() {
             job_done = true;
             lock.unlock();
             job_done_cv.notify_one();
+
+            if (std::chrono::steady_clock::now() - last_present > MAX_PRESENT_INTERVAL) {
+                sdl_display_present_if_requested();
+                last_present = std::chrono::steady_clock::now();
+            }
         }
     }
 }

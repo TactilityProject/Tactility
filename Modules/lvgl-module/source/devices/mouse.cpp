@@ -12,8 +12,8 @@ struct LvglMouseCtx {
     int32_t x = 0;
     int32_t y = 0;
     lv_obj_t* cursor = nullptr;
-    /** Some keyboards report a mouse that never moves, so the mouse is ignored until it moves */
-    bool moved = false;
+    /** Some keyboards report a mouse that is never used, so the cursor is hidden until the mouse moves or a button is pressed */
+    bool used = false;
 };
 
 static inline int32_t clamp(int32_t value, int32_t min_value, int32_t max_value) {
@@ -38,12 +38,12 @@ static void lvgl_mouse_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
         return;
     }
 
-    if (!ctx->moved) {
-        if (dx == 0 && dy == 0) {
+    if (!ctx->used) {
+        if (dx == 0 && dy == 0 && !pressed) {
             data->state = LV_INDEV_STATE_RELEASED;
             return;
         }
-        ctx->moved = true;
+        ctx->used = true;
         if (ctx->cursor != nullptr) {
             lv_obj_remove_flag(ctx->cursor, LV_OBJ_FLAG_HIDDEN);
         }

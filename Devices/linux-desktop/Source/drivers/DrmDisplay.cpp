@@ -198,13 +198,17 @@ bool drm_display_open(DrmDisplay* display) {
     return true;
 }
 
+void drm_display_restore_console(DrmDisplay* display) {
+    if (display->fd >= 0 && display->has_saved_mode) {
+        set_crtc(display->fd, display->crtc_id, display->saved_fb_id, &display->connector_id, display->saved_mode);
+    }
+}
+
 void drm_display_close(DrmDisplay* display) {
     if (display->fd < 0) {
         return;
     }
-    if (display->has_saved_mode) {
-        set_crtc(display->fd, display->crtc_id, display->saved_fb_id, &display->connector_id, display->saved_mode);
-    }
+    drm_display_restore_console(display);
     if (display->pixels != nullptr) {
         munmap(display->pixels, display->size);
         display->pixels = nullptr;

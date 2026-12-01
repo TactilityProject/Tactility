@@ -83,6 +83,19 @@ bool to_line_flags(gpio_flags_t flags, uint64_t* line_flags) {
     return true;
 }
 
+/** Requests a line without changing its configuration, so it can be read. Call with the mutex held. */
+int request_line_as_is(LinuxGpioInternal* internal, gpio_pin_t pin) {
+    gpio_v2_line_request request = {};
+    request.offsets[0] = pin;
+    strncpy(request.consumer, CONSUMER, sizeof(request.consumer) - 1);
+    request.num_lines = 1;
+    if (ioctl(internal->chip_fd, GPIO_V2_GET_LINE_IOCTL, &request) != 0) {
+        return -1;
+    }
+    internal->line_fds[pin] = request.fd;
+    return request.fd;
+}
+
 } // namespace
 
 extern "C" {
@@ -109,8 +122,12 @@ static error_t get_level(GpioDescriptor* descriptor, bool* high) {
     auto* internal = GET_INTERNAL_FROM_DESCRIPTOR(descriptor);
 
     mutex_lock(&internal->mutex);
-    const int fd = internal->line_fds[descriptor->pin];
-    error_t result = ERROR_INVALID_STATE;
+    int fd = internal->line_fds[descriptor->pin];
+    // A pin can be read without acquiring it
+    if (fd < 0) {
+        fd = request_line_as_is(internal, descriptor->pin);
+    }
+    error_t result = errno_to_error(errno);
     if (fd >= 0) {
         gpio_v2_line_values values = {};
         values.mask = 1;
@@ -144,6 +161,15 @@ static error_t set_flags(GpioDescriptor* descriptor, gpio_flags_t flags) {
     if (line_fd >= 0) {
         gpio_v2_line_config line_config = {};
         line_config.flags = line_flags;
+        // Without an output value the kernel drives an output low, so an output keeps its level
+        gpio_v2_line_values values = {};
+        values.mask = 1;
+        if ((line_flags & GPIO_V2_LINE_FLAG_OUTPUT) && ioctl(line_fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &values) == 0) {
+            line_config.num_attrs = 1;
+            line_config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES;
+            line_config.attrs[0].attr.values = values.bits & 1;
+            line_config.attrs[0].mask = 1;
+        }
         if (ioctl(line_fd, GPIO_V2_LINE_SET_CONFIG_IOCTL, &line_config) != 0) {
             result = errno_to_error(errno);
         }
@@ -159,6 +185,9 @@ static error_t set_flags(GpioDescriptor* descriptor, gpio_flags_t flags) {
             result = errno_to_error(errno);
             LOG_E(TAG, "Failed to request line %u: %s", descriptor->pin, strerror(errno));
         }
+    }
+    if (result == ERROR_NONE) {
+        descriptor->flags = flags;
     }
     mutex_unlock(&internal->mutex);
     return result;

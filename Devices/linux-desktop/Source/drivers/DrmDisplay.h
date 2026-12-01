@@ -32,7 +32,13 @@ struct DrmDisplay {
 /** Opens the first DRM card with a connected screen and shows an empty RGB565 frame on it */
 bool drm_display_open(DrmDisplay* display);
 
-/** Gives the screen back to the console */
+/** Releases everything of a display that drm_display_open() failed to show */
 void drm_display_close(DrmDisplay* display);
+
+/**
+ * @brief Gives the screen back to the console when the process exits.
+ * The frame buffer stays mapped, so that a flush that is still running doesn't fault. The kernel frees it on exit.
+ */
+void drm_display_restore_console(DrmDisplay* display);
 
 } // namespace linux_desktop

@@ -62,12 +62,15 @@ struct Peer {
 /** The part of the BlueZ state that the worker compares between polls */
 struct Snapshot {
     bool powered = false;
+    bool discovering = false;
     Peer peers[MAX_PEERS];
     size_t peer_count = 0;
 };
 
 /** A pairing or connection that BlueZ completes in the background */
 struct PendingCall {
+    /** Set before the call is sent, as the pairing agent can be asked before the call returns */
+    bool active = false;
     DBusPendingCall* call = nullptr;
     BtAddr addr = {};
     char path[PATH_LENGTH] = {};
@@ -81,6 +84,9 @@ struct BluezCtx {
 
     Mutex mutex {};
     Snapshot snapshot {};
+    // The worker and the API calls refresh, one at a time, into this scratch snapshot
+    Mutex refresh_mutex {};
+    Snapshot refresh_snapshot {};
     BtRadioState radio_state = BT_RADIO_STATE_OFF;
     bool scanning = false;
     TickType_t scan_start_ticks = 0;
@@ -216,23 +222,20 @@ void read_adapter_properties(DBusMessageIter* properties, Snapshot* snapshot) {
             dbus_bool_t powered = FALSE;
             dbus_message_iter_get_basic(&value, &powered);
             snapshot->powered = powered != 0;
+        } else if (strcmp(key, "Discovering") == 0 && dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_BOOLEAN) {
+            dbus_bool_t discovering = FALSE;
+            dbus_message_iter_get_basic(&value, &discovering);
+            snapshot->discovering = discovering != 0;
         }
         dbus_message_iter_next(properties);
     }
 }
 
-/**
- * Reads the adapter and its devices from the objects of BlueZ (a{oa{sa{sv}}})
- * @param[in,out] adapter_path the adapter to read, or empty to find the first one
- */
-bool read_objects(DBusConnection* connection, char* adapter_path, Snapshot* snapshot) {
-    Message reply = call_no_args(connection, "/", OBJECT_MANAGER_INTERFACE, "GetManagedObjects");
+/** Calls function(path, interface, properties) for every interface of every object in a GetManagedObjects reply */
+template<typename Function>
+void for_each_interface(DBusMessage* reply, Function function) {
     DBusMessageIter iter, objects;
-    if (reply == nullptr || !dbus_message_iter_init(reply.get(), &iter) || dbus_message_iter_get_arg_type(&iter) != DBUS_TYPE_ARRAY) {
-        return false;
-    }
-    snapshot->peer_count = 0;
-    bool adapter_found = false;
+    dbus_message_iter_init(reply, &iter);
     dbus_message_iter_recurse(&iter, &objects);
     while (dbus_message_iter_get_arg_type(&objects) == DBUS_TYPE_DICT_ENTRY) {
         DBusMessageIter object, interfaces;
@@ -248,28 +251,48 @@ bool read_objects(DBusConnection* connection, char* adapter_path, Snapshot* snap
             dbus_message_iter_get_basic(&interface_entry, &interface);
             dbus_message_iter_next(&interface_entry);
             dbus_message_iter_recurse(&interface_entry, &properties);
-            if (strcmp(interface, ADAPTER_INTERFACE) == 0 && (adapter_path[0] == '\0' || strcmp(path, adapter_path) == 0) && !adapter_found) {
-                strncpy(adapter_path, path, PATH_LENGTH - 1);
-                read_adapter_properties(&properties, snapshot);
-                adapter_found = true;
-            } else if (strcmp(interface, DEVICE_INTERFACE) == 0 && snapshot->peer_count < MAX_PEERS) {
-                Peer& peer = snapshot->peers[snapshot->peer_count];
-                peer = Peer();
-                strncpy(peer.path, path, PATH_LENGTH - 1);
-                read_device_properties(&properties, &peer);
-                snapshot->peer_count++;
-            }
+            function(path, interface, &properties);
             dbus_message_iter_next(&interfaces);
         }
         dbus_message_iter_next(&objects);
     }
-    // Only the devices of the adapter
-    const size_t adapter_length = strlen(adapter_path);
-    const auto end = std::remove_if(snapshot->peers, snapshot->peers + snapshot->peer_count, [&](const Peer& peer) {
-        return strncmp(peer.path, adapter_path, adapter_length) != 0;
+}
+
+/**
+ * Reads the adapter and its devices from the objects of BlueZ (a{oa{sa{sv}}})
+ * @param[in,out] adapter_path the adapter to read, or empty to find the first one
+ */
+bool read_objects(DBusConnection* connection, char* adapter_path, Snapshot* snapshot) {
+    Message reply = call_no_args(connection, "/", OBJECT_MANAGER_INTERFACE, "GetManagedObjects");
+    DBusMessageIter iter;
+    if (reply == nullptr || !dbus_message_iter_init(reply.get(), &iter) || dbus_message_iter_get_arg_type(&iter) != DBUS_TYPE_ARRAY) {
+        return false;
+    }
+    bool adapter_found = false;
+    for_each_interface(reply.get(), [&](const char* path, const char* interface, DBusMessageIter* properties) {
+        if (!adapter_found && strcmp(interface, ADAPTER_INTERFACE) == 0 && (adapter_path[0] == '\0' || strcmp(path, adapter_path) == 0)) {
+            strncpy(adapter_path, path, PATH_LENGTH - 1);
+            read_adapter_properties(properties, snapshot);
+            adapter_found = true;
+        }
     });
-    snapshot->peer_count = end - snapshot->peers;
-    return adapter_found;
+    if (!adapter_found) {
+        return false;
+    }
+    // Only the devices of the adapter count toward the limit
+    snapshot->peer_count = 0;
+    const size_t adapter_length = strlen(adapter_path);
+    for_each_interface(reply.get(), [&](const char* path, const char* interface, DBusMessageIter* properties) {
+        if (snapshot->peer_count < MAX_PEERS && strcmp(interface, DEVICE_INTERFACE) == 0 &&
+            strncmp(path, adapter_path, adapter_length) == 0 && path[adapter_length] == '/') {
+            Peer& peer = snapshot->peers[snapshot->peer_count];
+            peer = Peer();
+            strncpy(peer.path, path, PATH_LENGTH - 1);
+            read_device_properties(properties, &peer);
+            snapshot->peer_count++;
+        }
+    });
+    return true;
 }
 
 const Peer* find_peer(const Snapshot& snapshot, const BtAddr addr) {
@@ -347,23 +370,32 @@ void publish_pair_result(BluezCtx* ctx, const BtAddr addr, BtPairResult result) 
 // region Asynchronous calls
 
 void start_async_call(BluezCtx* ctx, const char* path, const BtAddr addr, bool is_pair) {
+    mutex_lock(&ctx->mutex);
+    ctx->pending = PendingCall();
+    ctx->pending.active = true;
+    memcpy(ctx->pending.addr, addr, BT_ADDR_LEN);
+    strncpy(ctx->pending.path, path, PATH_LENGTH - 1);
+    ctx->pending.is_pair = is_pair;
+    mutex_unlock(&ctx->mutex);
+
     DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, path, DEVICE_INTERFACE, is_pair ? "Pair" : "Connect");
     DBusPendingCall* pending = nullptr;
     const bool sent = dbus_connection_send_with_reply(ctx->connection, message, &pending, PAIR_TIMEOUT_MS) && pending != nullptr;
     dbus_message_unref(message);
+
+    mutex_lock(&ctx->mutex);
+    if (sent) {
+        ctx->pending.call = pending;
+    } else {
+        ctx->pending = PendingCall();
+    }
+    mutex_unlock(&ctx->mutex);
     if (!sent) {
         if (is_pair) {
             publish_pair_result(ctx, addr, BT_PAIR_RESULT_FAILED);
         }
         publish_profile_state(ctx, addr, BT_PROFILE_STATE_IDLE);
-        return;
     }
-    mutex_lock(&ctx->mutex);
-    ctx->pending.call = pending;
-    memcpy(ctx->pending.addr, addr, BT_ADDR_LEN);
-    strncpy(ctx->pending.path, path, PATH_LENGTH - 1);
-    ctx->pending.is_pair = is_pair;
-    mutex_unlock(&ctx->mutex);
 }
 
 /** Continues a pairing with the connection, or reports the failure */
@@ -407,18 +439,53 @@ void complete_async_call(BluezCtx* ctx) {
 
 // region Agent
 
-DBusHandlerResult agent_message(DBusConnection* connection, DBusMessage* message, void* /*context*/) {
+/** @return true when Tactility started the pairing with this device */
+bool is_own_pairing(BluezCtx* ctx, const char* device_path) {
+    mutex_lock(&ctx->mutex);
+    const bool own = ctx->pending.active && ctx->pending.is_pair && strcmp(ctx->pending.path, device_path) == 0;
+    mutex_unlock(&ctx->mutex);
+    return own;
+}
+
+bool is_paired(BluezCtx* ctx, const char* device_path) {
+    bool paired = false;
+    mutex_lock(&ctx->mutex);
+    for (size_t i = 0; i < ctx->snapshot.peer_count; i++) {
+        if (strcmp(ctx->snapshot.peers[i].path, device_path) == 0) {
+            paired = ctx->snapshot.peers[i].record.paired;
+            break;
+        }
+    }
+    mutex_unlock(&ctx->mutex);
+    return paired;
+}
+
+// Only pairings that Tactility started are approved, and services only for devices that are paired already
+DBusHandlerResult agent_message(DBusConnection* connection, DBusMessage* message, void* context) {
     if (dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_METHOD_CALL || strcmp(dbus_message_get_interface(message) ?: "", AGENT_INTERFACE) != 0) {
         return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
     }
+    auto* ctx = static_cast<BluezCtx*>(context);
     const char* member = dbus_message_get_member(message);
+    // All the requests about a device start with its path
+    const char* device_path = "";
+    DBusMessageIter iter;
+    if (dbus_message_iter_init(message, &iter) && dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_OBJECT_PATH) {
+        dbus_message_iter_get_basic(&iter, &device_path);
+    }
+
+    bool approved = true;
     DBusMessage* reply = dbus_message_new_method_return(message);
     if (strcmp(member, "RequestPinCode") == 0) {
+        approved = is_own_pairing(ctx, device_path);
         // Legacy pairing: the PIN must be typed on the keyboard too
         const char* pin_code = LEGACY_PIN_CODE;
-        LOG_I(TAG, "Pairing with PIN %s: type it on the keyboard and press Enter", pin_code);
-        dbus_message_append_args(reply, DBUS_TYPE_STRING, &pin_code, DBUS_TYPE_INVALID);
+        if (approved) {
+            LOG_I(TAG, "Pairing with PIN %s: type it on the keyboard and press Enter", pin_code);
+            dbus_message_append_args(reply, DBUS_TYPE_STRING, &pin_code, DBUS_TYPE_INVALID);
+        }
     } else if (strcmp(member, "RequestPasskey") == 0) {
+        approved = is_own_pairing(ctx, device_path);
         dbus_uint32_t passkey = 0;
         dbus_message_append_args(reply, DBUS_TYPE_UINT32, &passkey, DBUS_TYPE_INVALID);
     } else if (strcmp(member, "DisplayPasskey") == 0) {
@@ -432,8 +499,18 @@ DBusHandlerResult agent_message(DBusConnection* connection, DBusMessage* message
         const char* pin_code = nullptr;
         dbus_message_get_args(message, nullptr, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_STRING, &pin_code, DBUS_TYPE_INVALID);
         LOG_I(TAG, "Pairing PIN %s: type it on the keyboard and press Enter", pin_code ? pin_code : "");
+    } else if (strcmp(member, "RequestConfirmation") == 0 || strcmp(member, "RequestAuthorization") == 0) {
+        approved = is_own_pairing(ctx, device_path);
+    } else if (strcmp(member, "AuthorizeService") == 0) {
+        approved = is_own_pairing(ctx, device_path) || is_paired(ctx, device_path);
     }
-    // RequestConfirmation, RequestAuthorization, AuthorizeService, Cancel and Release are accepted as they are
+    // Cancel and Release need no answer of their own
+
+    if (!approved) {
+        LOG_W(TAG, "Rejected %s for %s", member, device_path);
+        dbus_message_unref(reply);
+        reply = dbus_message_new_error(message, "org.bluez.Error.Rejected", "Not a pairing of Tactility");
+    }
     dbus_connection_send(connection, reply, nullptr);
     dbus_message_unref(reply);
     return DBUS_HANDLER_RESULT_HANDLED;
@@ -527,14 +604,32 @@ void apply_snapshot(BluezCtx* ctx, const Snapshot& snapshot, PendingEvents* pend
     ctx->snapshot = snapshot;
 }
 
+void refresh(BluezCtx* ctx);
+
+/**
+ * Ends the discovery of this driver
+ * @return true when the adapter doesn't discover for this driver anymore
+ */
+bool stop_discovery(BluezCtx* ctx) {
+    if (call_no_args(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "StopDiscovery") != nullptr) {
+        return true;
+    }
+    // The session can already have ended, e.g. when the radio turned off
+    refresh(ctx);
+    mutex_lock(&ctx->mutex);
+    const bool discovering = ctx->snapshot.discovering;
+    mutex_unlock(&ctx->mutex);
+    return !discovering;
+}
+
+/** A failed stop is tried again on the next poll */
 void stop_scan_if_done(BluezCtx* ctx) {
     mutex_lock(&ctx->mutex);
     const bool done = ctx->scanning && get_ticks() - ctx->scan_start_ticks > millis_to_ticks(SCAN_DURATION_MS);
     mutex_unlock(&ctx->mutex);
-    if (!done) {
+    if (!done || !stop_discovery(ctx)) {
         return;
     }
-    call_no_args(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "StopDiscovery");
     mutex_lock(&ctx->mutex);
     ctx->scanning = false;
     mutex_unlock(&ctx->mutex);
@@ -542,15 +637,14 @@ void stop_scan_if_done(BluezCtx* ctx) {
 }
 
 void refresh(BluezCtx* ctx) {
-    // Too large for the stack of the worker
-    static Snapshot* snapshot = tt::newObject<Snapshot>();
-    if (snapshot == nullptr || !read_objects(ctx->connection, ctx->adapter_path, snapshot)) {
-        return;
-    }
     PendingEvents pending;
-    mutex_lock(&ctx->mutex);
-    apply_snapshot(ctx, *snapshot, &pending);
-    mutex_unlock(&ctx->mutex);
+    mutex_lock(&ctx->refresh_mutex);
+    if (read_objects(ctx->connection, ctx->adapter_path, &ctx->refresh_snapshot)) {
+        mutex_lock(&ctx->mutex);
+        apply_snapshot(ctx, ctx->refresh_snapshot, &pending);
+        mutex_unlock(&ctx->mutex);
+    }
+    mutex_unlock(&ctx->refresh_mutex);
     for (size_t i = 0; i < pending.count; i++) {
         publish_event(ctx, pending.events[i]);
     }
@@ -636,12 +730,17 @@ error_t api_scan_stop(Device* device) {
     if (ctx == nullptr) return ERROR_INVALID_STATE;
     mutex_lock(&ctx->mutex);
     const bool scanning = ctx->scanning;
+    mutex_unlock(&ctx->mutex);
+    if (!scanning) {
+        return ERROR_NONE;
+    }
+    if (!stop_discovery(ctx)) {
+        return ERROR_RESOURCE;
+    }
+    mutex_lock(&ctx->mutex);
     ctx->scanning = false;
     mutex_unlock(&ctx->mutex);
-    if (scanning) {
-        call_no_args(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "StopDiscovery");
-        publish_simple_event(ctx, BT_EVENT_SCAN_FINISHED);
-    }
+    publish_simple_event(ctx, BT_EVENT_SCAN_FINISHED);
     return ERROR_NONE;
 }
 
@@ -667,7 +766,7 @@ error_t api_host_connect(Device* device, const BtAddr addr) {
         return ERROR_NOT_FOUND;
     }
     mutex_lock(&ctx->mutex);
-    const bool busy = ctx->pending.call != nullptr;
+    const bool busy = ctx->pending.active;
     mutex_unlock(&ctx->mutex);
     if (busy) {
         return ERROR_RESOURCE_BUSY;
@@ -688,7 +787,9 @@ error_t api_host_disconnect(Device* device, const BtAddr addr) {
     if (find_peer_path(ctx, addr, path, nullptr) == nullptr) {
         return ERROR_NOT_FOUND;
     }
-    call_no_args(ctx->connection, path, DEVICE_INTERFACE, "Disconnect");
+    if (call_no_args(ctx->connection, path, DEVICE_INTERFACE, "Disconnect") == nullptr) {
+        return ERROR_RESOURCE;
+    }
     refresh(ctx);
     return ERROR_NONE;
 }
@@ -882,6 +983,7 @@ void destroy_ctx(BluezCtx* ctx) {
         close_system_bus(ctx->connection);
     }
     mutex_destruct(&ctx->subscriptions_mutex);
+    mutex_destruct(&ctx->refresh_mutex);
     mutex_destruct(&ctx->mutex);
     tt::deleteObject(ctx);
 }
@@ -893,6 +995,7 @@ error_t start_device(Device* device) {
     if (ctx == nullptr) return ERROR_OUT_OF_MEMORY;
     ctx->device = device;
     mutex_construct(&ctx->mutex);
+    mutex_construct(&ctx->refresh_mutex);
     mutex_construct(&ctx->subscriptions_mutex);
 
     ctx->connection = open_system_bus();

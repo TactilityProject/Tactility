@@ -77,6 +77,8 @@ struct Snapshot {
     int64_t last_scan = -1;
     char ssid[33] = {};
     uint8_t strength = 0;
+    /** NmWifiCtx::connect_generation when the reading started */
+    uint32_t connect_generation = 0;
 };
 
 struct AccessPointInfo {
@@ -106,6 +108,10 @@ struct NmWifiCtx {
     bool connect_pending = false;
     bool connect_seen_activating = false;
     TickType_t connect_start_ticks = 0;
+    /** Incremented by each connection attempt, so that a snapshot read before an attempt can't complete it */
+    uint32_t connect_generation = 0;
+    /** The connection that new credentials created. It replaces the saved ones of the SSID when it connects. */
+    char new_connection_path[PATH_LENGTH] = {};
 
     Mutex subscriptions_mutex {};
     WifiEventSubscription* subscriptions = nullptr;
@@ -150,6 +156,7 @@ Message get_property(DBusConnection* connection, const char* path, const char* i
     return reply;
 }
 
+/** For numbers and booleans. Strings are only valid while the reply lives, see get_string_property(). */
 template<typename T>
 bool get_basic_property(DBusConnection* connection, const char* path, const char* interface, const char* name, int type, T* out) {
     DBusMessageIter value;
@@ -170,14 +177,22 @@ bool get_bool_property(DBusConnection* connection, const char* path, const char*
     return true;
 }
 
-bool get_path_property(DBusConnection* connection, const char* path, const char* interface, const char* name, char* out, size_t out_size) {
-    const char* value = nullptr;
-    if (!get_basic_property(connection, path, interface, name, DBUS_TYPE_OBJECT_PATH, &value)) {
+/** Copies a string or object path property while its reply lives */
+bool get_string_property(DBusConnection* connection, const char* path, const char* interface, const char* name, int type, char* out, size_t out_size) {
+    DBusMessageIter value;
+    Message reply = get_property(connection, path, interface, name, &value);
+    if (reply == nullptr || dbus_message_iter_get_arg_type(&value) != type) {
         return false;
     }
-    strncpy(out, value, out_size - 1);
+    const char* text = nullptr;
+    dbus_message_iter_get_basic(&value, &text);
+    strncpy(out, text, out_size - 1);
     out[out_size - 1] = '\0';
     return true;
+}
+
+bool get_path_property(DBusConnection* connection, const char* path, const char* interface, const char* name, char* out, size_t out_size) {
+    return get_string_property(connection, path, interface, name, DBUS_TYPE_OBJECT_PATH, out, out_size);
 }
 
 /** Reads an SSID (array of bytes) into a null-terminated string */
@@ -294,12 +309,8 @@ bool find_wifi_device(DBusConnection* connection, char* device_path, char* inter
         uint32_t type = 0;
         if (get_basic_property(connection, path, DEVICE_INTERFACE, "DeviceType", DBUS_TYPE_UINT32, &type) && type == NM_DEVICE_TYPE_WIFI) {
             strncpy(device_path, path, PATH_LENGTH - 1);
-            if (interface_name != nullptr) {
-                const char* name = nullptr;
+            if (interface_name != nullptr && !get_string_property(connection, path, DEVICE_INTERFACE, "Interface", DBUS_TYPE_STRING, interface_name, IF_NAMESIZE)) {
                 interface_name[0] = '\0';
-                if (get_basic_property(connection, path, DEVICE_INTERFACE, "Interface", DBUS_TYPE_STRING, &name)) {
-                    strncpy(interface_name, name, IF_NAMESIZE - 1);
-                }
             }
             found = true;
         }
@@ -505,13 +516,9 @@ bool connection_has_ssid(DBusMessage* settings_reply, const char* ssid) {
     return false;
 }
 
-/**
- * Finds the saved connections of an SSID
- * @param[out] path the first saved connection, empty when there is none
- * @param[in] remove deletes the saved connections instead
- */
-void find_saved_connections(NmWifiCtx* ctx, const char* ssid, char* path, bool remove) {
-    path[0] = '\0';
+/** Calls function for the path of every saved connection of an SSID */
+template<typename Function>
+void for_each_saved_connection(NmWifiCtx* ctx, const char* ssid, Function function) {
     Message reply = call_no_args(ctx->connection, SETTINGS_PATH, SETTINGS_INTERFACE, "ListConnections");
     if (reply == nullptr) {
         return;
@@ -519,13 +526,32 @@ void find_saved_connections(NmWifiCtx* ctx, const char* ssid, char* path, bool r
     for_each_path(reply.get(), [&](const char* connection_path) {
         Message settings = call_no_args(ctx->connection, connection_path, CONNECTION_INTERFACE, "GetSettings");
         if (settings != nullptr && connection_has_ssid(settings.get(), ssid)) {
-            if (remove) {
-                call_no_args(ctx->connection, connection_path, CONNECTION_INTERFACE, "Delete");
-            } else if (path[0] == '\0') {
-                strncpy(path, connection_path, PATH_LENGTH - 1);
-            }
+            function(connection_path);
         }
         return true;
+    });
+}
+
+/** @param[out] path the first saved connection of the SSID, empty when there is none */
+void find_saved_connection(NmWifiCtx* ctx, const char* ssid, char* path) {
+    path[0] = '\0';
+    for_each_saved_connection(ctx, ssid, [&](const char* connection_path) {
+        if (path[0] == '\0') {
+            strncpy(path, connection_path, PATH_LENGTH - 1);
+        }
+    });
+}
+
+void delete_connection(NmWifiCtx* ctx, const char* connection_path) {
+    call_no_args(ctx->connection, connection_path, CONNECTION_INTERFACE, "Delete");
+}
+
+/** Removes the saved connections of an SSID that new credentials replaced */
+void delete_saved_connections_except(NmWifiCtx* ctx, const char* ssid, const char* keep_path) {
+    for_each_saved_connection(ctx, ssid, [&](const char* connection_path) {
+        if (strcmp(connection_path, keep_path) != 0) {
+            delete_connection(ctx, connection_path);
+        }
     });
 }
 
@@ -541,8 +567,11 @@ bool activate_saved_connection(NmWifiCtx* ctx, const char* connection_path) {
     return call(ctx->connection, message) != nullptr;
 }
 
-/** Saves a new connection and activates it */
-bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* password, const char* access_point_path, const AccessPointInfo& access_point) {
+/**
+ * Saves a new connection and activates it
+ * @param[out] connection_path the new connection
+ */
+bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* password, const char* access_point_path, const AccessPointInfo& access_point, char* connection_path) {
     DBusMessage* message = dbus_message_new_method_call(NM_SERVICE, NM_PATH, NM_INTERFACE, "AddAndActivateConnection");
     DBusMessageIter iter, settings, entry, values;
     dbus_message_iter_init_append(message, &iter);
@@ -571,7 +600,14 @@ bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* p
     const char* device_path = ctx->device_path;
     dbus_message_iter_append_basic(&iter, DBUS_TYPE_OBJECT_PATH, &device_path);
     dbus_message_iter_append_basic(&iter, DBUS_TYPE_OBJECT_PATH, &access_point_path);
-    return call(ctx->connection, message) != nullptr;
+    Message reply = call(ctx->connection, message);
+    connection_path[0] = '\0';
+    const char* path = nullptr;
+    if (reply == nullptr || !dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) {
+        return reply != nullptr;
+    }
+    strncpy(connection_path, path, PATH_LENGTH - 1);
+    return true;
 }
 
 // endregion
@@ -632,33 +668,46 @@ void apply_snapshot(NmWifiCtx* ctx, const Snapshot& snapshot, PendingEvents* pen
         pending->add(event);
     }
 
-    if (ctx->connect_pending) {
+    // A snapshot of before the connection attempt says nothing about its result
+    if (ctx->connect_pending && snapshot.connect_generation == ctx->connect_generation) {
         if (station_state == WIFI_STATION_STATE_CONNECTION_PENDING) {
             ctx->connect_seen_activating = true;
         }
         WifiEvent result = {};
         result.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
-        if (station_state == WIFI_STATION_STATE_CONNECTED && strcmp(snapshot.ssid, ctx->target_ssid) == 0) {
+        if (ctx->connect_seen_activating && station_state == WIFI_STATION_STATE_CONNECTED && strcmp(snapshot.ssid, ctx->target_ssid) == 0) {
             result.connection_error = WIFI_STATION_CONNECTION_ERROR_NONE;
             ctx->connect_pending = false;
             pending->add(result);
-        } else if (snapshot.device_state == NM_DEVICE_STATE_FAILED ||
-                   (ctx->connect_seen_activating && station_state == WIFI_STATION_STATE_DISCONNECTED)) {
+        } else if (ctx->connect_seen_activating &&
+                   (snapshot.device_state == NM_DEVICE_STATE_FAILED || station_state == WIFI_STATION_STATE_DISCONNECTED)) {
             result.connection_error = to_connection_error(snapshot.state_reason);
             ctx->connect_pending = false;
             pending->add(result);
-        } else if (get_ticks() - ctx->connect_start_ticks > millis_to_ticks(CONNECT_TIMEOUT_MS)) {
-            result.connection_error = WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
-            ctx->connect_pending = false;
-            pending->add(result);
         }
-    } else if (station_state == WIFI_STATION_STATE_CONNECTED) {
+    } else if (!ctx->connect_pending && station_state == WIFI_STATION_STATE_CONNECTED) {
         // Connections that NetworkManager made itself
         strcpy(ctx->target_ssid, snapshot.ssid);
     }
 
-    if (ctx->scanning && (snapshot.last_scan != ctx->scan_start_last_scan ||
-                          get_ticks() - ctx->scan_start_ticks > millis_to_ticks(SCAN_TIMEOUT_MS))) {
+    if (ctx->scanning && snapshot.last_scan != ctx->scan_start_last_scan) {
+        ctx->scanning = false;
+        WifiEvent event = {};
+        event.type = WIFI_EVENT_TYPE_SCAN_FINISHED;
+        pending->add(event);
+    }
+}
+
+/** Ends the operations that took too long, also when NetworkManager can't be read. Call with the mutex held. */
+void apply_deadlines(NmWifiCtx* ctx, PendingEvents* pending) {
+    if (ctx->connect_pending && get_ticks() - ctx->connect_start_ticks > millis_to_ticks(CONNECT_TIMEOUT_MS)) {
+        ctx->connect_pending = false;
+        WifiEvent result = {};
+        result.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
+        result.connection_error = WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
+        pending->add(result);
+    }
+    if (ctx->scanning && get_ticks() - ctx->scan_start_ticks > millis_to_ticks(SCAN_TIMEOUT_MS)) {
         ctx->scanning = false;
         WifiEvent event = {};
         event.type = WIFI_EVENT_TYPE_SCAN_FINISHED;
@@ -669,13 +718,38 @@ void apply_snapshot(NmWifiCtx* ctx, const Snapshot& snapshot, PendingEvents* pen
 /** Reads the state of NetworkManager and fires the events of its changes */
 void refresh(NmWifiCtx* ctx) {
     Snapshot snapshot;
-    if (!read_snapshot(ctx, &snapshot)) {
-        return;
-    }
-    PendingEvents pending;
     mutex_lock(&ctx->mutex);
-    apply_snapshot(ctx, snapshot, &pending);
+    snapshot.connect_generation = ctx->connect_generation;
     mutex_unlock(&ctx->mutex);
+    const bool read = read_snapshot(ctx, &snapshot);
+
+    PendingEvents pending;
+    char new_connection_path[PATH_LENGTH] = {};
+    char ssid[33] = {};
+    bool connected = false;
+    mutex_lock(&ctx->mutex);
+    if (read) {
+        apply_snapshot(ctx, snapshot, &pending);
+    }
+    apply_deadlines(ctx, &pending);
+    // The result of an attempt with new credentials decides which saved connection stays
+    for (size_t i = 0; i < pending.count && ctx->new_connection_path[0] != '\0'; i++) {
+        if (pending.events[i].type == WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT) {
+            strcpy(new_connection_path, ctx->new_connection_path);
+            strcpy(ssid, ctx->target_ssid);
+            connected = pending.events[i].connection_error == WIFI_STATION_CONNECTION_ERROR_NONE;
+            ctx->new_connection_path[0] = '\0';
+        }
+    }
+    mutex_unlock(&ctx->mutex);
+
+    if (new_connection_path[0] != '\0') {
+        if (connected) {
+            delete_saved_connections_except(ctx, ssid, new_connection_path);
+        } else {
+            delete_connection(ctx, new_connection_path);
+        }
+    }
     for (size_t i = 0; i < pending.count; i++) {
         fire_event(ctx, pending.events[i]);
     }
@@ -874,6 +948,8 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     ctx->connect_pending = true;
     ctx->connect_seen_activating = false;
     ctx->connect_start_ticks = get_ticks();
+    ctx->connect_generation++;
+    ctx->new_connection_path[0] = '\0';
     mutex_unlock(&ctx->mutex);
 
     char access_point_path[PATH_LENGTH] = "/";
@@ -882,15 +958,18 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
 
     bool activated;
     char saved_path[PATH_LENGTH];
-    find_saved_connections(ctx, ssid, saved_path, false);
+    find_saved_connection(ctx, ssid, saved_path);
     if (saved_path[0] != '\0' && password[0] == '\0') {
         activated = activate_saved_connection(ctx, saved_path);
     } else {
-        // New credentials replace the saved connection
-        if (saved_path[0] != '\0') {
-            find_saved_connections(ctx, ssid, saved_path, true);
+        // New credentials replace the saved connections once they connect
+        char new_connection_path[PATH_LENGTH];
+        activated = add_and_activate_connection(ctx, ssid, password, access_point_path, access_point, new_connection_path);
+        if (activated && saved_path[0] != '\0') {
+            mutex_lock(&ctx->mutex);
+            strcpy(ctx->new_connection_path, new_connection_path);
+            mutex_unlock(&ctx->mutex);
         }
-        activated = add_and_activate_connection(ctx, ssid, password, access_point_path, access_point);
     }
 
     if (!activated) {

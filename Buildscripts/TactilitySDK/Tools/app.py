@@ -502,10 +502,13 @@ def ensure_container_image(engine, sdk_dir, version, platform):
 
 def wrap_in_container(engine, image, sdk_dir, command):
     # The folders keep their paths in the container, so the paths in the CMake cache stay valid
-    relabel = ":Z" if os.path.isdir("/sys/fs/selinux") else ""
-    mounts = []
-    for path in sorted({os.path.abspath(project_root or os.getcwd()), os.path.abspath(sdk_root_path)}):
-        mounts += ["-v", f"{path}:{path}{relabel}"]
+    # SELinux: the project is private to this build, the SDK is shared by all builds
+    selinux = os.path.isdir("/sys/fs/selinux")
+    project_path = os.path.abspath(project_root or os.getcwd())
+    sdk_path = os.path.abspath(sdk_root_path)
+    mounts = ["-v", f"{project_path}:{project_path}{':Z' if selinux else ''}"]
+    if sdk_path != project_path:
+        mounts += ["-v", f"{sdk_path}:{sdk_path}{':z' if selinux else ''}"]
     # The build runs as the user, so the files that it writes stay theirs
     user = ["--user", f"{os.getuid()}:{os.getgid()}"]
     if engine == "podman":

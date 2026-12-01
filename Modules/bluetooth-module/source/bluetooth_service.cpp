@@ -40,6 +40,8 @@ struct BluetoothService {
     Thread* thread = nullptr;
     // Guards thread and thread_active
     Mutex thread_mutex {};
+    // Guards attaching and detaching the device, which happen on the service thread and on device events
+    Mutex attach_mutex {};
     bool thread_active = false;
     std::atomic<bool> running {false};
     // Set when the radio was turned on through the service. Other apps can use the radio without the service interfering.
@@ -428,6 +430,7 @@ static void* create_service(const ServiceManifest* /*manifest*/) {
     if (data != nullptr) {
         mutex_construct(&data->mutex);
         mutex_construct(&data->thread_mutex);
+        mutex_construct(&data->attach_mutex);
     }
     return data;
 }
@@ -436,6 +439,7 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* context) 
     auto* data = static_cast<BluetoothService*>(context);
     mutex_destruct(&data->mutex);
     mutex_destruct(&data->thread_mutex);
+    mutex_destruct(&data->attach_mutex);
     tt::deleteObject(data);
 }
 
@@ -449,9 +453,16 @@ static void release_resources(BluetoothService* data) {
     data->device = nullptr;
 }
 
-/** Starts using a Bluetooth device. The device is referenced. */
+/** Starts using a Bluetooth device. The device is referenced. Call with attach_mutex held. */
 static error_t attach_device(BluetoothService* data, Device* device) {
     data->device = device;
+    // State of a previous attachment doesn't apply to this one
+    data->managed = false;
+    data->auto_scan_enabled = false;
+    data->auto_scan_pending = false;
+    mutex_lock(&data->mutex);
+    data->hid_host_connected = false;
+    mutex_unlock(&data->mutex);
 
     task_event_group_construct(&data->event_group);
     if (task_event_group_claim_bit(&data->event_group, &data->stop_bit) != ERROR_NONE) {
@@ -488,6 +499,7 @@ static error_t attach_device(BluetoothService* data, Device* device) {
     return ERROR_NONE;
 }
 
+/** Call with attach_mutex held */
 static void detach_device(BluetoothService* data) {
     if (data->device == nullptr) {
         return;
@@ -503,32 +515,46 @@ static void on_device_event(Device* device, DeviceEvent event, void* context) {
     if (device_get_type(device) != &BLUETOOTH_TYPE) {
         return;
     }
+    mutex_lock(&data->attach_mutex);
     if (event == DEVICE_EVENT_STARTED && data->device == nullptr && device_get(device) == ERROR_NONE) {
         LOG_I(TAG, "Bluetooth device %s started", device->name);
-        if (attach_device(data, device) != ERROR_NONE) {
-            data->device = nullptr;
-        }
+        attach_device(data, device);
     } else if (event == DEVICE_EVENT_STOPPING && data->device == device) {
         detach_device(data);
     }
+    mutex_unlock(&data->attach_mutex);
 }
 
 static error_t on_start(ServiceInstance* /*instance*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
     device_listener_add(on_device_event, data);
 
+    error_t result = ERROR_NONE;
+    mutex_lock(&data->attach_mutex);
+    // The device can have attached through its event already
     Device* device = nullptr;
-    if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &device) != ERROR_NONE) {
-        LOG_I(TAG, "No Bluetooth device yet");
-        return ERROR_NONE;
+    if (data->device == nullptr) {
+        if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &device) == ERROR_NONE) {
+            result = attach_device(data, device);
+        } else {
+            LOG_I(TAG, "No Bluetooth device yet");
+        }
     }
-    return attach_device(data, device);
+    mutex_unlock(&data->attach_mutex);
+
+    // The service manager doesn't call on_stop() for a failed start
+    if (result != ERROR_NONE) {
+        device_listener_remove(on_device_event, data);
+    }
+    return result;
 }
 
 static void on_stop(ServiceInstance* /*instance*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
     device_listener_remove(on_device_event, data);
+    mutex_lock(&data->attach_mutex);
     detach_device(data);
+    mutex_unlock(&data->attach_mutex);
 }
 
 // endregion

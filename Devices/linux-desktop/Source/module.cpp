@@ -7,6 +7,7 @@
 #include <lvgl/devices/display.h>
 #include <lvgl/theme.h>
 
+#include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/device_listener.h>
 #include <tactility/driver.h>
@@ -40,7 +41,6 @@ static Device display_device {};
 static Device backlight_device {};
 static Device audio_device {};
 static Device touch_device {};
-static Device mouse_device {};
 static Device keyboard_device {};
 static Device power_supply_device {};
 
@@ -85,31 +85,57 @@ static bool construct_add_start(Device* device, Device* parent, const char* name
 
 static Device* root_device = nullptr;
 
-static void stop_remove(Device* device) {
-    device_stop(device);
-    device_remove(device);
-    device_destruct(device);
+enum class InputState {
+    Absent,
+    Added,
+    /** Stopped and removed, but still referenced (e.g. by standby), so not destructed yet */
+    Removed
+};
+
+struct InputSlot {
+    Device device {};
+    InputState state = InputState::Absent;
+    const char* name;
+    const char* compatible;
+};
+
+static InputSlot touch_slot { .name = "touch0", .compatible = "tactility,evdev-touch" };
+static InputSlot mouse_slot { .name = "mouse0", .compatible = "tactility,evdev-mouse" };
+static InputSlot keyboard_slot { .name = "keyboard0", .compatible = "tactility,evdev-keyboard" };
+// The changes come from the startup and from the input thread
+static Mutex input_mutex {};
+
+static void try_destruct(InputSlot* slot) {
+    if (device_destruct(&slot->device) == ERROR_NONE) {
+        slot->device = {};
+        slot->state = InputState::Absent;
+    } else {
+        slot->state = InputState::Removed;
+    }
 }
 
-static bool touch_added = false;
-static bool mouse_added = false;
-static bool keyboard_added = false;
-
 /** Adds or removes an input device to match whether the host has one of its kind */
-static void update_input_device(Device* device, bool* added, bool present, const char* name, const char* compatible) {
-    if (present && !*added) {
-        *added = construct_add_start(device, root_device, name, nullptr, compatible);
-    } else if (!present && *added) {
-        stop_remove(device);
-        *device = {};
-        *added = false;
+static void update_input_device(InputSlot* slot, bool present) {
+    if (slot->state == InputState::Removed) {
+        try_destruct(slot);
+    }
+    if (present && slot->state == InputState::Absent) {
+        if (construct_add_start(&slot->device, root_device, slot->name, nullptr, slot->compatible)) {
+            slot->state = InputState::Added;
+        }
+    } else if (!present && slot->state == InputState::Added) {
+        device_stop(&slot->device);
+        device_remove(&slot->device);
+        try_destruct(slot);
     }
 }
 
 static void update_input_devices(linux_desktop::EvdevDevices devices) {
-    update_input_device(&touch_device, &touch_added, devices.touch, "touch0", "tactility,evdev-touch");
-    update_input_device(&mouse_device, &mouse_added, devices.mouse, "mouse0", "tactility,evdev-mouse");
-    update_input_device(&keyboard_device, &keyboard_added, devices.keyboard, "keyboard0", "tactility,evdev-keyboard");
+    mutex_lock(&input_mutex);
+    update_input_device(&touch_slot, devices.touch);
+    update_input_device(&mouse_slot, devices.mouse);
+    update_input_device(&keyboard_slot, devices.keyboard);
+    mutex_unlock(&input_mutex);
 }
 
 // Root is started after all dts_modules, so the devices are created when it reports DEVICE_EVENT_STARTED
@@ -131,8 +157,9 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
             linux_desktop::isFullscreen(),
             true
         };
-        construct_add_start(&display_device, device, "display0", &sdl_display_config, "tactility,sdl-display");
-        construct_add_start(&backlight_device, &display_device, "backlight0", nullptr, "tactility,sdl-backlight");
+        if (construct_add_start(&display_device, device, "display0", &sdl_display_config, "tactility,sdl-display")) {
+            construct_add_start(&backlight_device, &display_device, "backlight0", nullptr, "tactility,sdl-backlight");
+        }
         construct_add_start(&touch_device, device, "touch0", nullptr, "tactility,sdl-touch");
         construct_add_start(&keyboard_device, device, "keyboard0", nullptr, "tactility,sdl-keyboard");
     }
@@ -144,6 +171,7 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
 extern "C" {
 
 static error_t start() {
+    mutex_construct(&input_mutex);
     lvgl_theme_set_default_density(100, 100);
     lvgl_display_set_default_dpi(linux_desktop::getDpi());
     lvgl_theme_set_default_font_size(linux_desktop::getFontSize());

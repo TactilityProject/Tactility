@@ -238,6 +238,28 @@ int32_t scale(int32_t value, int32_t min, int32_t max, uint16_t size) {
     return std::clamp((value - min) * (size - 1) / (max - min), 0, size - 1);
 }
 
+/** Releases what a removed device held, e.g. a key of a keyboard that disconnected. Call with the mutex held. */
+void release_state(EvdevState& evdev, const InputDevice& device) {
+    if (device.kinds & KIND_TOUCH) {
+        evdev.touch_pressed = false;
+    }
+    if (device.kinds & KIND_MOUSE) {
+        evdev.mouse_buttons = 0;
+    }
+    if (device.kinds & KIND_KEYBOARD) {
+        evdev.modifiers = 0;
+        for (uint32_t& key : evdev.pressed_keys) {
+            if (key != 0) {
+                KeyboardKeyData data = {};
+                data.key = key;
+                data.pressed = false;
+                push_key(evdev, data);
+                key = 0;
+            }
+        }
+    }
+}
+
 /** Applies an event. Call with the mutex held. */
 void handle_event(EvdevState& evdev, const InputDevice& device, const input_event& event) {
     if (event.type == EV_ABS && (device.kinds & KIND_TOUCH)) {
@@ -354,6 +376,7 @@ int32_t reader_main(void*) {
             if (length < 0 && errno != EAGAIN) {
                 // Unplugged
                 LOG_I(TAG, "Removed /dev/input/%s", device.name);
+                release_state(evdev, device);
                 close(device.fd);
                 device = InputDevice();
                 continue;

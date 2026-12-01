@@ -8,6 +8,7 @@
 #include <SDL2/SDL.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <climits>
 #include <cstdio>
 #include <csignal>
@@ -99,9 +100,6 @@ static void detectDesktopResolution() {
 }
 
 static void restoreConsole() {
-    if (drm_display != nullptr) {
-        drm_display_close(drm_display);
-    }
     if (saved_keyboard_mode >= 0) {
         ioctl(STDIN_FILENO, KDSKBMODE, saved_keyboard_mode);
         saved_keyboard_mode = -1;
@@ -109,6 +107,9 @@ static void restoreConsole() {
     if (console_in_graphics_mode) {
         ioctl(STDIN_FILENO, KDSETMODE, KD_TEXT);
         console_in_graphics_mode = false;
+    }
+    if (drm_display != nullptr) {
+        drm_display_restore_console(drm_display);
     }
 }
 
@@ -200,6 +201,10 @@ static void onExitSignal(int) {
 
 void runKiosk(void (*main_function)()) {
     exit_event_fd = eventfd(0, EFD_CLOEXEC);
+    if (exit_event_fd < 0) {
+        LOG_E(TAG, "Failed to create the exit event: %s", strerror(errno));
+        exit(1);
+    }
     // FreeRTOS tasks unblock all signals while they run, so a signal can arrive on any thread: a handler takes it there
     struct sigaction action = {};
     action.sa_handler = onExitSignal;
@@ -212,6 +217,10 @@ void runKiosk(void (*main_function)()) {
 
     uint64_t value = 0;
     while (read(exit_event_fd, &value, sizeof(value)) != sizeof(value)) {
+        if (errno != EINTR && errno != EAGAIN) {
+            LOG_E(TAG, "Failed to wait for the exit event: %s", strerror(errno));
+            break;
+        }
     }
     LOG_I(TAG, "Exiting");
     // exit() runs restoreConsole()

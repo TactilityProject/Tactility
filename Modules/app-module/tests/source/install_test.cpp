@@ -15,18 +15,19 @@
 
 namespace {
 
-/** A ustar archive with the files, in their order */
+/** A ustar archive with the files, in their order. A name that ends with '/' is a directory. */
 std::string make_tar(const std::vector<std::pair<std::string, std::string>>& files) {
     std::string archive;
     for (const auto& [name, content] : files) {
+        const bool directory = name.back() == '/';
         char header[512] = {};
         strncpy(header, name.c_str(), 99);
-        snprintf(header + 100, 8, "%07o", 0644);
+        snprintf(header + 100, 8, "%07o", directory ? 0755 : 0644);
         snprintf(header + 108, 8, "%07o", 0);
         snprintf(header + 116, 8, "%07o", 0);
         snprintf(header + 124, 12, "%011o", static_cast<unsigned>(content.size()));
         snprintf(header + 136, 12, "%011o", 0);
-        header[156] = '0';
+        header[156] = directory ? '5' : '0';
         memcpy(header + 257, "ustar", 6);
         memcpy(header + 263, "00", 2);
         // The checksum is calculated with the checksum field as spaces
@@ -84,19 +85,35 @@ TEST_CASE("app_install counts the started installs") {
     CHECK_EQ(app_install_get_started_count(), before + 1);
 }
 
-TEST_CASE("app_install refuses a package without binaries for this platform") {
-    ScratchRoot root;
-    const std::string package_path = root.path + "/test.platform.app";
-    const std::string archive = make_tar({
-        { "manifest.properties", MANIFEST },
-        { "bin/other-platform/main.so", "binary" },
-    });
-    FILE* file = fopen(package_path.c_str(), "wb");
+void write_package(const std::string& path, const std::string& archive) {
+    FILE* file = fopen(path.c_str(), "wb");
     REQUIRE(file != nullptr);
     fwrite(archive.data(), 1, archive.size(), file);
     fclose(file);
+}
+
+TEST_CASE("app_install refuses a package without binaries for this platform") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    write_package(package_path, make_tar({
+        { "manifest.properties", MANIFEST },
+        { "bin/other-platform/main.so", "binary" },
+    }));
 
     CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
     // The extracted package is removed again
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
+}
+
+TEST_CASE("app_install refuses a package with an empty directory for this platform") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    write_package(package_path, make_tar({
+        { "manifest.properties", MANIFEST },
+        { "bin/" TACTILITY_POSIX_PLATFORM "/", "" },
+        { "bin/other-platform/main.so", "binary" },
+    }));
+
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
     CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
 }
