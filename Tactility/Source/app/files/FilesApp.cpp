@@ -56,12 +56,12 @@ int32_t appMain(int argc, char* argv[]) {
             uint32_t flags = 0;
             task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
-            if (flags & view.getFileOpsBit()) {
-                view.onFileOpsCompleted();
-            }
-
             if (flags & view.getPasteBit()) {
                 view.onPasteRequested();
+            }
+
+            if (flags & view.getDialogBit()) {
+                view.onDialogResult();
             }
 
             AppEvent event {};
@@ -71,7 +71,7 @@ int32_t appMain(int argc, char* argv[]) {
                         shouldClose = true;
                         break;
                     case APP_EVENT_RESULT:
-                        view.onResult(event.result.launch_id, event.result.result);
+                        // An app that was started from here has ended
                         app_manager_stop(event.result.launch_id);
                         break;
                     default:

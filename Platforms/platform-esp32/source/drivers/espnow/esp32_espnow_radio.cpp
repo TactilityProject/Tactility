@@ -12,10 +12,12 @@
 
 #include <tactility/concurrent/event_group.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/file_ops.h>
 #include <tactility/drivers/radio.h>
 #include <tactility/log.h>
 
@@ -121,6 +123,30 @@ void transmitQueued(Radio* radio) {
     }
 }
 
+constexpr int DEINIT_ATTEMPTS = 10;
+constexpr uint32_t DEINIT_RETRY_DELAY_MS = 200;
+
+/**
+ * Runs @a work on the file operations task and waits for it. Starting and stopping the Wi-Fi radio accesses NVS in flash,
+ * which this thread can't do, as its stack is in external RAM.
+ */
+template <typename Work>
+bool runOnFileTask(Work work) {
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool completed = false;
+    file_ops_tag(&subscription, "espnow_radio");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        if (file_ops_queue([](void* context) { (*static_cast<Work*>(context))(); }, &work, &subscription) == ERROR_NONE) {
+            completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return completed;
+}
+
 int32_t radioThread(void* context) {
     auto* radio = static_cast<Radio*>(context);
 
@@ -130,23 +156,29 @@ int32_t radioThread(void* context) {
     mutex_unlock(&radio->mutex);
 
     // The same settings as MeshCore's ESP-NOW transport: a station with the long range protocol, unencrypted broadcasts
-    uint8_t key[ESP_NOW_KEY_LEN] = {};
-    if (!backend::init(EspNowConfig(key, Mode::Station, (uint8_t)channel, true, false), onReceive)) {
+    bool started = false;
+    runOnFileTask([&] {
+        uint8_t key[ESP_NOW_KEY_LEN] = {};
+        started = backend::init(EspNowConfig(key, Mode::Station, (uint8_t)channel, true, false), onReceive);
+        if (!started) {
+            return;
+        }
+        esp_now_peer_info_t broadcastPeer = {};
+        memcpy(broadcastPeer.peer_addr, BROADCAST_ADDRESS, sizeof(BROADCAST_ADDRESS));
+        if (!backend::addPeer(broadcastPeer)) {
+            LOG_E(TAG, "Failed to add the broadcast peer");
+        }
+#ifdef CONFIG_SOC_WIFI_SUPPORTED
+        // In units of 0.25 dBm
+        esp_wifi_set_max_tx_power((int8_t)(power * 4));
+#endif
+    });
+    if (!started) {
         LOG_E(TAG, "ESP-NOW didn't start");
         setState(radio, RADIO_STATE_ERROR);
         return 1;
     }
     radio->version = backend::getVersion();
-
-    esp_now_peer_info_t broadcastPeer = {};
-    memcpy(broadcastPeer.peer_addr, BROADCAST_ADDRESS, sizeof(BROADCAST_ADDRESS));
-    if (!backend::addPeer(broadcastPeer)) {
-        LOG_E(TAG, "Failed to add the broadcast peer");
-    }
-#ifdef CONFIG_SOC_WIFI_SUPPORTED
-    // In units of 0.25 dBm
-    esp_wifi_set_max_tx_power((int8_t)(power * 4));
-#endif
     activeRadio.store(radio);
     setState(radio, RADIO_STATE_ON);
 
@@ -158,7 +190,22 @@ int32_t radioThread(void* context) {
 
     setState(radio, RADIO_STATE_OFF_PENDING);
     activeRadio.store(nullptr);
-    if (!backend::deinit()) {
+    // The file operations task can fail to start when memory is low, which is usually temporary
+    bool ran = false;
+    bool stopped = false;
+    for (int attempt = 0; attempt < DEINIT_ATTEMPTS && !ran; attempt++) {
+        if (attempt > 0) {
+            delay_millis(DEINIT_RETRY_DELAY_MS);
+        }
+        ran = runOnFileTask([&stopped] { stopped = backend::deinit(); });
+    }
+    if (!ran) {
+        // ESP-NOW is still initialized, so the radio isn't off
+        LOG_E(TAG, "Failed to run the ESP-NOW shutdown");
+        setState(radio, RADIO_STATE_ERROR);
+        return 1;
+    }
+    if (!stopped) {
         LOG_E(TAG, "Failed to stop ESP-NOW");
     }
     setState(radio, RADIO_STATE_OFF);
@@ -209,6 +256,10 @@ error_t apiSetEnabled(Device* device, bool enabled) {
         event_group_clear(radio->events, TX_BIT | STOP_BIT);
         setState(radio, RADIO_STATE_ON_PENDING);
         radio->thread = thread_alloc_full("espnow_radio", 8192, radioThread, radio, -1);
+        if (radio->thread != nullptr) {
+            // Starting and stopping ESP-NOW runs on the file operations task
+            thread_set_stack_external(radio->thread, true);
+        }
         if (radio->thread == nullptr || thread_start(radio->thread) != ERROR_NONE) {
             if (radio->thread != nullptr) {
                 thread_free(radio->thread);
@@ -317,6 +368,8 @@ const RadioApi radioApi = {
     .transmit = apiTransmit,
     .get_rssi = nullptr,
     .is_receiving = nullptr,
+    .set_antenna = nullptr,
+    .get_antenna = nullptr,
 };
 
 // endregion

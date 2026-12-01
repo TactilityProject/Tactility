@@ -1,0 +1,7 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Forget the Wi-Fi access point?"
+msgstr "要忘記此 Wi-Fi 接入點嗎？"

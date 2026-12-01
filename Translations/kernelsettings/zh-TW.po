@@ -1,0 +1,31 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Failed to start: {}"
+msgstr "啟動失敗：{}"
+
+msgid "Failed to stop: {}"
+msgstr "停止失敗：{}"
+
+msgid "Kernel"
+msgstr "核心"
+
+msgid "Modules"
+msgstr "模組"
+
+msgid "No installed modules"
+msgstr "沒有已安裝的模組"
+
+msgid "Start"
+msgstr "啟動"
+
+msgid "Started"
+msgstr "已啟動"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Stopped"
+msgstr "已停止"

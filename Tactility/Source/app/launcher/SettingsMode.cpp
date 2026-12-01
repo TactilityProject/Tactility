@@ -34,7 +34,6 @@ struct SettingsIconAsset {
 
 const SettingsIconAsset SETTINGS_ICONS[] = {
     SETTINGS_ICON("tactility.appearance", tactility_appearance),
-    SETTINGS_ICON("tactility.audiosettings", tactility_audiosettings),
     SETTINGS_ICON("tactility.btmanage", tactility_btmanage),
     SETTINGS_ICON("tactility.development", tactility_development),
     SETTINGS_ICON("tactility.display", tactility_display),
@@ -49,6 +48,7 @@ const SettingsIconAsset SETTINGS_ICONS[] = {
     SETTINGS_ICON("tactility.power", tactility_power),
     SETTINGS_ICON("tactility.simulator", tactility_simulator),
     SETTINGS_ICON("tactility.softwaresettings", tactility_softwaresettings),
+    SETTINGS_ICON("tactility.soundsettings", tactility_soundsettings),
     SETTINGS_ICON("tactility.standbysettings", tactility_standbysettings),
     SETTINGS_ICON("tactility.timedatesettings", tactility_timedatesettings),
     SETTINGS_ICON("tactility.touchcalibration", tactility_touchcalibration),
@@ -110,13 +110,6 @@ void collectManifest(const ::AppManifest* manifest, void* context) {
 std::vector<TileGridItem> collectItems() {
     std::vector<::AppManifest> collected;
     app_manager_for_each_manifest(collectManifest, &collected);
-    std::ranges::sort(collected, [](const ::AppManifest& a, const ::AppManifest& b) {
-        const int nameOrder = strcasecmp(a.name, b.name);
-        if (nameOrder != 0) {
-            return nameOrder < 0;
-        }
-        return strcmp(a.id, b.id) < 0;
-    });
 
     std::vector<TileGridItem> items;
     for (const auto& manifest : collected) {
@@ -124,9 +117,17 @@ std::vector<TileGridItem> collectItems() {
             // The glyph is shown until the icons are loaded
             bool recolor = false;
             const lv_image_dsc_t* image = settingsIcon(manifest.id, &recolor);
-            items.push_back({ manifest.id, manifest.name, LVGL_ICON_SHARED_DEPLOYED_CODE, false, image, recolor });
+            items.push_back({ manifest.id, getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, false, image, recolor });
         }
     }
+    // Sorted by the translated names
+    std::ranges::sort(items, [](const TileGridItem& a, const TileGridItem& b) {
+        const int nameOrder = strcasecmp(a.name.c_str(), b.name.c_str());
+        if (nameOrder != 0) {
+            return nameOrder < 0;
+        }
+        return a.id < b.id;
+    });
     return items;
 }
 
@@ -195,8 +196,8 @@ bool areSettingsIconsCurrent() {
 
 const LauncherMode SETTINGS_MODE = {
     .buttonIcon = LVGL_ICON_SHARED_SETTINGS,
-    .tileStyle = TileGrid::Style::Card,
-    .iconColor = TileGrid::IconColor::Default,
+    .tileStyle = LVGL_TILE_GRID_STYLE_CARD,
+    .iconColor = LVGL_TILE_GRID_ICON_COLOR_DEFAULT,
     .collect = collectItems,
     .onLongPressed = nullptr,
     .onKey = nullptr

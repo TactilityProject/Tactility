@@ -37,13 +37,9 @@ lv_obj_t* lvgl_spinner_create(lv_obj_t* parent) {
     return obj;
 }
 
+/** Rotates the image itself, as a style transform would render the widget into an offscreen layer */
 static void anim_rotation_callback(void* var, int32_t v) {
-    auto* object = (lv_obj_t*) var;
-    auto width = lv_obj_get_width(object);
-    auto height = lv_obj_get_width(object);
-    lv_obj_set_style_transform_pivot_x(object, width / 2, 0);
-    lv_obj_set_style_transform_pivot_y(object, height / 2, 0);
-    lv_obj_set_style_transform_rotation(object, v, 0);
+    lv_image_set_rotation(static_cast<lv_obj_t*>(var), v);
 }
 
 static void spinner_constructor(const lv_obj_class_t* object_class, lv_obj_t* object) {

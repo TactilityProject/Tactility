@@ -1,7 +1,7 @@
 # Audio stream module
 
 Defines `AUDIO_STREAM_TYPE` and `AudioStreamApi`: the high-level, full-duplex
-audio API that apps (including ELF side-loaded apps) and `AudioService` should
+audio API that apps (including ELF side-loaded apps) and `SoundService` should
 use instead of talking to an `AUDIO_CODEC_TYPE` device directly. Binds to one
 input-capable and/or one output-capable codec device (found automatically at
 start; see `Libraries/esp32-audio-codec`) and adds on top of it:
@@ -9,7 +9,7 @@ start; see `Libraries/esp32-audio-codec`) and adds on top of it:
 - Resampling, so the same app code works at any requested sample rate
   regardless of what rate the bound codec natively runs at.
 - Shared volume/mute/enable state per direction, with a change callback
-  (`AudioStreamChangeCallback`) that `AudioService` subscribes to.
+  (`AudioStreamChangeCallback`) that `SoundService` subscribes to.
 - A single always-present device (`audio-stream0`), constructed unconditionally
   at module-start time before any devicetree codec exists, and bound lazily on
   first use -- so boards with no audio hardware at all still get a harmless,

@@ -20,6 +20,8 @@ struct HttpDownloadLink {
     Mutex mutex {};
     bool subscribed = true;
     bool cancel_requested = false;
+    /** The bytes of the response body that were received */
+    size_t bytes_received = 0;
     int owners = 1;
 
     HttpDownloadLink() { mutex_construct(&mutex); }
@@ -56,6 +58,12 @@ inline bool http_download_is_cancelled(HttpDownloadLink* link) {
     bool cancelled = link->cancel_requested;
     mutex_unlock(&link->mutex);
     return cancelled;
+}
+
+inline void http_download_add_received(HttpDownloadLink* link, size_t bytes) {
+    mutex_lock(&link->mutex);
+    link->bytes_received += bytes;
+    mutex_unlock(&link->mutex);
 }
 
 /** Implemented in download_esp.cpp (ESP_PLATFORM) or download_mock.cpp (otherwise). */

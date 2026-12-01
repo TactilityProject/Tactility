@@ -282,6 +282,77 @@ TEST_CASE("domain with added catalogs") {
     localisation_domain_close(domain);
 }
 
+TEST_CASE("localisation_get_for_locale uses the added catalogs of the locale, not the current one") {
+    ModuleScope scope;
+    const auto dutch = buildCatalog({ { "", "Hello", "Hallo" } });
+    const auto german = buildCatalog({ { "", "Hello", "Guten Tag" } });
+    L10nDomain* domain = nullptr;
+    REQUIRE(localisation_domain_open(nullptr, &domain) == ERROR_NONE);
+    REQUIRE(localisation_domain_add_catalog(domain, "nl-NL", dutch.data(), dutch.size()) == ERROR_NONE);
+    REQUIRE(localisation_domain_add_catalog(domain, "de-DE", german.data(), german.size()) == ERROR_NONE);
+    CHECK(std::string(localisation_get_for_locale(domain, "nl-NL", "Hello")) == "Hallo");
+    CHECK(std::string(localisation_get_for_locale(domain, "de-DE", "Hello")) == "Guten Tag");
+    CHECK(std::string(localisation_get_for_locale(domain, "fr-FR", "Hello")) == "Hello");
+    CHECK(std::string(localisation_get_for_locale(domain, "nl-NL", "Bye")) == "Bye");
+    // The current locale is still English
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
+    localisation_domain_close(domain);
+}
+
+TEST_CASE("localisation_replace_system_catalog replaces the catalog of the locale") {
+    ModuleScope scope;
+    const auto first = buildCatalog({ { "", "Hello", "Hallo" } });
+    const auto second = buildCatalog({ { "", "Hello", "Dag" } });
+    const auto german = buildCatalog({ { "", "Hello", "Guten Tag" } });
+    REQUIRE(localisation_add_system_catalog("nl-NL", first.data(), first.size()) == ERROR_NONE);
+    REQUIRE(localisation_set_locale("nl-NL") == ERROR_NONE);
+    const char* old = localisation_get(nullptr, "Hello");
+    CHECK(std::string(old) == "Hallo");
+    REQUIRE(localisation_replace_system_catalog("nl-NL", second.data(), second.size()) == ERROR_NONE);
+    CHECK(std::string(localisation_get(nullptr, "Hello")) == "Dag");
+    // The replaced data stays with its owner, so a string from it is still valid
+    CHECK(std::string(old) == "Hallo");
+    // A locale without a catalog gets one
+    REQUIRE(localisation_replace_system_catalog("de-DE", german.data(), german.size()) == ERROR_NONE);
+    REQUIRE(localisation_set_locale("de-DE") == ERROR_NONE);
+    CHECK(std::string(localisation_get(nullptr, "Hello")) == "Guten Tag");
+}
+
+TEST_CASE("localisation_domain_set_directory changes the catalogs of an open domain") {
+    ModuleScope scope;
+    const auto directory = makeTempDirectory();
+    writeFile(directory + "/nl-NL.tlc", buildCatalog({ { "", "Hello", "Hallo" } }));
+    REQUIRE(localisation_set_locale("nl-NL") == ERROR_NONE);
+    L10nDomain* domain = nullptr;
+    REQUIRE(localisation_domain_open(nullptr, &domain) == ERROR_NONE);
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
+    REQUIRE(localisation_domain_set_directory(domain, directory.c_str()) == ERROR_NONE);
+    const char* hello = localisation_get(domain, "Hello");
+    CHECK(std::string(hello) == "Hallo");
+    REQUIRE(localisation_domain_set_directory(domain, nullptr) == ERROR_NONE);
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
+    // The previous catalog is kept for one more change
+    CHECK(std::string(hello) == "Hallo");
+    // Until it's freed, which keeps the domain
+    localisation_domain_free_retired(domain);
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hello");
+    REQUIRE(localisation_domain_set_directory(domain, directory.c_str()) == ERROR_NONE);
+    CHECK(std::string(localisation_get(domain, "Hello")) == "Hallo");
+    localisation_domain_close(domain);
+}
+
+TEST_CASE("localisation_domain_add_catalog doesn't add the same catalog twice") {
+    ModuleScope scope;
+    const auto dutch = buildCatalog({ { "", "Hello", "Hallo" } });
+    L10nDomain* domain = nullptr;
+    REQUIRE(localisation_domain_open(nullptr, &domain) == ERROR_NONE);
+    // More often than a domain has room for
+    for (int i = 0; i < 64; i++) {
+        REQUIRE(localisation_domain_add_catalog(domain, "nl-NL", dutch.data(), dutch.size()) == ERROR_NONE);
+    }
+    localisation_domain_close(domain);
+}
+
 TEST_CASE("setting the same locale again keeps the strings valid") {
     ModuleScope scope;
     const auto directory = makeTempDirectory();

@@ -118,5 +118,107 @@ msgstr "Stand-by"
 msgid "Suspend"
 msgstr "Slaapstand"
 
+msgid "Reboot"
+msgstr "Herstarten"
+
 msgid "Power off"
 msgstr "Uitschakelen"
+
+msgid "Enter filename"
+msgstr "Voer bestandsnaam in"
+
+msgid "Can't select this"
+msgstr "Dit kan niet geselecteerd worden"
+
+msgid "Failed to open the folder"
+msgstr "Kan de map niet openen"
+
+msgid "Add repository"
+msgstr "Repository toevoegen"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Apps van een repository van een derde partij worden niet gecontroleerd door het Tactility-project. Ze kunnen schadelijke software bevatten die je gegevens steelt of je apparaat beschadigt. Voeg alleen een repository toe die je vertrouwt."
+
+msgid "Continue"
+msgstr "Doorgaan"
+
+msgid "The address must start with https://"
+msgstr "Het adres moet met https:// beginnen"
+
+msgid "The address of the repository, starting with https://"
+msgstr "Het adres van de repository, beginnend met https://"
+
+msgid "The change could not be saved."
+msgstr "De wijziging kon niet worden opgeslagen."
+
+msgid "There is no room for more repositories."
+msgstr "Er is geen ruimte voor meer repositories."
+
+msgid "Third party apps"
+msgstr "Apps van derden"
+
+msgid "This repository is in the list already."
+msgstr "Deze repository staat al in de lijst."
+
+msgid "App Hub Repositories"
+msgstr "App Hub-repositories"
+
+msgid "Tactility update available"
+msgstr "Tactility-update beschikbaar"
+
+msgid "Version {} is ready to install"
+msgstr "Versie {} kan worden geïnstalleerd"
+
+msgid "Language pack"
+msgstr "Taalpakket"
+
+msgid "Download"
+msgstr "Downloaden"
+
+msgid "Downloading..."
+msgstr "Downloaden..."
+
+msgid "Preparing fonts..."
+msgstr "Lettertypen voorbereiden..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Het taalpakket kon niet worden gedownload."
+
+msgid "The downloaded language pack is damaged."
+msgstr "Het gedownloade taalpakket is beschadigd."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Niet genoeg opslag: {} MB is nodig en {} MB is vrij."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "De lettertypen van de taal konden niet worden voorbereid."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} heeft een taalpakket nodig. Downloaden?"
+
+msgid "{} language pack"
+msgstr "Taalpakket {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Maak verbinding met wifi om het taalpakket te downloaden."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Taalpakket downloaden: {}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "Het taalpakket is bijgewerkt. Tik om opnieuw op te starten."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Het taalpakket kon niet worden gedownload. Tik om het opnieuw te proberen."
+
+msgid "The task could not be started. Try again."
+msgstr "De taak kon niet worden gestart. Probeer het opnieuw."
+
+msgid "The language could not be saved."
+msgstr "De taal kon niet worden opgeslagen."
+
+msgid "The Fonts app could not be opened."
+msgstr "De app Lettertypen kon niet worden geopend."
+
+msgid "The settings could not be saved."
+msgstr "De instellingen konden niet worden opgeslagen."

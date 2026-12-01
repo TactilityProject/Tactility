@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Notifications"
+msgstr "알림"
+
+msgid "No app has sent a notification yet."
+msgstr "아직 알림을 보낸 앱이 없습니다."
+
+msgid "Turning an app off also removes its notifications."
+msgstr "앱을 끄면 해당 알림도 삭제됩니다."
+
+msgid "app"
+msgstr "앱"
+
+msgid "service"
+msgstr "서비스"

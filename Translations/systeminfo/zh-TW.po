@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid " · largest block {}"
+msgstr " · 最大區塊 {}"
+
+msgid "(unnamed)"
+msgstr "（未命名）"
+
+msgid "About"
+msgstr "關於"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Chip"
+msgstr "晶片"
+
+msgid "Device"
+msgstr "裝置"
+
+msgid "Display"
+msgstr "顯示器"
+
+msgid "Flash"
+msgstr "快閃記憶體"
+
+msgid "Internal"
+msgstr "內部"
+
+msgid "External"
+msgstr "外部"
+
+msgid "RAM"
+msgstr "記憶體"
+
+msgid "Low stack first"
+msgstr "剩餘堆疊少者優先"
+
+msgid "Memory"
+msgstr "記憶體"
+
+msgid "Model"
+msgstr "型號"
+
+msgid "Paused"
+msgstr "已暫停"
+
+msgid "Paused tasks"
+msgstr "已暫停的工作"
+
+msgid "Priority"
+msgstr "優先順序"
+
+msgid "Ready"
+msgstr "就緒"
+
+msgid "Ready to run"
+msgstr "等待執行"
+
+msgid "Running"
+msgstr "執行中"
+
+msgid "Running now"
+msgstr "正在執行"
+
+msgid "SD card"
+msgstr "SD 卡"
+
+msgid "Software"
+msgstr "軟體"
+
+msgid "Stack minimum"
+msgstr "堆疊最小餘量"
+
+msgid "State"
+msgstr "狀態"
+
+msgid "Storage"
+msgstr "儲存空間"
+
+msgid "Tasks"
+msgstr "工作"
+
+msgid "Uptime"
+msgstr "運作時間"
+
+msgid "Vendor"
+msgstr "廠商"
+
+msgid "Version {}"
+msgstr "版本 {}"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "Waiting for something"
+msgstr "正在等待"
+
+msgid "{} d {} h"
+msgstr "{} 天 {} 小時"
+
+msgid "{} free of {}"
+msgstr "可用 {}，共 {}"
+
+msgid "{} h {} min"
+msgstr "{} 小時 {} 分鐘"
+
+msgid "{} min"
+msgstr "{} 分鐘"
+
+msgid "{} · {} cores"
+msgstr "{} · {} 核心"
+
+msgid "Build"
+msgstr "組建"
+
+msgid "Created"
+msgstr "建立時間"

@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Auto-rotate"
+msgstr "自動回転"
+
+msgid "Display"
+msgstr "ディスプレイ"
+
+msgid "Orientation"
+msgstr "画面の向き"

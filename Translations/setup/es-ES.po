@@ -21,6 +21,9 @@ msgstr "Bienvenido"
 msgid "It's time to set up your {}!"
 msgstr "¡Es hora de configurar tu {}!"
 
+msgid "Let's update some settings for your {}."
+msgstr "Actualicemos algunos ajustes de tu {}."
+
 msgid "Setup Complete"
 msgstr "Configuración completada"
 
@@ -45,11 +48,11 @@ msgstr "Acceso de las aplicaciones a la ubicación:"
 msgid "Time Zone"
 msgstr "Zona horaria"
 
-msgid "Time from GPS"
-msgstr "Hora por GPS"
+msgid "Time from satellite"
+msgstr "Hora por satélite"
 
-msgid "Set time from GPS at boot?"
-msgstr "¿Ajustar la hora por GPS al arrancar?"
+msgid "Set time from satellite at boot?"
+msgstr "¿Ajustar la hora por satélite al arrancar?"
 
 msgid "Enable Mesh?"
 msgstr "¿Activar Mesh?"

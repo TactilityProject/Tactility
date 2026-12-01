@@ -45,8 +45,6 @@
 #include <tactility/check.h>
 #include <tactility/module.h>
 
-// Audio service exports to external ELF apps (Source/service/audio/AudioExports.cpp).
-extern "C" Module tactility_audio_module;
 
 namespace tt {
 
@@ -87,7 +85,6 @@ void initModules() {
 #elif TT_IS_POSIX
     check(module_ensure_started(&app_posix_module) == ERROR_NONE);
 #endif
-    check(module_ensure_started(&tactility_audio_module) == ERROR_NONE);
 }
 
 } // namespace

@@ -12,7 +12,9 @@
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/file_ops.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/freertos/task.h>
 #include <tactility/log.h>
@@ -138,6 +140,24 @@ void saveEnableOnBoot(const ServerData* data, bool enabled) {
 // endregion
 
 // region Connections
+
+/** Runs @a work on the file operations task and waits for it, as the listener's stack is in external RAM */
+template <typename Work>
+bool runOnFileTask(Work work) {
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool completed = false;
+    file_ops_tag(&subscription, "dev_server");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        if (file_ops_queue([](void* context) { (*static_cast<Work*>(context))(); }, &work, &subscription) == ERROR_NONE) {
+            completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return completed;
+}
 
 int verifyClientCertificate(void* context, mbedtls_x509_crt* certificate, int depth, uint32_t* flags) {
     // Clients use self-signed certificates: the user decides whether to trust them
@@ -301,7 +321,9 @@ void handleConnection(ServerData* data, int socket, const sockaddr_in& address) 
         return;
     }
 
-    session->trusted = development_trust_contains(data->directory, session->fingerprint);
+    bool trusted = false;
+    runOnFileTask([&] { trusted = development_trust_contains(data->directory, session->fingerprint); });
+    session->trusted = trusted;
 
     const char* busy = reserveSlot(data, session);
     if (busy != nullptr) {
@@ -328,14 +350,24 @@ int32_t listenerMain(void* context) {
         fd_set readFds;
         FD_ZERO(&readFds);
         FD_SET(data->listenFd, &readFds);
+#ifdef ESP_PLATFORM
         timeval timeout { .tv_sec = 0, .tv_usec = ACCEPT_POLL_TIMEOUT_MS * 1000 };
+#else
+        // A select() that waits blocks outside the scheduler on POSIX, so the task counts as running and the idle task never
+        // gets to free the tasks that have finished. Polling and delaying lets the scheduler see the task as waiting.
+        timeval timeout { .tv_sec = 0, .tv_usec = 0 };
+#endif
         if (select(data->listenFd + 1, &readFds, nullptr, nullptr, &timeout) <= 0) {
+#ifndef ESP_PLATFORM
+            vTaskDelay(pdMS_TO_TICKS(ACCEPT_POLL_TIMEOUT_MS));
+#endif
             continue;
         }
         sockaddr_in address {};
         socklen_t addressLength = sizeof(address);
         const int socket = accept(data->listenFd, reinterpret_cast<sockaddr*>(&address), &addressLength);
         if (socket >= 0) {
+            fcntl(socket, F_SETFD, fcntl(socket, F_GETFD) | FD_CLOEXEC);
             handleConnection(data, socket, address);
         }
     }
@@ -391,6 +423,8 @@ error_t startListening(ServerData* data) {
     if (fd < 0) {
         return ERROR_RESOURCE;
     }
+    // The simulator restarts by replacing its process image, which would keep this socket open and the port taken
+    fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) | FD_CLOEXEC);
     int reuse = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
     sockaddr_in address {};
@@ -410,6 +444,8 @@ error_t startListening(ServerData* data) {
     data->stopRequested = false;
     data->listener = thread_alloc_full("development-server", LISTENER_STACK_SIZE, listenerMain, data, -1);
     if (data->listener != nullptr) {
+        // File access of the listener runs on the file operations task
+        thread_set_stack_external(data->listener, true);
         // Socket calls block outside the scheduler on POSIX, so a higher priority would starve other tasks there
         thread_set_priority(data->listener, THREAD_PRIORITY_IDLE);
     }

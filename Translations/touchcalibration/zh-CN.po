@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Calibration Complete"
+msgstr "校准完成"
+
+msgid "Calibration Failed"
+msgstr "校准失败"
+
+msgid "Range invalid. Tap to close."
+msgstr "范围无效。轻触以关闭。"
+
+msgid "Tap target {}/4"
+msgstr "轻触目标 {}/4"
+
+msgid "Touch anywhere to continue."
+msgstr "触摸任意位置继续。"
+
+msgid "Touchscreen Calibration"
+msgstr "触摸屏校准"
+
+msgid "Unable to save settings. Tap to close."
+msgstr "无法保存设置。轻触以关闭。"

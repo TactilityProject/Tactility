@@ -8,6 +8,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/adc_controller.h>
+#include <tactility/drivers/antenna_switch.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_stream.h>
 #include <tactility/drivers/backlight.h>
@@ -54,6 +55,7 @@
 #include <tactility/drivers/usb_msc_device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/error.h>
+#include <tactility/firmware/firmware.h>
 #include <tactility/file_ops.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/file_system.h>
@@ -157,6 +159,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(audio_stream_get_enabled),
     DEFINE_MODULE_SYMBOL(audio_stream_is_supported),
     DEFINE_MODULE_SYMBOL(audio_stream_set_change_callback),
+    DEFINE_MODULE_SYMBOL(audio_stream_set_preferred_codec),
+    DEFINE_MODULE_SYMBOL(audio_stream_get_codec),
     DEFINE_MODULE_SYMBOL(AUDIO_STREAM_TYPE),
     // drivers/adc_controller
     DEFINE_MODULE_SYMBOL(adc_controller_read_raw),
@@ -199,6 +203,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(file_system_unmount),
     DEFINE_MODULE_SYMBOL(file_system_is_mounted),
     DEFINE_MODULE_SYMBOL(file_system_get_path),
+    DEFINE_MODULE_SYMBOL(file_system_get_usage),
     DEFINE_MODULE_SYMBOL(file_system_for_each),
     DEFINE_MODULE_SYMBOL(file_system_for_each_mounted),
     // filesystem/file.h
@@ -228,8 +233,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(memory_free),
     DEFINE_MODULE_SYMBOL(memory_heap_free),
     DEFINE_MODULE_SYMBOL(memory_heap_total),
+    DEFINE_MODULE_SYMBOL(memory_heap_largest_block),
     DEFINE_MODULE_SYMBOL(memory_external_total),
     DEFINE_MODULE_SYMBOL(memory_external_free),
+    DEFINE_MODULE_SYMBOL(memory_external_largest_block),
     // drivers/gpio_controller
     DEFINE_MODULE_SYMBOL(gpio_descriptor_acquire),
     DEFINE_MODULE_SYMBOL(gpio_descriptor_release),
@@ -237,6 +244,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(gpio_descriptor_get_level),
     DEFINE_MODULE_SYMBOL(gpio_descriptor_set_flags),
     DEFINE_MODULE_SYMBOL(gpio_descriptor_get_flags),
+    DEFINE_MODULE_SYMBOL(gpio_descriptor_has_flags),
     DEFINE_MODULE_SYMBOL(gpio_descriptor_get_native_pin_number),
     DEFINE_MODULE_SYMBOL(gpio_descriptor_get_pin_number),
     DEFINE_MODULE_SYMBOL(gpio_descriptor_get_owner_type),
@@ -249,6 +257,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(gpio_controller_deinit_descriptors),
     DEFINE_MODULE_SYMBOL(gpio_controller_get_controller_context),
     DEFINE_MODULE_SYMBOL(gpio_controller_get_level),
+    // drivers/antenna_switch
+    DEFINE_MODULE_SYMBOL(antenna_switch_set_antenna),
+    DEFINE_MODULE_SYMBOL(antenna_switch_get_antenna),
+    DEFINE_MODULE_SYMBOL(ANTENNA_SWITCH_TYPE),
     DEFINE_MODULE_SYMBOL(GPIO_CONTROLLER_TYPE),
     // drivers/grove
     DEFINE_MODULE_SYMBOL(grove_set_mode),
@@ -525,6 +537,11 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(wifi_event_poll),
     DEFINE_MODULE_SYMBOL(wifi_get_firmware_ops),
     DEFINE_MODULE_SYMBOL(WIFI_TYPE),
+    // firmware
+    DEFINE_MODULE_SYMBOL(firmware_register),
+    DEFINE_MODULE_SYMBOL(firmware_unregister),
+    DEFINE_MODULE_SYMBOL(firmware_get),
+    DEFINE_MODULE_SYMBOL(firmware_for_each),
     // network
     DEFINE_MODULE_SYMBOL(network_is_available),
     // wifi_auto_scan
@@ -541,6 +558,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(radio_transmit),
     DEFINE_MODULE_SYMBOL(radio_get_rssi),
     DEFINE_MODULE_SYMBOL(radio_is_receiving),
+    DEFINE_MODULE_SYMBOL(radio_set_antenna),
+    DEFINE_MODULE_SYMBOL(radio_get_antenna),
     DEFINE_MODULE_SYMBOL(radio_acquire),
     DEFINE_MODULE_SYMBOL(radio_release),
     DEFINE_MODULE_SYMBOL(radio_get_owner),
@@ -613,6 +632,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(USB_MIDI_DEVICE_TYPE),
     // file_ops
     DEFINE_MODULE_SYMBOL(file_ops_subscribe),
+    DEFINE_MODULE_SYMBOL(file_ops_tag),
     DEFINE_MODULE_SYMBOL(file_ops_unsubscribe),
     DEFINE_MODULE_SYMBOL(file_ops_queue),
     DEFINE_MODULE_SYMBOL(file_ops_poll),
@@ -725,6 +745,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(preferences_put_int32),
     DEFINE_MODULE_SYMBOL(preferences_put_int64),
     DEFINE_MODULE_SYMBOL(preferences_put_string),
+    DEFINE_MODULE_SYMBOL(preferences_remove),
     // properties_file
     DEFINE_MODULE_SYMBOL(properties_file_open),
     DEFINE_MODULE_SYMBOL(properties_file_close),
@@ -732,6 +753,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(properties_file_has),
     DEFINE_MODULE_SYMBOL(properties_file_get),
     DEFINE_MODULE_SYMBOL(properties_file_set),
+    DEFINE_MODULE_SYMBOL(properties_file_remove),
     DEFINE_MODULE_SYMBOL(properties_file_for_each),
     // radio_settings
     DEFINE_MODULE_SYMBOL(radio_settings_load_region),

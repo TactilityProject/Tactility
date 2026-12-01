@@ -5,14 +5,14 @@
 namespace tt::settings {
 
 /**
- * Set the timezone
- * @param[in] name human-readable name
- * @param[in] code the technical code (from timezones.csv)
+ * Set the timezone. It's saved with its code from timezones.csv, which is looked up again at boot after a firmware
+ * update changed the tzdata version of timezones.csv.
+ * @param[in] name the name from timezones.csv, e.g. "Europe/Amsterdam"
  */
-void setTimeZone(const std::string& name, const std::string& code);
+void setTimeZone(const std::string& name);
 
 /**
- * Get the name of the timezone
+ * Get the name of the timezone, or an empty string when none is set
  */
 std::string getTimeZoneName();
 
@@ -20,7 +20,7 @@ std::string getTimeZoneName();
 bool hasTimeZone();
 
 /**
- * Get the code of the timezone (see timezones.csv)
+ * Get the saved code of the timezone, or an empty string when none is set
  */
 std::string getTimeZoneCode();
 

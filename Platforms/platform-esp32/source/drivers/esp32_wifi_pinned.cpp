@@ -8,6 +8,7 @@
 
 #include <tactility/concurrent/dispatcher.h>
 #include <tactility/concurrent/event_group.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -15,6 +16,7 @@
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
 
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <new>
@@ -32,12 +34,16 @@ constexpr configSTACK_DEPTH_TYPE PINNED_THREAD_STACK_SIZE = 4096;
 // internal task semaphore, tripping the watchdog) when those calls originate
 // from an arbitrary caller task/core, so this driver guarantees the correct
 // core regardless of who calls the WifiApi.
+// The task only exists while the radio or the access point is on, and for the calls that turn them on.
 struct Esp32WifiPinnedCtx {
     Device* device = nullptr;
     Device* child = nullptr;
-    Thread* thread = nullptr;
+    // Written under callMutex, and read without it to recognise calls from the task itself
+    std::atomic<Thread*> thread { nullptr };
     DispatcherHandle_t dispatcher = nullptr;
     volatile bool running = false;
+    // Serializes the marshalled calls, so the task isn't stopped while a call waits for it
+    Mutex callMutex {};
 };
 
 #define GET_CTX(device) (static_cast<Esp32WifiPinnedCtx*>(device_get_driver_data(device)))
@@ -59,32 +65,6 @@ void marshal_trampoline(void* context) {
     event_group_set(call->done, CALL_DONE_FLAG);
 }
 
-/** Runs `work` synchronously on the pinned WiFi task, blocking the caller until it completes. */
-error_t run_on_pinned_thread(Esp32WifiPinnedCtx* ctx, const std::function<void()>& work) {
-    if (ctx == nullptr || ctx->thread == nullptr) {
-        return ERROR_INVALID_STATE;
-    }
-
-    // Avoid deadlocking when already running on the pinned thread (e.g. during device_start()).
-    if (thread_get_current() == ctx->thread) {
-        work();
-        return ERROR_NONE;
-    }
-
-    MarshalledCall call = { .work = &work, .done = nullptr };
-    event_group_construct(&call.done);
-
-    error_t err = dispatcher_dispatch(ctx->dispatcher, &call, marshal_trampoline);
-    if (err != ERROR_NONE) {
-        event_group_destruct(&call.done);
-        return err;
-    }
-
-    event_group_wait(call.done, CALL_DONE_FLAG, false, true, nullptr, portMAX_DELAY);
-    event_group_destruct(&call.done);
-    return ERROR_NONE;
-}
-
 void request_stop(void* context) {
     static_cast<Esp32WifiPinnedCtx*>(context)->running = false;
 }
@@ -95,6 +75,88 @@ int32_t pinned_thread_main(void* context) {
         dispatcher_consume(ctx->dispatcher);
     }
     return 0;
+}
+
+/** Requires callMutex */
+bool start_thread(Esp32WifiPinnedCtx* ctx) {
+    if (ctx->thread.load() != nullptr) {
+        return true;
+    }
+    ctx->running = true;
+    Thread* thread = thread_alloc_full(
+        "esp32_wifi_pinned",
+        PINNED_THREAD_STACK_SIZE,
+        pinned_thread_main,
+        ctx,
+        WIFI_TASK_CORE_ID
+    );
+    if (thread == nullptr || thread_start(thread) != ERROR_NONE) {
+        LOG_E(TAG, "%s: failed to start pinned wifi task", ctx->device->name);
+        if (thread != nullptr) thread_free(thread);
+        return false;
+    }
+    // Before any work is dispatched, so the task recognises itself
+    ctx->thread.store(thread);
+    return true;
+}
+
+/** Requires callMutex */
+void stop_thread(Esp32WifiPinnedCtx* ctx) {
+    Thread* thread = ctx->thread.load();
+    if (thread == nullptr) {
+        return;
+    }
+    dispatcher_dispatch(ctx->dispatcher, ctx, request_stop);
+    thread_join(thread, portMAX_DELAY, 10);
+    thread_free(thread);
+    ctx->thread.store(nullptr);
+}
+
+/** Whether the radio or the access point is on, which the pinned task is kept for */
+bool is_in_use(Esp32WifiPinnedCtx* ctx) {
+    if (ctx->child == nullptr) {
+        return false;
+    }
+    WifiRadioState radio = WIFI_RADIO_STATE_OFF;
+    WifiAccessPointState access_point = WIFI_ACCESS_POINT_STATE_STOPPED;
+    const bool radio_on = wifi_get_radio_state(ctx->child, &radio) != ERROR_NONE || radio != WIFI_RADIO_STATE_OFF;
+    const bool access_point_on = wifi_get_access_point_state(ctx->child, &access_point) == ERROR_NONE && access_point == WIFI_ACCESS_POINT_STATE_STARTED;
+    return radio_on || access_point_on;
+}
+
+/** Runs `work` synchronously on the pinned WiFi task, blocking the caller until it completes. */
+error_t run_on_pinned_thread(Esp32WifiPinnedCtx* ctx, const std::function<void()>& work) {
+    if (ctx == nullptr) {
+        return ERROR_INVALID_STATE;
+    }
+
+    // Avoid deadlocking when already running on the pinned thread (e.g. during device_start()).
+    Thread* pinned = ctx->thread.load();
+    if (pinned != nullptr && thread_get_current() == pinned) {
+        work();
+        return ERROR_NONE;
+    }
+
+    mutex_lock(&ctx->callMutex);
+    if (!start_thread(ctx)) {
+        mutex_unlock(&ctx->callMutex);
+        return ERROR_RESOURCE;
+    }
+
+    MarshalledCall call = { .work = &work, .done = nullptr };
+    event_group_construct(&call.done);
+
+    error_t err = dispatcher_dispatch(ctx->dispatcher, &call, marshal_trampoline);
+    if (err == ERROR_NONE) {
+        event_group_wait(call.done, CALL_DONE_FLAG, false, true, nullptr, portMAX_DELAY);
+    }
+    event_group_destruct(&call.done);
+
+    if (!is_in_use(ctx)) {
+        stop_thread(ctx);
+    }
+    mutex_unlock(&ctx->callMutex);
+    return err;
 }
 
 // ---- Work that must run on the pinned thread (see start_device/stop_device) ----
@@ -321,22 +383,12 @@ error_t start_device(Device* device) {
     device_set_driver_data(device, ctx);
 
     ctx->dispatcher = dispatcher_alloc();
-    ctx->running = true;
-    ctx->thread = thread_alloc_full(
-        "esp32_wifi_pinned",
-        PINNED_THREAD_STACK_SIZE,
-        pinned_thread_main,
-        ctx,
-        WIFI_TASK_CORE_ID
-    );
-    if (ctx->thread == nullptr || thread_start(ctx->thread) != ERROR_NONE) {
-        LOG_E(TAG, "%s: failed to start pinned wifi task", device->name);
-        if (ctx->thread != nullptr) thread_free(ctx->thread);
-        dispatcher_free(ctx->dispatcher);
+    if (ctx->dispatcher == nullptr) {
         device_set_driver_data(device, nullptr);
         delete ctx;
-        return ERROR_RESOURCE;
+        return ERROR_OUT_OF_MEMORY;
     }
+    mutex_construct(&ctx->callMutex);
 
     error_t result = ERROR_NONE;
     error_t err = run_on_pinned_thread(ctx, [ctx, &result]() {
@@ -347,9 +399,8 @@ error_t start_device(Device* device) {
     }
 
     if (err != ERROR_NONE) {
-        dispatcher_dispatch(ctx->dispatcher, ctx, request_stop);
-        thread_join(ctx->thread, portMAX_DELAY, 10);
-        thread_free(ctx->thread);
+        // The task stopped after the call, as there is no child
+        mutex_destruct(&ctx->callMutex);
         dispatcher_free(ctx->dispatcher);
         device_set_driver_data(device, nullptr);
         delete ctx;
@@ -367,17 +418,18 @@ error_t stop_device(Device* device) {
         stop_child_work(ctx);
     });
     if (err != ERROR_NONE) {
+        // The child is still there, so the context is kept for another attempt
         LOG_E(TAG, "%s: failed to stop child wifi device on pinned task: %s", device->name, error_to_string(err));
+        return err;
     }
 
-    dispatcher_dispatch(ctx->dispatcher, ctx, request_stop);
-    thread_join(ctx->thread, portMAX_DELAY, 10);
-    thread_free(ctx->thread);
+    // The task stopped after the call, as there is no child anymore
+    mutex_destruct(&ctx->callMutex);
     dispatcher_free(ctx->dispatcher);
 
     device_set_driver_data(device, nullptr);
     delete ctx;
-    return err;
+    return ERROR_NONE;
 }
 
 } // namespace

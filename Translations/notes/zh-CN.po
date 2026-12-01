@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Notes"
+msgstr "笔记"
+
+msgid "Notes..."
+msgstr "笔记…"
+
+msgid "Untitled"
+msgstr "无标题"
+
+msgid "New"
+msgstr "新建"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save as"
+msgstr "另存为"
+
+msgid "Open"
+msgstr "打开"

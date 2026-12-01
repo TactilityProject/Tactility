@@ -25,7 +25,7 @@ namespace tt::app::setup {
 
 /** The language and welcome pages count as the first two steps, followed by the configuration steps */
 uint32_t getStepCount(const Context* ctx) {
-    return static_cast<uint32_t>(ctx->steps.size()) + (LANGUAGE_SELECTION ? 2 : 1);
+    return static_cast<uint32_t>(ctx->steps.size()) + (isStepShown(ctx, "language") ? 2 : 1);
 }
 
 /** The steps before the current one, or all of them once setup is done */
@@ -34,11 +34,11 @@ static uint32_t getFinishedStepCount(const Context* ctx) {
         case Phase::Language:
             return 0;
         case Phase::Welcome:
-            return LANGUAGE_SELECTION ? 1 : 0;
+            return isStepShown(ctx, "language") ? 1 : 0;
         case Phase::StepIntro:
         case Phase::StepChoice:
         case Phase::WifiSetup:
-            return static_cast<uint32_t>(ctx->stepIndex) + (LANGUAGE_SELECTION ? 2 : 1);
+            return static_cast<uint32_t>(ctx->stepIndex) + (isStepShown(ctx, "language") ? 2 : 1);
         case Phase::Done:
             return getStepCount(ctx);
     }
@@ -97,6 +97,9 @@ static void createChoiceChips(Context* ctx) {
 static void onLanguageClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     ctx->languageStep.choice = static_cast<int32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event))));
+    // With keys the next step is Continue, which the page that is made again in the language selects
+    lv_indev_t* indev = lv_indev_active();
+    ctx->focusContinue = indev != nullptr && lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER;
     // Sets the language, which shows the page again in it
     ctx->onLanguagePicked(ctx->languageStep.choice);
 }
@@ -110,8 +113,6 @@ void renderLanguages(Context* ctx) {
     auto* card = lvgl_card_create(container);
     lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(card, 0, LV_STATE_DEFAULT);
-    // The list items' pressed and focused backgrounds follow the card's rounded corners
-    lv_obj_set_style_clip_corner(card, true, LV_STATE_DEFAULT);
     auto* list = lvgl_list_create(card);
     lv_obj_set_size(list, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, LV_STATE_DEFAULT);
@@ -123,7 +124,7 @@ void renderLanguages(Context* ctx) {
         lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
         lv_obj_add_event_cb(button, onLanguageClicked, LV_EVENT_SHORT_CLICKED, ctx);
     }
-    lvgl_list_hide_last_divider(card);
+    lvgl_list_hide_last_divider(list);
 }
 
 /** Small widgets get smaller titles */
@@ -216,6 +217,20 @@ static void renderLayout(Context* ctx) {
         lv_obj_get_content_coords(lv_obj_get_parent(listContainer), &parent);
         lv_obj_set_pos(listContainer, 0, title.y2 + LV_DPX(4) - parent.y1);
         lv_obj_set_size(listContainer, LV_PCT(100), bottom.y1 - title.y2 - LV_DPX(8));
+        // The list has its final size now, so the picked time zone can be shown
+        if (!showsList) {
+            ctx->timeZoneView->scrollToSelected();
+        }
+        // The picked language, e.g. the saved one, is shown when the list is longer than the page
+        if (showsLanguages && ctx->languageStep.choice >= 0) {
+            lv_obj_update_layout(listContainer);
+            lv_obj_t* card = lv_obj_get_child(listContainer, 0);
+            lv_obj_t* list = card != nullptr ? lv_obj_get_child(card, 0) : nullptr;
+            lv_obj_t* picked = list != nullptr ? lv_obj_get_child(list, ctx->languageStep.choice) : nullptr;
+            if (picked != nullptr) {
+                lv_obj_scroll_to_view_recursive(picked, LV_ANIM_OFF);
+            }
+        }
     }
 
     // Only a page that doesn't fit takes the focus, so the keys can scroll it
@@ -225,8 +240,10 @@ static void renderLayout(Context* ctx) {
 }
 
 void renderCurrent(Context* ctx) {
+    // The language pack step is added and removed while the Setup runs
+    lvgl_step_indicator_set_step_count(ctx->stepIndicator, getStepCount(ctx));
     lvgl_step_indicator_set_finished_count(ctx->stepIndicator, getFinishedStepCount(ctx));
-    lv_obj_set_hidden(ctx->backButton, ctx->phase == Phase::Language || (!LANGUAGE_SELECTION && ctx->phase == Phase::Welcome));
+    lv_obj_set_hidden(ctx->backButton, ctx->phase == Phase::Language || (!isStepShown(ctx, "language") && ctx->phase == Phase::Welcome));
     lv_label_set_text(lv_obj_get_child(ctx->backButton, 0), tr("Back"));
     switch (ctx->phase) {
         case Phase::Language:
@@ -237,7 +254,8 @@ void renderCurrent(Context* ctx) {
         case Phase::Welcome: {
             lv_label_set_text(ctx->titleLabel, tr("Welcome"));
             auto device_names = string::split(::std::string(CONFIG_TT_DEVICE_NAME_SIMPLE), ",");
-            lv_label_set_text(ctx->descriptionLabel, i18n::format(tr("It's time to set up your {}!"), { device_names.front() }).c_str());
+            const char* text = ctx->isUpdate ? tr("Let's update some settings for your {}.") : tr("It's time to set up your {}!");
+            lv_label_set_text(ctx->descriptionLabel, i18n::format(text, { device_names.front() }).c_str());
             lv_obj_set_hidden(ctx->skipButton, true);
             lv_label_set_text(lv_obj_get_child(ctx->continueButton, 0), tr("Continue"));
             break;
@@ -248,7 +266,7 @@ void renderCurrent(Context* ctx) {
             lv_label_set_text(ctx->descriptionLabel, step.description.c_str());
             lv_obj_set_hidden(ctx->skipButton, false);
             lv_label_set_text(lv_obj_get_child(ctx->skipButton, 0), tr("Skip"));
-            lv_label_set_text(lv_obj_get_child(ctx->continueButton, 0), tr("Continue"));
+            lv_label_set_text(lv_obj_get_child(ctx->continueButton, 0), step.continueLabel.empty() ? tr("Continue") : step.continueLabel.c_str());
             break;
         }
         case Phase::StepChoice: {
@@ -273,11 +291,32 @@ void renderCurrent(Context* ctx) {
             break;
     }
     renderLayout(ctx);
+    // A language pack is installed or the language is set
+    lv_obj_set_hidden(ctx->progressView, !ctx->busy);
+    lv_obj_set_hidden(ctx->progressBar, ctx->packProgress < 0);
+    if (ctx->packProgress >= 0) {
+        lv_bar_set_value(ctx->progressBar, ctx->packProgress, LV_ANIM_OFF);
+    }
+    if (ctx->busy) {
+        for (auto* button : { ctx->backButton, ctx->skipButton, ctx->continueButton }) {
+            lv_obj_add_state(button, LV_STATE_DISABLED);
+        }
+    } else {
+        lv_obj_remove_state(ctx->backButton, LV_STATE_DISABLED);
+        lv_obj_remove_state(ctx->skipButton, LV_STATE_DISABLED);
+    }
     // Without a touch screen, the picked choice has the focus, or the first one
     if (ctx->phase == Phase::StepChoice && !lvgl_indev_exists(LV_INDEV_TYPE_POINTER) && lv_obj_get_child_count(ctx->choiceChips) > 0) {
         const int32_t choice = ctx->steps[ctx->stepIndex].choice;
         lv_group_focus_obj(ctx->choiceChips);
         lv_gridnav_set_focused(ctx->choiceChips, lv_obj_get_child(ctx->choiceChips, choice < 0 ? 0 : choice), LV_ANIM_OFF);
+    }
+    // A language that was picked with a key moves the focus to Continue
+    if (ctx->phase == Phase::Language && ctx->focusContinue && !ctx->busy && !lv_obj_has_state(ctx->continueButton, LV_STATE_DISABLED)) {
+        ctx->focusContinue = false;
+        auto* buttonRow = lv_obj_get_parent(ctx->continueButton);
+        lv_group_focus_obj(buttonRow);
+        lv_gridnav_set_focused(buttonRow, ctx->continueButton, LV_ANIM_OFF);
     }
     // Without a touch screen, Finish has the focus
     if (ctx->phase == Phase::Done && !lvgl_indev_exists(LV_INDEV_TYPE_POINTER)) {

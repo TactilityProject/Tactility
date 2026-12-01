@@ -3,17 +3,17 @@
 #include <Tactility/settings/BootSettings.h>
 
 #include <Tactility/DeprecatedPaths.h>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <string>
 
 namespace tt::settings {
 
-constexpr auto* PROPERTIES_FILE_FORMAT = "{}/settings/boot.properties";
+constexpr auto* PROPERTIES_FILE_FORMAT = "%s/settings/boot.properties";
 constexpr auto* PROPERTIES_KEY_LAUNCHER_APP_ID = "launcherAppId";
 constexpr auto* PROPERTIES_KEY_AUTO_START_APP_ID = "autoStartAppId";
 
 static std::string getPropertiesFilePath() {
-    return std::format(PROPERTIES_FILE_FORMAT, getDataPath());
+    return tt::string::format(PROPERTIES_FILE_FORMAT, getDataPath().c_str());
 }
 
 bool loadBootSettings(BootSettings& properties) {

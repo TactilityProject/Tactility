@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Cannot reach server"
+msgstr "無法連線伺服器"
+
+msgid "Failed to load content"
+msgstr "無法載入內容"
+
+msgid "Installed"
+msgstr "已安裝"
+
+msgid "No Internet Connection"
+msgstr "沒有網際網路連線"
+
+msgid "No apps found"
+msgstr "未找到應用"
+
+msgid "No installed apps"
+msgstr "沒有已安裝的應用"
+
+msgid "No updates available"
+msgstr "沒有可用更新"
+
+msgid "Search apps"
+msgstr "搜尋應用"
+
+msgid "Update available"
+msgstr "有可用更新"
+
+msgid "Update failed"
+msgstr "更新失敗"
+
+msgid "Updates"
+msgstr "更新"
+
+msgid "{} app failed to update: {}"
+msgstr "{} 個應用更新失敗：{}"
+
+msgid "{} apps failed to update: {}"
+msgstr "{} 個應用更新失敗：{}"

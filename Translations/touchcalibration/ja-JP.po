@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Calibration Complete"
+msgstr "キャリブレーション完了"
+
+msgid "Calibration Failed"
+msgstr "キャリブレーション失敗"
+
+msgid "Range invalid. Tap to close."
+msgstr "範囲が無効です。タップして閉じます。"
+
+msgid "Tap target {}/4"
+msgstr "タップ対象 {}/4"
+
+msgid "Touch anywhere to continue."
+msgstr "どこかをタッチして続行してください。"
+
+msgid "Touchscreen Calibration"
+msgstr "タッチスクリーンのキャリブレーション"
+
+msgid "Unable to save settings. Tap to close."
+msgstr "設定を保存できません。タップして閉じます。"

@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "1 minute"
+msgstr "1 分鐘"
+
+msgid "15 seconds"
+msgstr "15 秒"
+
+msgid "2 minutes"
+msgstr "2 分鐘"
+
+msgid "30 seconds"
+msgstr "30 秒"
+
+msgid "5 minutes"
+msgstr "5 分鐘"
+
+msgid "Auto backlight off"
+msgstr "自動關閉背光"
+
+msgid "Keyboard"
+msgstr "鍵盤"
+
+msgid "Keyboard backlight"
+msgstr "鍵盤背光"

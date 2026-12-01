@@ -162,7 +162,7 @@ static struct ble_gatt_dsc_def hid_gp_dscs[]      = { { .uuid = &UUID16_RPT_REF.
 
 // ---- Per-profile HID characteristic arrays ----
 
-static struct ble_gatt_chr_def hid_chars_kb_consumer[] = {
+static const struct ble_gatt_chr_def hid_chars_kb_consumer[] = {
     { .uuid = &UUID16_HID_INFO.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_RPT_MAP.u,    .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_HID_CTRL.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_WRITE_NO_RSP },
@@ -176,7 +176,7 @@ static struct ble_gatt_chr_def hid_chars_kb_consumer[] = {
     { 0 }
 };
 
-static struct ble_gatt_chr_def hid_chars_mouse[] = {
+static const struct ble_gatt_chr_def hid_chars_mouse[] = {
     { .uuid = &UUID16_HID_INFO.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_RPT_MAP.u,    .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_HID_CTRL.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_WRITE_NO_RSP },
@@ -186,7 +186,7 @@ static struct ble_gatt_chr_def hid_chars_mouse[] = {
     { 0 }
 };
 
-static struct ble_gatt_chr_def hid_chars_kb_mouse[] = {
+static const struct ble_gatt_chr_def hid_chars_kb_mouse[] = {
     { .uuid = &UUID16_HID_INFO.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_RPT_MAP.u,    .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_HID_CTRL.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_WRITE_NO_RSP },
@@ -202,7 +202,7 @@ static struct ble_gatt_chr_def hid_chars_kb_mouse[] = {
     { 0 }
 };
 
-static struct ble_gatt_chr_def hid_chars_gamepad[] = {
+static const struct ble_gatt_chr_def hid_chars_gamepad[] = {
     { .uuid = &UUID16_HID_INFO.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_RPT_MAP.u,    .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID16_HID_CTRL.u,   .access_cb = hid_chr_access, .flags = BLE_GATT_CHR_F_WRITE_NO_RSP },

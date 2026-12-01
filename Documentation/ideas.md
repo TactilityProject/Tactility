@@ -1,29 +1,32 @@
 # TODOs
 
 ## Before release
+- Enable "Main" channel for OTA
 
 ## Higher Priority
 
 - Notification sounds and vibration
- 
+- Add a "Use Cases" and/or "For Professionals" to main website
+  Target groups: Technicians, Tinkerers, Gamers
+
 ## Medium Priority
 
-- Add reboot option in system overlay power menu
-- System overlay: show slider for sound and backlight.
-- App Hub: the "Updates" tab is shown and then hidden: reverse that. hidden until needed.
+- Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
+- Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
+- Files app deletion/paste/etc should use the new progress dialog.
+- Management for certificates (e.g. local/self-signed certificates)
+- Support for screenshots for apps. Ideally automated screenshot taking when apps update.
+- When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
+- Build P4 firmware flasher into main OS. Support firmware updates from Software app. Offer several versions/variants of the Wi-Fi firmware.
+- Do system update check in Setup to see if OTA firmware update is available. Ask user if they want to update if available.
+- Delete fileselection app
+- Apps should be able to register compatible file extensions that they can open.
+- Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
+- saveBacklightDuty() and similar settings should be bound to a device
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?
-- Rewrite System Info storage tab: use file system API instead of hard-coded SD and /data logic.
-- System overlay menu is in its own layer in lvgl. I want a new layer inbetween the apps and the system overlay.
-  It is usable by system certain functionality.
-  For example: alertdialog/inputdialog/fileselection are now apps. Create new APIs like lvgl_alertdialog_* that shows the UI in this new overlay.
-  Deprecate the old apps.
-  Don't expose the new overlay as public API.
-- API for default sound playback/recording device selection
 - Copy/paste buffer
-- DisplayApi: support for insets (update lvgl insets API to re-route to this one?)
 - Add "Downloading Apps" step in Setup that downloads useful apps.
   It's an optional step at the end that only shows if wifi is connected.
-- Improve watch interface. Consider adding some sort of device classification so UI in apps can choose to optimize for the watch.
 - Update timezones.csv wrt 2026e, write tests for related code
 - Try https://github.com/bootdsc/Fastwave-Eink-Driver with CL-32 e-paper.
 - Pick different font to improve monochrome screen readability (or change the weight).
@@ -38,7 +41,6 @@
   Without exceptions, an app that calls exit() is never unloaded and the next app start waits the full timeout.
 - netutils-module: ping, wget, ifconfig, nslookup, etc.
 - Make it clearer to end-users that an SD card is required to run Tactility
-- Warn if file operations are done from prohibited tasks (e.g. lvgl task)
 - stopAppFromToolbar() in lvgl/Lvgl.cpp stops the top-most app. Change it so the toolbar knows for which app id it is created, so it can rely on that.
 - `struct Driver` has an `.owner`, but it's not always set. Either validate on Module construct that it matches, or otherwise set it during module start. The problem: NULL parent currently means that driver is not removable. This clashes with setting it dynamically. Consider some kind of flag to determine removability.
 - Consider moving certain drivers into separate modules: audio, bt, wifi, etc
@@ -52,13 +54,13 @@
 - Default `gamma-curve` to 0 (the panel's own default) instead of 1 in the other display driver bindings
   (st7789-i8080, st7796, st7796-i8080, st7735, ili9341, jd9853). The st7789 one already does.
   Affects devices that don't set it: check them on hardware first and set `gamma-curve = <1>;` where the old look is needed.
+- Make Midi Controller work on more screen sizes.
 
 ## Lower Priority
 
 - Auto-generate simulator profiles
 - BlueTooth as radio backend for MeshCore/Meshtastic?
 - Show device name clearly in on-device web server landing page (to identify tabs of multiple devices easier)
-- When Wi-Fi connects, check for app updates
 - lvgl-module has a keyboard.cpp that creates a `keyboard_group`. This group is set as the default group, so it can also work with trackball(= LVGL "encoder").
   Make a separate group that is the default group. The keyboard can then use it (or use its own).
   The basic idea is to invert the ownership: now the keyboard group is made the default group, but it's probably more logical to have the default group used by the keyboard.

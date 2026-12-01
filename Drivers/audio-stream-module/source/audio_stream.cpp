@@ -134,9 +134,14 @@ struct AudioStreamHandleImpl : AudioStreamHandleData {
     SemaphoreHandle_t listener_drain_semaphore = nullptr;
 };
 
+constexpr size_t CODEC_NAME_SIZE = 32;
+
 struct AudioStreamData {
     Device* input_codec = nullptr;
     Device* output_codec = nullptr;
+    // The names of the codecs that are bound while they are started, empty for automatic
+    char input_preferred[CODEC_NAME_SIZE] = "";
+    char output_preferred[CODEC_NAME_SIZE] = "";
     bool input_enabled = true;
     bool output_enabled = true;
 
@@ -151,6 +156,9 @@ struct AudioStreamData {
     bool output_muted = false;
     AudioStreamHandleImpl* open_input = nullptr;
     AudioStreamHandleImpl* open_output = nullptr;
+    // Handles that a re-bind took out of open_input/open_output while their codec stayed started. Their owner
+    // still has to close them, and they are invalidated when their codec stops before that.
+    std::vector<AudioStreamHandleImpl*> detached_handles;
     // Guards open_input/open_output and the closing/busy_count fields of any handle reachable
     // through them, so close (possibly forced by set_enabled) can't race with read/write.
     SemaphoreHandle_t mutex = nullptr;
@@ -160,6 +168,11 @@ struct AudioStreamData {
     // during that window instead polls this field until the open resolves.
     Device* input_reservation_codec = nullptr;
     Device* output_reservation_codec = nullptr;
+
+    // A codec whose detached handle closed while an open of this direction reserved it. The handle left it open
+    // for that open, which closes it when it fails. See close_stream().
+    Device* input_deferred_close_codec = nullptr;
+    Device* output_deferred_close_codec = nullptr;
 
     // The audio-stream device this state belongs to; used by on_codec_device_event (which
     // only receives the state as context) for notify_change(). Nulled during stop_device so
@@ -185,8 +198,41 @@ void notify_change(AudioStreamData* data, Device* device, AudioCodecDirection di
 
 #define GET_DATA(device) (static_cast<AudioStreamData*>(device_get_driver_data(device)))
 
+/** @return true when an open stream other than @a except, or an open that reserved it, uses @a codec. Requires the mutex. */
+bool is_codec_owned(const AudioStreamData* data, const Device* codec, const AudioStreamHandleImpl* except) {
+    auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+    for (auto* other : { data->open_input, data->open_output }) {
+        if (other != nullptr && other != reservation && other != except && other->codec == codec) {
+            return true;
+        }
+    }
+    return data->input_reservation_codec == codec || data->output_reservation_codec == codec;
+}
+
+/**
+ * Ends the reservation of a failed open. The codec is closed when a detached handle left it open for this open
+ * and nothing else uses it.
+ */
+void release_failed_reservation(AudioStreamData* data, bool is_input, Device* codec) {
+    AudioStreamHandleImpl** slot = is_input ? &data->open_input : &data->open_output;
+    Device** reservation_codec = is_input ? &data->input_reservation_codec : &data->output_reservation_codec;
+    Device** deferred = is_input ? &data->input_deferred_close_codec : &data->output_deferred_close_codec;
+    auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    if (*slot == reservation) { *slot = nullptr; }
+    *reservation_codec = nullptr;
+    const bool must_close = *deferred == codec && !is_codec_owned(data, codec, nullptr);
+    *deferred = nullptr;
+    xSemaphoreGive(data->mutex);
+    if (must_close) {
+        audio_codec_close(codec);
+    }
+}
+
 struct CodecSearchContext {
     AudioCodecDirection wanted_direction;
+    const char* preferred_name = "";
+    Device* preferred_match = nullptr;
     Device* exact_match = nullptr;
     Device* fallback_match = nullptr;
 };
@@ -202,11 +248,19 @@ bool find_codec_by_direction(Device* device, void* context_ptr) {
         return true;
     }
 
+    if ((capabilities & context->wanted_direction) == context->wanted_direction
+        && context->preferred_name[0] != '\0' && strcmp(device->name, context->preferred_name) == 0) {
+        context->preferred_match = device;
+        return false;
+    }
+
     if (capabilities == context->wanted_direction) {
         // Dedicated codec for exactly this direction (e.g. an input-only mic ADC) --
-        // prefer it over a wider-capability codec and stop looking.
-        context->exact_match = device;
-        return false;
+        // prefer it over a wider-capability codec. Without a preferred codec, stop looking.
+        if (context->exact_match == nullptr) {
+            context->exact_match = device;
+        }
+        return context->preferred_name[0] != '\0';
     }
 
     if ((capabilities & context->wanted_direction) == context->wanted_direction
@@ -222,10 +276,20 @@ bool find_codec_by_direction(Device* device, void* context_ptr) {
     return true;
 }
 
-Device* find_first_codec_supporting(AudioCodecDirection direction) {
-    CodecSearchContext context = { .wanted_direction = direction };
+Device* find_first_codec_supporting(AudioCodecDirection direction, const char* preferred_name) {
+    CodecSearchContext context = { .wanted_direction = direction, .preferred_name = preferred_name };
     device_for_each_of_type(&AUDIO_CODEC_TYPE, &context, find_codec_by_direction);
+    if (context.preferred_match != nullptr) {
+        return context.preferred_match;
+    }
     return (context.exact_match != nullptr) ? context.exact_match : context.fallback_match;
+}
+
+/** Copies the name of the preferred codec of the direction */
+void get_preferred_codec(AudioStreamData* data, AudioCodecDirection direction, char (&out_name)[CODEC_NAME_SIZE]) {
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    strcpy(out_name, (direction == AUDIO_CODEC_DIR_INPUT) ? data->input_preferred : data->output_preferred);
+    xSemaphoreGive(data->mutex);
 }
 
 // The audio-stream device is constructed while modules start, which happens before the
@@ -244,7 +308,9 @@ Device* codec_for_direction(AudioStreamData* data, AudioCodecDirection direction
     // Slow path: resolve outside the lock (device_for_each_of_type can be costly), then
     // re-check under the mutex before committing -- avoids two threads racing to write
     // *slot (and double-logging "Bound ... codec").
-    Device* found = find_first_codec_supporting(direction);
+    char preferred_name[CODEC_NAME_SIZE];
+    get_preferred_codec(data, direction, preferred_name);
+    Device* found = find_first_codec_supporting(direction, preferred_name);
 
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     if (*slot == nullptr) {
@@ -326,6 +392,117 @@ void io_end(AudioStreamData* data, AudioStreamHandleImpl* handle) {
 // an unbounded wait here could deadlock hotplug teardown. DEVICE_EVENT_STOPPED (not STOPPING) is
 // used because the device only drops out of find_first_codec_supporting's candidates once
 // STOPPING has already been notified.
+void rebind_direction(AudioStreamData* data, AudioCodecDirection direction, DeviceEvent event) {
+    char preferred_name[CODEC_NAME_SIZE];
+    get_preferred_codec(data, direction, preferred_name);
+    Device* preferred = find_first_codec_supporting(direction, preferred_name);
+
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    Device** codec_slot = (direction == AUDIO_CODEC_DIR_INPUT) ? &data->input_codec : &data->output_codec;
+    Device* current = *codec_slot;
+    if (preferred == current) {
+        xSemaphoreGive(data->mutex);
+        return;
+    }
+
+    AudioStreamHandleImpl** open_slot = (direction == AUDIO_CODEC_DIR_INPUT) ? &data->open_input : &data->open_output;
+    AudioStreamHandleImpl* open_handle = *open_slot;
+    auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+    AudioStreamHandleImpl* drained_handle = nullptr;
+    bool must_drain = false;
+    Device** reservation_codec = (direction == AUDIO_CODEC_DIR_INPUT) ? &data->input_reservation_codec : &data->output_reservation_codec;
+    bool must_wait_for_open = (event == DEVICE_EVENT_STOPPED && open_handle == reservation && *reservation_codec == current);
+    if (open_handle != nullptr && open_handle != reservation) {
+        if (event == DEVICE_EVENT_STOPPED && open_handle->codec == current) {
+            open_handle->codec = nullptr;
+            // read/write_stream capture `codec` into a local before this callback's mutex
+            // window can run, so I/O already past that point is still using the pointer
+            // we just nulled out -- wait for it before returning, since our caller (the
+            // STOPPED event's source) frees that Device's memory right after we return.
+            must_drain = (open_handle->busy_count > 0);
+            if (must_drain) {
+                // Own semaphore, since close_stream() can be waiting on drain_semaphore
+                // concurrently for this same handle. Take a lifetime ref too so a concurrent
+                // close_stream() can't free `handle` out from under this wait.
+                open_handle->listener_drain_semaphore = xSemaphoreCreateBinary();
+                open_handle->lifetime_refs++;
+            }
+            drained_handle = open_handle;
+        }
+        open_handle->listener_closed = true;
+        *open_slot = nullptr;
+        if (open_handle->codec != nullptr) {
+            data->detached_handles.push_back(open_handle);
+        }
+    }
+    *codec_slot = preferred;
+    xSemaphoreGive(data->mutex);
+
+    if (must_drain && drained_handle->listener_drain_semaphore != nullptr) {
+        // Bounded to 2s (comfortably covers every timeout this codebase's callers use), since
+        // there's no way to cancel an in-flight audio_codec_read/write call.
+        xSemaphoreTake(drained_handle->listener_drain_semaphore, pdMS_TO_TICKS(2000));
+        if (release_lifetime_ref(data, drained_handle)) {
+            delete drained_handle;
+        }
+    }
+
+    if (must_wait_for_open) {
+        // open_stream() is between reserving the slot and audio_codec_open() returning, so
+        // there's no handle yet to mark listener_closed/drain: poll for the reservation to
+        // resolve instead. Bounded for the same reason as the drain wait above.
+        for (int waited_ms = 0; waited_ms < 2000; waited_ms += 20) {
+            xSemaphoreTake(data->mutex, portMAX_DELAY);
+            bool resolved = (*reservation_codec != current);
+            xSemaphoreGive(data->mutex);
+            if (resolved) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+    }
+
+    LOG_I(
+        TAG,
+        "Re-bound %s codec: %s -> %s",
+        (direction == AUDIO_CODEC_DIR_INPUT) ? "input" : "output",
+        (current != nullptr) ? current->name : "(none)",
+        (preferred != nullptr) ? preferred->name : "(none)"
+    );
+    notify_change(data, data->self, direction, AUDIO_STREAM_CHANGE_CODEC);
+}
+
+/** Invalidates the detached handles of a codec that stopped, as its memory is freed after the event */
+void invalidate_detached_handles(AudioStreamData* data, Device* codec) {
+    std::vector<AudioStreamHandleImpl*> drained;
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    for (auto* handle : data->detached_handles) {
+        if (handle->codec != codec) {
+            continue;
+        }
+        handle->codec = nullptr;
+        // Same as for the open handle in rebind_direction(): I/O can still use the codec
+        if (handle->busy_count > 0) {
+            if (handle->listener_drain_semaphore == nullptr) {
+                handle->listener_drain_semaphore = xSemaphoreCreateBinary();
+            }
+            if (handle->listener_drain_semaphore != nullptr) {
+                handle->lifetime_refs++;
+                drained.push_back(handle);
+            }
+        }
+    }
+    std::erase_if(data->detached_handles, [](const AudioStreamHandleImpl* handle) { return handle->codec == nullptr; });
+    xSemaphoreGive(data->mutex);
+
+    for (auto* handle : drained) {
+        xSemaphoreTake(handle->listener_drain_semaphore, pdMS_TO_TICKS(2000));
+        if (release_lifetime_ref(data, handle)) {
+            delete handle;
+        }
+    }
+}
+
 void on_codec_device_event(Device* dev, DeviceEvent event, void* context) {
     auto* data = static_cast<AudioStreamData*>(context);
     if (data == nullptr || data->self == nullptr) {
@@ -338,81 +515,11 @@ void on_codec_device_event(Device* dev, DeviceEvent event, void* context) {
         return;
     }
 
-    const AudioCodecDirection directions[] = { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT };
-    for (AudioCodecDirection direction : directions) {
-        Device* preferred = find_first_codec_supporting(direction);
-
-        xSemaphoreTake(data->mutex, portMAX_DELAY);
-        Device** codec_slot = (direction == AUDIO_CODEC_DIR_INPUT) ? &data->input_codec : &data->output_codec;
-        Device* current = *codec_slot;
-        if (preferred == current) {
-            xSemaphoreGive(data->mutex);
-            continue;
-        }
-
-        AudioStreamHandleImpl** open_slot = (direction == AUDIO_CODEC_DIR_INPUT) ? &data->open_input : &data->open_output;
-        AudioStreamHandleImpl* open_handle = *open_slot;
-        auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
-        AudioStreamHandleImpl* drained_handle = nullptr;
-        bool must_drain = false;
-        Device** reservation_codec = (direction == AUDIO_CODEC_DIR_INPUT) ? &data->input_reservation_codec : &data->output_reservation_codec;
-        bool must_wait_for_open = (event == DEVICE_EVENT_STOPPED && open_handle == reservation && *reservation_codec == current);
-        if (open_handle != nullptr && open_handle != reservation) {
-            if (event == DEVICE_EVENT_STOPPED && open_handle->codec == current) {
-                open_handle->codec = nullptr;
-                // read/write_stream capture `codec` into a local before this callback's mutex
-                // window can run, so I/O already past that point is still using the pointer
-                // we just nulled out -- wait for it before returning, since our caller (the
-                // STOPPED event's source) frees that Device's memory right after we return.
-                must_drain = (open_handle->busy_count > 0);
-                if (must_drain) {
-                    // Own semaphore, since close_stream() can be waiting on drain_semaphore
-                    // concurrently for this same handle. Take a lifetime ref too so a concurrent
-                    // close_stream() can't free `handle` out from under this wait.
-                    open_handle->listener_drain_semaphore = xSemaphoreCreateBinary();
-                    open_handle->lifetime_refs++;
-                }
-                drained_handle = open_handle;
-            }
-            open_handle->listener_closed = true;
-            *open_slot = nullptr;
-        }
-        *codec_slot = preferred;
-        xSemaphoreGive(data->mutex);
-
-        if (must_drain && drained_handle->listener_drain_semaphore != nullptr) {
-            // Bounded to 2s (comfortably covers every timeout this codebase's callers use), since
-            // there's no way to cancel an in-flight audio_codec_read/write call.
-            xSemaphoreTake(drained_handle->listener_drain_semaphore, pdMS_TO_TICKS(2000));
-            if (release_lifetime_ref(data, drained_handle)) {
-                delete drained_handle;
-            }
-        }
-
-        if (must_wait_for_open) {
-            // open_stream() is between reserving the slot and audio_codec_open() returning, so
-            // there's no handle yet to mark listener_closed/drain: poll for the reservation to
-            // resolve instead. Bounded for the same reason as the drain wait above.
-            for (int waited_ms = 0; waited_ms < 2000; waited_ms += 20) {
-                xSemaphoreTake(data->mutex, portMAX_DELAY);
-                bool resolved = (*reservation_codec != current);
-                xSemaphoreGive(data->mutex);
-                if (resolved) {
-                    break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(20));
-            }
-        }
-
-        LOG_I(
-            TAG,
-            "Re-bound %s codec: %s -> %s",
-            (direction == AUDIO_CODEC_DIR_INPUT) ? "input" : "output",
-            (current != nullptr) ? current->name : "(none)",
-            (preferred != nullptr) ? preferred->name : "(none)"
-        );
-        notify_change(data, data->self, direction, AUDIO_STREAM_CHANGE_CODEC);
+    if (event == DEVICE_EVENT_STOPPED) {
+        invalidate_detached_handles(data, dev);
     }
+    rebind_direction(data, AUDIO_CODEC_DIR_INPUT, event);
+    rebind_direction(data, AUDIO_CODEC_DIR_OUTPUT, event);
 }
 
 // region AudioStreamApi
@@ -465,10 +572,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
 
     uint32_t codec_rate = 0;
     if (audio_codec_get_native_sample_rate(codec, direction, &codec_rate) != ERROR_NONE || codec_rate == 0) {
-        xSemaphoreTake(data->mutex, portMAX_DELAY);
-        if (*slot == reservation) { *slot = nullptr; }
-        *reservation_codec = nullptr;
-        xSemaphoreGive(data->mutex);
+        release_failed_reservation(data, is_input, codec);
         return ERROR_RESOURCE;
     }
 
@@ -489,10 +593,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
 
     if (audio_codec_open(codec, &codec_config) != ERROR_NONE) {
         LOG_E(TAG, "Failed to open codec for %s", is_input ? "input" : "output");
-        xSemaphoreTake(data->mutex, portMAX_DELAY);
-        if (*slot == reservation) { *slot = nullptr; }
-        *reservation_codec = nullptr;
-        xSemaphoreGive(data->mutex);
+        release_failed_reservation(data, is_input, codec);
         return ERROR_RESOURCE;
     }
 
@@ -527,6 +628,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
         xSemaphoreTake(data->mutex, portMAX_DELAY);
         if (*slot == reservation) { *slot = nullptr; }
         *reservation_codec = nullptr;
+        (is_input ? data->input_deferred_close_codec : data->output_deferred_close_codec) = nullptr;
         xSemaphoreGive(data->mutex);
         return ERROR_OUT_OF_MEMORY;
     }
@@ -542,6 +644,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
             *slot = nullptr;
         }
         *reservation_codec = nullptr;
+        (is_input ? data->input_deferred_close_codec : data->output_deferred_close_codec) = nullptr;
         xSemaphoreGive(data->mutex);
         audio_codec_close(codec);
         vSemaphoreDelete(handle->drain_semaphore);
@@ -550,6 +653,8 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
     }
     *slot = handle;
     *reservation_codec = nullptr;
+    // The new stream owns the codec that a detached handle left open for it
+    (is_input ? data->input_deferred_close_codec : data->output_deferred_close_codec) = nullptr;
     xSemaphoreGive(data->mutex);
 
     *out_handle = handle;
@@ -797,6 +902,7 @@ error_t close_stream(AudioStreamHandle handle_base) {
     if (*slot == handle) {
         *slot = nullptr;
     }
+    std::erase(data->detached_handles, handle);
     bool must_drain = (handle->busy_count > 0);
     // Close the codec this handle was opened against - NOT the current slot value, which may
     // since have been re-bound to a different codec by a device event. Read under the mutex:
@@ -804,6 +910,18 @@ error_t close_stream(AudioStreamHandle handle_base) {
     // codec Device's memory is freed, so reading it unlocked could race and capture a pointer
     // that's about to dangle.
     Device* codec = handle->codec;
+    // A handle that a re-bind detached can share its codec with a newer stream, e.g. after switching away from
+    // the codec and back. That stream owns the codec now, so it stays open. An open that only reserved it
+    // closes it when it fails.
+    if (handle->listener_closed && codec != nullptr && is_codec_owned(data, codec, handle)) {
+        if (data->input_reservation_codec == codec) {
+            data->input_deferred_close_codec = codec;
+        }
+        if (data->output_reservation_codec == codec) {
+            data->output_deferred_close_codec = codec;
+        }
+        codec = nullptr;
+    }
     xSemaphoreGive(data->mutex);
 
     if (must_drain && handle->drain_semaphore != nullptr) {
@@ -937,15 +1055,19 @@ error_t set_enabled(Device* device, AudioCodecDirection direction, bool enabled)
 
     bool is_input = (direction == AUDIO_CODEC_DIR_INPUT);
     Device* codec = codec_for_direction(data, direction);
-    if (codec == nullptr) {
-        return ERROR_NOT_SUPPORTED;
-    }
 
+    // Kept without a codec too, so a codec that is connected later can't be opened while it's disabled
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     if (is_input) {
         data->input_enabled = enabled;
     } else {
         data->output_enabled = enabled;
+    }
+    if (codec == nullptr) {
+        xSemaphoreGive(data->mutex);
+        // The state changed, so it's saved like with a codec
+        notify_change(data, device, direction, AUDIO_STREAM_CHANGE_ENABLED);
+        return ERROR_NOT_SUPPORTED;
     }
 
     // Capture and clear the slot under the lock so we hand close_stream() a pointer that
@@ -971,10 +1093,7 @@ error_t get_enabled(Device* device, AudioCodecDirection direction, bool* enabled
     if (data == nullptr) {
         return ERROR_RESOURCE;
     }
-    Device* codec = codec_for_direction(data, direction);
-    if (codec == nullptr) {
-        return ERROR_NOT_SUPPORTED;
-    }
+    // Kept without a codec too, see set_enabled()
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     *enabled = (direction == AUDIO_CODEC_DIR_INPUT) ? data->input_enabled : data->output_enabled;
     xSemaphoreGive(data->mutex);
@@ -1003,6 +1122,24 @@ error_t set_change_callback(Device* device, AudioStreamChangeCallback callback, 
     return ERROR_NONE;
 }
 
+error_t set_preferred_codec(Device* device, AudioCodecDirection direction, const char* codec_name) {
+    auto* data = GET_DATA(device);
+    const char* name = (codec_name != nullptr) ? codec_name : "";
+    if (strlen(name) >= CODEC_NAME_SIZE) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    strcpy((direction == AUDIO_CODEC_DIR_INPUT) ? data->input_preferred : data->output_preferred, name);
+    xSemaphoreGive(data->mutex);
+    rebind_direction(data, direction, DEVICE_EVENT_STARTED);
+    return ERROR_NONE;
+}
+
+error_t get_codec(Device* device, AudioCodecDirection direction, Device** out_codec) {
+    *out_codec = codec_for_direction(GET_DATA(device), direction);
+    return ERROR_NONE;
+}
+
 static const struct AudioStreamApi API = {
     .open_input = open_input,
     .open_output = open_output,
@@ -1017,6 +1154,8 @@ static const struct AudioStreamApi API = {
     .get_enabled = get_enabled,
     .is_supported = is_supported,
     .set_change_callback = set_change_callback,
+    .set_preferred_codec = set_preferred_codec,
+    .get_codec = get_codec,
 };
 
 // endregion

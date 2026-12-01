@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <tactility/concurrent/task_event_group.h>
@@ -138,6 +139,15 @@ error_t http_download_start(
  * @retval ERROR_INVALID_STATE @a sub is not currently subscribed
  */
 error_t http_download_cancel(struct HttpDownloadSubscription* sub);
+
+/**
+ * Get the number of bytes of the response body that @a sub's download has received so far.
+ * @param[in] sub subscription for the download, as passed to http_download_subscribe()
+ * @param[out] out_bytes the received bytes
+ * @retval ERROR_NONE on success
+ * @retval ERROR_INVALID_STATE @a sub is not currently subscribed
+ */
+error_t http_download_get_received(const struct HttpDownloadSubscription* sub, size_t* out_bytes);
 
 #ifdef __cplusplus
 }

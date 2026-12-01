@@ -9,6 +9,7 @@
 #include <tactility/time.h>
 
 #include <atomic>
+#include <cstring>
 #include <new>
 
 #define TAG "file_ops"
@@ -28,7 +29,7 @@ struct FileOpsLink {
 namespace {
 
 // Large enough for the file and settings helpers and for loading apps. It must be in internal RAM to access flash
-constexpr size_t WORKER_STACK_SIZE = 8192;
+constexpr size_t WORKER_STACK_SIZE = 5120;
 
 constexpr int START_ATTEMPTS = 10;
 constexpr TickType_t START_RETRY_DELAY_TICKS = 2;
@@ -39,6 +40,8 @@ struct Item {
     FileOpsSubscription* subscription;
     FileOpsLink* link;
     Item* next;
+    /** Copied from the subscription, which can be gone when the work runs */
+    char tag[sizeof(FileOpsSubscription::internal.tag)];
 };
 
 // Small enough to stay in internal RAM, which is also where its mutex must be
@@ -107,10 +110,13 @@ int32_t worker_main(void* context) {
     auto& s = *static_cast<State*>(context);
     s.workerTask.store(xTaskGetCurrentTaskHandle());
     while (Item* item = pop_or_stop(s)) {
+        LOG_I(TAG, "Running %s", item->tag[0] != '\0' ? item->tag : "untagged work");
         item->work(item->context);
         complete(item);
         memory_free(item);
     }
+    const size_t unusedStack = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+    LOG_I(TAG, "Done, stack used %u of %u bytes", (unsigned)(WORKER_STACK_SIZE - unusedStack), (unsigned)WORKER_STACK_SIZE);
     s.workerTask.store(nullptr);
     return 0;
 }
@@ -168,6 +174,11 @@ error_t file_ops_subscribe(FileOpsSubscription* sub, TaskEventGroup* event_group
     return ERROR_NONE;
 }
 
+void file_ops_tag(FileOpsSubscription* sub, const char* tag) {
+    strncpy(sub->internal.tag, tag, sizeof(sub->internal.tag) - 1);
+    sub->internal.tag[sizeof(sub->internal.tag) - 1] = '\0';
+}
+
 error_t file_ops_unsubscribe(FileOpsSubscription* sub) {
     FileOpsLink* link = sub->internal.link;
     if (link == nullptr) {
@@ -207,7 +218,11 @@ error_t file_ops_queue(file_ops_work_fn_t work, void* context, FileOpsSubscripti
     if (item == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
-    *item = { work, context, sub, link, nullptr };
+    *item = { work, context, sub, link, nullptr, {} };
+    if (sub != nullptr) {
+        memcpy(item->tag, sub->internal.tag, sizeof(item->tag) - 1);
+        item->tag[sizeof(item->tag) - 1] = '\0';
+    }
 
     if (link != nullptr) {
         mutex_lock(&link->mutex);

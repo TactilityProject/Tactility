@@ -137,6 +137,11 @@ def write_partition_table(output_file, device_properties: dict, is_dev: bool):
         if os.path.isfile(dev_partition_filename):
             partition_filename = dev_partition_filename
     print(f"Using partition table: {partition_filename}")
+    with open(partition_filename, "r") as partition_file:
+        has_ota = any(line.startswith("ota_0") for line in partition_file)
+    if has_ota:
+        # A new firmware that doesn't finish booting is replaced by the previous one at the next reset
+        output_file.write("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
     output_file.write("# Partition Table\n")
     output_file.write("CONFIG_PARTITION_TABLE_CUSTOM=y\n")
     output_file.write(f"CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{partition_filename}\"\n")
@@ -320,6 +325,14 @@ def write_iram_reduction(output_file, device_properties: dict):
     ):
         output_file.write(f"CONFIG_{option}=n\n")
 
+def write_app_hub_online(output_file, device_properties: dict):
+    has_spiram = get_property_or_exit(device_properties, "hardware.spiRam")
+    if has_spiram == "true":
+        return
+    # Devices without PSRAM don't have the memory for a TLS connection, so App Hub only handles the installed apps
+    output_file.write("# App Hub offline only on devices without PSRAM\n")
+    output_file.write("CONFIG_TT_APP_HUB_ONLINE=n\n")
+
 def write_performance_improvements(output_file, device_properties: dict):
     idf_target = get_property_or_exit(device_properties, "hardware.target").lower()
     if idf_target == "esp32s3":
@@ -405,6 +418,12 @@ def write_lvgl_variables(output_file, device_properties: dict):
     else:
         font_size = safe_int(font_size_text, f"Font size must be an integer, but was: '{font_size_text}'")
     output_file.write(f"CONFIG_TT_FONT_DEFAULT_SIZE={font_size}\n")
+    font_bpp_text = get_property_or_none(device_properties, "font.bitsPerPixel")
+    if font_bpp_text is not None:
+        font_bpp = safe_int(font_bpp_text, f"font.bitsPerPixel must be an integer, but was: '{font_bpp_text}'")
+        if font_bpp not in (1, 2, 4):
+            exit_with_error(f"font.bitsPerPixel must be 1, 2 or 4, but was: {font_bpp}")
+        output_file.write(f"CONFIG_TT_FONT_BPP={font_bpp}\n")
     montserrat_size = get_montserrat_size(font_size)
     output_file.write(f"CONFIG_LV_FONT_MONTSERRAT_{montserrat_size}=y\n")
     output_file.write(f"CONFIG_LV_FONT_DEFAULT_MONTSERRAT_{montserrat_size}=y\n")
@@ -536,6 +555,7 @@ def write_properties(output_file, device_properties: dict, device_id: str, is_de
     write_partition_table(output_file, device_properties, is_dev)
     write_spiram_variables(output_file, device_properties)
     write_iram_reduction(output_file, device_properties)
+    write_app_hub_online(output_file, device_properties)
     write_performance_improvements(output_file, device_properties)
     write_usb_variables(output_file, device_properties)
     write_bluetooth_variables(output_file, device_properties)

@@ -13,12 +13,21 @@ runs:
       with:
         name: 'all-artifacts'
         path: artifacts
-    - name: 'Install boto3'
+    - name: 'Install boto3 and fonttools'
       shell: bash
-      run: pip install boto3
+      # fonttools makes the language packs, see Buildscripts/language-pack.py
+      run: pip install boto3 fonttools
     - name: 'Generate files'
       shell: bash
       run: version=`cat version.txt` && python Buildscripts/CDN/generate-firmware-files.py artifacts artifacts-cdn $version
+    # Before the firmware files, so a published firmware never refers to fonts that aren't uploaded yet
+    - name: 'Upload remote assets'
+      shell: bash
+      run: python Buildscripts/CDN/upload-remote-assets.py ${{ env.CDN_ID }} ${{ env.CDN_TOKEN_NAME }} ${{ env.CDN_TOKEN_VALUE }}
     - name: 'Upload files'
       shell: bash
       run: python Buildscripts/CDN/upload-firmware-files.py artifacts-cdn ${{ inputs.cdn_version }} ${{ env.CDN_ID }} ${{ env.CDN_TOKEN_NAME }} ${{ env.CDN_TOKEN_VALUE }}
+    # Never fails the job: without the secrets or on an API error, the files refresh when their cache expires
+    - name: 'Purge CDN cache'
+      shell: bash
+      run: python Buildscripts/CDN/purge-firmware-cache.py artifacts-cdn ${{ inputs.cdn_version }} || true

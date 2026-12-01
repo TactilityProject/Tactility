@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "다른 작업이 진행 중입니다. 완료된 후 다시 시도하세요."
+
+msgid "Busy"
+msgstr "작업 중"
+
+msgid "Failed to install app"
+msgstr "앱을 설치하지 못했습니다"
+
+msgid "Failed to load the details"
+msgstr "세부 정보를 불러오지 못했습니다"
+
+msgid "Failed to uninstall app"
+msgstr "앱을 제거하지 못했습니다"
+
+msgid "Failed to update app"
+msgstr "앱을 업데이트하지 못했습니다"
+
+msgid "Install"
+msgstr "설치"
+
+msgid "Installed"
+msgstr "설치됨"
+
+msgid "Not compatible with this device"
+msgstr "이 기기와 호환되지 않습니다"
+
+msgid "This app has no description yet."
+msgstr "이 앱에는 아직 설명이 없습니다."
+
+msgid "Uninstall"
+msgstr "제거"
+
+msgid "Update"
+msgstr "업데이트"
+
+msgid "Update available!"
+msgstr "업데이트가 있습니다!"
+
+msgid "Version {}"
+msgstr "버전 {}"

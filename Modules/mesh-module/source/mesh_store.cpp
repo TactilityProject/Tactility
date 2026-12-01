@@ -229,6 +229,7 @@ error_t MeshStore::open(const char* path) {
     if (buffer == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
+    bufferCapacity = limits.bufferSize;
     bufferUsed = 0;
 
     DIR* dir = opendir(directory.c_str());
@@ -278,6 +279,7 @@ void MeshStore::close() {
         memory_free(buffer);
         buffer = nullptr;
     }
+    bufferCapacity = 0;
     opened = false;
     index.clear();
     backends.clear();
@@ -392,6 +394,7 @@ MeshStore::IndexEntry MeshStore::makeIndexEntry(const MeshMessage& message, uint
         .channel = message.channel,
         .peerHash = hashPeer(message.peer),
         .backend = internBackend(message.backend),
+        .outgoing = message.outgoing,
     };
 }
 
@@ -473,11 +476,25 @@ error_t MeshStore::appendRecord(uint8_t type, const uint8_t* payload, size_t len
         return ERROR_INVALID_STATE;
     }
     const size_t recordSize = RECORD_HEADER_SIZE + length;
-    if (bufferUsed + recordSize > limits.bufferSize) {
+    if (bufferUsed + recordSize > bufferCapacity && flushWhenFull) {
         const error_t result = flush();
         if (result != ERROR_NONE) {
             return result;
         }
+    }
+    if (bufferUsed + recordSize > bufferCapacity) {
+        // The records stay in the buffer until the owner flushes it
+        const size_t capacity = std::max(bufferCapacity * 2, bufferUsed + recordSize);
+        if (capacity > limits.bufferSize * 4) {
+            return ERROR_RESOURCE;
+        }
+        constexpr MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+        auto* grown = static_cast<uint8_t*>(memory_realloc_with_policy(buffer, capacity, &policy));
+        if (grown == nullptr) {
+            return ERROR_OUT_OF_MEMORY;
+        }
+        buffer = grown;
+        bufferCapacity = capacity;
     }
 
     uint8_t* record = buffer + bufferUsed;
@@ -517,12 +534,21 @@ error_t MeshStore::setDelivery(uint32_t seq, enum MeshDeliveryState delivery) {
     if (entry == nullptr) {
         return ERROR_NOT_FOUND;
     }
+    const MeshDeliveryState previous = entry->delivery;
     entry->delivery = delivery;
     uint8_t payload[5];
     Writer writer(payload, sizeof(payload));
     writer.u32(seq);
     writer.u8((uint8_t)delivery);
-    return appendRecord(RECORD_TYPE_DELIVERY, payload, sizeof(payload), seq);
+    const error_t result = appendRecord(RECORD_TYPE_DELIVERY, payload, sizeof(payload), seq);
+    if (result != ERROR_NONE) {
+        // The index follows the log, which doesn't have the new state. A flush can remove entries, so it's looked up again.
+        auto* current = findEntry(seq);
+        if (current != nullptr) {
+            current->delivery = previous;
+        }
+    }
+    return result;
 }
 
 MeshStore::IndexEntry* MeshStore::findEntry(uint32_t seq) {
@@ -570,6 +596,20 @@ error_t MeshStore::readEntry(const IndexEntry& entry, MeshMessage* message) cons
         return ERROR_RESOURCE;
     }
     message->delivery = entry.delivery;
+    return ERROR_NONE;
+}
+
+bool MeshStore::needsRead(uint32_t seq) const {
+    const auto* entry = findEntry(seq);
+    return entry != nullptr && entry->segment != PENDING;
+}
+
+error_t MeshStore::getDelivery(uint32_t seq, enum MeshDeliveryState* delivery) const {
+    const auto* entry = findEntry(seq);
+    if (entry == nullptr) {
+        return ERROR_NOT_FOUND;
+    }
+    *delivery = entry->delivery;
     return ERROR_NONE;
 }
 
@@ -629,10 +669,12 @@ size_t MeshStore::getHistory(uint32_t beforeSeq, MeshMessage* messages, size_t m
 
 tt::std::vector<uint32_t> MeshStore::findOutgoing(const char* backend, enum MeshDeliveryState delivery) const {
     tt::std::vector<uint32_t> result;
-    MeshMessage message;
+    const uint8_t backendId = findBackend(backend);
+    if (backendId == NO_BACKEND) {
+        return result;
+    }
     for (const auto& entry : index) {
-        if (entry.delivery == delivery && readEntry(entry, &message) == ERROR_NONE && message.outgoing &&
-            strncmp(message.backend, backend, MESH_BACKEND_ID_MAX_LENGTH) == 0) {
+        if (entry.delivery == delivery && entry.outgoing && entry.backend == backendId) {
             result.push_back(entry.seq);
         }
     }
@@ -684,14 +726,18 @@ error_t MeshStore::flush() {
     return ERROR_NONE;
 }
 
-void MeshStore::flushIfNeeded(uint64_t nowMs, uint64_t maxAgeMs) {
+bool MeshStore::shouldFlush(uint64_t nowMs, uint64_t maxAgeMs) {
     if (bufferUsed == 0) {
-        return;
+        return false;
     }
     if (firstPendingMs == 0) {
         firstPendingMs = nowMs;
     }
-    if (bufferUsed * 4 >= limits.bufferSize * 3 || (nowMs - firstPendingMs) >= maxAgeMs) {
+    return bufferUsed * 4 >= limits.bufferSize * 3 || (nowMs - firstPendingMs) >= maxAgeMs;
+}
+
+void MeshStore::flushIfNeeded(uint64_t nowMs, uint64_t maxAgeMs) {
+    if (shouldFlush(nowMs, maxAgeMs)) {
         flush();
     }
 }

@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "No app has sent a notification yet."
+msgstr "尚無應用傳送過通知。"
+
+msgid "Turning an app off also removes its notifications."
+msgstr "關閉某個應用也會移除它的通知。"
+
+msgid "app"
+msgstr "應用"
+
+msgid "service"
+msgstr "服務"

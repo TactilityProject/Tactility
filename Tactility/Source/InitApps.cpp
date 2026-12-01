@@ -3,6 +3,7 @@
 
 #include <tactility/filesystem/fs.h>
 #include <Tactility/TactilityPrivate.h>
+#include <Tactility/lvgl/Fonts.h>
 
 #ifdef ESP_PLATFORM
 #include <sdkconfig.h>
@@ -10,7 +11,7 @@
 
 #include <Tactility/TactilityConfig.h>
 #include <Tactility/file/File.h>
-#include <Tactility/service/audio/Audio.h>
+#include <Tactility/service/sound/Sound.h>
 #include <Tactility/settings/RadioSettings.h>
 
 #include <app/install.h>
@@ -30,7 +31,7 @@
 #include <tactility/filesystem/file_system.h>
 #include <tactility/log.h>
 
-#include <format>
+#include <tactility/string/Format.hpp>
 
 namespace tt {
 
@@ -45,8 +46,9 @@ namespace app {
     namespace alertdialog { extern const ::AppManifest manifest; }
     namespace apphub { extern const ::AppManifest manifest; }
     namespace appearancesettings { extern const ::AppManifest manifest; }
+    namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
-    namespace audiosettings { extern const ::AppManifest manifest; }
+    namespace soundsettings { extern const ::AppManifest manifest; }
     namespace boot { extern const ::AppManifest manifest; }
     namespace development { extern const ::AppManifest manifest; }
     namespace developmentprompt { extern const ::AppManifest manifest; }
@@ -118,11 +120,14 @@ static void registerInternalApps() {
     app_manager_add(&app::alertdialog::manifest);
     app_manager_add(&app::apphub::manifest);
     app_manager_add(&app::apphubdetails::manifest);
-    if (service::audio::isAvailable()) {
-        app_manager_add(&app::audiosettings::manifest);
+    if (service::sound::isAvailable()) {
+        app_manager_add(&app::soundsettings::manifest);
     }
     if (device_exists_of_type(&DISPLAY_TYPE)) {
         app_manager_add(&app::appearancesettings::manifest);
+        if (lvgl::isFontChangeSupported()) {
+            app_manager_add(&app::fontsettings::manifest);
+        }
         app_manager_add(&app::display::manifest);
     }
     if (device_exists_of_type(&LED_STRIP_TYPE)) {
@@ -185,7 +190,9 @@ static void registerInternalApps() {
 
     // Notifications also come from apps and services on devices without a radio
     app_manager_add(&app::notificationsettings::manifest);
+#if !defined(ESP_PLATFORM) || defined(CONFIG_TT_APP_HUB_ONLINE)
     app_manager_add(&app::softwaresettings::manifest);
+#endif
     app_manager_add(&app::standbysettings::manifest);
 
 #if defined(CONFIG_TINYUSB_MSC_ENABLED) && CONFIG_TINYUSB_MSC_ENABLED
@@ -231,7 +238,7 @@ static void registerInstalledAppsFromFileSystems() {
         if (!file_system_is_mounted(fs)) return true;
         char path[128];
         if (file_system_get_path(fs, path, sizeof(path)) != ERROR_NONE) return true;
-        const auto app_path = std::format("{}/tactility/app", path);
+        const auto app_path = tt::string::format("%s/tactility/app", path);
         if (directory_exists(app_path.c_str())) {
             LOG_I(TAG, "Registering install path %s", app_path.c_str());
             app_manager_install_path_add(app_path.c_str());

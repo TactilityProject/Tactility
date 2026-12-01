@@ -1,0 +1,67 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"
+msgstr "앱이 위치를 가져올 수 있도록 허용합니다. GPS 및/또는 geoiplookup.io를 사용합니다"
+
+msgid "App location access:"
+msgstr "앱 위치 접근:"
+
+msgid "Back"
+msgstr "뒤로"
+
+msgid "Connecting"
+msgstr "연결 중"
+
+msgid "Enable Mesh?"
+msgstr "메시를 사용할까요?"
+
+msgid "Failed to connect"
+msgstr "연결하지 못했습니다"
+
+msgid "Finish"
+msgstr "완료"
+
+msgid "It's time to set up your {}!"
+msgstr "{}을(를) 설정할 시간입니다!"
+
+msgid "Let's update some settings for your {}."
+msgstr "{}의 일부 설정을 업데이트해 보겠습니다."
+
+msgid "Let's connect to a Wi-Fi access point."
+msgstr "Wi-Fi 액세스 포인트에 연결해 보겠습니다."
+
+msgid "Location Services"
+msgstr "위치 서비스"
+
+msgid "No Wi-Fi available."
+msgstr "사용 가능한 Wi-Fi가 없습니다."
+
+msgid "Scanning"
+msgstr "검색 중"
+
+msgid "Set time from satellite at boot?"
+msgstr "부팅 시 위성에서 시간을 설정할까요?"
+
+msgid "Setup Complete"
+msgstr "설정 완료"
+
+msgid "Skip"
+msgstr "건너뛰기"
+
+msgid "Time Zone"
+msgstr "시간대"
+
+msgid "Time from satellite"
+msgstr "위성 시간"
+
+msgid "Welcome"
+msgstr "환영합니다"
+
+msgid "Wi-Fi Setup"
+msgstr "Wi-Fi 설정"
+
+msgid "You're all set."
+msgstr "모든 준비가 끝났습니다."

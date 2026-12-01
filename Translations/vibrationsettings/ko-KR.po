@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Duration (ms)"
+msgstr "지속 시간 (ms)"
+
+msgid "No vibration motor available"
+msgstr "진동 모터가 없습니다"
+
+msgid "Strength"
+msgstr "세기"
+
+msgid "Test"
+msgstr "테스트"
+
+msgid "Vibration"
+msgstr "진동"

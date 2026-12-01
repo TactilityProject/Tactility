@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/radio_settings.h>
 
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
+#include <tactility/file_ops.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
@@ -27,16 +29,32 @@ static error_t get_settings_paths(char* directory, size_t directory_size, char* 
     return ERROR_NONE;
 }
 
-static void apply_to_devices(RadioRegion region) {
-    device_for_each_of_type(&RADIO_TYPE, &region, [](Device* device, void* context) {
-        radio_set_region(device, *static_cast<RadioRegion*>(context));
+/**
+ * Runs @a work on the file operations task and waits for it. Callers can run on the LVGL task or another task with a stack
+ * in external RAM, which must not access files.
+ */
+template <typename Work>
+static bool run_on_file_task(Work work) {
+    if (file_ops_is_worker()) {
+        work();
         return true;
-    });
+    }
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool completed = false;
+    file_ops_tag(&subscription, "radio_settings");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        if (file_ops_queue([](void* context) { (*static_cast<Work*>(context))(); }, &work, &subscription) == ERROR_NONE) {
+            completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return completed;
 }
 
-extern "C" {
-
-RadioRegion radio_settings_load_region() {
+static RadioRegion load_region_from_file() {
     char directory[FILE_MAX_PATH_STRING_LENGTH];
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (get_settings_paths(directory, sizeof(directory), path, sizeof(path)) != ERROR_NONE) {
@@ -57,7 +75,7 @@ RadioRegion radio_settings_load_region() {
     return region;
 }
 
-error_t radio_settings_save_region(RadioRegion region) {
+static error_t save_region_to_file(RadioRegion region) {
     char directory[FILE_MAX_PATH_STRING_LENGTH];
     char path[FILE_MAX_PATH_STRING_LENGTH];
     error_t error = get_settings_paths(directory, sizeof(directory), path, sizeof(path));
@@ -78,6 +96,29 @@ error_t radio_settings_save_region(RadioRegion region) {
     error = properties_file_close(file);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to save %s", path);
+    }
+    return error;
+}
+
+static void apply_to_devices(RadioRegion region) {
+    device_for_each_of_type(&RADIO_TYPE, &region, [](Device* device, void* context) {
+        radio_set_region(device, *static_cast<RadioRegion*>(context));
+        return true;
+    });
+}
+
+extern "C" {
+
+RadioRegion radio_settings_load_region() {
+    RadioRegion region = RADIO_REGION_UNSET;
+    run_on_file_task([&region] { region = load_region_from_file(); });
+    return region;
+}
+
+error_t radio_settings_save_region(RadioRegion region) {
+    error_t error = ERROR_RESOURCE;
+    run_on_file_task([&] { error = save_region_to_file(region); });
+    if (error != ERROR_NONE) {
         return error;
     }
     apply_to_devices(region);

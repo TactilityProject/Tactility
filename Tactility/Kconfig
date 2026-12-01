@@ -21,12 +21,27 @@ menu "Tactility App"
         help
             The name of the directory in Devices/
             See https://docs.tactilityproject.org for formatting guidance.
+    config TT_APP_HUB_ONLINE
+        bool "App Hub online features"
+        default y
+        help
+            Allows App Hub to download the app catalog, install apps and update apps, and includes the Software app.
+            When disabled, App Hub only lists the installed apps and uninstalls them.
+            Devices without PSRAM disable it, as they don't have the memory for a TLS connection.
     config TT_FONT_DEFAULT_SIZE
         int "Default font size"
         default 14
         range 10 32
         help
             Default text font size in pixels. Other text and icon font sizes are derived from it.
+    config TT_FONT_BPP
+        int "Bits per pixel of the generated fonts"
+        default 0
+        range 0 4
+        help
+            The bits per pixel of the fonts that are generated, which must suit the display: 1, 2 or 4.
+            0 picks them at runtime: 1 for a monochrome display, otherwise 4 with PSRAM and 2 without.
+            Set it for displays that only show 1 bit per pixel but take more, e.g. e-paper.
     config TT_UI_SPACING
         int "Default UI spacing (%)"
         default 100

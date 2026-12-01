@@ -6,8 +6,8 @@
 #include <tactility/log.h>
 
 #include <cctype>
+#include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <string>
 
@@ -60,14 +60,28 @@ bool validate_csv_list(const std::string& value, bool (*is_valid_item)(const std
  * skipped. Deliberately a local, minimal re-implementation rather than depending on Tactility's
  * file::loadPropertiesFile() - app-module (like every other kernel module) may not depend upward
  * on the Tactility layer. */
+/** Reads a line without its line break. @return false at the end of the file */
+bool read_line(FILE* file, std::string& out_line) {
+    out_line.clear();
+    char buffer[128];
+    while (fgets(buffer, sizeof(buffer), file) != nullptr) {
+        out_line += buffer;
+        if (!out_line.empty() && out_line.back() == '\n') {
+            out_line.pop_back();
+            return true;
+        }
+    }
+    return !out_line.empty();
+}
+
 bool load_properties(const std::string& path, std::map<std::string, std::string>& out_properties) {
-    std::ifstream file(path);
-    if (!file.is_open()) {
+    FILE* file = fopen(path.c_str(), "r");
+    if (file == nullptr) {
         return false;
     }
 
     std::string line;
-    while (std::getline(file, line)) {
+    while (read_line(file, line)) {
         auto trimmed_line = trim(line);
 
         if (trimmed_line.empty() || trimmed_line.starts_with("#")) {
@@ -85,6 +99,7 @@ bool load_properties(const std::string& path, std::map<std::string, std::string>
         out_properties[key] = value;
     }
 
+    fclose(file);
     return true;
 }
 

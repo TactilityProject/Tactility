@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Connection failed"
+msgstr "接続に失敗しました"
+
+msgid "Network"
+msgstr "ネットワーク"
+
+msgid "Password"
+msgstr "パスワード"
+
+msgid "Password too long"
+msgstr "パスワードが長すぎます"
+
+msgid "Remember"
+msgstr "記憶する"
+
+msgid "SSID too long"
+msgstr "SSIDが長すぎます"
+
+msgid "Wi-Fi Connect"
+msgstr "Wi-Fiに接続"

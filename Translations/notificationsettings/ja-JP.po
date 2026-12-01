@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "No app has sent a notification yet."
+msgstr "まだ通知を送信したアプリはありません。"
+
+msgid "Turning an app off also removes its notifications."
+msgstr "アプリをオフにすると、その通知も削除されます。"
+
+msgid "app"
+msgstr "アプリ"
+
+msgid "service"
+msgstr "サービス"

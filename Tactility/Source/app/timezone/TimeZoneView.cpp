@@ -3,6 +3,7 @@
 #include <Tactility/app/timezone/TimeZoneView.h>
 
 #include <Tactility/StringUtils.h>
+#include <Tactility/settings/TimeZones.h>
 
 #include <location/location.h>
 
@@ -16,10 +17,6 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/spinner.h>
 
-#include <generated_assets.h>
-
-#include <string_view>
-
 namespace tt::app::timezone {
 
 constexpr auto* TAG = "TimeZoneView";
@@ -29,37 +26,6 @@ namespace {
 // Bounds the list, so a short filter doesn't create hundreds of widgets
 constexpr size_t MAX_ENTRIES = 50;
 constexpr TickType_t FILTER_DELAY = pdMS_TO_TICKS(500);
-
-/** Parses a line like "Europe/Amsterdam","CET-1CEST,M3.5.0,M10.5.0/3" */
-bool parseEntry(const std::string& input, std::string& outName, std::string& outCode) {
-    if (input.size() < 3) {
-        return false;
-    }
-    std::string partial_strip = input.substr(1, input.size() - 3);
-    auto first_end_quote = partial_strip.find('"');
-    if (first_end_quote == std::string::npos) {
-        return false;
-    }
-    outName = partial_strip.substr(0, first_end_quote);
-    outCode = partial_strip.substr(first_end_quote + 3);
-    return true;
-}
-
-/** Calls @a visitor for each time zone until it returns false */
-void forEachTimeZone(const std::function<bool(const std::string& name, const std::string& code)>& visitor) {
-    const std::string_view csv(reinterpret_cast<const char*>(asset_timezones_csv), asset_timezones_csv_size);
-    std::string name;
-    std::string code;
-    size_t start = 0;
-    while (start < csv.size()) {
-        size_t end = csv.find('\n', start);
-        end = end == std::string_view::npos ? csv.size() : end + 1;
-        if (parseEntry(std::string(csv.substr(start, end - start)), name, code) && !visitor(name, code)) {
-            break;
-        }
-        start = end;
-    }
-}
 
 } // namespace
 
@@ -193,18 +159,46 @@ void TimeZoneView::onEntryPressed(lv_event_t* event) {
     view->select(entry.name, entry.code);
 }
 
+void TimeZoneView::preselect(const std::string& name) {
+    mutex.lock();
+    selectedName = name;
+    mutex.unlock();
+    loadEntries();
+    lvgl_lock();
+    rebuildList();
+    lvgl_unlock();
+}
+
 void TimeZoneView::loadEntries() {
     mutex.lock();
     const std::string currentFilter = filter;
+    const std::string currentSelection = selectedName;
     mutex.unlock();
 
     std::vector<Entry> matches;
-    forEachTimeZone([&matches, &currentFilter](const std::string& name, const std::string& code) {
-        if (string::lowercase(name).find(currentFilter) != std::string::npos) {
-            matches.push_back({ name, code });
+    if (currentFilter.empty() && !currentSelection.empty()) {
+        // The time zones around the selected one, which can be further down than the first ones
+        std::vector<Entry> all;
+        size_t selectedIndex = 0;
+        settings::forEachTimeZone([&all, &selectedIndex, &currentSelection](const std::string& name, const std::string& code) {
+            if (name == currentSelection) {
+                selectedIndex = all.size();
+            }
+            all.push_back({ name, code });
+            return true;
+        });
+        const size_t first = selectedIndex > MAX_ENTRIES / 2 ? selectedIndex - MAX_ENTRIES / 2 : 0;
+        for (size_t i = first; i < all.size() && matches.size() < MAX_ENTRIES; i++) {
+            matches.push_back(std::move(all[i]));
         }
-        return matches.size() < MAX_ENTRIES;
-    });
+    } else {
+        settings::forEachTimeZone([&matches, &currentFilter](const std::string& name, const std::string& code) {
+            if (string::lowercase(name).find(currentFilter) != std::string::npos) {
+                matches.push_back({ name, code });
+            }
+            return matches.size() < MAX_ENTRIES;
+        });
+    }
 
     mutex.lock();
     entries = std::move(matches);
@@ -227,6 +221,22 @@ void TimeZoneView::rebuildList() {
         }
     }
     mutex.unlock();
+    scrollToSelected();
+}
+
+void TimeZoneView::scrollToSelected() {
+    if (list == nullptr) {
+        return;
+    }
+    lv_obj_update_layout(list);
+    const uint32_t count = lv_obj_get_child_count(list);
+    for (uint32_t i = 0; i < count; i++) {
+        lv_obj_t* button = lv_obj_get_child(list, static_cast<int32_t>(i));
+        if (lv_obj_has_state(button, LV_STATE_CHECKED)) {
+            lv_obj_scroll_to_view(button, LV_ANIM_OFF);
+            break;
+        }
+    }
 }
 
 // Called with the LVGL lock held
@@ -251,14 +261,7 @@ void TimeZoneView::detect() {
     std::string code;
     std::string failure;
     if (error == ERROR_NONE) {
-        forEachTimeZone([&name, &code](const std::string& entryName, const std::string& entryCode) {
-            if (entryName == name) {
-                code = entryCode;
-                return false;
-            }
-            return true;
-        });
-        if (code.empty()) {
+        if (!settings::findTimeZoneCode(name, code)) {
             failure = i18n::format(tr("The detected time zone {} isn't in the list."), { name }).c_str();
         }
     } else if (error == ERROR_INVALID_STATE) {

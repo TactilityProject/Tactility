@@ -35,7 +35,7 @@ static std::atomic<bool> external_scan_pause {false};
 struct WifiAutoConnect {
     Device* device = nullptr;
     // All work (wifi events, periodic scans, boot) runs on this thread, so the ESP-IDF esp_event
-    // task never runs any of it.
+    // task never runs any of it. Its stack is in external RAM, so file and flash access runs on the file operations task.
     Thread* thread = nullptr;
     std::atomic<bool> running {false};
     TaskEventGroup event_group {};
@@ -69,17 +69,21 @@ static bool find_auto_connect_ap(WifiAutoConnect* data, WifiApSettings* out) {
         return false;
     }
 
-    for (size_t i = 0; i < count; i++) {
-        if (!wifi_settings_contains(records[i].ssid)) {
-            continue;
+    // One file operation for all records, instead of one for every settings call
+    bool found = false;
+    wifi_run_on_file_task([&] {
+        for (size_t i = 0; i < count && !found; i++) {
+            if (!wifi_settings_contains(records[i].ssid)) {
+                continue;
+            }
+            if (wifi_settings_load(records[i].ssid, out) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to load credentials for ssid %s", records[i].ssid);
+            } else {
+                found = out->auto_connect;
+            }
         }
-        if (wifi_settings_load(records[i].ssid, out) != ERROR_NONE) {
-            LOG_E(TAG, "Failed to load credentials for ssid %s", records[i].ssid);
-        } else if (out->auto_connect) {
-            return true;
-        }
-    }
-    return false;
+    });
+    return found;
 }
 
 static void auto_connect(WifiAutoConnect* data) {
@@ -162,7 +166,10 @@ static void on_boot_completed(WifiAutoConnect* data) {
 
     if (wifi_settings_get_enable()) {
         LOG_I(TAG, "Auto-enabling WiFi");
-        if (wifi_set_radio_on(data->device) != ERROR_NONE) {
+        // Starting the radio reads and writes NVS, which is in flash
+        error_t result = ERROR_RESOURCE;
+        wifi_run_on_file_task([&] { result = wifi_set_radio_on(data->device); });
+        if (result != ERROR_NONE) {
             LOG_E(TAG, "Failed to enable WiFi radio");
         }
     }
@@ -260,6 +267,9 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
 
     data->running = true;
     data->thread = thread_alloc_full("wifi-autoconnect", THREAD_STACK_SIZE, thread_main, data, -1);
+    if (data->thread != nullptr) {
+        thread_set_stack_external(data->thread, true);
+    }
     if (data->thread == nullptr || thread_start(data->thread) != ERROR_NONE) {
         data->running = false;
         if (data->thread != nullptr) {

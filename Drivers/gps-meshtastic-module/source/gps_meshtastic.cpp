@@ -294,6 +294,8 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
     thread_set_priority(internal->thread, THREAD_PRIORITY_HIGH);
+    // Only UART work, so the stack can be in external RAM
+    thread_set_stack_external(internal->thread, true);
 
     device_set_driver_data(device, internal);
 

@@ -8,6 +8,8 @@
 #include <tactility/check.h>
 #include <tactility/concurrent/event_group.h>
 #include <tactility/delay.h>
+#include <tactility/device.h>
+#include <tactility/drivers/antenna_switch.h>
 #include <tactility/drivers/gpio_controller.h>
 #include <tactility/log.h>
 
@@ -40,8 +42,7 @@ constexpr auto SX1262_CAD_TIMEOUT_MILLIS = 500;
 constexpr auto SX1262_LBT_MAX_ATTEMPTS = 5;
 constexpr auto SX1262_LBT_BACKOFF_MIN_MILLIS = 20;
 constexpr auto SX1262_LBT_BACKOFF_MAX_MILLIS = 200;
-// RX callbacks run on the radio thread and may do non-trivial work (e.g. packet decryption)
-constexpr size_t SX1262_THREAD_STACK_SIZE = 8192;
+constexpr size_t SX1262_THREAD_STACK_SIZE = 4096;
 
 const char* toString(enum RadioState state) {
     switch (state) {
@@ -322,6 +323,7 @@ error_t Sx1262Radio::setEnabled(bool enabled) {
             unlock();
             return ERROR_OUT_OF_MEMORY;
         }
+        thread_set_stack_external(thread, true);
         thread_set_priority(thread, THREAD_PRIORITY_HIGH);
 
         if (thread_start(thread) != ERROR_NONE) {
@@ -369,6 +371,22 @@ error_t Sx1262Radio::setEnabled(bool enabled) {
 enum RadioState Sx1262Radio::getState() const {
     lock();
     const auto result = state;
+    unlock();
+    return result;
+}
+
+error_t Sx1262Radio::setAntenna(uint32_t antenna) {
+    lock();
+
+    error_t result = ERROR_NONE;
+    if (settings.antenna_switch == nullptr) {
+        result = ERROR_NOT_SUPPORTED;
+    } else if (!device_is_ready(settings.antenna_switch) || state != RADIO_STATE_OFF) {
+        result = ERROR_INVALID_STATE;
+    } else {
+        result = antenna_switch_set_antenna(settings.antenna_switch, antenna);
+    }
+
     unlock();
     return result;
 }

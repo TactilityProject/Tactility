@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Appearance"
+msgstr "外観"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Camera"
+msgstr "カメラ"
+
+msgid "Development"
+msgstr "開発"
+
+msgid "Display"
+msgstr "ディスプレイ"
+
+msgid "Files"
+msgstr "ファイル"
+
+msgid "Grove"
+msgstr "Grove"
+
+msgid "I2C Scanner"
+msgstr "I2Cスキャナー"
+
+msgid "Kernel"
+msgstr "カーネル"
+
+msgid "Keyboard"
+msgstr "キーボード"
+
+msgid "Language"
+msgstr "言語"
+
+msgid "LED Strip"
+msgstr "LEDストリップ"
+
+msgid "Location"
+msgstr "位置情報"
+
+msgid "Mesh"
+msgstr "メッシュ"
+
+msgid "Notes"
+msgstr "メモ"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "Power"
+msgstr "電源"
+
+msgid "Software"
+msgstr "ソフトウェア"
+
+msgid "Sound"
+msgstr "サウンド"
+
+msgid "Standby"
+msgstr "スタンバイ"
+
+msgid "System Info"
+msgstr "システム情報"
+
+msgid "Terminal"
+msgstr "ターミナル"
+
+msgid "Time & Date"
+msgstr "日付と時刻"
+
+msgid "Touch Calibration"
+msgstr "タッチ調整"
+
+msgid "Trackball"
+msgstr "トラックボール"
+
+msgid "USB"
+msgstr "USB"
+
+msgid "Vibration"
+msgstr "振動"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

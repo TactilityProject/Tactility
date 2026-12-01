@@ -79,6 +79,7 @@ void trustWork(void* context) {
 /** Writes the trust file on the file operations task, because this task can have its stack in external RAM */
 bool storeTrust(DevelopmentSession* session, Events& events) {
     FileOpsSubscription subscription {};
+    file_ops_tag(&subscription, "dev_session");
     if (file_ops_subscribe(&subscription, &events.group) != ERROR_NONE) {
         return false;
     }

@@ -24,9 +24,6 @@ msgstr "Blauwgrijs"
 msgid "Brown"
 msgstr "Bruin"
 
-msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
-msgstr "Bevat {} tekens: het maken van de lettertypen kan lang duren en veel geheugen gebruiken."
-
 msgid "Cyan"
 msgstr "Cyaan"
 
@@ -44,12 +41,6 @@ msgstr "Standaard"
 
 msgid "Error color"
 msgstr "Foutkleur"
-
-msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
-msgstr "Het maken van de lettertypen is mislukt. Controleer of de geselecteerde bestanden TrueType-lettertypen zijn."
-
-msgid "Font size"
-msgstr "Lettergrootte"
 
 msgid "Fonts"
 msgstr "Lettertypen"
@@ -93,9 +84,6 @@ msgstr "Gemiddeld"
 msgid "Mono"
 msgstr "Mono"
 
-msgid "Monospace font"
-msgstr "Monospace-lettertype"
-
 msgid "Orange"
 msgstr "Oranje"
 
@@ -116,9 +104,6 @@ msgstr "Rood"
 
 msgid "Regular"
 msgstr "Normaal"
-
-msgid "Regular font"
-msgstr "Normaal lettertype"
 
 msgid "Secondary color"
 msgstr "Secundaire kleur"
@@ -147,9 +132,6 @@ msgstr "Oppervlaktetint"
 msgid "System Bars"
 msgstr "Systeembalken"
 
-msgid "System font"
-msgstr "Systeemlettertype"
-
 msgid "Teal"
 msgstr "Blauwgroen"
 
@@ -161,3 +143,6 @@ msgstr "Themakleuren"
 
 msgid "Yellow"
 msgstr "Geel"
+
+msgid "Manage fonts"
+msgstr "Lettertypen beheren"

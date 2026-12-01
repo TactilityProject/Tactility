@@ -1,0 +1,67 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"
+msgstr "允許應用獲取您的位置。將使用 GPS 和/或連線 geoiplookup.io。"
+
+msgid "App location access:"
+msgstr "應用位置訪問："
+
+msgid "Back"
+msgstr "返回"
+
+msgid "Connecting"
+msgstr "正在連線"
+
+msgid "Enable Mesh?"
+msgstr "啟用 Mesh？"
+
+msgid "Failed to connect"
+msgstr "連線失敗"
+
+msgid "Finish"
+msgstr "完成"
+
+msgid "It's time to set up your {}!"
+msgstr "開始設定您的 {}！"
+
+msgid "Let's update some settings for your {}."
+msgstr "讓我們更新您的 {} 的一些設定。"
+
+msgid "Let's connect to a Wi-Fi access point."
+msgstr "現在連線到 Wi-Fi 接入點。"
+
+msgid "Location Services"
+msgstr "位置服務"
+
+msgid "No Wi-Fi available."
+msgstr "沒有可用的 Wi-Fi。"
+
+msgid "Scanning"
+msgstr "正在掃描"
+
+msgid "Set time from satellite at boot?"
+msgstr "啟動時透過衛星設定時間？"
+
+msgid "Setup Complete"
+msgstr "設定完成"
+
+msgid "Skip"
+msgstr "跳過"
+
+msgid "Time Zone"
+msgstr "時區"
+
+msgid "Time from satellite"
+msgstr "衛星時間"
+
+msgid "Welcome"
+msgstr "歡迎"
+
+msgid "Wi-Fi Setup"
+msgstr "Wi-Fi 設定"
+
+msgid "You're all set."
+msgstr "一切就緒。"

@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Alternating"
+msgstr "交替"
+
+msgid "Black"
+msgstr "黑色"
+
+msgid "Blue"
+msgstr "蓝色"
+
+msgid "Choose color"
+msgstr "选择颜色"
+
+msgid "Choose mode"
+msgstr "选择模式"
+
+msgid "Choose second color"
+msgstr "选择第二颜色"
+
+msgid "Color"
+msgstr "颜色"
+
+msgid "Custom color"
+msgstr "自定义颜色"
+
+msgid "Custom second color"
+msgstr "自定义第二颜色"
+
+msgid "Cyan"
+msgstr "青色"
+
+msgid "Gradient"
+msgstr "渐变"
+
+msgid "Green"
+msgstr "绿色"
+
+msgid "LED Strip"
+msgstr "LED 灯带"
+
+msgid "Magenta"
+msgstr "品红色"
+
+msgid "Orange"
+msgstr "橙色"
+
+msgid "Output"
+msgstr "输出"
+
+msgid "Pink"
+msgstr "粉色"
+
+msgid "Purple"
+msgstr "紫色"
+
+msgid "Red"
+msgstr "红色"
+
+msgid "Red / Green / Blue"
+msgstr "红 / 绿 / 蓝"
+
+msgid "Second color"
+msgstr "第二颜色"
+
+msgid "Solid"
+msgstr "纯色"
+
+msgid "Teal"
+msgstr "蓝绿色"
+
+msgid "White"
+msgstr "白色"
+
+msgid "Yellow"
+msgstr "黄色"

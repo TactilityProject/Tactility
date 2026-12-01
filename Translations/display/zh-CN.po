@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Auto-rotate"
+msgstr "自动旋转"
+
+msgid "Display"
+msgstr "显示"
+
+msgid "Orientation"
+msgstr "屏幕方向"

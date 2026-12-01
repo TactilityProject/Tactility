@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "24-hour format"
+msgstr "24 小时制"
+
+msgid "Date format"
+msgstr "日期格式"
+
+msgid "Satellite sync at boot"
+msgstr "启动时卫星校时"
+
+msgid "Requires location services"
+msgstr "需要位置服务"
+
+msgid "Sets the clock once after boot"
+msgstr "启动后校准一次时钟"
+
+msgid "Time & Date"
+msgstr "时间和日期"
+
+msgid "Timezone"
+msgstr "时区"
+
+msgid "not set"
+msgstr "未设置"

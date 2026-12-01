@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "\"{}\" can't be selected."
+msgstr "「{}」は選択できません。"
+
+msgid "\"{}\" doesn't exist."
+msgstr "「{}」は存在しません。"
+
+msgid "Can't select"
+msgstr "選択できません"
+
+msgid "Selection too long"
+msgstr "選択が長すぎます"
+
+msgid "The paths are too long to return. Select fewer items."
+msgstr "パスが長すぎて戻せません。選択する項目を減らしてください。"

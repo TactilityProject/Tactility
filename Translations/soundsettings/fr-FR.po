@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr-FR\n"
+
+msgid "Sound"
+msgstr "Son"
+
+msgid "Microphone"
+msgstr "Microphone"
+
+msgid "Mute"
+msgstr "Muet"
+
+msgid "No audio hardware available"
+msgstr "Aucun matériel audio disponible"
+
+msgid "No supported audio controls"
+msgstr "Aucune commande audio prise en charge"
+
+msgid "Speaker"
+msgstr "Haut-parleur"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Device"
+msgstr "Appareil"
+
+msgid "Automatic"
+msgstr "Automatique"
+
+msgid "{} (disconnected)"
+msgstr "{} (déconnecté)"
+
+msgid "Switch to connected devices"
+msgstr "Passer aux appareils connectés"

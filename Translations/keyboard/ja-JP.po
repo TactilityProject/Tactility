@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "1 minute"
+msgstr "1分"
+
+msgid "15 seconds"
+msgstr "15秒"
+
+msgid "2 minutes"
+msgstr "2分"
+
+msgid "30 seconds"
+msgstr "30秒"
+
+msgid "5 minutes"
+msgstr "5分"
+
+msgid "Auto backlight off"
+msgstr "自動でバックライトをオフ"
+
+msgid "Keyboard"
+msgstr "キーボード"
+
+msgid "Keyboard backlight"
+msgstr "キーボードのバックライト"

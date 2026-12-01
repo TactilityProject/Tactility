@@ -1,0 +1,109 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "\"{}\" already exists."
+msgstr "“{}”已存在。"
+
+msgid "\"{}\" can't be pasted into itself."
+msgstr "无法将“{}”粘贴到其自身中。"
+
+msgid "\"{}\" changed while the dialog was open."
+msgstr "对话框打开期间“{}”已更改。"
+
+msgid "\"{}\" could not be copied."
+msgstr "无法复制“{}”。"
+
+msgid "\"{}\" could not be moved."
+msgstr "无法移动“{}”。"
+
+msgid "\"{}\" is not an executable."
+msgstr "“{}”不是可执行文件。"
+
+msgid "\"{}\" was copied but the original could not be removed."
+msgstr "已复制“{}”，但无法删除原文件。"
+
+msgid "Are you sure?"
+msgstr "确定吗？"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Could not eject \"{}\"."
+msgstr "无法弹出“{}”。"
+
+msgid "Could not remove \"{}\" before overwriting."
+msgstr "覆盖前无法删除“{}”。"
+
+msgid "Could not run \"{}\"."
+msgstr "无法运行“{}”。"
+
+msgid "Cut"
+msgstr "剪切"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Deselect all"
+msgstr "取消全选"
+
+msgid "Do you want to delete these {} items?"
+msgstr "要删除这 {} 个项目吗？"
+
+msgid "Do you want to delete this?\n{}"
+msgstr "要删除此项吗？\n{}"
+
+msgid "Do you want to install {}?"
+msgstr "要安装 {} 吗？"
+
+msgid "Eject"
+msgstr "弹出"
+
+msgid "Eject failed"
+msgstr "弹出失败"
+
+msgid "Enter filename:"
+msgstr "输入文件名："
+
+msgid "Enter folder name:"
+msgstr "输入文件夹名称："
+
+msgid "File exists"
+msgstr "文件已存在"
+
+msgid "Install?"
+msgstr "安装？"
+
+msgid "New File"
+msgstr "新建文件"
+
+msgid "New Folder"
+msgstr "新建文件夹"
+
+msgid "Overwrite"
+msgstr "覆盖"
+
+msgid "Overwrite \"{}\"?"
+msgstr "覆盖“{}”？"
+
+msgid "Paste"
+msgstr "粘贴"
+
+msgid "Paste failed"
+msgstr "粘贴失败"
+
+msgid "Rename"
+msgstr "重命名"
+
+msgid "Rename failed"
+msgstr "重命名失败"
+
+msgid "Run failed"
+msgstr "运行失败"
+
+msgid "{} selected"
+msgstr "已选择 {} 项"
+
+msgid "Files"
+msgstr "文件"

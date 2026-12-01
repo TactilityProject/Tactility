@@ -3,7 +3,7 @@
 Generates the Material Symbols icon resources:
 - include/lvgl/icons/*.h: UTF-8 string defines per icon
 - include/lvgl/icons/names.h and source/icon_names.c: icon name lists per icon font
-- Data/system/fonts/MaterialSymbolsRounded.ttf: TTF subset with only the used icons
+- Data/system_resources/fonts/MaterialSymbolsRounded.ttf: TTF subset with only the used icons
 - Data/system/fonts/MaterialSymbolsRounded.codepoints: name to codepoint map of the used icons
 
 The icon fonts are rasterized from the TTF subset on device at startup.
@@ -132,6 +132,8 @@ shared_symbol_code_point_names = [
     "add",
     "apps",
     "area_chart", # System Info
+    "pause", # System Info tasks
+    "radio_button_unchecked", # System Info tasks
     "app_registration", # App Settings app
     "calendar_month",
     "cable",
@@ -164,6 +166,7 @@ shared_symbol_code_point_names = [
     "list_alt", # Settings apps: opens a selection dialog
     "hourglass", # App Hub: an operation for the app is pending
     "mail",
+    "mood", # Mesh Chat: emoji picker
     "notifications",
     "notifications_unread", # System bars: a notification arrived that was not looked at yet
     "push_pin", # Notifications: a sticky notification
@@ -277,7 +280,7 @@ ttf_url = "https://github.com/google/material-design-icons/raw/refs/heads/master
 
 codepoints_filename = "MaterialSymbolsRounded.codepoints"
 ttf_filename = "MaterialSymbolsRounded.ttf"
-subset_ttf_path = os.path.join("..", "..", "Data", "system", "fonts", "MaterialSymbolsRounded.ttf")
+subset_ttf_path = os.path.join("..", "..", "Data", "system_resources", "fonts", "MaterialSymbolsRounded.ttf")
 subset_codepoints_path = os.path.join("..", "..", "Data", "system", "fonts", "MaterialSymbolsRounded.codepoints")
 
 download_file(codepoints_url, codepoints_filename)

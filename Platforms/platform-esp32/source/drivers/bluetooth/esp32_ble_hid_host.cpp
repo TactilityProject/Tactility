@@ -248,6 +248,13 @@ static void stopWorkerTask(void*) {
     s_state->workerRunning.store(false);
 }
 
+/** Without a worker the work is dropped, as nothing would run it. Runs on the NimBLE host task. */
+static void dispatchToWorker(void (*work)(void*)) {
+    if (s_state->worker != nullptr) {
+        dispatcher_dispatch(s_state->dispatcher, nullptr, work);
+    }
+}
+
 // endregion
 
 // region Events
@@ -282,6 +289,7 @@ static void publishKey(uint32_t key, bool pressed, bool ctrl, bool alt, uint8_t 
     data.pressed = pressed;
     data.ctrl = ctrl;
     data.alt = alt;
+    data.modifiers = keyboard_modifiers_from_hid(hid_modifier);
     data.hid_keycode = hid_keycode;
     data.hid_modifier = hid_modifier;
     xQueueSend(queue, &data, 0);
@@ -344,7 +352,7 @@ static void handleKeyboardReport(const uint8_t* data, uint16_t len) {
 static void handleMouseReport(const uint8_t* data, uint16_t len) {
     if (len < 3) return;
     if (!s_state->mouseActive.load()) {
-        dispatcher_dispatch(s_state->dispatcher, nullptr, constructMouseTask);
+        dispatchToWorker(constructMouseTask);
     }
     s_state->mouseButtons.store(data[0] & ((1 << MOUSE_BUTTON_COUNT) - 1));
     s_state->mouseDx.fetch_add((int8_t)data[1]);
@@ -658,10 +666,10 @@ static void hidHostSubscribeNext(HidHostConnection& conn) {
             }
         }
         if (has_keyboard_report) {
-            dispatcher_dispatch(s_state->dispatcher, nullptr, constructKeyboardTask);
+            dispatchToWorker(constructKeyboardTask);
         }
         if (has_mouse_report) {
-            dispatcher_dispatch(s_state->dispatcher, nullptr, constructMouseTask);
+            dispatchToWorker(constructMouseTask);
         }
 
         fireProfileState(conn.peerAddr, BT_PROFILE_STATE_CONNECTED);
@@ -825,7 +833,7 @@ static void onConnectionEnded() {
     resetInputState();
     setHostActive(false);
     fireProfileState(addr, BT_PROFILE_STATE_IDLE);
-    dispatcher_dispatch(s_state->dispatcher, nullptr, destructDevicesTask);
+    dispatchToWorker(destructDevicesTask);
 }
 
 static int hidHostGapCb(struct ble_gap_event* event, void*) {
@@ -927,23 +935,44 @@ error_t ble_hid_host_init(Device* device) {
     }
     state->bleDevice = device;
     state->dispatcher = dispatcher_alloc();
-    state->workerRunning.store(true);
-    state->worker = thread_alloc_full("ble_hid_host", WORKER_STACK_SIZE, workerMain, nullptr, tskNO_AFFINITY);
-    s_state = state;
-    if (state->dispatcher == nullptr || state->worker == nullptr || thread_start(state->worker) != ERROR_NONE) {
-        LOG_E(TAG, "failed to start worker");
-        s_state = nullptr;
-        if (state->worker != nullptr) thread_free(state->worker);
-        if (state->dispatcher != nullptr) dispatcher_free(state->dispatcher);
+    if (state->dispatcher == nullptr) {
+        LOG_E(TAG, "failed to allocate dispatcher");
         tt::deleteObject(state);
         return ERROR_RESOURCE;
     }
+    s_state = state;
 
     if (driver_construct(&keyboard_driver) != ERROR_NONE || driver_construct(&mouse_driver) != ERROR_NONE) {
         LOG_E(TAG, "failed to construct drivers");
     }
 
     return ERROR_NONE;
+}
+
+void ble_hid_host_start_worker() {
+    if (s_state == nullptr || s_state->worker != nullptr) {
+        return;
+    }
+    s_state->workerRunning.store(true);
+    Thread* worker = thread_alloc_full("ble_hid_host", WORKER_STACK_SIZE, workerMain, nullptr, tskNO_AFFINITY);
+    if (worker == nullptr || thread_start(worker) != ERROR_NONE) {
+        LOG_E(TAG, "failed to start worker");
+        if (worker != nullptr) thread_free(worker);
+        s_state->workerRunning.store(false);
+        return;
+    }
+    s_state->worker = worker;
+}
+
+void ble_hid_host_stop_worker() {
+    if (s_state == nullptr || s_state->worker == nullptr) {
+        return;
+    }
+    dispatcher_dispatch(s_state->dispatcher, nullptr, destructDevicesTask);
+    dispatcher_dispatch(s_state->dispatcher, nullptr, stopWorkerTask);
+    thread_join(s_state->worker, portMAX_DELAY, 10);
+    thread_free(s_state->worker);
+    s_state->worker = nullptr;
 }
 
 void ble_hid_host_deinit() {
@@ -964,10 +993,7 @@ void ble_hid_host_deinit() {
         }
     }
     state->connection.reset();
-    dispatcher_dispatch(state->dispatcher, nullptr, destructDevicesTask);
-    dispatcher_dispatch(state->dispatcher, nullptr, stopWorkerTask);
-    thread_join(state->worker, portMAX_DELAY, 10);
-    thread_free(state->worker);
+    ble_hid_host_stop_worker();
     dispatcher_free(state->dispatcher);
     driver_destruct(&mouse_driver);
     driver_destruct(&keyboard_driver);
@@ -984,6 +1010,11 @@ error_t ble_hid_host_connect(Device* device, const BtAddr addr) {
     if (ctx->radio_state.load() != BT_RADIO_STATE_ON) {
         LOG_W(TAG, "connect: radio not on");
         return ERROR_INVALID_STATE;
+    }
+    if (s_state->worker == nullptr) {
+        // The keyboard and mouse devices couldn't be added
+        LOG_W(TAG, "connect: no worker");
+        return ERROR_RESOURCE;
     }
     if (s_state->connection) {
         LOG_W(TAG, "connect: already connecting or connected");

@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Cannot reach server"
+msgstr "无法连接服务器"
+
+msgid "Failed to load content"
+msgstr "无法加载内容"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "No Internet Connection"
+msgstr "没有互联网连接"
+
+msgid "No apps found"
+msgstr "未找到应用"
+
+msgid "No installed apps"
+msgstr "没有已安装的应用"
+
+msgid "No updates available"
+msgstr "没有可用更新"
+
+msgid "Search apps"
+msgstr "搜索应用"
+
+msgid "Update available"
+msgstr "有可用更新"
+
+msgid "Update failed"
+msgstr "更新失败"
+
+msgid "Updates"
+msgstr "更新"
+
+msgid "{} app failed to update: {}"
+msgstr "{} 个应用更新失败：{}"
+
+msgid "{} apps failed to update: {}"
+msgstr "{} 个应用更新失败：{}"

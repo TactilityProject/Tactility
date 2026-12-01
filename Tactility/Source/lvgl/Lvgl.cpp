@@ -135,8 +135,13 @@ static void onLvglStarted() {
     lvgl_unlock();
 
     // The launcher shows the icons right away. Icons that are still current are kept.
-    app::launcher::loadPackageIcons(nullptr);
-    app::launcher::loadSettingsIcons(nullptr);
+    // At boot, the boot app loads them while it shows its logo.
+    static bool started = false;
+    if (started) {
+        app::launcher::loadPackageIcons(nullptr);
+        app::launcher::loadSettingsIcons(nullptr);
+    }
+    started = true;
 
     // The statusbar fits itself into the top of round and rounded displays
     lvgl_statusbar_set_menu_callback(systemMenuShow);
@@ -230,7 +235,7 @@ void start() {
             .on_start = onLvglStarted,
             .on_stop = onLvglStopped,
             .task_priority = THREAD_PRIORITY_HIGHER,
-            .task_stack_size = 9120,
+            .task_stack_size = 10144,
 #ifdef ESP_PLATFORM
             .task_affinity = getCpuAffinityConfiguration().graphics
 #endif

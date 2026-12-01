@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Advanced settings"
+msgstr "詳細設定"
+
+msgid "Bandwidth"
+msgstr "帯域幅"
+
+msgid "Coding rate"
+msgstr "符号化率"
+
+msgid "Frequency (MHz)"
+msgstr "周波数 (MHz)"
+
+msgid "Mesh network"
+msgstr "メッシュネットワーク"
+
+msgid "Modem preset"
+msgstr "モデムプリセット"
+
+msgid "Name"
+msgstr "名前"
+
+msgid "Path hash size"
+msgstr "経路ハッシュのサイズ"
+
+msgid "Preset"
+msgstr "プリセット"
+
+msgid "Profile value"
+msgstr "プロファイルの値"
+
+msgid "Radio"
+msgstr "無線"
+
+msgid "Region"
+msgstr "地域"
+
+msgid "Region scope"
+msgstr "地域スコープ"
+
+msgid "Select a region to turn on the radio"
+msgstr "無線をオンにするには地域を選択してください"
+
+msgid "Selected preset"
+msgstr "選択したプリセット"
+
+msgid "Settings not allowed in {}"
+msgstr "{} では設定できません"
+
+msgid "Spreading factor"
+msgstr "拡散率"
+
+msgid "Status"
+msgstr "状態"
+
+msgid "The name that other nodes see"
+msgstr "他のノードに表示される名前"
+
+msgid "Transmit power"
+msgstr "送信出力"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "例: 869.618 (空欄でプリセットの値)"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "例: nl (*でなし、空欄でプリセットの値)"
+
+msgid "{} byte"
+msgstr "{} バイト"
+
+msgid "{} bytes"
+msgstr "{} バイト"
+
+msgid "Legal warning"
+msgstr "法的な注意"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "無線の詳細設定によって、お住まいの国や地域で適用される制限を超えて無線が動作する場合があります。現地の規制を守る責任はお客様にあります。誤った設定は干渉を引き起こし、法的な問題につながる可能性があります。"
+
+msgid "RX boosted gain"
+msgstr "RXブーストゲイン"
+
+msgid "Continue"
+msgstr "続ける"
+
+msgid "Requires reboot"
+msgstr "再起動が必要です"

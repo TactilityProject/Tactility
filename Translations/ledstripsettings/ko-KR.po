@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Alternating"
+msgstr "번갈아"
+
+msgid "Black"
+msgstr "검정"
+
+msgid "Blue"
+msgstr "파랑"
+
+msgid "Choose color"
+msgstr "색상 선택"
+
+msgid "Choose mode"
+msgstr "모드 선택"
+
+msgid "Choose second color"
+msgstr "두 번째 색상 선택"
+
+msgid "Color"
+msgstr "색상"
+
+msgid "Custom color"
+msgstr "사용자 지정 색상"
+
+msgid "Custom second color"
+msgstr "사용자 지정 두 번째 색상"
+
+msgid "Cyan"
+msgstr "청록"
+
+msgid "Gradient"
+msgstr "그라데이션"
+
+msgid "Green"
+msgstr "초록"
+
+msgid "LED Strip"
+msgstr "LED 스트립"
+
+msgid "Magenta"
+msgstr "마젠타"
+
+msgid "Orange"
+msgstr "주황"
+
+msgid "Output"
+msgstr "출력"
+
+msgid "Pink"
+msgstr "분홍"
+
+msgid "Purple"
+msgstr "보라"
+
+msgid "Red"
+msgstr "빨강"
+
+msgid "Red / Green / Blue"
+msgstr "빨강 / 초록 / 파랑"
+
+msgid "Second color"
+msgstr "두 번째 색상"
+
+msgid "Solid"
+msgstr "단색"
+
+msgid "Teal"
+msgstr "틸"
+
+msgid "White"
+msgstr "흰색"
+
+msgid "Yellow"
+msgstr "노랑"

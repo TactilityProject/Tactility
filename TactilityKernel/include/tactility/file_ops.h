@@ -33,6 +33,8 @@ struct FileOpsSubscription {
         /** Caller-owned, borrowed. Set by file_ops_subscribe(). */
         struct TaskEventGroup* event_group;
         struct FileOpsLink* link;
+        /** Set by file_ops_tag(). Null-terminated, empty when not set. */
+        char tag[16];
     } internal;
 };
 
@@ -46,6 +48,13 @@ struct FileOpsSubscription {
  * @retval ERROR_OUT_OF_MEMORY the subscription's internal state could not be allocated
  */
 error_t file_ops_subscribe(struct FileOpsSubscription* sub, struct TaskEventGroup* event_group);
+
+/**
+ * Names the subscription.
+ * @param[in,out] sub the subscription
+ * @param[in] tag the name, which is copied. Only the first 15 characters are kept.
+ */
+void file_ops_tag(struct FileOpsSubscription* sub, const char* tag);
 
 /**
  * Removes a subscription. Safe to call at any time, including while work queued with it hasn't run yet: the

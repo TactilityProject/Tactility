@@ -9,8 +9,8 @@ msgstr "24-uursnotatie"
 msgid "Date format"
 msgstr "Datumnotatie"
 
-msgid "GPS sync at boot"
-msgstr "GPS-synchronisatie bij opstarten"
+msgid "Satellite sync at boot"
+msgstr "Satellietsynchronisatie bij opstarten"
 
 msgid "Requires location services"
 msgstr "Vereist locatievoorzieningen"

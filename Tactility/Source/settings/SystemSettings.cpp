@@ -1,33 +1,48 @@
 #include <tactility/filesystem/fs.h>
 #include <Tactility/Mutex.h>
 #include <Tactility/file/File.h>
-#include <Tactility/file/FileLock.h>
 #include <Tactility/file/PropertiesFile.h>
 #include <Tactility/settings/Language.h>
 #include <Tactility/settings/SystemSettings.h>
 
 #include "Tactility/DeprecatedPaths.h"
 
+#include <tactility/Memory.hpp>
+#include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 
-#include <format>
+#include <tactility/string/Format.hpp>
 
 namespace tt::settings {
 
 constexpr auto* TAG = "SystemSettings";
 
-constexpr auto* FILE_PATH_FORMAT = "{}/settings/system.properties";
+constexpr auto* FILE_PATH_FORMAT = "%s/settings/system.properties";
 
-static bool cached = false;
-static SystemSettings cachedSettings;
+struct CachedSettings {
+    /** Guards the cache, and makes a load and save of updateSystemSettings() one step */
+    ::Mutex mutex {};
+    bool loaded = false;
+    SystemSettings settings;
+
+    CachedSettings() { mutex_construct(&mutex); }
+    ~CachedSettings() { mutex_destruct(&mutex); }
+};
+
+static CachedSettings& cache() {
+    static CachedSettings* instance = tt::newObject<CachedSettings>();
+    check(instance != nullptr);
+    return *instance;
+}
 
 static bool hasSystemSettingsFile() {
-    auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
+    auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
     return file_exists(file_path.c_str());
 }
 
 static bool loadSystemSettingsFromFile(SystemSettings& properties) {
-    auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
+    auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
     LOG_I(TAG, "System settings loading from %s", file_path.c_str());
     std::map<std::string, std::string> map;
     if (!file::loadPropertiesFile(file_path, map)) {
@@ -62,21 +77,22 @@ static bool loadSystemSettingsFromFile(SystemSettings& properties) {
     return true;
 }
 
-bool loadSystemSettings(SystemSettings& properties) {
-    if (!cached && hasSystemSettingsFile()) {
-        if (loadSystemSettingsFromFile(cachedSettings)) {
-            cached = true;
+static bool loadLocked(SystemSettings& properties) {
+    auto& cached = cache();
+    if (!cached.loaded && hasSystemSettingsFile()) {
+        if (loadSystemSettingsFromFile(cached.settings)) {
+            cached.loaded = true;
         } else {
             LOG_E(TAG, "Failed to load");
         }
     }
 
-    properties = cachedSettings;
+    properties = cached.settings;
     return true;
 }
 
-bool saveSystemSettings(const SystemSettings& properties) {
-    auto file_path = std::format(FILE_PATH_FORMAT, getDataPath());
+static bool saveLocked(const SystemSettings& properties) {
+    auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
     std::map<std::string, std::string> map;
     map["language"] = toString(properties.language);
     map["timeFormat24h"] = properties.timeFormat24h ? "true" : "false";
@@ -93,9 +109,31 @@ bool saveSystemSettings(const SystemSettings& properties) {
     }
 
     // Update local cache
-    cachedSettings = properties;
-    cached = true;
+    cache().settings = properties;
+    cache().loaded = true;
     return true;
+}
+
+bool loadSystemSettings(SystemSettings& properties) {
+    mutex_lock(&cache().mutex);
+    const bool loaded = loadLocked(properties);
+    mutex_unlock(&cache().mutex);
+    return loaded;
+}
+
+bool saveSystemSettings(const SystemSettings& properties) {
+    mutex_lock(&cache().mutex);
+    const bool saved = saveLocked(properties);
+    mutex_unlock(&cache().mutex);
+    return saved;
+}
+
+bool updateSystemSettings(const std::function<bool(SystemSettings& properties)>& update) {
+    mutex_lock(&cache().mutex);
+    SystemSettings properties;
+    const bool saved = loadLocked(properties) && update(properties) && saveLocked(properties);
+    mutex_unlock(&cache().mutex);
+    return saved;
 }
 
 }

@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Notes"
+msgstr "메모"
+
+msgid "Notes..."
+msgstr "메모..."
+
+msgid "Untitled"
+msgstr "제목 없음"
+
+msgid "New"
+msgstr "새로 만들기"
+
+msgid "Save"
+msgstr "저장"
+
+msgid "Save as"
+msgstr "다른 이름으로 저장"
+
+msgid "Open"
+msgstr "열기"

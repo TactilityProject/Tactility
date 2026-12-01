@@ -1,0 +1,331 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Add by key"
+msgstr "키로 추가"
+
+msgid "Add channel"
+msgstr "채널 추가"
+
+msgid "Add contact"
+msgstr "연락처 추가"
+
+msgid "Add seen"
+msgstr "수신한 노드 추가"
+
+msgid "Cancelled"
+msgstr "취소됨"
+
+msgid "Channel key"
+msgstr "채널 키"
+
+msgid "Channels"
+msgstr "채널"
+
+msgid "Contacts"
+msgstr "연락처"
+
+msgid "Couldn't add contact"
+msgstr "연락처를 추가하지 못했습니다"
+
+msgid "Couldn't create QR code"
+msgstr "QR 코드를 만들지 못했습니다"
+
+msgid "Couldn't create channel"
+msgstr "채널을 만들지 못했습니다"
+
+msgid "Couldn't join channel"
+msgstr "채널에 참여하지 못했습니다"
+
+msgid "Couldn't remove"
+msgstr "삭제하지 못했습니다"
+
+msgid "Create private channel"
+msgstr "비공개 채널 만들기"
+
+msgid "Delivered"
+msgstr "전달됨"
+
+msgid "Enter a name for the channel."
+msgstr "채널 이름을 입력하세요."
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "키를 16진수 문자로 입력하세요 (바이트당 2자)."
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "공개 키를 16진수 문자로 입력하세요 (바이트당 2자)."
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "해시태그 채널 이름 (예: #test). Public에 참여하려면 먼저 #을 삭제하세요."
+
+msgid "Invalid key"
+msgstr "잘못된 키"
+
+msgid "Join channel"
+msgstr "채널 참여"
+
+msgid "Join private channel"
+msgstr "비공개 채널 참여"
+
+msgid "Join public channel"
+msgstr "공개 채널 참여"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "채널 키 (16진수)"
+
+msgid "Leave channel"
+msgstr "채널 나가기"
+
+msgid "Load more"
+msgstr "더 불러오기"
+
+msgid "Mesh is off"
+msgstr "메시가 꺼져 있습니다"
+
+msgid "Mesh: {}"
+msgstr "메시: {}"
+
+msgid "Name of the channel"
+msgstr "채널 이름"
+
+msgid "Name of the contact"
+msgstr "연락처 이름"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "아직 연락처가 없습니다. 수신한 노드를 추가하거나 다이렉트 메시지를 기다리세요."
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "아직 수신한 노드가 없습니다. 메시에서 수신한 노드가 여기에 표시됩니다."
+
+msgid "Not available"
+msgstr "사용할 수 없음"
+
+msgid "Not delivered"
+msgstr "전달되지 않음"
+
+msgid "Public key"
+msgstr "공개 키"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "연락처의 공개 키 (16진수)"
+
+msgid "Remove"
+msgstr "삭제"
+
+msgid "Remove contact"
+msgstr "연락처 삭제"
+
+msgid "Send"
+msgstr "보내기"
+
+msgid "Sending..."
+msgstr "보내는 중..."
+
+msgid "Sent"
+msgstr "보냄"
+
+msgid "The key isn't available."
+msgstr "키를 사용할 수 없습니다."
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "메시지는 유지되지만 이 채널의 새 메시지는 더 이상 수신되지 않습니다."
+
+msgid "The messages are kept."
+msgstr "메시지는 유지됩니다."
+
+msgid "There are too many contacts."
+msgstr "연락처가 너무 많습니다."
+
+msgid "This channel can't be left."
+msgstr "이 채널은 나갈 수 없습니다."
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "이 메시 네트워크는 연락처를 QR 코드로 공유할 수 없습니다."
+
+msgid "This mesh network expects a key of a different length."
+msgstr "이 메시 네트워크는 다른 길이의 키가 필요합니다."
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "이 메시 네트워크는 다른 길이의 공개 키가 필요합니다."
+
+msgid "Turn mesh on to send messages"
+msgstr "메시지를 보내려면 메시를 켜세요"
+
+msgid "Type a message..."
+msgstr "메시지 입력..."
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "# 또는 Public으로 시작하는 채널 이름을 사용하세요. 이 메시 네트워크는 이름으로 채널에 참여할 수 없습니다."
+
+msgid "Waiting"
+msgstr "대기 중"
+
+msgid "You"
+msgstr "나"
+
+msgid "Heard 1 repeat"
+msgstr "중계 1회 수신"
+
+msgid "Heard repeats"
+msgstr "중계 수신"
+
+msgid "Heard {} repeats"
+msgstr "중계 {}회 수신"
+
+msgid "Inspect"
+msgstr "검사"
+
+msgid "Retrying {}/{}..."
+msgstr "재시도 중 {}/{}..."
+
+msgid "Retrying..."
+msgstr "재시도 중..."
+
+msgid "Advert: Zero hop"
+msgstr "알림: 제로 홉"
+
+msgid "Advert: Flood routed"
+msgstr "알림: 플러드 라우팅"
+
+msgid "Turn mesh on to send an advert"
+msgstr "알림을 보내려면 메시를 켜세요"
+
+msgid "This mesh network has no adverts."
+msgstr "이 메시 네트워크에는 알림이 없습니다."
+
+msgid "Couldn't send advert"
+msgstr "알림을 보내지 못했습니다"
+
+msgid "Show QR"
+msgstr "QR 보기"
+
+msgid "Info"
+msgstr "정보"
+
+msgid "Status: {}"
+msgstr "상태: {}"
+
+msgid "Network: {}"
+msgstr "네트워크: {}"
+
+msgid "Region: {}"
+msgstr "지역: {}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "무선: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "듀티 사이클: 제한 없음"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "듀티 사이클: {}초 사용 / {}초 ({}% 허용)"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "허용량이 확보될 때까지 전송이 일시 중지됩니다"
+
+msgid "Waiting to transmit: {}"
+msgstr "전송 대기: {}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "프레임: 보냄 {}, 실패 {}, 받음 {}, 읽을 수 없음 {}"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "메시지: 받음 {}, 보냄 {}, 실패 {}"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "수신한 노드: {}, 연락처: {}"
+
+msgid "Set path"
+msgstr "경로 설정"
+
+msgid "Reset path"
+msgstr "경로 재설정"
+
+msgid "No contacts"
+msgstr "연락처 없음"
+
+msgid "Add a contact first."
+msgstr "먼저 연락처를 추가하세요."
+
+msgid "Couldn't change path"
+msgstr "경로를 변경하지 못했습니다"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "중계기 해시 (16진수, 예: a1,b2,c3)"
+
+msgid "Invalid path"
+msgstr "잘못된 경로"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "중계기 해시를 모두 같은 길이의 16진수 문자로 쉼표로 구분하여 입력하세요."
+
+msgid "The path is too long."
+msgstr "경로가 너무 깁니다."
+
+msgid "Delete message history"
+msgstr "메시지 기록 삭제"
+
+msgid "All messages of this conversation are deleted."
+msgstr "이 대화의 모든 메시지가 삭제됩니다."
+
+msgid "Delete"
+msgstr "삭제"
+
+msgid "Couldn't delete"
+msgstr "삭제하지 못했습니다"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "메시지를 삭제하려면 메시를 켜세요."
+
+msgid "Details"
+msgstr "세부 정보"
+
+msgid "{} s ago"
+msgstr "{}초 전"
+
+msgid "{} min ago"
+msgstr "{}분 전"
+
+msgid "{} h ago"
+msgstr "{}시간 전"
+
+msgid "Name: {}"
+msgstr "이름: {}"
+
+msgid "Public key: {}"
+msgstr "공개 키: {}"
+
+msgid "Path (set by you): {}"
+msgstr "경로 (직접 설정): {}"
+
+msgid "Path (learned): {}"
+msgstr "경로 (학습됨): {}"
+
+msgid "Path: none, messages are flooded"
+msgstr "경로: 없음, 메시지는 플러드 방식으로 전송됩니다"
+
+msgid "Last advert heard: {}"
+msgstr "마지막으로 수신한 알림: {}"
+
+msgid "Last advert heard: not since start"
+msgstr "마지막으로 수신한 알림: 시작 후 없음"
+
+msgid "Last heard: {}"
+msgstr "마지막 수신: {}"
+
+msgid "Signal: {} dBm"
+msgstr "신호: {} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "신호: {} dBm, {} dB"
+
+msgid "All messages"
+msgstr "모든 메시지"
+
+msgid "current"
+msgstr "현재"
+
+msgid "Mark all as read"
+msgstr "모두 읽음으로 표시"

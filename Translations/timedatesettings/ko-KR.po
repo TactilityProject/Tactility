@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "24-hour format"
+msgstr "24시간 형식"
+
+msgid "Date format"
+msgstr "날짜 형식"
+
+msgid "Satellite sync at boot"
+msgstr "부팅 시 위성 동기화"
+
+msgid "Requires location services"
+msgstr "위치 서비스가 필요합니다"
+
+msgid "Sets the clock once after boot"
+msgstr "부팅 후 시계를 한 번 설정합니다"
+
+msgid "Time & Date"
+msgstr "날짜 및 시간"
+
+msgid "Timezone"
+msgstr "시간대"
+
+msgid "not set"
+msgstr "설정 안 됨"

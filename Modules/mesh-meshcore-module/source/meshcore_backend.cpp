@@ -110,6 +110,8 @@ struct Backend {
     bool floodAdvertPending = false;
     /** A failed flooded advert isn't tried again before this uptime */
     uint64_t nextFloodAdvertMs = 0;
+    /** The contacts changed and are written at the next tick, so that many adverts cause one write */
+    bool contactsDirty = false;
 };
 
 uint64_t getMillis() {
@@ -127,6 +129,12 @@ uint32_t getTimestamp() {
 }
 
 // region Persistence
+
+/** Runs @a work on the file operations task, as the service thread can't access files */
+template <typename Work>
+bool runFileWork(Backend* backend, Work work) {
+    return mesh_host_run_file_work(backend->host, [](void* context) { (*static_cast<Work*>(context))(); }, &work) == ERROR_NONE;
+}
 
 bool getPath(Backend* backend, const char* name, char* path, size_t size) {
     return mesh_host_get_data_path(backend->host, name, path, size) == ERROR_NONE;
@@ -226,11 +234,15 @@ void loadContacts(Backend* backend) {
     }
 }
 
+/** The contacts stay dirty when the write failed, so the next tick tries again */
 void saveContacts(Backend* backend) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (getPath(backend, "contacts.bin", path, sizeof(path))) {
-        writeFile(path, reinterpret_cast<const uint8_t*>(backend->contacts.data()), backend->contacts.size() * sizeof(Contact));
-    }
+    bool saved = false;
+    runFileWork(backend, [backend, &saved] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        saved = getPath(backend, "contacts.bin", path, sizeof(path)) &&
+            writeFile(path, reinterpret_cast<const uint8_t*>(backend->contacts.data()), backend->contacts.size() * sizeof(Contact));
+    });
+    backend->contactsDirty = !saved;
 }
 
 void loadManualPaths(Backend* backend) {
@@ -250,27 +262,33 @@ void loadManualPaths(Backend* backend) {
 
 /** Writes the proposed list. The list in use only changes after this succeeded. */
 bool saveManualPaths(Backend* backend, const tt::std::vector<KnownPath>& paths) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!getPath(backend, "paths.bin", path, sizeof(path))) {
-        return false;
-    }
-    return writeFileSafely(path, reinterpret_cast<const uint8_t*>(paths.data()), paths.size() * sizeof(KnownPath));
+    bool saved = false;
+    runFileWork(backend, [backend, &paths, &saved] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        saved = getPath(backend, "paths.bin", path, sizeof(path)) &&
+            writeFileSafely(path, reinterpret_cast<const uint8_t*>(paths.data()), paths.size() * sizeof(KnownPath));
+    });
+    return saved;
 }
 
 void loadLastFloodAdvertTime(Backend* backend) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    tt::std::vector<uint8_t> data;
     backend->lastFloodAdvertTime = 0;
-    if (getPath(backend, "advert_time.bin", path, sizeof(path)) && readFile(path, data) && data.size() == sizeof(uint32_t)) {
-        memcpy(&backend->lastFloodAdvertTime, data.data(), sizeof(uint32_t));
-    }
+    runFileWork(backend, [backend] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        tt::std::vector<uint8_t> data;
+        if (getPath(backend, "advert_time.bin", path, sizeof(path)) && readFile(path, data) && data.size() == sizeof(uint32_t)) {
+            memcpy(&backend->lastFloodAdvertTime, data.data(), sizeof(uint32_t));
+        }
+    });
 }
 
 void saveLastFloodAdvertTime(Backend* backend) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (getPath(backend, "advert_time.bin", path, sizeof(path))) {
-        writeFile(path, reinterpret_cast<const uint8_t*>(&backend->lastFloodAdvertTime), sizeof(uint32_t));
-    }
+    runFileWork(backend, [backend] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        if (getPath(backend, "advert_time.bin", path, sizeof(path))) {
+            writeFile(path, reinterpret_cast<const uint8_t*>(&backend->lastFloodAdvertTime), sizeof(uint32_t));
+        }
+    });
 }
 
 void addChannel(Backend* backend, uint8_t index, const char* name, const uint8_t key[16]) {
@@ -326,17 +344,18 @@ void loadChannels(Backend* backend) {
 }
 
 void saveChannels(Backend* backend) {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!getPath(backend, "channels.bin", path, sizeof(path))) {
-        return;
-    }
     tt::std::vector<uint8_t> data;
     for (const auto& channel : backend->channels) {
         data.push_back(channel.index);
         data.insert(data.end(), channel.name, channel.name + MESH_NAME_MAX_LENGTH + 1);
         data.insert(data.end(), channel.key, channel.key + 16);
     }
-    if (!writeFileSafely(path, data.data(), data.size())) {
+    bool saved = false;
+    runFileWork(backend, [backend, &data, &saved] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        saved = getPath(backend, "channels.bin", path, sizeof(path)) && writeFileSafely(path, data.data(), data.size());
+    });
+    if (!saved) {
         LOG_E(TAG, "Failed to save the channels");
     }
 }
@@ -455,7 +474,7 @@ bool onAdvert(Backend* backend, const MeshCorePacket& packet, float rssi, float 
     }
     strncpy(contact->name, advert.name.c_str(), MESH_NAME_MAX_LENGTH);
     contact->name[MESH_NAME_MAX_LENGTH] = '\0';
-    saveContacts(backend);
+    backend->contactsDirty = true;
 
     const MeshAddress address = toAddress(advert.publicKey);
     mesh_host_advert_heard(backend->host, &address, contact->name, rssi, snr);
@@ -651,7 +670,11 @@ void* create(MeshHost* host) {
 }
 
 void destroy(void* context) {
-    tt::deleteObject(static_cast<Backend*>(context));
+    auto* backend = static_cast<Backend*>(context);
+    if (backend->contactsDirty) {
+        saveContacts(backend);
+    }
+    tt::deleteObject(backend);
 }
 
 constexpr size_t PRESET_DEFAULT = 0;
@@ -929,6 +952,9 @@ bool retry(Backend* backend, PendingSend& send) {
 void onTick(void* context) {
     auto* backend = static_cast<Backend*>(context);
     const uint64_t nowMs = getMillis();
+    if (backend->contactsDirty) {
+        saveContacts(backend);
+    }
     if (backend->floodAdvertPending && nowMs >= backend->nextFloodAdvertMs && isWallTimeValid()) {
         const auto now = static_cast<uint32_t>(time(nullptr));
         // A saved time in the future was saved with a wrong clock

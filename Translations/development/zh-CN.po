@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-CN\n"
+
+msgid "Available at {}\nFingerprint: {}"
+msgstr "地址：{}\n指纹：{}"
+
+msgid "Development"
+msgstr "开发"
+
+msgid "Service disabled"
+msgstr "服务已停用"
+
+msgid "Trusted"
+msgstr "受信任"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Waiting for IP..."
+msgstr "正在等待 IP…"
+
+msgid "Waiting for connection..."
+msgstr "正在等待连接…"

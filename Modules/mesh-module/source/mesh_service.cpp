@@ -65,6 +65,8 @@ constexpr auto* MESH_APP_ID = "tactility.mesh";
 constexpr uint64_t DUTY_CYCLE_WINDOW_MS = 3600 * 1000;
 constexpr int CHANNEL_BUSY_RETRIES = 3;
 constexpr uint32_t CALL_DONE_BIT = (1 << 0);
+constexpr int DESTROY_ATTEMPTS = 10;
+constexpr uint32_t DESTROY_RETRY_DELAY_MS = 200;
 // 2023-11-14: a system clock before this was never set
 constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
 
@@ -85,6 +87,35 @@ GlobalMutex callMutex;
 
 /** Serializes the changes of the mute preferences, so that what is stored and what is in memory end up the same. Taken before the global lock. */
 GlobalMutex mutedMutex;
+
+/**
+ * Runs @a work on the file operations task and waits until it has completed. The service thread can't access files, as its
+ * stack is in external RAM. Must be called without the global lock, as work that was queued before can take it.
+ * @return false when the work couldn't be started
+ */
+bool runFileWork(const std::function<void()>& work) {
+    if (file_ops_is_worker()) {
+        work();
+        return true;
+    }
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool done = false;
+    file_ops_tag(&subscription, "mesh");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        const auto run = [](void* context) { (*static_cast<const std::function<void()>*>(context))(); };
+        if (file_ops_queue(run, const_cast<std::function<void()>*>(&work), &subscription) == ERROR_NONE) {
+            done = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    if (!done) {
+        LOG_E(TAG, "Failed to run file work");
+    }
+    return done;
+}
 
 /** The registry, settings and subscriptions. Allocated once in external memory and guarded by the global lock. */
 struct Globals {
@@ -356,6 +387,10 @@ struct MeshHost {
     tt::std::vector<MeshContact> contacts;
     /** False when the contacts of the storage backend couldn't be read. They must not be saved then, as that would replace the saved ones. */
     bool contactsLoaded = false;
+    /** The contacts changed and are written by the file operations task */
+    bool contactsDirty = false;
+    /** The message buffer is written by the file operations task */
+    bool storeFlushPending = false;
     char activeBackend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
     /** The backend whose messages and contacts are open. It's the selected backend, whether or not it is running. */
     char storageBackend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
@@ -485,8 +520,8 @@ bool loadContacts(MeshHost* host, const char* backend) {
     return !failed;
 }
 
-/** Requires the global lock */
-void saveContacts(MeshHost* host) {
+/** Requires the global lock. Accesses files. */
+void writeContacts(MeshHost* host) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (host->storageBackend[0] == '\0' || !host->contactsLoaded || !getBackendPath(host->storageBackend, CONTACTS_FILE_NAME, path, sizeof(path), true)) {
         return;
@@ -502,10 +537,44 @@ void saveContacts(MeshHost* host) {
     fclose(file);
 }
 
+bool hostWritesQueued = false;
+
+/** Work for the file operations task: writes what the service changed. Its thread can't access files. */
+void writeHostData(void*) {
+    lock();
+    hostWritesQueued = false;
+    MeshHost* host = service;
+    if (host != nullptr) {
+        if (host->storeFlushPending) {
+            host->storeFlushPending = false;
+            host->store.flush();
+        }
+        if (host->contactsDirty) {
+            host->contactsDirty = false;
+            writeContacts(host);
+        }
+    }
+    unlock();
+}
+
+/** Requires the global lock. Queues the writes unless they are queued already. A failed queue is tried again at the next tick. */
+void queueHostWrites(MeshHost* host) {
+    if (hostWritesQueued || (!host->storeFlushPending && !host->contactsDirty)) {
+        return;
+    }
+    hostWritesQueued = file_ops_queue(writeHostData, nullptr, nullptr) == ERROR_NONE;
+}
+
+/** Requires the global lock. The contacts are written by the file operations task, which writes the latest ones once. */
+void saveContacts(MeshHost* host) {
+    host->contactsDirty = true;
+    queueHostWrites(host);
+}
+
 /**
  * Opens the messages and contacts of @a api, and closes those of the backend that was open. Without a backend, nothing is open.
  * Every backend has its own, so the data of one backend never shows up in another.
- * Requires the global lock.
+ * Requires the global lock. Accesses files.
  * @retval false when the message store couldn't be opened
  */
 bool switchStorage(MeshHost* host, const MeshBackendApi* api) {
@@ -514,6 +583,11 @@ bool switchStorage(MeshHost* host, const MeshBackendApi* api) {
     if (strncmp(host->storageBackend, id, MESH_BACKEND_ID_MAX_LENGTH) == 0 && (api == nullptr || (host->store.isOpen() && host->contactsLoaded))) {
         return true;
     }
+    if (host->contactsDirty) {
+        host->contactsDirty = false;
+        writeContacts(host);
+    }
+    host->storeFlushPending = false;
     host->store.close();
     host->contacts.clear();
     host->contactsLoaded = false;
@@ -679,13 +753,36 @@ void dismissMessageNotification(MeshHost* host) {
     host->notificationId = 0;
 }
 
+/** Backends read and write their files when they are created and destroyed, so that runs on the file operations task */
+void* createBackend(const MeshBackendApi* api, MeshHost* host) {
+    void* backend = nullptr;
+    runFileWork([&] { backend = api->create(host); });
+    return backend;
+}
+
+/**
+ * The file operations task can fail to start when memory is low, which is usually temporary, so this tries again.
+ * The backend writes its pending changes when it is destroyed, so it is only given up after that kept failing.
+ */
+void destroyBackend(const MeshBackendApi* api, void* backend) {
+    for (int attempt = 0; attempt < DESTROY_ATTEMPTS; attempt++) {
+        if (attempt > 0) {
+            delay_millis(DESTROY_RETRY_DELAY_MS);
+        }
+        if (runFileWork([&] { api->destroy(backend); })) {
+            return;
+        }
+    }
+    LOG_E(TAG, "Backend %s couldn't be destroyed", api->id);
+}
+
 void deactivateBackend(MeshHost* host) {
     if (host->api == nullptr) {
         return;
     }
 
     const char* id = host->api->id;
-    host->api->destroy(host->backend);
+    destroyBackend(host->api, host->backend);
     host->api = nullptr;
     host->backend = nullptr;
     host->txQueue.clear();
@@ -816,21 +913,25 @@ MeshNetworkSettings getNetwork(const MeshBackendApi* api, size_t preset, const M
 /** (Re)select the backend and configure the radio from the settings and the radio's region */
 void configure(MeshHost* host) {
     deactivateBackend(host);
-    preloadStored();
 
     // The messages and contacts of the selected backend are available when its radio is off, and no other backend's are
-    lock();
-    char previousStorage[MESH_BACKEND_ID_MAX_LENGTH + 1];
-    strncpy(previousStorage, host->storageBackend, sizeof(previousStorage));
-    previousStorage[MESH_BACKEND_ID_MAX_LENGTH] = '\0';
-    const bool storageReady = switchStorage(host, getSelectedBackend());
-    // Consumers show the contacts and channels of the selected backend, also when its radio is off
-    const bool storageChanged = strncmp(previousStorage, host->storageBackend, MESH_BACKEND_ID_MAX_LENGTH) != 0;
-    if (storageChanged) {
-        emitEvent(MESH_EVENT_CONTACT, host->state, 0, MESH_DELIVERY_RECEIVED);
-        emitEvent(MESH_EVENT_CHANNEL, host->state, 0, MESH_DELIVERY_RECEIVED);
-    }
-    unlock();
+    bool storageReady = false;
+    bool storageChanged = false;
+    runFileWork([&] {
+        preloadStored();
+        lock();
+        char previousStorage[MESH_BACKEND_ID_MAX_LENGTH + 1];
+        strncpy(previousStorage, host->storageBackend, sizeof(previousStorage));
+        previousStorage[MESH_BACKEND_ID_MAX_LENGTH] = '\0';
+        storageReady = switchStorage(host, getSelectedBackend());
+        // Consumers show the contacts and channels of the selected backend, also when its radio is off
+        storageChanged = strncmp(previousStorage, host->storageBackend, MESH_BACKEND_ID_MAX_LENGTH) != 0;
+        if (storageChanged) {
+            emitEvent(MESH_EVENT_CONTACT, host->state, 0, MESH_DELIVERY_RECEIVED);
+            emitEvent(MESH_EVENT_CHANNEL, host->state, 0, MESH_DELIVERY_RECEIVED);
+        }
+        unlock();
+    });
     if (storageChanged) {
         // Switching from MeshCore to Meshtastic, for example, leaves the unread messages behind
         dismissMessageNotification(host);
@@ -856,9 +957,22 @@ void configure(MeshHost* host) {
 
     lock();
     const MeshBackendApi* api = getSelectedBackend();
-    const MeshBackendSettings backendSettings = (api != nullptr) ? getBackendSettings(api) : MeshBackendSettings {};
-    const size_t preset = (api != nullptr) ? findPreset(api, backendSettings.preset) : 0;
     unlock();
+    MeshBackendSettings backendSettings {};
+    if (api != nullptr) {
+        // The settings of a backend are read on first use
+        const bool read = runFileWork([&] {
+            lock();
+            backendSettings = getBackendSettings(api);
+            unlock();
+        });
+        if (!read) {
+            // Defaults would configure the radio with a preset that the user didn't select
+            setStateLocked(host, MESH_STATE_ERROR);
+            return;
+        }
+    }
+    const size_t preset = (api != nullptr) ? findPreset(api, backendSettings.preset) : 0;
     if (api == nullptr) {
         setStateLocked(host, MESH_STATE_NO_BACKEND);
         return;
@@ -873,7 +987,7 @@ void configure(MeshHost* host) {
 
     // Set before create() because backends use host functions there
     host->api = api;
-    void* backend = api->create(host);
+    void* backend = createBackend(api, host);
     if (backend == nullptr) {
         host->api = nullptr;
         setStateLocked(host, MESH_STATE_ERROR);
@@ -883,7 +997,7 @@ void configure(MeshHost* host) {
     const RadioModulation modulation = usesLora(host->radio) ? RADIO_MODULATION_LORA : RADIO_MODULATION_ESPNOW;
     if (getRadioProfile(api, backend, host->appliedRegion, modulation, preset, backendSettings.radio_settings, &host->profile) != ERROR_NONE) {
         LOG_E(TAG, "Backend %s doesn't support region %s with preset %u", api->id, radio_region_to_string(host->appliedRegion), (unsigned)preset);
-        api->destroy(backend);
+        destroyBackend(api, backend);
         host->api = nullptr;
         setStateLocked(host, MESH_STATE_ERROR);
         return;
@@ -915,11 +1029,27 @@ void configure(MeshHost* host) {
     resubmitPending(host);
 }
 
+/** Reads a message that isn't in the buffer anymore on the file operations task. Must be called without the global lock. */
+bool getStored(MeshHost* host, uint32_t seq, MeshMessage* message) {
+    lock();
+    const bool inBuffer = !host->store.needsRead(seq);
+    const bool found = inBuffer && host->store.get(seq, message) == ERROR_NONE;
+    unlock();
+    if (inBuffer) {
+        return found;
+    }
+    bool read = false;
+    runFileWork([&] {
+        lock();
+        read = host->store.get(seq, message) == ERROR_NONE;
+        unlock();
+    });
+    return read;
+}
+
 void sendStored(MeshHost* host, uint32_t seq) {
     MeshMessage message;
-    lock();
-    const bool found = host->store.get(seq, &message) == ERROR_NONE;
-    unlock();
+    const bool found = getStored(host, seq, &message);
     if (!found || message.delivery != MESH_DELIVERY_QUEUED) {
         return;
     }
@@ -1025,8 +1155,8 @@ void onTxEvent(MeshHost* host, const RadioTxEvent& event) {
             host->framesSent++;
             if (seq != 0) {
                 lock();
-                MeshMessage message;
-                if (host->store.get(seq, &message) == ERROR_NONE && message.delivery == MESH_DELIVERY_QUEUED) {
+                MeshDeliveryState delivery;
+                if (host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery == MESH_DELIVERY_QUEUED) {
                     setDelivery(host, seq, MESH_DELIVERY_SENT);
                 }
                 unlock();
@@ -1140,7 +1270,11 @@ void tick(MeshHost* host) {
         host->api->on_tick(host->backend);
     }
     lock();
-    host->store.flushIfNeeded(getMillis(), FLUSH_MAX_AGE_MS);
+    if (host->store.shouldFlush(getMillis(), FLUSH_MAX_AGE_MS)) {
+        host->storeFlushPending = true;
+    }
+    // Writes that couldn't be queued are tried again
+    queueHostWrites(host);
     // Counts that couldn't be stored are tried again
     queueUnreadFlush();
     unlock();
@@ -1180,7 +1314,12 @@ int32_t threadMain(void* context) {
 // region Service lifecycle
 
 void* createService(const ServiceManifest*) {
-    return tt::newObject<MeshHost>();
+    auto* host = tt::newObject<MeshHost>();
+    if (host != nullptr) {
+        // The service thread adds messages, and it can't access files
+        host->store.setFlushWhenFull(false);
+    }
+    return host;
 }
 
 void destroyService(const ServiceManifest*, void* data) {
@@ -1340,6 +1479,10 @@ error_t onStart(ServiceInstance*, void* data) {
 
     host->running = true;
     host->thread = thread_alloc_full("mesh", THREAD_STACK_SIZE, threadMain, host, -1);
+    if (host->thread != nullptr) {
+        // Every file access of the service thread runs on the file operations task, which has its stack in internal RAM
+        thread_set_stack_external(host->thread, true);
+    }
     if (host->thread == nullptr || thread_start(host->thread) != ERROR_NONE) {
         host->running = false;
         if (host->thread != nullptr) {
@@ -1960,6 +2103,10 @@ void mesh_host_advert_heard(MeshHost* host, const MeshAddress* address, const ch
     }
     emitFrame(host->state, MESH_FRAME_ADVERT, 0, rssi, snr, address, name);
     unlock();
+}
+
+error_t mesh_host_run_file_work(MeshHost*, void (*work)(void* context), void* context) {
+    return runFileWork([work, context] { work(context); }) ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 error_t mesh_host_get_data_path(MeshHost* host, const char* child_path, char* out_path, size_t out_path_size) {

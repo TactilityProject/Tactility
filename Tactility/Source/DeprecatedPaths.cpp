@@ -2,7 +2,7 @@
 
 #include <app/manifest.h>
 
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/sdcard.h>
@@ -60,12 +60,12 @@ std::string getUserHomePath() {
 
 std::string getAppInstallPath(const std::string& appId) {
     assert(app_manifest_id_is_valid(appId.c_str()));
-    return std::format("{}/{}", getAppInstallPath(), appId);
+    return tt::string::format("%s/%s", getAppInstallPath().c_str(), appId.c_str());
 }
 
 std::string getAppUserPath(const std::string& appId) {
     assert(app_manifest_id_is_valid(appId.c_str()));
-    return std::format("{}/appdata/{}", getDataPath(), appId);
+    return tt::string::format("%s/appdata/%s", getDataPath().c_str(), appId.c_str());
 }
 
 }

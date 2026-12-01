@@ -4,12 +4,14 @@
 #include <sdkconfig.h>
 #endif
 
+#include <Tactility/i18n/LanguagePack.h>
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
 #include <service/manager.h>
 #include <Tactility/settings/RadioSettings.h>
 
 #include <generated_assets.h>
+#include <sound/module.h>
 #include <location/module.h>
 #include <app_hub/module.h>
 #include <development/module.h>
@@ -73,9 +75,13 @@ static const DevelopmentRemoteUiHandlers remoteUiHandlers = {
 // region Default services
 namespace service {
     // Primary
-    namespace audio { extern const ServiceManifest manifest; }
+    namespace sound { extern const ServiceManifest manifest; }
     namespace buttonactions { extern const ::ServiceManifest manifest; }
+    namespace firmwareupdate { extern const ::ServiceManifest manifest; }
     namespace gpstime { extern const ServiceManifest manifest; }
+#ifdef TT_LANGUAGE_PACKS
+    namespace languagepack { extern const ::ServiceManifest manifest; }
+#endif
 #ifdef ESP_PLATFORM
     namespace rtctime { extern const ServiceManifest manifest; }
 #endif
@@ -85,8 +91,10 @@ namespace service {
 // endregion
 
 void registerAndStartServices() {
+    // Started after the devices of the device tree, so only devices that are connected later are switched to
+    check(module_ensure_started(&sound_module) == ERROR_NONE);
     if (device_exists_of_type(&AUDIO_STREAM_TYPE)) {
-        addService(service::audio::manifest);
+        addService(service::sound::manifest);
     }
     if (device_exists_of_type(&BUTTON_TYPE)) {
         check(service_manager_add(&service::buttonactions::manifest, true) == ERROR_NONE);
@@ -97,6 +105,12 @@ void registerAndStartServices() {
     app_hub_configure_certificate(reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
     check(module_ensure_started(&location_module) == ERROR_NONE);
     check(module_ensure_started(&app_hub_module) == ERROR_NONE);
+#if !defined(ESP_PLATFORM) || defined(CONFIG_TT_APP_HUB_ONLINE)
+    check(service_manager_add(&service::firmwareupdate::manifest, true) == ERROR_NONE);
+#endif
+#ifdef TT_LANGUAGE_PACKS
+    check(service_manager_add(&service::languagepack::manifest, true) == ERROR_NONE);
+#endif
     // Before the mesh service starts, as it needs the region to turn on the radio
     settings::radio::applyRegion();
     check(module_ensure_started(&mesh_module) == ERROR_NONE);

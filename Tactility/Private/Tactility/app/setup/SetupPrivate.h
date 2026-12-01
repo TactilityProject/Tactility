@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Tactility/app/timezone/TimeZoneView.h>
+#include <Tactility/i18n/AppTranslations.h>
 #include <Tactility/app/wifimanage/WifiManagePrivate.h>
 
 #include <localisation/localisation.h>
@@ -46,8 +47,12 @@ enum class Phase {
 };
 
 struct StepConfiguration {
+    /** Identifies the step when the steps are made again, as the title is translated */
+    const char* id = "";
     tt::std::string title {};
     tt::std::string description {};
+    /** Optional: the text of the Continue button of the intro page, e.g. "Retry" after the step failed */
+    tt::std::string continueLabel {};
     ::std::function<void()> run = nullptr;
     /** Optional: shows the page that the step ends on, when coming back from the next step. Called on the LVGL thread. */
     ::std::function<void()> showLast = nullptr;
@@ -77,10 +82,12 @@ struct StepConfiguration {
 
 struct Context {
     uint32_t appInstanceId;
-    /** The translations of the Setup app, open while it runs */
-    ::L10nDomain* l10nDomain = nullptr;
 
-    Phase phase = LANGUAGE_SELECTION ? Phase::Language : Phase::Welcome;
+    Phase phase = Phase::Welcome;
+    /** The setup completed before, and shows the steps that changed since */
+    bool isUpdate = false;
+    /** The ids of the steps that weren't completed in their latest version, see loadPendingSteps() */
+    tt::std::vector<const char*> pendingSteps;
     size_t stepIndex = 0;
     tt::std::vector<StepConfiguration> steps;
     /** The page that picks the language: its choices are the language names and its choice the picked language */
@@ -93,6 +100,21 @@ struct Context {
     ::std::function<void(int32_t)> onLanguagePicked = nullptr;
     /** The number of the latest language pick, so a failure of an older one doesn't replace a newer choice. Guarded by the LVGL lock. */
     uint32_t languageRequest = 0;
+    /** The settings::Language that is set. Guarded by the LVGL lock. */
+    int32_t activeLanguage = 0;
+    /**
+     * The settings::Language that was picked, whose language pack isn't installed yet, or -1.
+     * The language pack step after the Wi-Fi step downloads it and sets the language. Guarded by the LVGL lock.
+     */
+    int32_t pendingPackLanguage = -1;
+    /** A language was picked with a key, so the page that shows it again moves the focus to Continue. Guarded by the LVGL lock. */
+    bool focusContinue = false;
+    /** What the language pack step shows instead of its question, e.g. its progress or an error. Guarded by the LVGL lock. */
+    tt::std::string packStatus;
+    /** Set while a language pack is installed or the language is set, which disables the buttons. Guarded by the LVGL lock. */
+    bool busy = false;
+    /** The progress of the language pack download in percent, or -1 when it isn't known. Guarded by the LVGL lock. */
+    int32_t packProgress = -1;
     uint32_t pendingStepDialogId = 0;
 
     // Valid while the window is shown
@@ -101,6 +123,9 @@ struct Context {
     lv_obj_t* contentInner = nullptr;
     lv_obj_t* titleLabel = nullptr;
     lv_obj_t* descriptionLabel = nullptr;
+    /** Below the description while the Setup is busy: a spinner, and a progress bar when the progress is known */
+    lv_obj_t* progressView = nullptr;
+    lv_obj_t* progressBar = nullptr;
     lv_obj_t* backButton = nullptr;
     lv_obj_t* skipButton = nullptr;
     lv_obj_t* continueButton = nullptr;
@@ -131,11 +156,23 @@ struct Context {
     ::std::unique_ptr<timezone::TimeZoneView> timeZoneView;
     // The time zone picked on the time zone page, guarded by the LVGL lock
     ::std::string timeZoneName;
-    ::std::string timeZoneCode;
 };
+
+// Setup.cpp
+
+/** @return true when this device has the step with @a id */
+bool isStepAvailable(const char* id);
+/** @return true when the step with @a id is available and wasn't completed in its latest version */
+bool isStepShown(const Context* ctx, const char* id);
 
 // SetupCompletion.cpp
 
+/**
+ * @param[out] pending the ids of the available steps that weren't completed in their latest version
+ * @return false when the setup never completed
+ */
+bool loadPendingSteps(tt::std::vector<const char*>& pending);
+/** Saves the latest version of each available step as completed */
 void markCompleted();
 
 // SetupLayout.cpp
@@ -162,8 +199,9 @@ void renderWifi(Context* ctx);
 } // namespace
 
 namespace tt::app::setup {
-inline ::L10nDomain* getL10nDomain(const Context* ctx) { return ctx->l10nDomain; }
-inline ::L10nDomain* getL10nDomain(const Context& ctx) { return ctx.l10nDomain; }
+// The Setup app's domain is open while it runs, see AppTranslations.h
+inline ::L10nDomain* getL10nDomain(const Context*) { return i18n::getAppDomain("setup"); }
+inline ::L10nDomain* getL10nDomain(const Context&) { return i18n::getAppDomain("setup"); }
 }
 
 // Texts are translated with the domain of the Context that is named ctx

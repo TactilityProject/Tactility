@@ -118,5 +118,107 @@ msgstr "Veille"
 msgid "Suspend"
 msgstr "Suspendre"
 
+msgid "Reboot"
+msgstr "Redémarrer"
+
 msgid "Power off"
 msgstr "Éteindre"
+
+msgid "Enter filename"
+msgstr "Saisissez le nom du fichier"
+
+msgid "Can't select this"
+msgstr "Impossible de sélectionner ceci"
+
+msgid "Failed to open the folder"
+msgstr "Impossible d'ouvrir le dossier"
+
+msgid "Add repository"
+msgstr "Ajouter un dépôt"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Les applications d'un dépôt tiers ne sont pas vérifiées par le projet Tactility. Elles peuvent contenir des logiciels malveillants qui volent vos données ou endommagent votre appareil. N'ajoutez qu'un dépôt de confiance."
+
+msgid "Continue"
+msgstr "Continuer"
+
+msgid "The address must start with https://"
+msgstr "L'adresse doit commencer par https://"
+
+msgid "The address of the repository, starting with https://"
+msgstr "L'adresse du dépôt, commençant par https://"
+
+msgid "The change could not be saved."
+msgstr "La modification n'a pas pu être enregistrée."
+
+msgid "There is no room for more repositories."
+msgstr "Il n'y a plus de place pour d'autres dépôts."
+
+msgid "Third party apps"
+msgstr "Applications tierces"
+
+msgid "This repository is in the list already."
+msgstr "Ce dépôt est déjà dans la liste."
+
+msgid "App Hub Repositories"
+msgstr "Dépôts App Hub"
+
+msgid "Tactility update available"
+msgstr "Mise à jour de Tactility disponible"
+
+msgid "Version {} is ready to install"
+msgstr "La version {} est prête à être installée"
+
+msgid "Language pack"
+msgstr "Pack de langue"
+
+msgid "Download"
+msgstr "Télécharger"
+
+msgid "Downloading..."
+msgstr "Téléchargement..."
+
+msgid "Preparing fonts..."
+msgstr "Préparation des polices..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Le pack de langue n'a pas pu être téléchargé."
+
+msgid "The downloaded language pack is damaged."
+msgstr "Le pack de langue téléchargé est endommagé."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Stockage insuffisant : {} Mo nécessaires et {} Mo libres."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "Les polices de la langue n'ont pas pu être préparées."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} nécessite un pack de langue. Le télécharger ?"
+
+msgid "{} language pack"
+msgstr "Pack de langue {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Connectez-vous au Wi-Fi pour télécharger le pack de langue."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Téléchargement du pack de langue : {} %"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "Le pack de langue a été mis à jour. Touchez pour redémarrer."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Le pack de langue n'a pas pu être téléchargé. Touchez pour réessayer."
+
+msgid "The task could not be started. Try again."
+msgstr "La tâche n'a pas pu démarrer. Réessayez."
+
+msgid "The language could not be saved."
+msgstr "La langue n'a pas pu être enregistrée."
+
+msgid "The Fonts app could not be opened."
+msgstr "L'app Polices n'a pas pu être ouverte."
+
+msgid "The settings could not be saved."
+msgstr "Les réglages n'ont pas pu être enregistrés."

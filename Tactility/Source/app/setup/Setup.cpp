@@ -1,8 +1,15 @@
 #include <Tactility/app/setup/Setup.h>
 
+#include <Tactility/i18n/AppTranslations.h>
+#include <Tactility/i18n/LanguagePack.h>
+#include <Tactility/i18n/LanguageSwitch.h>
 #include <Tactility/i18n/Localisation.h>
+#include <Tactility/lvgl/FontCache.h>
+#include <Tactility/lvgl/FontSizes.h>
+#include <Tactility/lvgl/Fonts.h>
 #include <lvgl_window_manager/system_bars.h>
 #include <Tactility/settings/Language.h>
+#include <Tactility/settings/SystemSettings.h>
 #include <Tactility/settings/Time.h>
 
 #include <app/event.h>
@@ -26,11 +33,14 @@
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
+#include <lvgl/widgets/spinner.h>
 #include <lvgl/widgets/step_indicator.h>
 #include <lvgl/widgets/text_button.h>
 #include <lvgl.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <string_view>
 #include <strings.h>
 
@@ -129,13 +139,31 @@ void showEndOfStep(Context* ctx, size_t index) {
     }
 }
 
+/** Shows the question of the language pack step again instead of its error, e.g. after the Wi-Fi was changed. Runs on the LVGL thread. */
+void clearPackError(Context* ctx) {
+    lvgl_lock();
+    const bool hadError = !ctx->busy && !ctx->packStatus.empty();
+    if (hadError) {
+        ctx->packStatus.clear();
+    }
+    lvgl_unlock();
+    if (hadError) {
+        ctx->rebuildSteps();
+    }
+}
+
 void onBackClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // The work of a step runs, e.g. the install of a language pack
+    if (ctx->busy) {
+        return;
+    }
+    clearPackError(ctx);
     switch (ctx->phase) {
         case Phase::Language:
             break;
         case Phase::Welcome:
-            if (LANGUAGE_SELECTION) {
+            if (isStepShown(ctx, "language")) {
                 ctx->phase = Phase::Language;
                 lvgl_lock();
                 renderCurrent(ctx);
@@ -157,13 +185,25 @@ void onBackClicked(lv_event_t* event) {
             }
             break;
         case Phase::Done:
-            showEndOfStep(ctx, ctx->steps.size() - 1);
+            // An update can leave no configuration steps, e.g. when only the language step changed
+            if (ctx->steps.empty()) {
+                ctx->phase = Phase::Welcome;
+                lvgl_lock();
+                renderCurrent(ctx);
+                lvgl_unlock();
+            } else {
+                showEndOfStep(ctx, ctx->steps.size() - 1);
+            }
             break;
     }
 }
 
 void onSkipClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // The work of a step runs, e.g. the install of a language pack
+    if (ctx->busy) {
+        return;
+    }
     if (ctx->phase == Phase::StepIntro || ctx->phase == Phase::StepChoice || ctx->phase == Phase::WifiSetup) {
         advanceTo(ctx, ctx->stepIndex + 1);
     }
@@ -171,6 +211,10 @@ void onSkipClicked(lv_event_t* event) {
 
 void onContinueClicked(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // The work of a step runs, e.g. the install of a language pack
+    if (ctx->busy) {
+        return;
+    }
     switch (ctx->phase) {
         case Phase::Language:
             ctx->phase = Phase::Welcome;
@@ -195,12 +239,22 @@ void onContinueClicked(lv_event_t* event) {
             ctx->steps[ctx->stepIndex].run();
             break;
         case Phase::WifiSetup:
+            // With the Wi-Fi that was just set up, a download that failed before can work
+            clearPackError(ctx);
             advanceTo(ctx, ctx->stepIndex + 1);
             break;
         case Phase::Done: {
             // Queued after the changes of the steps, so the marker is only saved once they were
             const auto appInstanceId = ctx->appInstanceId;
-            runOnAppTask(ctx, [appInstanceId] {
+            runOnAppTask(ctx, [ctx, appInstanceId] {
+                // Read here, after a language pick that was queued before this ran
+                lvgl_lock();
+                const bool languageNotSaved = ctx->pendingPackLanguage >= 0;
+                lvgl_unlock();
+                // The language of a pack that wasn't installed was only shown in the Setup
+                if (languageNotSaved) {
+                    localisation_set_locale(settings::toString(settings::getLanguage()).c_str());
+                }
                 markCompleted();
                 app_event_emit_close(appInstanceId);
             });
@@ -252,6 +306,20 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_width(ctx->descriptionLabel, LV_PCT(80));
     lv_obj_set_style_text_align(ctx->descriptionLabel, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ctx->descriptionLabel, LV_LABEL_LONG_WRAP);
+
+    // A language pack is installed or the language is set
+    ctx->progressView = lv_obj_create(ctx->contentInner);
+    lv_obj_remove_style_all(ctx->progressView);
+    lv_obj_set_size(ctx->progressView, LV_PCT(80), LV_SIZE_CONTENT);
+    // The progress bar with the spinner at its right, or the spinner alone when the progress isn't known
+    lv_obj_set_flex_flow(ctx->progressView, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(ctx->progressView, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(ctx->progressView, LV_DPX(8), LV_STATE_DEFAULT);
+    ctx->progressBar = lv_bar_create(ctx->progressView);
+    lv_obj_set_flex_grow(ctx->progressBar, 1);
+    lv_bar_set_range(ctx->progressBar, 0, 100);
+    lvgl_spinner_create(ctx->progressView);
+    lv_obj_set_hidden(ctx->progressView, true);
 
     // The choices of a step: one can be picked, and they wrap to more lines on narrow screens
     ctx->choiceChips = lv_obj_create(ctx->contentInner);
@@ -335,6 +403,8 @@ void destroyWidgets(void* userData) {
     ctx->contentInner = nullptr;
     ctx->titleLabel = nullptr;
     ctx->descriptionLabel = nullptr;
+    ctx->progressView = nullptr;
+    ctx->progressBar = nullptr;
     ctx->backButton = nullptr;
     ctx->skipButton = nullptr;
     ctx->continueButton = nullptr;
@@ -346,81 +416,323 @@ void destroyWidgets(void* userData) {
     ctx->timeZoneView->destroyWidgets();
 }
 
+/** Shows the current page again, after the steps were rebuilt. Runs on the app task. */
+void renderAgain(Context* ctx) {
+    ctx->rebuildSteps();
+    lvgl_lock();
+    if (ctx->titleLabel != nullptr) {
+        renderCurrent(ctx);
+    }
+    lvgl_unlock();
+}
+
+void setPackStatus(Context* ctx, const char* status, bool busy) {
+    lvgl_lock();
+    ctx->packStatus = status;
+    ctx->busy = busy;
+    lvgl_unlock();
+    renderAgain(ctx);
+}
+
+/** The fonts decide how the names of the languages are shown, see lvgl::getLanguageName(). Requires the LVGL lock. */
+void updateLanguageNames(Context* ctx) {
+    for (size_t i = 0; i < ctx->languageOrder.size(); i++) {
+        ctx->languageStep.choices[i] = lvgl::getLanguageName(static_cast<settings::Language>(ctx->languageOrder[i]));
+    }
+}
+
+/** Sets the language and loads its fonts, which restarts LVGL when they change. Runs on the app task. */
+/** @param[in] request the languageRequest of the pick that set it, or 0 when it wasn't picked */
+bool applyLanguage(Context* ctx, settings::Language language, uint32_t request = 0) {
+    lvgl_lock();
+    ctx->busy = true;
+    lvgl_unlock();
+#ifdef TT_LANGUAGE_PACKS
+    if (const char* locale = i18n::getLanguagePackLocale(language)) {
+        i18n::loadLanguagePackCatalogs(locale);
+    }
+#endif
+    // The domains read the catalogs of the new locale from the pack when it's set
+    const bool switched = i18n::switchLanguage(language);
+    const auto current = settings::getLanguage();
+    lvgl_lock();
+    ctx->activeLanguage = static_cast<int32_t>(current);
+    updateLanguageNames(ctx);
+    for (size_t i = 0; i < ctx->languageOrder.size(); i++) {
+        // A language that was picked after this one keeps its selection
+        if (ctx->languageOrder[i] == ctx->activeLanguage && !switched && (request == 0 || request == ctx->languageRequest)) {
+            ctx->languageStep.choice = static_cast<int32_t>(i);
+        }
+    }
+    ctx->busy = false;
+    lvgl_unlock();
+    return switched;
+}
+
+#ifdef TT_LANGUAGE_PACKS
+
+/**
+ * Shows the Setup in a language whose pack isn't installed, with the catalogs and fonts of the firmware.
+ * The language isn't saved: the language pack step after the Wi-Fi step installs the pack and saves it. Runs on the app task.
+ */
+void showSetupInLanguage(Context* ctx, settings::Language language) {
+    const char* locale = i18n::getLanguagePackLocale(language);
+    i18n::loadLanguageSetupCatalogs(locale);
+    // Adds the Setup catalogs to the domains, which reads no files
+    i18n::reopenAppDomains();
+    lvgl_lock();
+    ctx->pendingPackLanguage = static_cast<int32_t>(language);
+    lvgl_unlock();
+    localisation_set_locale(locale);
+    renderAgain(ctx);
+}
+
+std::string formatMegabytes(uint64_t bytes) {
+    char text[16];
+    snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+
+/** Downloads and installs the pack, showing the progress. Runs on the app task. @return false when it failed, which is shown */
+bool downloadPack(Context* ctx, const char* locale, const i18n::LanguagePackInfo& info) {
+    const auto fonts = lvgl::getFontConfiguration();
+    const auto sizes = lvgl::getLanguageFontSizes(fonts.defaultSize, info.minFontSize, info.largeFont);
+    setPackStatus(ctx, tr("Downloading..."), true);
+    // A pack on a storage card needs no description, the size of the archive on the CDN does
+    size_t archiveSize = 0;
+    if (!i18n::isLanguagePackOnStorage(locale)) {
+        i18n::LanguagePackDownload download;
+        if (i18n::fetchLanguagePackDownload(locale, ctx->eventGroup, 0) != ERROR_NONE || !i18n::getLanguagePackDownload(locale, download)) {
+            setPackStatus(ctx, tr("The language pack could not be downloaded."), false);
+            return false;
+        }
+        archiveSize = download.size;
+    }
+    uint64_t needed = 0;
+    uint64_t available = 0;
+    if (!i18n::hasLanguagePackSpace(archiveSize, i18n::estimateLanguagePackFontCacheSize(info.glyphs, sizes, lvgl::getGeneratedFontBpp()), needed, available)) {
+        setPackStatus(ctx, i18n::format(tr("Not enough storage: {} MB is needed and {} MB is free."), { formatMegabytes(needed), formatMegabytes(available) }).c_str(), false);
+        return false;
+    }
+    lvgl_lock();
+    ctx->packProgress = 0;
+    lvgl_unlock();
+    setPackStatus(ctx, tr("Downloading..."), true);
+    const error_t error = i18n::installLanguagePack(locale, ctx->eventGroup, 0, [ctx](size_t done, size_t total) {
+        const auto percent = static_cast<int32_t>(total > 0 ? static_cast<uint64_t>(done) * 100 / total : 0);
+        lvgl_lock();
+        ctx->packProgress = percent;
+        if (ctx->progressBar != nullptr) {
+            lv_bar_set_value(ctx->progressBar, percent, LV_ANIM_OFF);
+        }
+        lvgl_unlock();
+    });
+    // Making the fonts has no progress
+    lvgl_lock();
+    ctx->packProgress = -1;
+    lvgl_unlock();
+    if (error != ERROR_NONE) {
+        setPackStatus(ctx, error == ERROR_NOT_SUPPORTED ? tr("The downloaded language pack is damaged.") : tr("The language pack could not be downloaded."), false);
+        return false;
+    }
+    return true;
+}
+
+/** Downloads the pack of the pending language and sets the language. Runs on the app task. */
+void installPendingPack(Context* ctx) {
+    lvgl_lock();
+    const int32_t pending = ctx->pendingPackLanguage;
+    lvgl_unlock();
+    if (pending < 0) {
+        setPackStatus(ctx, "", false);
+        return;
+    }
+    const auto language = static_cast<settings::Language>(pending);
+    const char* locale = i18n::getLanguagePackLocale(language);
+    i18n::LanguagePackInfo info;
+    if (locale == nullptr || !i18n::getLanguagePackInfo(locale, info)) {
+        setPackStatus(ctx, "", false);
+        return;
+    }
+    // A retry after the language couldn't be set uses the pack that was installed
+    if (!i18n::isLanguagePackInstalled(locale) && !downloadPack(ctx, locale, info)) {
+        return;
+    }
+    setPackStatus(ctx, tr("Preparing fonts..."), true);
+    // The Setup shows the locale already, so setting it doesn't read the catalogs of the pack that was just installed
+    i18n::refreshAppDomains();
+    if (!applyLanguage(ctx, language)) {
+        // The step stays, so it can be retried or skipped, which keeps the saved language
+        LOG_E(TAG, "Failed to set the language after installing its pack");
+        setPackStatus(ctx, tr("The fonts of the language could not be prepared."), false);
+        return;
+    }
+    // The step is removed with the pending language, so the step after it becomes the current one
+    lvgl_lock();
+    ctx->pendingPackLanguage = -1;
+    ctx->packStatus.clear();
+    lvgl_unlock();
+    ctx->rebuildSteps();
+    advanceTo(ctx, ctx->stepIndex);
+}
+
+#endif
+
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
     ctx.appInstanceId = appInstanceId;
-    ctx.l10nDomain = i18n::openDomain("setup");
-    // Whether the location step enabled location services, which is not the case when it was skipped
-    bool locationEnabled = false;
-    ctx.timeZoneView = ::std::make_unique<timezone::TimeZoneView>([&ctx](const ::std::string& name, const ::std::string& code) {
+    // Reads a file
+    ctx.isUpdate = loadPendingSteps(ctx.pendingSteps);
+    ctx.phase = isStepShown(&ctx, "language") ? Phase::Language : Phase::Welcome;
+    // Whether the location step enabled location services, which is not the case when it was skipped.
+    // Without the location step it's the saved setting. Reads a file.
+    bool locationEnabled = !isStepShown(&ctx, "location") && location_is_enabled();
+    // The choice of the location step that was saved before the Setup ran, e.g. before an update, or -1. Reads a file.
+    int32_t savedLocationChoice = -1;
+    if (location_is_configured()) {
+        if (!location_is_enabled()) {
+            savedLocationChoice = 2;
+        } else {
+            savedLocationChoice = location_get_precision() == LOCATION_PRECISION_APPROXIMATE ? 1 : 0;
+        }
+    }
+    ctx.timeZoneView = ::std::make_unique<timezone::TimeZoneView>([&ctx](const ::std::string& name, const ::std::string&) {
         ctx.timeZoneName = name;
-        ctx.timeZoneCode = code;
         if (ctx.continueButton != nullptr) {
             lv_obj_remove_state(ctx.continueButton, LV_STATE_DISABLED);
         }
     });
+    // A time zone that was saved before the Setup ran, e.g. before an update, is picked and shown. Reads files.
+    if (settings::hasTimeZone()) {
+        ctx.timeZoneName = settings::getTimeZoneName();
+        if (!ctx.timeZoneName.empty()) {
+            ctx.timeZoneView->preselect(ctx.timeZoneName);
+        }
+    }
 
     // The texts of the steps are in the language that is set, so they are made again when it changes
+    const auto activeLanguage = settings::getLanguage();
+    ctx.activeLanguage = static_cast<int32_t>(activeLanguage);
     ::std::vector<int32_t> languages;
     for (int32_t i = 0; i < static_cast<int32_t>(settings::Language::count); i++) {
-        languages.push_back(i);
+        if (settings::isLanguageAvailable(static_cast<settings::Language>(i), false)) {
+            languages.push_back(i);
+        }
     }
-    ::std::ranges::sort(languages, [](int32_t a, int32_t b) {
-        return strcasecmp(settings::getDisplayName(static_cast<settings::Language>(a)), settings::getDisplayName(static_cast<settings::Language>(b))) < 0;
+    // Sorted by the name in the language, which doesn't depend on the fonts
+    auto displayName = [](int32_t language) {
+        return settings::getDisplayName(static_cast<settings::Language>(language));
+    };
+    ::std::ranges::sort(languages, [&displayName](int32_t a, int32_t b) {
+        return strcasecmp(displayName(a), displayName(b)) < 0;
     });
+    // A saved language whose pack isn't installed, e.g. after an update from a firmware that had the language built in, is
+    // picked and shown with the texts of the firmware, and its pack is downloaded after the Wi-Fi step
+    int32_t pickedLanguage = static_cast<int32_t>(activeLanguage);
+#ifdef TT_LANGUAGE_PACKS
+    settings::SystemSettings savedSettings;
+    if (settings::loadSystemSettings(savedSettings) && savedSettings.language != activeLanguage) {
+        const char* locale = i18n::getLanguagePackLocale(savedSettings.language);
+        if (locale != nullptr && settings::isLanguageAvailable(savedSettings.language, false) && !i18n::isLanguagePackUsable(locale)) {
+            pickedLanguage = static_cast<int32_t>(savedSettings.language);
+        }
+    }
+#endif
+    lvgl_lock();
     for (const auto language : languages) {
         ctx.languageOrder.push_back(language);
-        ctx.languageStep.choices.emplace_back(settings::getDisplayName(static_cast<settings::Language>(language)));
-        if (language == static_cast<int32_t>(settings::getLanguage())) {
+        ctx.languageStep.choices.emplace_back(lvgl::getLanguageName(static_cast<settings::Language>(language)));
+        if (language == pickedLanguage) {
             ctx.languageStep.choice = static_cast<int32_t>(ctx.languageOrder.size()) - 1;
         }
     }
-    ctx.rebuildSteps = [&ctx, &locationEnabled] {
-        tt::std::vector<StepConfiguration> steps = {
-            {
+    lvgl_unlock();
+    ctx.rebuildSteps = [&ctx, &locationEnabled, savedLocationChoice] {
+        tt::std::vector<StepConfiguration> steps;
+        if (isStepShown(&ctx, "wifi")) {
+            steps.push_back({
+                .id = "wifi",
                 .title = tr("Wi-Fi Setup"),
                 .description = tr("Let's connect to a Wi-Fi access point."),
                 .run = [&ctx] { enterWifiSetup(&ctx); },
                 .showLast = [&ctx] { enterWifiSetup(&ctx); }
-            }
-        };
+            });
+        }
 
-        steps.push_back({
-            .title = tr("Location Services"),
-            .description = tr("Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"),
-            .run = [&ctx, &locationEnabled] {
-                // The order of the choices: precise, approximate, disabled
-                const int32_t choice = ctx.steps[ctx.stepIndex].choice;
-                locationEnabled = choice == 0 || choice == 1;
-                if (locationEnabled) {
-                    location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
-                    location_set_enabled(true);
-                } else {
-                    location_set_enabled(false);
+#ifdef TT_LANGUAGE_PACKS
+        // A picked language whose pack must be downloaded, which needs the Wi-Fi of the step before
+        lvgl_lock();
+        const int32_t pendingPackLanguage = ctx.pendingPackLanguage;
+        const tt::std::string packStatus = ctx.packStatus;
+        const bool packBusy = ctx.busy;
+        lvgl_unlock();
+        i18n::LanguagePackInfo packInfo;
+        if (pendingPackLanguage >= 0 && i18n::getLanguagePackInfo(i18n::getLanguagePackLocale(static_cast<settings::Language>(pendingPackLanguage)), packInfo)) {
+            // The size of the pack is in its description on the CDN, which is only downloaded when the step runs
+            const auto question = i18n::format(tr("{} needs a language pack. Download it?"), {
+                settings::getDisplayName(static_cast<settings::Language>(pendingPackLanguage))
+            });
+            steps.push_back({
+                .id = "languagepack",
+                .title = tr("Language pack"),
+                .description = packStatus.empty() ? tt::std::string(question.c_str()) : packStatus,
+                // A status that isn't shown while busy is an error
+                .continueLabel = packStatus.empty() || packBusy ? tt::std::string() : tt::std::string(tr("Retry")),
+                .run = [&ctx] {
+                    // Runs on the LVGL thread. The step is busy before the install is queued, so it can't be left meanwhile.
+                    ctx.busy = true;
+                    renderCurrent(&ctx);
+                    // Downloads and makes fonts, which block
+                    runOnAppTask(&ctx, [&ctx] { installPendingPack(&ctx); });
                 }
-                advanceTo(&ctx, ctx.stepIndex + 1);
-            },
-            .content = StepConfiguration::Content::Choice,
-            .choiceTitle = tr("App location access:"),
-            .choices = { tr("Precise"), tr("Approximate"), tr("Disabled") }
-        });
+            });
+        }
+#endif
+
+        if (isStepShown(&ctx, "location")) {
+            steps.push_back({
+                .id = "location",
+                .title = tr("Location Services"),
+                .description = tr("Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"),
+                .run = [&ctx, &locationEnabled] {
+                    // The order of the choices: precise, approximate, disabled
+                    const int32_t choice = ctx.steps[ctx.stepIndex].choice;
+                    locationEnabled = choice == 0 || choice == 1;
+                    if (locationEnabled) {
+                        location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
+                        location_set_enabled(true);
+                    } else {
+                        location_set_enabled(false);
+                    }
+                    advanceTo(&ctx, ctx.stepIndex + 1);
+                },
+                .content = StepConfiguration::Content::Choice,
+                .choiceTitle = tr("App location access:"),
+                .choices = { tr("Precise"), tr("Approximate"), tr("Disabled") },
+                .choice = savedLocationChoice
+            });
+        }
 
         // Setting the time zone also sets the radio region, as both depend on where the device is
-        steps.push_back({
-            .title = tr("Time Zone"),
-            .description = "",
-            .run = [&ctx] {
-                settings::setTimeZone(ctx.timeZoneName, ctx.timeZoneCode);
-                advanceTo(&ctx, ctx.stepIndex + 1);
-            },
-            .content = StepConfiguration::Content::TimeZones
-        });
-
-        if (device_exists_of_type(&GPS_TYPE)) {
+        if (isStepShown(&ctx, "timezone")) {
             steps.push_back({
-                .title = tr("Time from GPS"),
-                .description = tr("Set time from GPS at boot?"),
+                .id = "timezone",
+                .title = tr("Time Zone"),
+                .description = "",
+                .run = [&ctx] {
+                    settings::setTimeZone(ctx.timeZoneName);
+                    advanceTo(&ctx, ctx.stepIndex + 1);
+                },
+                .content = StepConfiguration::Content::TimeZones
+            });
+        }
+
+        if (isStepShown(&ctx, "satellitetime")) {
+            steps.push_back({
+                .id = "satellitetime",
+                .title = tr("Time from satellite"),
+                .description = tr("Set time from satellite at boot?"),
                 .run = [&ctx] {
                     // The order of the choices: enabled, disabled
                     settings::setGpsTimeSyncAtBoot(ctx.steps[ctx.stepIndex].choice == 0);
@@ -435,7 +747,7 @@ int32_t appMain(int argc, char* argv[]) {
             });
         }
 
-        if (isMeshSupported()) {
+        if (isStepShown(&ctx, "mesh")) {
             // The first choice is "Disabled", followed by the backends
             auto backendIds = ::std::make_shared<tt::std::vector<tt::std::string>>();
             tt::std::vector<tt::std::string> labels = { tr("Disabled") };
@@ -458,6 +770,7 @@ int32_t appMain(int argc, char* argv[]) {
                 }
             }
             steps.push_back({
+                .id = "mesh",
                 .title = "Mesh",
                 .description = tr("Enable Mesh?"),
                 .run = [&ctx, backendIds] {
@@ -478,11 +791,11 @@ int32_t appMain(int argc, char* argv[]) {
             });
         }
         lvgl_lock();
-        // The steps are the same each time, so a choice that was picked is kept at its index
-        if (steps.size() == ctx.steps.size()) {
-            for (size_t i = 0; i < steps.size(); i++) {
-                if (ctx.steps[i].choice >= 0) {
-                    steps[i].choice = ctx.steps[i].choice;
+        // A choice that was picked is kept with its step, also when the language pack step was added or removed
+        for (auto& step : steps) {
+            for (const auto& previous : ctx.steps) {
+                if (strcmp(previous.id, step.id) == 0 && previous.choice >= 0) {
+                    step.choice = previous.choice;
                 }
             }
         }
@@ -490,32 +803,44 @@ int32_t appMain(int argc, char* argv[]) {
         lvgl_unlock();
     };
     ctx.rebuildSteps();
+#ifdef TT_LANGUAGE_PACKS
+    if (pickedLanguage != static_cast<int32_t>(activeLanguage)) {
+        LOG_I(TAG, "The pack of the saved language %s isn't installed", settings::toString(static_cast<settings::Language>(pickedLanguage)).c_str());
+        showSetupInLanguage(&ctx, static_cast<settings::Language>(pickedLanguage));
+    }
+#endif
     ctx.onLanguagePicked = [&ctx](int32_t choice) {
         // Runs on the LVGL thread, which holds the lock
         const uint32_t request = ++ctx.languageRequest;
         // Saving the language reads and writes files, and the texts of the steps are made again in it
         runOnAppTask(&ctx, [&ctx, choice, request] {
-            if (choice >= 0 && choice < static_cast<int32_t>(ctx.languageOrder.size())) {
-                if (!settings::setLanguage(static_cast<settings::Language>(ctx.languageOrder[choice]))) {
-                    // The language that is still set is shown, unless a newer choice was made meanwhile
-                    const auto current = static_cast<int32_t>(settings::getLanguage());
-                    lvgl_lock();
-                    if (request == ctx.languageRequest) {
-                        for (size_t i = 0; i < ctx.languageOrder.size(); i++) {
-                            if (ctx.languageOrder[i] == current) {
-                                ctx.languageStep.choice = static_cast<int32_t>(i);
-                            }
-                        }
-                    }
-                    lvgl_unlock();
-                }
+            if (choice < 0 || choice >= static_cast<int32_t>(ctx.languageOrder.size())) {
+                return;
             }
-            ctx.rebuildSteps();
+            const auto language = static_cast<settings::Language>(ctx.languageOrder[choice]);
             lvgl_lock();
-            if (ctx.titleLabel != nullptr) {
-                renderCurrent(&ctx);
-            }
+            const bool latest = request == ctx.languageRequest;
+            ctx.pendingPackLanguage = -1;
+            ctx.packStatus.clear();
             lvgl_unlock();
+            if (!latest) {
+                return;
+            }
+#ifdef TT_LANGUAGE_PACKS
+            const char* locale = i18n::getLanguagePackLocale(language);
+            if (locale != nullptr && !i18n::isLanguagePackInstalled(locale)) {
+                // A pack on a storage card is installed right away, otherwise it's downloaded after the Wi-Fi step
+                const bool installed = i18n::isLanguagePackOnStorage(locale) && i18n::installLanguagePack(locale, ctx.eventGroup, 0) == ERROR_NONE;
+                if (!installed) {
+                    showSetupInLanguage(&ctx, language);
+                    return;
+                }
+                // The locale can be shown already, from an earlier pick
+                i18n::refreshAppDomains();
+            }
+#endif
+            applyLanguage(&ctx, language, request);
+            renderAgain(&ctx);
         });
     };
 
@@ -569,12 +894,23 @@ int32_t appMain(int argc, char* argv[]) {
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
-    localisation_domain_close(ctx.l10nDomain);
 
     return 0;
 }
 
 } // namespace
+
+bool isStepAvailable(const char* id) {
+    const ::std::string_view name = id;
+    if (name == "language") return LANGUAGE_SELECTION;
+    if (name == "satellitetime") return device_exists_of_type(&GPS_TYPE);
+    if (name == "mesh") return isMeshSupported();
+    return true;
+}
+
+bool isStepShown(const Context* ctx, const char* id) {
+    return ::std::ranges::any_of(ctx->pendingSteps, [id](const char* pending) { return strcmp(pending, id) == 0; });
+}
 
 void start() {
     uint32_t instanceId = 0;

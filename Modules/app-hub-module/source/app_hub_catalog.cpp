@@ -18,7 +18,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <cstdlib>
 #include <memory>
 #include <string_view>
@@ -47,11 +47,11 @@ const char* app_hub_catalog_get_official_url() {
 }
 
 std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page) {
-    return std::format("{}/{}/list-{}-{}.json", base_url, get_version_without_postfix(), app_hub_catalog_get_platform(), page);
+    return tt::string::format("%s/%s/list-%s-%ld.json", base_url.c_str(), get_version_without_postfix().c_str(), app_hub_catalog_get_platform(), static_cast<long>(page));
 }
 
 std::string app_hub_catalog_get_download_url(const std::string& base_url, const std::string& file) {
-    return std::format("{}/{}/{}", base_url, get_version_without_postfix(), file);
+    return tt::string::format("%s/%s/%s", base_url.c_str(), get_version_without_postfix().c_str(), file.c_str());
 }
 
 std::string app_hub_catalog_get_details_file(const std::string& id) {

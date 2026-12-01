@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Standby"
+msgstr "대기"
+
+msgid "Keep awake"
+msgstr "깨어 있기 유지"
+
+msgid "Wake on"
+msgstr "깨우기"
+
+msgid "Standby now"
+msgstr "지금 대기"
+
+msgid "Standby..."
+msgstr "대기..."
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "블루투스"
+
+msgid "Mesh"
+msgstr "메시"
+
+msgid "Keyboard"
+msgstr "키보드"
+
+msgid "Touch"
+msgstr "터치"
+
+msgid "Encoder"
+msgstr "인코더"
+
+msgid "Button"
+msgstr "버튼"
+
+msgid "Display"
+msgstr "디스플레이"

@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid " · largest block {}"
+msgstr " · 최대 블록 {}"
+
+msgid "(unnamed)"
+msgstr "(이름 없음)"
+
+msgid "About"
+msgstr "정보"
+
+msgid "All"
+msgstr "전체"
+
+msgid "Chip"
+msgstr "칩"
+
+msgid "Device"
+msgstr "기기"
+
+msgid "Display"
+msgstr "디스플레이"
+
+msgid "Flash"
+msgstr "플래시"
+
+msgid "Internal"
+msgstr "내부"
+
+msgid "External"
+msgstr "외부"
+
+msgid "RAM"
+msgstr "RAM"
+
+msgid "Low stack first"
+msgstr "스택 적은 순"
+
+msgid "Memory"
+msgstr "메모리"
+
+msgid "Model"
+msgstr "모델"
+
+msgid "Paused"
+msgstr "일시 중지됨"
+
+msgid "Paused tasks"
+msgstr "일시 중지된 작업"
+
+msgid "Priority"
+msgstr "우선순위"
+
+msgid "Ready"
+msgstr "준비됨"
+
+msgid "Ready to run"
+msgstr "실행 대기"
+
+msgid "Running"
+msgstr "실행 중"
+
+msgid "Running now"
+msgstr "현재 실행 중"
+
+msgid "SD card"
+msgstr "SD 카드"
+
+msgid "Software"
+msgstr "소프트웨어"
+
+msgid "Stack minimum"
+msgstr "최소 스택"
+
+msgid "State"
+msgstr "상태"
+
+msgid "Storage"
+msgstr "저장 공간"
+
+msgid "Tasks"
+msgstr "작업"
+
+msgid "Uptime"
+msgstr "가동 시간"
+
+msgid "Vendor"
+msgstr "제조사"
+
+msgid "Version {}"
+msgstr "버전 {}"
+
+msgid "Waiting"
+msgstr "대기 중"
+
+msgid "Waiting for something"
+msgstr "대기 중"
+
+msgid "{} d {} h"
+msgstr "{}일 {}시간"
+
+msgid "{} free of {}"
+msgstr "{} 사용 가능 / {}"
+
+msgid "{} h {} min"
+msgstr "{}시간 {}분"
+
+msgid "{} min"
+msgstr "{}분"
+
+msgid "{} · {} cores"
+msgstr "{} · {}코어"
+
+msgid "Build"
+msgstr "빌드"
+
+msgid "Created"
+msgstr "생성됨"
