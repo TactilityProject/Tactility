@@ -22,7 +22,7 @@ static void print_usage() {
         "  search [query]\n"
         "  updates\n"
         "  info <id>\n"
-        "  install <id>\n"
+        "  install <id>|all\n"
         "  update\n"
         "  remove <id>\n"
         "  repo [list]\n"
@@ -188,22 +188,69 @@ static int command_info(int argc, char* argv[]) {
     return 0;
 }
 
+/** Installs an app that isn't installed, or updates an installed one */
+static error_t install_app(const AppHubApp& app) {
+    const char* id = app.id;
+    printf(app.installed ? "Updating %s...\n" : "Installing %s...\n", id);
+    const error_t error = run_and_wait(id, app_hub_install, APP_HUB_EVENT_INSTALLED);
+    if (error == ERROR_NOT_SUPPORTED) {
+        printf("apphub: %s is not compatible with this device\n", id);
+    } else if (error != ERROR_NONE) {
+        report_error(app.installed ? "update" : "install", error);
+    } else {
+        printf(app.installed ? "Updated %s\n" : "Installed %s\n", id);
+    }
+    return error;
+}
+
+/** Installs the catalog apps that aren't installed, and updates the installed ones that have a newer version */
+static int command_install_all() {
+    size_t count = 0;
+    size_t failed = 0;
+    size_t incompatible = 0;
+    for (const auto& app : search(nullptr)) {
+        if (!app.in_catalog || (app.installed && !app.update_available)) {
+            continue;
+        }
+        count++;
+        const error_t error = install_app(app);
+        if (error == ERROR_NOT_SUPPORTED) {
+            incompatible++;
+        } else if (error != ERROR_NONE) {
+            failed++;
+        }
+    }
+    if (failed > 0) {
+        printf("apphub: %zu of %zu apps failed to install\n", failed, count);
+        return 1;
+    }
+    if (incompatible > 0) {
+        printf("Skipped %zu apps that are not compatible with this device. The others are installed and up to date.\n", incompatible);
+    } else {
+        printf("All apps are installed and up to date\n");
+    }
+    return 0;
+}
+
 static int command_install(int argc, char* argv[]) {
     if (argc != 3) {
-        printf("usage: apphub install <id>\n");
+        printf("usage: apphub install <id>|all\n");
         return 1;
+    }
+    if (strcmp(argv[2], "all") == 0) {
+        return command_install_all();
     }
 
-    printf("Installing %s...\n", argv[2]);
-    const error_t error = run_and_wait(argv[2], app_hub_install, APP_HUB_EVENT_INSTALLED);
-    if (error == ERROR_NOT_FOUND) {
+    AppHubApp app {};
+    if (app_hub_get_app(argv[2], &app) != ERROR_NONE || !app.in_catalog) {
         printf("apphub: %s is not in the catalog\n", argv[2]);
         return 1;
-    } else if (error != ERROR_NONE) {
-        return report_error("install", error);
     }
-    printf("Installed %s\n", argv[2]);
-    return 0;
+    if (app.installed && !app.update_available) {
+        printf("%s is up to date\n", app.id);
+        return 0;
+    }
+    return install_app(app) == ERROR_NONE ? 0 : 1;
 }
 
 static error_t update_all(const char* /*id*/, uint32_t* operation_id) {
