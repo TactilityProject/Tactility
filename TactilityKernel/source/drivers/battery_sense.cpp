@@ -4,17 +4,13 @@
 #include <tactility/driver.h>
 #include <tactility/drivers/adc_controller.h>
 #include <tactility/drivers/battery_sense.h>
+#include <tactility/drivers/battery.h>
 #include <tactility/drivers/power_supply.h>
 
 #include <new>
 
 // Raw-to-millivolt conversion assumes a 12-bit ADC, since the generic ADC API doesn't expose resolution.
 #define ADC_MAX_RAW 4095
-
-// Rough LiPo discharge curve, used to estimate a charge percentage from the sensed voltage since
-// this driver has no calibrated fuel gauge to read one from directly.
-#define BATTERY_MIN_MV 3200
-#define BATTERY_MAX_MV 4200
 
 // The power-supply child's config pointer isn't set; it reads its settings from its parent's config instead.
 #define GET_PARENT_CONFIG(device) ((const BatterySenseConfig*)device_get_parent(device)->config)
@@ -38,12 +34,6 @@ static error_t read_battery_mv(Device* device, int* out_mv) {
     return ERROR_NONE;
 }
 
-static int estimate_capacity_from_mv(int battery_mv) {
-    if (battery_mv <= BATTERY_MIN_MV) return 0;
-    if (battery_mv >= BATTERY_MAX_MV) return 100;
-    return (battery_mv - BATTERY_MIN_MV) * 100 / (BATTERY_MAX_MV - BATTERY_MIN_MV);
-}
-
 static error_t get_property(Device* device, PowerSupplyProperty property, PowerSupplyPropertyValue* out_value) {
     if (property != POWER_SUPPLY_PROP_VOLTAGE && property != POWER_SUPPLY_PROP_CAPACITY) {
         return ERROR_NOT_SUPPORTED;
@@ -55,8 +45,12 @@ static error_t get_property(Device* device, PowerSupplyProperty property, PowerS
         return error;
     }
 
-    out_value->int_value = (property == POWER_SUPPLY_PROP_VOLTAGE) ? battery_mv : estimate_capacity_from_mv(battery_mv);
-    return ERROR_NONE;
+    const auto* config = GET_PARENT_CONFIG(device);
+    if (property == POWER_SUPPLY_PROP_VOLTAGE) {
+        out_value->int_value = battery_mv;
+        return ERROR_NONE;
+    }
+    return battery_get_capacity(config->monitored_battery, battery_mv, &out_value->int_value);
 }
 
 static bool supports_charge_control(Device*) { return false; }

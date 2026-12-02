@@ -10,6 +10,8 @@ extern "C" {
 
 struct Cl32V4PowerConfig {
     uint8_t address;
+    /** The "simple-battery" device used to derive POWER_SUPPLY_PROP_CAPACITY, NULL for a 1S LiPo */
+    struct Device* monitored_battery;
 };
 
 extern struct Driver cl32_v4_power_driver;

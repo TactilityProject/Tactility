@@ -6,6 +6,7 @@
 #include <tactility/driver.h>
 #include <tactility/drivers/esp32_spi.h>
 #include <tactility/drivers/touch.h>
+#include <tactility/drivers/battery.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/error.h>
@@ -22,10 +23,6 @@
 #define TAG "XPT2046"
 #define GET_CONFIG(device) (static_cast<const Xpt2046Config*>((device)->config))
 
-// Rough LiPo discharge curve floor, used together with the configured reference voltage
-// (the 100% point) to estimate a charge percentage from the sensed v-bat voltage.
-#define POWER_SUPPLY_MIN_MV 3200
-
 struct Xpt2046Internal {
     Device* spi_controller;
     esp_lcd_panel_io_handle_t io_handle;
@@ -37,12 +34,6 @@ struct Xpt2046Internal {
 
 static bool ps_supports_property(Device*, PowerSupplyProperty property) {
     return property == POWER_SUPPLY_PROP_VOLTAGE || property == POWER_SUPPLY_PROP_CAPACITY;
-}
-
-static int estimate_capacity_from_mv(int battery_mv, uint32_t reference_mv) {
-    if (battery_mv <= POWER_SUPPLY_MIN_MV) return 0;
-    if ((uint32_t)battery_mv >= reference_mv) return 100;
-    return (battery_mv - POWER_SUPPLY_MIN_MV) * 100 / ((int)reference_mv - POWER_SUPPLY_MIN_MV);
 }
 
 // The v-bat reading is noisy (shared ADC, no dedicated sample/hold), so it's smoothed by
@@ -81,8 +72,11 @@ static error_t ps_get_property(Device* device, PowerSupplyProperty property, Pow
         return error;
     }
 
-    out_value->int_value = (property == POWER_SUPPLY_PROP_VOLTAGE) ? battery_mv : estimate_capacity_from_mv(battery_mv, parent_config->power_supply_reference_voltage_mv);
-    return ERROR_NONE;
+    if (property == POWER_SUPPLY_PROP_VOLTAGE) {
+        out_value->int_value = battery_mv;
+        return ERROR_NONE;
+    }
+    return battery_get_capacity(parent_config->monitored_battery, battery_mv, &out_value->int_value);
 }
 
 static bool ps_supports_charge_control(Device*) { return false; }

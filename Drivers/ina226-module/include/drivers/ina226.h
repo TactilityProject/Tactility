@@ -16,10 +16,8 @@ struct Ina226Config {
     uint16_t shunt_milliohms;
     /** Expose a power-supply child device that reports battery voltage/capacity off the bus voltage reading */
     bool power_supply;
-    /** Battery voltage (mV) considered 100% capacity, used to derive POWER_SUPPLY_PROP_CAPACITY */
-    uint32_t power_supply_reference_voltage_mv;
-    /** Battery voltage (mV) considered 0% capacity, used to derive POWER_SUPPLY_PROP_CAPACITY */
-    uint32_t power_supply_min_voltage_mv;
+    /** The "simple-battery" device used to derive POWER_SUPPLY_PROP_CAPACITY, NULL for a 1S LiPo */
+    struct Device* monitored_battery;
 };
 
 /** Bus voltage in volts (1.25 mV/LSB) */
