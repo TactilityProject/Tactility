@@ -169,6 +169,9 @@ msgstr "Actualización de Tactility disponible"
 msgid "Version {} is ready to install"
 msgstr "La versión {} está lista para instalarse"
 
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "Instala la versión {} desde install.tactilityproject.org"
+
 msgid "Language pack"
 msgstr "Paquete de idioma"
 

@@ -21,9 +21,6 @@ msgstr "{} 個軟體來源"
 msgid "{} from {}"
 msgstr "{}，建置於 {}"
 
-msgid "Install this update with the web flasher."
-msgstr "請使用網頁燒錄工具安裝此更新。"
-
 msgid "Couldn't check for updates."
 msgstr "無法檢查更新。"
 
