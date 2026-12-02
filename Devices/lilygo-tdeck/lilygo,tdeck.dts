@@ -160,6 +160,7 @@
 			swap-xy;
 			mirror-x;
 			invert-color;
+			// Curve 0 gives proper contrast and no image retention on this panel. See Documentation/adr/0001.
 			gamma-curve = <0>;
 			pixel-clock-hz = <62500000>;
 			pin-dc = <&gpio0 11 GPIO_FLAG_NONE>;
