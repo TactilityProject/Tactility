@@ -4,6 +4,7 @@
 #include <app/manager.h>
 #include <app/package_manifest.h>
 
+#include <app/private/binary_path.h>
 #include <app/private/fs.h>
 #include <app/private/ledger.h>
 #include <app/private/manager_internal.h>
@@ -92,6 +93,23 @@ bool ensure_directory_recursive(const std::string& path) {
 bool delete_recursively(const std::string& path) {
     LOG_I(TAG, "Deleting %s...", path.c_str());
     return app_fs_delete_recursively(path);
+}
+
+/** @return true when the directory holds at least one file */
+bool has_file(const std::string& path) {
+    DIR* directory = opendir(path.c_str());
+    if (directory == nullptr) {
+        return false;
+    }
+    bool found = false;
+    while (const dirent* entry = readdir(directory)) {
+        if (entry->d_name[0] != '.' && app_fs_is_file(path + "/" + entry->d_name)) {
+            found = true;
+            break;
+        }
+    }
+    closedir(directory);
+    return found;
 }
 
 bool get_app_install_directory(std::string& out_path) {
@@ -446,6 +464,14 @@ static error_t install_package(const char* source_path) {
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
         return ERROR_INVALID_ARGUMENT;
+    }
+
+    // A package with binaries needs them for this platform, whatever its manifest claims
+    if (app_fs_is_directory(staging_path + "/bin") && !has_file(app_resolve_platform_binary_directory(staging_path))) {
+        LOG_E(TAG, "Install failed: %s has no binaries for this platform", package.id);
+        delete_recursively(staging_path);
+        release_staging_lock(staging_path);
+        return ERROR_NOT_SUPPORTED;
     }
 
     auto& registry = install_registry();

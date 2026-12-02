@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sdl_bridge.h"
-#include "sdl_display.h"
-#include "sdl_input.h"
+#include <sdl/sdl_bridge.h>
+#include <sdl/sdl_display.h>
+#include <sdl/sdl_input.h>
 
 #include <tactility/error.h>
 
@@ -43,13 +43,21 @@ error_t sdl_bridge_present(Device* device, void* internal, int32_t x_start, int3
     return pending_job.result;
 }
 
+// Flushes that keep arriving back to back (e.g. a slow animation) still show at this rate
+constexpr auto MAX_PRESENT_INTERVAL = std::chrono::milliseconds(33);
+
 void sdl_bridge_run_main_loop() {
+    auto last_present = std::chrono::steady_clock::now();
     while (true) {
         sdl_input_pump();
-        sdl_display_present_if_requested();
 
         std::unique_lock<std::mutex> lock(job_mutex);
-        if (job_ready_cv.wait_for(lock, std::chrono::milliseconds(1), [] { return job_pending; })) {
+        if (!job_ready_cv.wait_for(lock, std::chrono::milliseconds(1), [] { return job_pending; })) {
+            lock.unlock();
+            // The flushes of a frame arrive back to back, so a frame is complete when no flush follows
+            sdl_display_present_if_requested();
+            last_present = std::chrono::steady_clock::now();
+        } else {
             PresentJob job = pending_job;
             lock.unlock();
 
@@ -61,6 +69,11 @@ void sdl_bridge_run_main_loop() {
             job_done = true;
             lock.unlock();
             job_done_cv.notify_one();
+
+            if (std::chrono::steady_clock::now() - last_present > MAX_PRESENT_INTERVAL) {
+                sdl_display_present_if_requested();
+                last_present = std::chrono::steady_clock::now();
+            }
         }
     }
 }

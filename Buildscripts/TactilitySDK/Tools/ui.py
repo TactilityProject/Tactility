@@ -183,6 +183,7 @@ ARCH_OPTIONS = {
     "ESP32-S3": "esp32s3",
     "ESP32-S31": "esp32s31",
     "Linux (x86_64)": "linux-x86_64",
+    "Linux (arm64)": "linux-aarch64",
     "macOS (arm64)": "macos-arm64",
 }
 ARCH_VALUES = {value: label for label, value in ARCH_OPTIONS.items()}

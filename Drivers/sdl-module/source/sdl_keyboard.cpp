@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sdl_input.h"
+#include <sdl/sdl_input.h>
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -35,8 +35,6 @@ static const KeyboardApi sdl_keyboard_api = {
     .read_key = sdl_keyboard_read_key,
     .get_backlight = nullptr,
 };
-
-extern Module simulator_module;
 
 Driver sdl_keyboard_driver = {
     .name = "sdl-keyboard",

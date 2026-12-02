@@ -96,12 +96,15 @@ def list_objects(s3, folder: str) -> list:
     return objects
 
 def get_current_files(path: str, device_id: str) -> set:
-    """The files that the new OTA manifest and installer manifest of a device refer to"""
+    """The files that the new manifests of a device refer to: a single archive, or the OTA manifest and installer manifest of a firmware"""
+    with open(os.path.join(path, f"{device_id}.json")) as manifest_file:
+        manifest = json.load(manifest_file)
+    if "file" in manifest:
+        return {manifest["file"]}
     with open(os.path.join(path, f"{device_id}-ota.json")) as ota_manifest_file:
         files = {json.load(ota_manifest_file)["file"]}
-    with open(os.path.join(path, f"{device_id}.json")) as manifest_file:
-        for build in json.load(manifest_file)["builds"]:
-            files.update(part["path"] for part in build["parts"])
+    for build in manifest["builds"]:
+        files.update(part["path"] for part in build["parts"])
     return files
 
 def clean_up(s3, path: str, version: str, keep: int):
@@ -111,9 +114,10 @@ def clean_up(s3, path: str, version: str, keep: int):
         objects = list_objects(s3, folder)
         obsolete = []
         for file_name in sorted(os.listdir(path)):
-            if not file_name.endswith("-ota.json"):
+            # The manifest of every device is <device id>.json
+            if not file_name.endswith(".json") or file_name.endswith("-ota.json") or file_name == "index.json":
                 continue
-            device_id = file_name.removesuffix("-ota.json")
+            device_id = file_name.removesuffix(".json")
             obsolete.extend(select_obsolete(objects, device_id, get_current_files(path, device_id), keep))
         deleted = 0
         for start in range(0, len(obsolete), 1000):

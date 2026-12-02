@@ -714,14 +714,20 @@ void refresh(Context* ctx) {
         return;
     }
 
+#ifdef ESP_PLATFORM
     WifiStationState station_state = WIFI_STATION_STATE_DISCONNECTED;
     Device* wifi_device = nullptr;
     if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
         wifi_get_station_state(wifi_device, &station_state);
         device_put(wifi_device);
     }
+    const bool connected = station_state == WIFI_STATION_STATE_CONNECTED;
+#else
+    // POSIX builds use the network of their host
+    const bool connected = true;
+#endif
 
-    if (station_state != WIFI_STATION_STATE_CONNECTED) {
+    if (!connected) {
         lvgl_lock();
         showNoInternet(ctx);
         lvgl_unlock();

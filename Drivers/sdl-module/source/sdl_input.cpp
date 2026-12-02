@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sdl_input.h"
-#include "sdl_display.h"
+#include <sdl/sdl_input.h>
+#include <sdl/sdl_display.h>
 
 #include <tactility/Memory.hpp>
 #include <tactility/check.h>

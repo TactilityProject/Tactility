@@ -20,3 +20,12 @@ inline std::string app_resolve_binary_path(const std::string& install_dir, const
     return install_dir + "/bin/" TACTILITY_POSIX_PLATFORM "/" + binary + ".so";
 #endif
 }
+
+/** The folder of a package that holds its binaries for this platform */
+inline std::string app_resolve_platform_binary_directory(const std::string& install_dir) {
+#ifdef ESP_PLATFORM
+    return install_dir + "/bin/" CONFIG_IDF_TARGET;
+#else
+    return install_dir + "/bin/" TACTILITY_POSIX_PLATFORM;
+#endif
+}

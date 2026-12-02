@@ -1,5 +1,11 @@
 name: Build
 
+inputs:
+  cross_platform:
+    description: Cross-compiles the SDK for this platform in a container instead of building it for the runner (only linux-aarch64)
+    required: false
+    default: ''
+
 runs:
   using: "composite"
   steps:
@@ -11,7 +17,18 @@ runs:
       id: arch
       shell: bash
       # The SDK platform is named <os>-<architecture>, e.g. linux-x86_64 or macos-arm64
-      run: echo "value=$(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/')-$(uname -m)" >> "$GITHUB_OUTPUT"
+      run: |
+        if [ -n "${{ inputs.cross_platform }}" ]; then
+          echo "value=${{ inputs.cross_platform }}" >> "$GITHUB_OUTPUT"
+        else
+          echo "value=$(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/')-$(uname -m)" >> "$GITHUB_OUTPUT"
+        fi
+    # The container's sysroot stage runs arm64 packages
+    - name: 'Setup QEMU'
+      if: ${{ inputs.cross_platform != '' }}
+      uses: docker/setup-qemu-action@v3
+      with:
+        platforms: arm64
     - name: 'Install Ninja'
       if: ${{ runner.os == 'macOS' }}
       shell: bash
@@ -24,14 +41,25 @@ runs:
       shell: bash
       run: pip install -r Libraries/mbedtls/scripts/driver.requirements.txt
     - name: 'Configure'
+      if: ${{ inputs.cross_platform == '' }}
       shell: bash
       run: cmake -S ./ -B buildsim
     - name: 'Build'
+      if: ${{ inputs.cross_platform == '' }}
       shell: bash
       run: cmake --build buildsim --target TactilityKernel lvgl minitar minmea $(cat Buildscripts/release-sdk-modules.txt)
     - name: 'Release'
+      if: ${{ inputs.cross_platform == '' }}
       shell: bash
       run: python3 Buildscripts/release-sdk-posix.py release/TactilitySDK
+    - name: 'Cross Build'
+      if: ${{ inputs.cross_platform == 'linux-aarch64' }}
+      shell: bash
+      run: Buildscripts/build-linux.sh aarch64 simulator build-sdk-linux-aarch64 TactilityKernel lvgl minitar minmea $(cat Buildscripts/release-sdk-modules.txt)
+    - name: 'Cross Release'
+      if: ${{ inputs.cross_platform == 'linux-aarch64' }}
+      shell: bash
+      run: python3 Buildscripts/release-sdk-posix.py release/TactilitySDK build-sdk-linux-aarch64 Buildscripts/linux
     - name: 'Test Integration Prep'
       shell: bash
       env:

@@ -16,6 +16,10 @@ struct SdlDisplayConfig {
     uint16_t vertical_resolution;
     /** Frames are 8 bit luminance instead of RGB565 */
     bool grayscale;
+    /** The window covers the whole desktop of its display */
+    bool fullscreen;
+    /** One pixel of the display is one pixel of the screen. Otherwise the window has the physical size of the display at the DPI of the screen. */
+    bool native_pixels;
 };
 
 /**

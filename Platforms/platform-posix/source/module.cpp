@@ -7,10 +7,16 @@ extern "C" {
 
 extern Driver posix_uart_driver;
 extern Driver posix_i2c_driver;
+#ifdef __linux__
+extern Driver linux_gpio_driver;
+#endif
 
 static Driver* const platform_posix_drivers[] = {
     &posix_uart_driver,
     &posix_i2c_driver,
+#ifdef __linux__
+    &linux_gpio_driver,
+#endif
     nullptr
 };
 

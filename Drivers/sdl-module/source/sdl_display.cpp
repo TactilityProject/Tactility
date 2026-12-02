@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "sdl_display.h"
-#include "sdl_bridge.h"
+#include <sdl/sdl_display.h>
+#include <sdl/sdl_bridge.h>
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -41,7 +41,7 @@ static std::atomic<bool> g_display_on { true };
 // Set from any task, and handled by the main thread, which is the only one that may present
 static std::atomic<bool> g_repaint_requested { false };
 
-// Only one sdl-display device exists in the simulator; sdl_input.cpp uses this to map window
+// Only one sdl-display device exists; sdl_input.cpp uses this to map window
 // coordinates back to the fixed logical resolution SDL_RenderSetLogicalSize() scales to the window.
 static SdlDisplayInternal* g_display_internal = nullptr;
 
@@ -180,18 +180,19 @@ static bool sdl_display_lazy_init(Device* device, SdlDisplayInternal* internal) 
     // Only the window's initial on-screen footprint scales here - the render/logical resolution
     // (config->horizontal_resolution/vertical_resolution, used below for the texture and
     // SDL_RenderSetLogicalSize()) is unaffected, same as any other resize the user does by hand.
-    const float dpi_scale = sdl_display_get_dpi_scale();
+    const float dpi_scale = config->native_pixels ? 1.0f : sdl_display_get_dpi_scale();
     internal->shown_swap_xy = internal->requested_swap_xy.load();
     int view_width, view_height;
     sdl_display_compute_view_size(config, internal->shown_swap_xy, &view_width, &view_height);
     const int initial_width = static_cast<int>(view_width * dpi_scale);
     const int initial_height = static_cast<int>(view_height * dpi_scale);
 
+    const Uint32 window_mode = config->fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE;
     internal->window = SDL_CreateWindow(
         "Tactility",
         SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
         initial_width, initial_height,
-        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
+        SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | window_mode
     );
     internal->renderer = internal->window != nullptr
         ? SDL_CreateRenderer(internal->window, -1, SDL_RENDERER_ACCELERATED)
@@ -283,7 +284,8 @@ error_t sdl_display_execute_draw_bitmap(Device* device, void* internal_ptr, int3
         return ERROR_RESOURCE;
     }
 
-    sdl_display_present_now();
+    // The main loop presents once the frame is complete
+    g_repaint_requested.store(true);
     return ERROR_NONE;
 }
 
@@ -384,8 +386,6 @@ static const DisplayApi sdl_display_api = {
     .has_capability = nullptr,
     .get_shape = nullptr,
 };
-
-extern Module simulator_module;
 
 Driver sdl_display_driver = {
     .name = "sdl-display",

@@ -293,7 +293,14 @@ void onOperationEvent(Context* ctx, const AppHubEvent& event) {
     const bool finished = event.type == APP_HUB_EVENT_INSTALLED || event.type == APP_HUB_EVENT_REMOVED;
     if (finished && ctx->appId == event.app_id && event.result != ERROR_NONE) {
         LOG_E(TAG, "Operation failed: %s", error_to_string(event.result));
-        const char* message = (event.type == APP_HUB_EVENT_REMOVED) ? tr("Failed to uninstall app") : tr("Failed to install app");
+        const char* message;
+        if (event.type == APP_HUB_EVENT_REMOVED) {
+            message = tr("Failed to uninstall app");
+        } else if (event.result == ERROR_NOT_SUPPORTED) {
+            message = tr("Not compatible with this device");
+        } else {
+            message = tr("Failed to install app");
+        }
         dialog::alert(ctx->appInstanceId, tr("Error"), message);
     }
     refreshViews(ctx);

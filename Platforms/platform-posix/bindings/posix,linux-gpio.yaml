@@ -1,0 +1,11 @@
+description: Linux GPIO controller that wraps a GPIO character device (e.g. /dev/gpiochip0)
+
+include: ["gpio-controller.yaml"]
+
+compatible: "posix,linux-gpio"
+
+properties:
+  path:
+    type: string
+    required: true
+    description: Path to the GPIO character device
