@@ -77,6 +77,18 @@ struct PendingCall {
     bool is_pair = false;
 };
 
+/** The events of one snapshot: the radio state, and per peer a found event and a state change, or a state change when it's gone */
+struct PendingEvents {
+    BtEvent events[1 + 2 * MAX_PEERS];
+    size_t count = 0;
+
+    void add(const BtEvent& event) {
+        if (count < std::size(events)) {
+            events[count++] = event;
+        }
+    }
+};
+
 struct BluezCtx {
     Device* device = nullptr;
     DBusConnection* connection = nullptr;
@@ -87,6 +99,7 @@ struct BluezCtx {
     // The worker and the API calls refresh, one at a time, into this scratch snapshot
     Mutex refresh_mutex {};
     Snapshot refresh_snapshot {};
+    PendingEvents refresh_events {};
     BtRadioState radio_state = BT_RADIO_STATE_OFF;
     bool scanning = false;
     TickType_t scan_start_ticks = 0;
@@ -569,17 +582,6 @@ void unregister_agent(BluezCtx* ctx) {
 
 // region Worker
 
-struct PendingEvents {
-    BtEvent events[16];
-    size_t count = 0;
-
-    void add(const BtEvent& event) {
-        if (count < std::size(events)) {
-            events[count++] = event;
-        }
-    }
-};
-
 /** Applies a new snapshot to the state. Call with the mutex held. */
 void apply_snapshot(BluezCtx* ctx, const Snapshot& snapshot, PendingEvents* pending) {
     const BtRadioState radio_state = snapshot.powered ? BT_RADIO_STATE_ON : BT_RADIO_STATE_OFF;
@@ -665,17 +667,19 @@ void stop_scan_if_done(BluezCtx* ctx) {
 }
 
 void refresh(BluezCtx* ctx) {
-    PendingEvents pending;
     mutex_lock(&ctx->refresh_mutex);
+    PendingEvents& pending = ctx->refresh_events;
+    pending.count = 0;
     if (read_objects(ctx->connection, ctx->adapter_path, &ctx->refresh_snapshot)) {
         mutex_lock(&ctx->mutex);
         apply_snapshot(ctx, ctx->refresh_snapshot, &pending);
         mutex_unlock(&ctx->mutex);
     }
-    mutex_unlock(&ctx->refresh_mutex);
+    // Published before the next refresh applies its snapshot, so the events stay in order
     for (size_t i = 0; i < pending.count; i++) {
         publish_event(ctx, pending.events[i]);
     }
+    mutex_unlock(&ctx->refresh_mutex);
 }
 
 int32_t worker_main(void* context) {

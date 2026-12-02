@@ -44,4 +44,4 @@ mkdir "$context/sysroot"
 cp "$recipe_dir/Containerfile" "$recipe_dir/isoc23_compat.c" "$context/"
 
 # shellcheck disable=SC2086
-"$engine" build $build_arguments -t "$image" "$context"
+"$engine" build $build_arguments -f "$context/Containerfile" -t "$image" "$context"

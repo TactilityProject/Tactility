@@ -174,6 +174,39 @@ Message get_property(DBusConnection* connection, const char* path, const char* i
     return reply;
 }
 
+/**
+ * Reads the state of an active connection
+ * @return the state, NM_ACTIVE_CONNECTION_STATE_DEACTIVATED when NetworkManager confirms that the object is gone, or 0 when the read failed otherwise
+ */
+uint32_t read_active_state(DBusConnection* connection, const char* path) {
+    const char* interface = ACTIVE_CONNECTION_INTERFACE;
+    const char* name = "State";
+    DBusMessage* message = dbus_message_new_method_call(NM_SERVICE, path, PROPERTIES_INTERFACE, "Get");
+    dbus_message_append_args(message, DBUS_TYPE_STRING, &interface, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
+    DBusError error;
+    dbus_error_init(&error);
+    DBusMessage* reply = dbus_connection_send_with_reply_and_block(connection, message, CALL_TIMEOUT_MS, &error);
+    dbus_message_unref(message);
+    uint32_t state = 0;
+    if (reply != nullptr) {
+        DBusMessageIter iter;
+        DBusMessageIter value;
+        if (dbus_message_iter_init(reply, &iter) && dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_VARIANT) {
+            dbus_message_iter_recurse(&iter, &value);
+            if (dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_UINT32) {
+                dbus_message_iter_get_basic(&value, &state);
+            }
+        }
+        dbus_message_unref(reply);
+    } else if (dbus_error_is_set(&error) && strcmp(error.name, DBUS_ERROR_UNKNOWN_OBJECT) == 0) {
+        state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATED;
+    } else {
+        LOG_W(TAG, "Reading the state of the active connection failed: %s", error.message);
+    }
+    dbus_error_free(&error);
+    return state;
+}
+
 /** For numbers and booleans. Strings are only valid while the reply lives, see get_string_property(). */
 template<typename T>
 bool get_basic_property(DBusConnection* connection, const char* path, const char* interface, const char* name, int type, T* out) {
@@ -397,11 +430,10 @@ bool read_snapshot(NmWifiCtx* ctx, Snapshot* snapshot, const char* active_connec
     snapshot->last_scan = last_scan;
 
     // An active connection that NetworkManager removed has ended
+    // A failed read leaves the state unknown, which the deadline of the attempt ends
     snapshot->active_state = 0;
     if (active_connection_path[0] != '\0') {
-        uint32_t active_state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATED;
-        get_basic_property(connection, active_connection_path, ACTIVE_CONNECTION_INTERFACE, "State", DBUS_TYPE_UINT32, &active_state);
-        snapshot->active_state = active_state;
+        snapshot->active_state = read_active_state(connection, active_connection_path);
     }
 
     char access_point_path[PATH_LENGTH] = {};
@@ -570,6 +602,12 @@ void find_saved_connections(NmWifiCtx* ctx, const char* ssid, SavedConnections* 
 
 void delete_connection(NmWifiCtx* ctx, const char* connection_path) {
     call_no_args(ctx->connection, connection_path, CONNECTION_INTERFACE, "Delete");
+}
+
+void deactivate_connection(NmWifiCtx* ctx, const char* active_path) {
+    DBusMessage* message = dbus_message_new_method_call(NM_SERVICE, NM_PATH, NM_INTERFACE, "DeactivateConnection");
+    dbus_message_append_args(message, DBUS_TYPE_OBJECT_PATH, &active_path, DBUS_TYPE_INVALID);
+    call(ctx->connection, message);
 }
 
 /** @param[out] active_path the active connection of the activation */
@@ -1000,6 +1038,7 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
 
     // The attempt can have ended meanwhile, e.g. by a disconnect
     bool cancelled = false;
+    bool idle = false;
     bool failed = false;
     mutex_lock(&ctx->mutex);
     const bool current = ctx->connect_pending && ctx->connect_generation == attempt;
@@ -1014,6 +1053,8 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
         ctx->connect_generation++;
     } else if (activated) {
         cancelled = true;
+        // A newer attempt can share the active connection, so only an ended attempt is deactivated
+        idle = !ctx->connect_pending;
     } else if (current) {
         ctx->connect_pending = false;
         failed = true;
@@ -1022,6 +1063,8 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
 
     if (cancelled && new_connection_path[0] != '\0') {
         delete_connection(ctx, new_connection_path);
+    } else if (cancelled && idle) {
+        deactivate_connection(ctx, active_path);
     }
     if (failed) {
         WifiEvent result = {};
@@ -1036,11 +1079,19 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
 error_t api_station_disconnect(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    // The profile that a cancelled attempt created is removed, as the attempt can't connect anymore
+    char new_connection_path[PATH_LENGTH] = {};
     mutex_lock(&ctx->mutex);
     ctx->connect_pending = false;
+    snprintf(new_connection_path, sizeof(new_connection_path), "%s", ctx->new_connection_path);
+    ctx->new_connection_path[0] = '\0';
+    ctx->replaced_connections.count = 0;
     mutex_unlock(&ctx->mutex);
     // Fails when the device isn't connected, which is the requested state
     call_no_args(ctx->connection, ctx->device_path, DEVICE_INTERFACE, "Disconnect");
+    if (new_connection_path[0] != '\0') {
+        delete_connection(ctx, new_connection_path);
+    }
     refresh(ctx);
     return ERROR_NONE;
 }
