@@ -4,12 +4,17 @@
 // a transmission is delivered right away to every other mock radio that is on and tuned to the
 // same modulation, frequency, sync word, spreading factor and bandwidth.
 
+#include <mock/mock_radio.h>
+
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/timer.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/radio.h>
 #include <tactility/log.h>
+#include <tactility/time.h>
 
+#include <cstring>
 #include <new>
 
 #define TAG "mock_radio"
@@ -28,6 +33,14 @@ struct MockRadioCtx {
     int32_t parameters[PARAMETER_COUNT] = {};
     RadioTxId nextTxId = 0;
     MockRadioCtx* next = nullptr;
+    uint32_t txDelayMs = 0;
+    /** Transmissions until then find the channel busy */
+    uint64_t busyUntilMicros = 0;
+    Timer* txTimer = nullptr;
+    bool txWaiting = false;
+    RadioTxId waitingId = 0;
+    uint8_t waitingData[RADIO_RX_MAX_PACKET_LENGTH] = {};
+    size_t waitingLength = 0;
 };
 
 struct EtherMutex {
@@ -135,9 +148,37 @@ error_t apiGetParameter(Device* device, RadioParameter parameter, int32_t* value
     return ERROR_NONE;
 }
 
+/** Requires the ether mutex */
+void deliver(MockRadioCtx* ctx, const uint8_t* data, size_t length, RadioTxId txId) {
+    for (MockRadioCtx* peer = ether; peer != nullptr; peer = peer->next) {
+        if (peer != ctx && peer->state == RADIO_STATE_ON && isTunedAlike(ctx, peer)) {
+            radio_rx_event_emit(peer->device, data, length, MOCK_RX_RSSI, MOCK_RX_SNR);
+        }
+    }
+    radio_tx_event_emit(ctx->device, txId, RADIO_TRANSMISSION_STATE_TRANSMITTED);
+}
+
+void onTxDelayElapsed(void* context) {
+    auto* ctx = static_cast<MockRadioCtx*>(context);
+    mutex_lock(&etherMutex.handle);
+    if (ctx->txWaiting) {
+        ctx->txWaiting = false;
+        if (ctx->state == RADIO_STATE_ON) {
+            deliver(ctx, ctx->waitingData, ctx->waitingLength, ctx->waitingId);
+        } else {
+            radio_tx_event_emit(ctx->device, ctx->waitingId, RADIO_TRANSMISSION_STATE_ERROR);
+        }
+    }
+    mutex_unlock(&etherMutex.handle);
+}
+
 error_t apiTransmit(Device* device, const uint8_t* data, size_t length, RadioTxId* id) {
     auto* ctx = GET_CTX(device);
     mutex_lock(&etherMutex.handle);
+    if (ctx->txWaiting || length > sizeof(ctx->waitingData)) {
+        mutex_unlock(&etherMutex.handle);
+        return ERROR_RESOURCE;
+    }
     const RadioTxId txId = ctx->nextTxId++;
     if (id != nullptr) {
         *id = txId;
@@ -150,13 +191,22 @@ error_t apiTransmit(Device* device, const uint8_t* data, size_t length, RadioTxI
         return ERROR_NONE;
     }
 
-    radio_tx_event_emit(device, txId, RADIO_TRANSMISSION_STATE_TRANSMIT_PENDING);
-    for (MockRadioCtx* peer = ether; peer != nullptr; peer = peer->next) {
-        if (peer != ctx && peer->state == RADIO_STATE_ON && isTunedAlike(ctx, peer)) {
-            radio_rx_event_emit(peer->device, data, length, MOCK_RX_RSSI, MOCK_RX_SNR);
-        }
+    if (get_micros_since_boot() < ctx->busyUntilMicros) {
+        radio_tx_event_emit(device, txId, RADIO_TRANSMISSION_STATE_CHANNEL_BUSY);
+        mutex_unlock(&etherMutex.handle);
+        return ERROR_NONE;
     }
-    radio_tx_event_emit(device, txId, RADIO_TRANSMISSION_STATE_TRANSMITTED);
+
+    radio_tx_event_emit(device, txId, RADIO_TRANSMISSION_STATE_TRANSMIT_PENDING);
+    if (ctx->txDelayMs > 0 && ctx->txTimer != nullptr) {
+        ctx->txWaiting = true;
+        ctx->waitingId = txId;
+        memcpy(ctx->waitingData, data, length);
+        ctx->waitingLength = length;
+        timer_reset_with_interval(ctx->txTimer, pdMS_TO_TICKS(ctx->txDelayMs));
+    } else {
+        deliver(ctx, data, length, txId);
+    }
     mutex_unlock(&etherMutex.handle);
     return ERROR_NONE;
 }
@@ -199,6 +249,7 @@ error_t startDevice(Device* device) {
     ether = ctx;
     mutex_unlock(&etherMutex.handle);
 
+    ctx->txTimer = timer_alloc(TIMER_TYPE_ONCE, 1, onTxDelayElapsed, ctx);
     device_set_driver_data(device, ctx);
     return ERROR_NONE;
 }
@@ -216,6 +267,10 @@ error_t stopDevice(Device* device) {
     }
     mutex_unlock(&etherMutex.handle);
 
+    if (ctx->txTimer != nullptr) {
+        timer_stop(ctx->txTimer);
+        timer_free(ctx->txTimer);
+    }
     device_set_driver_data(device, nullptr);
     delete ctx;
     return ERROR_NONE;
@@ -238,6 +293,18 @@ const RadioApi mock_radio_api = {
 } // namespace
 
 extern "C" {
+
+void mock_radio_set_tx_delay(Device* device, uint32_t delay_ms) {
+    mutex_lock(&etherMutex.handle);
+    GET_CTX(device)->txDelayMs = delay_ms;
+    mutex_unlock(&etherMutex.handle);
+}
+
+void mock_radio_set_busy_for(Device* device, uint32_t duration_ms) {
+    mutex_lock(&etherMutex.handle);
+    GET_CTX(device)->busyUntilMicros = get_micros_since_boot() + static_cast<uint64_t>(duration_ms) * 1000;
+    mutex_unlock(&etherMutex.handle);
+}
 
 Driver mock_radio_driver = {
     .name = "mock_radio",

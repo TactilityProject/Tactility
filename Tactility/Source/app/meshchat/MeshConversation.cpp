@@ -10,6 +10,7 @@
 #include <app/manifest.h>
 #include <app/scheduler.h>
 
+#include <lvgl_window_manager/system_bars.h>
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/std/deque.hpp>
@@ -369,6 +370,20 @@ void addIconAction(lv_obj_t* toolbar, const char* icon, lv_event_cb_t callback, 
     lv_obj_set_style_text_font(button, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
 }
 
+/** Scrolls the history by most of its visible height, which is the page buttons' step */
+void scrollHistory(void* userData, int32_t direction) {
+    auto* ctx = static_cast<Context*>(userData);
+    if (ctx->list == nullptr) {
+        return;
+    }
+    const int32_t step = lv_obj_get_height(ctx->list) * 4 / 5;
+    // A positive step moves the content down, which shows the older messages
+    lv_obj_scroll_by_bounded(ctx->list, 0, direction * step, LV_ANIM_ON);
+}
+
+void onPreviousPage(void* userData) { scrollHistory(userData, 1); }
+void onNextPage(void* userData) { scrollHistory(userData, -1); }
+
 void createWidgets(lv_obj_t* parent, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
 
@@ -390,11 +405,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(ctx->list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ctx->list, LV_DPX(2), LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(ctx->list, 0, LV_STATE_DEFAULT);
-    // Lets the keys scroll the history
-    if (auto* group = lv_group_get_default()) {
-        lv_group_add_obj(group, ctx->list);
-    }
     showMessages(ctx);
+    // The history scrolls with the page buttons, also without touch
+    system_bars_set_page_button_callbacks(onPreviousPage, onNextPage, ctx);
+    system_bars_set_page_buttons_visible(true);
 
     auto* inputBar = lv_obj_create(parent);
     lv_obj_set_size(inputBar, LV_PCT(100), LV_SIZE_CONTENT);

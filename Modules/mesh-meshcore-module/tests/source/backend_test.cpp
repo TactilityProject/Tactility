@@ -16,6 +16,8 @@
 
 #include "test_node.h"
 
+#include <mock/mock_radio.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -209,6 +211,37 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
         REQUIRE(runUntil(other, [] { return !other.texts.empty(); }));
         CHECK_EQ(other.texts.back(), "hello other");
         CHECK(runUntil(other, [seq] { return getDelivery(seq) == MESH_DELIVERY_DELIVERED; }));
+    }
+
+    SUBCASE("a transmission that takes longer than the library expects isn't reported as failed") {
+        // Like a radio that listens before it talks
+        mock_radio_set_tx_delay(&local, 1500);
+        uint32_t seq = 0;
+        REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "slow radio", &seq), ERROR_NONE);
+        bool failed = false;
+        CHECK(runUntil(other, [seq, &failed] {
+            failed |= getDelivery(seq) == MESH_DELIVERY_FAILED;
+            return getDelivery(seq) == MESH_DELIVERY_DELIVERED;
+        }));
+        CHECK_FALSE(failed);
+        REQUIRE_FALSE(other.texts.empty());
+        CHECK_EQ(other.texts.back(), "slow radio");
+        mock_radio_set_tx_delay(&local, 0);
+    }
+
+    SUBCASE("a frame that finds the channel busy longer than the library waits is still sent") {
+        // Like a radio that receives a packet
+        mock_radio_set_busy_for(&local, 1500);
+        uint32_t seq = 0;
+        REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "busy radio", &seq), ERROR_NONE);
+        bool failed = false;
+        CHECK(runUntil(other, [seq, &failed] {
+            failed |= getDelivery(seq) == MESH_DELIVERY_FAILED;
+            return getDelivery(seq) == MESH_DELIVERY_DELIVERED;
+        }));
+        CHECK_FALSE(failed);
+        REQUIRE_FALSE(other.texts.empty());
+        CHECK_EQ(other.texts.back(), "busy radio");
     }
 
     SUBCASE("a direct message of the other node arrives and is acknowledged") {

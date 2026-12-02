@@ -9,6 +9,8 @@
 
 #include <service/manager.h>
 
+#include <mock/mock_radio.h>
+
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
@@ -948,14 +950,21 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
         MeshInfo before;
         REQUIRE_EQ(mesh_get_info(&before), ERROR_NONE);
+
+        // A short busy period, like a packet that the radio receives, doesn't make the frame fail
+        mock_radio_set_busy_for(&local, 500);
+        uint32_t seq = 0;
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "after busy", &seq), ERROR_NONE);
+        CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
+
+        // A frame is tried for at least 4 seconds, and then counts as one failed frame
         reportBusy = true;
         busyCount = 0;
-
-        // The first attempt and 3 retries, which count as one failed frame
-        uint32_t seq = 0;
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
+        delay_millis(3000);
+        CHECK_NE(getDelivery(seq), MESH_DELIVERY_FAILED);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
-        CHECK_EQ(busyCount, 4);
+        CHECK_GT(busyCount, 4);
         MeshInfo after;
         REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
         CHECK_EQ(after.frames_failed, before.frames_failed + 1);
@@ -964,7 +973,7 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         cancelWhileTransmitting = true;
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "cancelled", &seq), ERROR_NONE);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
-        delay_millis(50);
+        delay_millis(300);
         CHECK_EQ(busyCount, 1);
         REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
         CHECK_EQ(after.frames_failed, before.frames_failed + 1);

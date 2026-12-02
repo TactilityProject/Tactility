@@ -11,6 +11,7 @@
 
 ## Medium Priority
 
+- GPS init takes a while: Do this at boot? Or does that cost more power? And once it's done, can we avoid init again? It'll make GPS apps start quicker. Double-check how linux does this across device restarts.
 - Power estimation that is voltage-based should use a reference curve with an option to override the curve via dts (specify points?). Consider adding a bunch of default/reference curves in the header of the driver.
 - Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.

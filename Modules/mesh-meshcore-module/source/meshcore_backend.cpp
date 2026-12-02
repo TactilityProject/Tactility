@@ -55,7 +55,6 @@ constexpr uint32_t ACK_DELAY_MS = 200;
 /** How often the mesh runs while it has work: a transmission, or packets that wait */
 constexpr uint32_t BUSY_TICK_MS = 20;
 constexpr uint32_t WAITING_TICK_MS = 200;
-constexpr int CHANNEL_BUSY_RETRIES = 3;
 /** The minimum SNR that a spreading factor needs, from SF7 to SF12, as MeshCore scores received packets */
 constexpr float SNR_THRESHOLDS[] = { -7.5f, -10.0f, -12.5f, -15.0f, -17.5f, -20.0f };
 
@@ -150,25 +149,67 @@ class HostRadio final : public mesh::Radio {
     tt::std::deque<Frame> received;
     float lastRssi = 0.0f;
     float lastSnr = 0.0f;
-    uint8_t txData[MAX_TRANS_UNIT] = {};
-    size_t txLength = 0;
-    /** The library waits for the transmission of txData */
-    bool txActive = false;
-    /** txData waits for the host to be free, or for a retry after the channel was busy */
-    bool txPending = false;
+    /** A frame to transmit */
+    struct Outgoing {
+        uint8_t data[MAX_TRANS_UNIT];
+        size_t length = 0;
+        uint8_t hash[MAX_HASH_SIZE] = {};
+        bool active = false;
+        /** It waits for the host to be free, or for a retry after the channel was busy */
+        bool pending = false;
+        bool inFlight = false;
+        /** Its message was cancelled, so it isn't tried again */
+        bool cancelled = false;
+        uint64_t busySinceMs = 0;
+        uint64_t retryAtMs = 0;
+    };
+    /** The frame that the library waits for */
+    Outgoing current;
     bool txComplete = false;
-    /** The message of txData was cancelled, so it isn't retried */
-    bool txCancelled = false;
-    int busyRetries = 0;
+    /**
+     * A frame that the library stopped waiting for. The host can take longer than the library expects, e.g. while it
+     * listens before talking or receives a packet, so it's still sent and its outcome is reported later.
+     */
+    Outgoing late;
+
+    struct LateResult {
+        uint8_t hash[MAX_HASH_SIZE];
+        bool transmitted;
+    };
+    tt::std::deque<LateResult> lateResults;
+
+    void finishLate(bool transmitted) {
+        LateResult& result = lateResults.emplace_back();
+        memcpy(result.hash, late.hash, MAX_HASH_SIZE);
+        result.transmitted = transmitted;
+        late = {};
+    }
+
+    /** Whether the frame waits to be started, and its retry time has come */
+    static bool isDue(const Outgoing& frame, uint64_t nowMs) {
+        return frame.active && frame.pending && frame.retryAtMs <= nowMs;
+    }
 
     void tryStart() {
-        if (!txPending || mesh_host_is_transmitting(host)) {
+        if (current.inFlight || late.inFlight || mesh_host_is_transmitting(host)) {
             return;
         }
-        const error_t result = mesh_host_transmit_now(host, txData, txLength);
-        if (result != ERROR_INVALID_STATE && result != ERROR_NOT_ALLOWED) {
-            // A frame that can't be transmitted times out in the library
-            txPending = false;
+        const uint64_t nowMs = getMillis();
+        // The late frame goes first, as the library's frame came after it
+        Outgoing* frame = isDue(late, nowMs) ? &late : (isDue(current, nowMs) ? &current : nullptr);
+        if (frame == nullptr) {
+            return;
+        }
+        const error_t result = mesh_host_transmit_now(host, frame->data, frame->length);
+        if (result == ERROR_NONE) {
+            frame->inFlight = true;
+            frame->pending = false;
+        } else if (result != ERROR_INVALID_STATE && result != ERROR_NOT_ALLOWED) {
+            // A frame of the library that can't be transmitted times out in the library
+            frame->pending = false;
+            if (frame == &late) {
+                finishLate(false);
+            }
         }
     }
 
@@ -193,35 +234,69 @@ public:
 
     bool hasReceived() const { return !received.empty(); }
 
-    bool isBusy() const { return txActive; }
+    bool isBusy() const { return current.active || late.active; }
+
+    /** Whether the library stopped waiting for the packet with @a hash, while the host still sends it */
+    bool isLate(const uint8_t hash[MAX_HASH_SIZE]) const {
+        return late.active && memcmp(late.hash, hash, MAX_HASH_SIZE) == 0;
+    }
+
+    /** Takes the outcome of a frame that the library stopped waiting for. @return false when there is none */
+    bool takeLateResult(uint8_t hash[MAX_HASH_SIZE], bool* transmitted) {
+        if (lateResults.empty()) {
+            return false;
+        }
+        memcpy(hash, lateResults.front().hash, MAX_HASH_SIZE);
+        *transmitted = lateResults.front().transmitted;
+        lateResults.pop_front();
+        return true;
+    }
 
     void transmitDone(MeshTransmitResult result) {
-        if (!txActive) {
+        Outgoing* frame = late.inFlight ? &late : (current.inFlight ? &current : nullptr);
+        if (frame == nullptr) {
             return;
         }
+        frame->inFlight = false;
+        bool transmitted = false;
+        bool finished = true;
         if (result == MESH_TRANSMIT_DONE) {
-            txComplete = true;
-        } else if (result == MESH_TRANSMIT_CHANNEL_BUSY && !txCancelled) {
-            if (busyRetries < CHANNEL_BUSY_RETRIES) {
-                busyRetries++;
-                txPending = true;
+            transmitted = true;
+        } else if (result == MESH_TRANSMIT_CHANNEL_BUSY && !frame->cancelled) {
+            const uint64_t nowMs = getMillis();
+            if (frame->busySinceMs == 0) {
+                frame->busySinceMs = nowMs;
+            }
+            if (nowMs - frame->busySinceMs < mesh_host_get_channel_busy_limit_ms(host)) {
+                frame->retryAtMs = nowMs + MESH_CHANNEL_BUSY_RETRY_DELAY_MS;
+                frame->pending = true;
+                finished = false;
             } else {
                 mesh_host_frame_dropped(host);
             }
         }
+        if (!finished) {
+            return;
+        }
+        if (frame == &late) {
+            finishLate(transmitted);
+        } else if (transmitted) {
+            txComplete = true;
+        }
+        // A frame of the library that wasn't transmitted times out in the library
     }
 
     /** Stops sending the packet with @a hash when it waits for the radio or for a retry */
     void cancel(const uint8_t hash[MAX_HASH_SIZE]) {
-        mesh::Packet packet;
-        uint8_t packetHash[MAX_HASH_SIZE];
-        if (!txActive || !packet.readFrom(txData, static_cast<uint8_t>(txLength))) {
-            return;
-        }
-        packet.calculatePacketHash(packetHash);
-        if (memcmp(packetHash, hash, MAX_HASH_SIZE) == 0) {
-            txCancelled = true;
-            txPending = false;
+        for (Outgoing* frame : { &current, &late }) {
+            if (!frame->active || memcmp(frame->hash, hash, MAX_HASH_SIZE) != 0) {
+                continue;
+            }
+            frame->cancelled = true;
+            frame->pending = false;
+            if (frame == &late && !frame->inFlight) {
+                finishLate(false);
+            }
         }
     }
 
@@ -255,16 +330,18 @@ public:
     }
 
     bool startSendRaw(const uint8_t* bytes, int length) override {
-        if (length <= 0 || length > static_cast<int>(MAX_TRANS_UNIT) || !mesh_host_fits_duty_cycle(host, length)) {
+        mesh::Packet packet;
+        if (length <= 0 || length > static_cast<int>(MAX_TRANS_UNIT) || !mesh_host_fits_duty_cycle(host, length) ||
+            !packet.readFrom(bytes, static_cast<uint8_t>(length))) {
             return false;
         }
-        memcpy(txData, bytes, length);
-        txLength = length;
-        txActive = true;
-        txPending = true;
+        current = {};
+        memcpy(current.data, bytes, length);
+        current.length = length;
+        packet.calculatePacketHash(current.hash);
+        current.active = true;
+        current.pending = true;
         txComplete = false;
-        txCancelled = false;
-        busyRetries = 0;
         tryStart();
         return true;
     }
@@ -272,8 +349,20 @@ public:
     bool isSendComplete() override { return txComplete; }
 
     void onSendFinished() override {
-        txActive = false;
-        txPending = false;
+        // The library gave up on a frame that the host still sends, or that waits for a retry
+        if (current.active && !txComplete && !current.cancelled && (current.inFlight || current.pending)) {
+            if (late.active) {
+                // Only one frame can wait like this. The older one is given up.
+                if (late.inFlight) {
+                    current = {};
+                    txComplete = false;
+                    return;
+                }
+                finishLate(false);
+            }
+            late = current;
+        }
+        current = {};
         txComplete = false;
     }
 
@@ -821,8 +910,18 @@ class Node final : public mesh::Mesh {
     }
 
     void onTransmitted(const mesh::Packet* packet, bool transmitted) {
+        uint8_t hash[MAX_HASH_SIZE];
+        packet->calculatePacketHash(hash);
+        // Reported by onLateTransmitted() once the host knows the outcome
+        if (!transmitted && backend->radio.isLate(hash)) {
+            return;
+        }
+        onTransmitted(hash, transmitted);
+    }
+
+    void onTransmitted(const uint8_t hash[MAX_HASH_SIZE], bool transmitted) {
         for (auto iterator = backend->pendingSends.begin(); iterator != backend->pendingSends.end(); ++iterator) {
-            if (!samePacket(packet, iterator->packetHash)) {
+            if (memcmp(hash, iterator->packetHash, MAX_HASH_SIZE) != 0) {
                 continue;
             }
             mesh_host_message_transmitted(backend->host, iterator->seq, transmitted);
@@ -834,7 +933,7 @@ class Node final : public mesh::Mesh {
             return;
         }
         for (auto& send : backend->channelSends) {
-            if (samePacket(packet, send.packetHash)) {
+            if (memcmp(hash, send.packetHash, MAX_HASH_SIZE) == 0) {
                 send.done = true;
                 mesh_host_message_transmitted(backend->host, send.seq, transmitted);
                 trimChannelSends();
@@ -967,6 +1066,9 @@ protected:
     void logTxFail(mesh::Packet* packet, int) override { onTransmitted(packet, false); }
 
 public:
+    /** The outcome of a packet that the library stopped waiting for, see HostRadio::isLate() */
+    void onLateTransmitted(const uint8_t hash[MAX_HASH_SIZE], bool transmitted) { onTransmitted(hash, transmitted); }
+
     explicit Node(Backend* backend) :
         mesh::Mesh(backend->radio, backend->clock, backend->random, backend->systemClock, backend->packets, backend->tables),
         backend(backend) {}
@@ -1125,6 +1227,11 @@ void runNode(Backend* backend) {
         return;
     }
     backend->node->loop();
+    uint8_t hash[MAX_HASH_SIZE];
+    bool transmitted = false;
+    while (backend->radio.takeLateResult(hash, &transmitted)) {
+        backend->node->onLateTransmitted(hash, transmitted);
+    }
     if (backend->radio.isBusy() || backend->radio.hasReceived() || backend->packets.getOutboundCount(static_cast<uint32_t>(getMillis())) > 0) {
         mesh_host_schedule_tick(backend->host, BUSY_TICK_MS);
     } else if (backend->packets.getFreeCount() < PACKET_POOL_SIZE) {

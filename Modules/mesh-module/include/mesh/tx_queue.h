@@ -9,7 +9,8 @@ extern "C" {
 
 /**
  * A transmit queue for backends that have no scheduling of their own. It sends frames in order as soon as the radio is
- * free and the duty cycle allows, and retries a frame when the channel was busy.
+ * free and the duty cycle allows. A frame that found the channel busy is tried again every
+ * MESH_CHANNEL_BUSY_RETRY_DELAY_MS, until mesh_host_get_channel_busy_limit_ms() passed.
  * All functions are called from backend functions, on the service thread. mesh_tx_queue_create() and
  * mesh_tx_queue_destroy() can also be called from the backend's create and destroy functions.
  */
@@ -38,8 +39,17 @@ void mesh_tx_queue_destroy(struct MeshTxQueue* queue);
  */
 error_t mesh_tx_queue_add(struct MeshTxQueue* queue, const uint8_t* data, size_t length, uint32_t seq);
 
+/**
+ * Like mesh_tx_queue_add(), for a frame that mesh_tx_queue_cancel_tag() can cancel
+ * @param[in] tag identifies the frame for the backend, not 0
+ */
+error_t mesh_tx_queue_add_tagged(struct MeshTxQueue* queue, const uint8_t* data, size_t length, uint32_t seq, uint64_t tag);
+
 /** Remove the waiting frames of message @a seq. A frame of it that is being transmitted isn't retried. */
 void mesh_tx_queue_cancel(struct MeshTxQueue* queue, uint32_t seq);
+
+/** Remove the waiting frames with @a tag. A frame with it that is being transmitted isn't retried. */
+void mesh_tx_queue_cancel_tag(struct MeshTxQueue* queue, uint64_t tag);
 
 /** Start transmitting the next frame when possible. Call it from on_tick(). */
 void mesh_tx_queue_pump(struct MeshTxQueue* queue);

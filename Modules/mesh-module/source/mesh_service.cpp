@@ -1618,6 +1618,10 @@ void mesh_host_schedule_tick(MeshHost* host, uint32_t delay_ms) {
     }
 }
 
+uint32_t mesh_host_get_channel_busy_limit_ms(MeshHost* host) {
+    return std::max<uint32_t>(4000, mesh_airtime_estimate_ms(host->profile, RADIO_RX_MAX_PACKET_LENGTH) + 1000);
+}
+
 void mesh_host_frame_dropped(MeshHost* host) {
     host->framesFailed++;
 }

@@ -15,6 +15,8 @@
 #include <tactility/drivers/radio.h>
 #include <tactility/paths.h>
 
+#include <mock/mock_radio.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -192,6 +194,30 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     meshtastic_write_header(header, frame);
     REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
     CHECK_FALSE(waitFor([&] { return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && event.length == sizeof(frame); }, 300));
+
+    // A rebroadcast that waits in the transmit queue for a busy channel is dropped when another node sends the packet on
+    mock_radio_set_busy_for(&local, 10000);
+    header.id = 0x5566778A;
+    header.hopLimit = 3;
+    meshtastic_write_header(header, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    REQUIRE(waitFor([] {
+        MeshInfo info;
+        return mesh_get_info(&info) == ERROR_NONE && info.tx_queue_length > 0;
+    }, 1500));
+    MeshtasticHeader forwarded = header;
+    forwarded.hopLimit = 2;
+    forwarded.relayNode = 0x99;
+    meshtastic_write_header(forwarded, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    CHECK(waitFor([] {
+        MeshInfo info;
+        return mesh_get_info(&info) == ERROR_NONE && info.tx_queue_length == 0;
+    }));
+    mock_radio_set_busy_for(&local, 0);
+    CHECK_FALSE(waitFor([&] {
+        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
+    }, 100));
 
     // A channel message of this node that another node sends on was heard by the mesh
     uint32_t seq = 0;

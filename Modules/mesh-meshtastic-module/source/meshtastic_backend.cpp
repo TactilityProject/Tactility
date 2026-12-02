@@ -1202,11 +1202,17 @@ void scheduleRebroadcast(Backend* backend, const MeshtasticHeader& received, con
     mesh_host_schedule_tick(backend->host, delayMs);
 }
 
-/** Another node sent the packet on, so this node doesn't have to */
+/** Identifies a rebroadcast in the transmit queue */
+uint64_t rebroadcastTag(uint32_t from, uint32_t id) {
+    return (static_cast<uint64_t>(from) << 32) | id;
+}
+
+/** Another node sent the packet on, so this node doesn't have to, also when it waits in the transmit queue */
 void cancelRebroadcast(Backend* backend, uint32_t from, uint32_t id) {
     std::erase_if(backend->rebroadcasts, [from, id](const PendingRebroadcast& rebroadcast) {
         return rebroadcast.from == from && rebroadcast.id == id;
     });
+    mesh_tx_queue_cancel_tag(backend->txQueue, rebroadcastTag(from, id));
 }
 
 void sendDueRebroadcasts(Backend* backend) {
@@ -1219,7 +1225,7 @@ void sendDueRebroadcasts(Backend* backend) {
             mesh_host_schedule_tick(backend->host, static_cast<uint32_t>(due->dueMs - nowMs));
             return;
         }
-        mesh_tx_queue_add(backend->txQueue, due->frame, due->length, 0);
+        mesh_tx_queue_add_tagged(backend->txQueue, due->frame, due->length, 0, rebroadcastTag(due->from, due->id));
         backend->rebroadcasts.erase(due);
     }
 }

@@ -25,7 +25,7 @@ struct MeshHost;
 /** How a transmission that was started with mesh_host_transmit_now() ended */
 enum MeshTransmitResult {
     MESH_TRANSMIT_DONE,
-    /** Listen-before-talk found the channel busy, so nothing was sent */
+    /** The channel was busy or the radio was receiving, so nothing was sent */
     MESH_TRANSMIT_CHANNEL_BUSY,
     MESH_TRANSMIT_FAILED,
 };
@@ -207,6 +207,15 @@ error_t mesh_backend_unregister(const struct MeshBackendApi* api);
  * @retval ERROR_RESOURCE when the radio couldn't start the transmission
  */
 error_t mesh_host_transmit_now(struct MeshHost* host, const uint8_t* data, size_t length);
+
+/** How long a backend waits before it tries a frame again after MESH_TRANSMIT_CHANNEL_BUSY */
+#define MESH_CHANNEL_BUSY_RETRY_DELAY_MS 200
+
+/**
+ * @return how long a backend keeps trying a frame while the channel is busy: at least 4 seconds, like MeshCore, and
+ * longer than the longest packet that the radio can be receiving
+ */
+uint32_t mesh_host_get_channel_busy_limit_ms(struct MeshHost* host);
 
 /** Count a frame that the backend gave up on after the channel stayed busy, as a failed frame */
 void mesh_host_frame_dropped(struct MeshHost* host);
