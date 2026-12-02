@@ -8,6 +8,7 @@
 #include <tactility/drivers/keyboard.h>
 #include <tactility/log.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -15,6 +16,8 @@
 #define GET_CONFIG(device) (static_cast<const TdeckKeyboardConfig*>((device)->config))
 
 static constexpr TickType_t I2C_TIMEOUT = pdMS_TO_TICKS(100);
+/** The raw reads that have to fail in a row before the controller is taken for one without raw mode */
+static constexpr uint8_t LONG_READ_FAILURE_LIMIT = 10;
 
 // Switches the keyboard controller to report the state of the key matrix. Older controller firmware ignores it.
 static constexpr uint8_t CMD_MODE_RAW = 0x03;
@@ -66,6 +69,10 @@ struct TdeckKeyboardInternal {
     uint8_t reported[COLUMNS];
     // In raw mode: the character that was reported for each pressed key, so its release reports the same one
     uint8_t pressed_keys[COLUMNS][ROWS];
+    // While the mode is unknown: a reply that could be a matrix or a character, which a matrix repeats while the keys are held
+    uint8_t ambiguous[COLUMNS];
+    // While the mode is unknown: the raw reads that failed in a row
+    uint8_t long_read_failures;
 };
 
 // region Driver lifecycle
@@ -164,10 +171,16 @@ static void report_raw_mode_change(TdeckKeyboardInternal* internal, KeyboardKeyD
     data->continue_reading = memcmp(internal->reported, matrix, COLUMNS) != 0;
 }
 
+/** The characters that a controller without raw mode sends: printable ones, backspace, form feed and return */
+static bool is_key_character(uint8_t key) {
+    return key >= 0x20 || key == 0x08 || key == 0x0C || key == 0x0D;
+}
+
 /**
  * Chooses the mode from the reply to a raw mode read, while the mode is unknown.
  * The reply of the matrix has 7 bits per column, and keys in different columns make its bytes differ.
  * A controller without raw mode replies with one character, and fills the other bytes with the same value.
+ * @return Mode::Unknown when the reply doesn't tell, e.g. no keys, or keys in one column only
  */
 static Mode detect_mode(const uint8_t* reply) {
     bool same_fill = true;
@@ -182,9 +195,9 @@ static Mode detect_mode(const uint8_t* reply) {
     if (!same_fill) {
         return Mode::Raw;
     }
-    // The filling repeats the character
+    // The filling repeats the character. A repeated value that isn't a character is a matrix with a key in every column.
     if (reply[0] != 0 && reply[1] == reply[0]) {
-        return Mode::Key;
+        return is_key_character(reply[0]) ? Mode::Key : Mode::Raw;
     }
     return Mode::Unknown;
 }
@@ -222,10 +235,10 @@ static error_t tdeck_keyboard_read_key(Device* device, KeyboardKeyData* data) {
 
     uint8_t reply[COLUMNS] = {};
     if (i2c_controller_read(parent, address, reply, COLUMNS, I2C_TIMEOUT) != ERROR_NONE) {
-        if (internal->mode == Mode::Raw) {
+        // A controller without raw mode might not support longer reads, but a single failure can also be a glitch of one in raw mode
+        if (internal->mode == Mode::Raw || ++internal->long_read_failures < LONG_READ_FAILURE_LIMIT) {
             return ERROR_RESOURCE;
         }
-        // A controller without raw mode might not support longer reads
         error_t result = read_key_mode(device, internal, data);
         if (result == ERROR_NONE) {
             LOG_I(TAG, "Keyboard controller has no raw mode");
@@ -233,9 +246,16 @@ static error_t tdeck_keyboard_read_key(Device* device, KeyboardKeyData* data) {
         }
         return result;
     }
+    internal->long_read_failures = 0;
 
     if (internal->mode == Mode::Unknown) {
         internal->mode = detect_mode(reply);
+        // A matrix stays the same while its keys are held, while a character is only sent once
+        const bool any_key = std::any_of(reply, reply + COLUMNS, [](uint8_t value) { return value != 0; });
+        if (internal->mode == Mode::Unknown && any_key && memcmp(reply, internal->ambiguous, COLUMNS) == 0) {
+            internal->mode = Mode::Raw;
+        }
+        memcpy(internal->ambiguous, reply, COLUMNS);
         if (internal->mode == Mode::Raw) {
             LOG_I(TAG, "Keyboard controller has raw mode");
             // The key that was reported as a character is released, and the matrix reports it again
@@ -254,14 +274,13 @@ static error_t tdeck_keyboard_read_key(Device* device, KeyboardKeyData* data) {
     if (internal->mode == Mode::Raw) {
         memcpy(internal->matrix, reply, COLUMNS);
         report_raw_mode_change(internal, data);
+    } else if (internal->mode == Mode::Key) {
+        report_key_mode_key(internal, reply[0], data);
     } else {
-        uint8_t key = reply[0];
-        // Before the mode is known, a column bit of the matrix isn't taken for a character.
-        // In key mode the controller sends no other characters below 0x20.
-        if (internal->mode == Mode::Unknown && key < 0x20 && key != 0x08 && key != 0x0C && key != 0x0D) {
-            key = 0;
-        }
-        report_key_mode_key(internal, key, data);
+        // The reply could be a matrix, so it isn't taken for a character
+        data->key = 0;
+        data->pressed = false;
+        data->continue_reading = false;
     }
     return ERROR_NONE;
 }
