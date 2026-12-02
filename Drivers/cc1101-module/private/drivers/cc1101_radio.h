@@ -134,6 +134,8 @@ private:
     int doBegin(enum RadioModulation beginModulation);
     void doEnd();
     void doTransmit();
+    /** The modem keeps receiving the packet that held back a transmission, so doListen() mustn't restart RX */
+    bool resumeReceive = false;
     bool doListen();
     void doReceive();
 

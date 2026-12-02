@@ -21,9 +21,6 @@ msgstr "{} 個のリポジトリ"
 msgid "{} from {}"
 msgstr "{}、ビルド日 {}"
 
-msgid "Install this update with the web flasher."
-msgstr "このアップデートはウェブフラッシャーでインストールしてください。"
-
 msgid "Couldn't check for updates."
 msgstr "アップデートを確認できませんでした。"
 

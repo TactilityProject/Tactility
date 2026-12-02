@@ -1,0 +1,33 @@
+# Architecture Decision Records
+
+An ADR captures one significant architectural decision: the context, the choice and its consequences.
+
+## Rules
+
+- One decision per file, named `NNNN-short-title.md` (zero-padded, sequential, lower-case, hyphenated).
+- Start from [0000-template.md](0000-template.md).
+- Accepted ADRs are not rewritten. To change a decision, add a new ADR and mark the old one `Superseded by NNNN`.
+- Status is one of: `Proposed`, `Accepted`, `Rejected`, `Deprecated`, `Superseded by NNNN`.
+
+## Index
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| [0001](0001-per-device-gamma-curve-for-tdeck.md) | Per-device gamma curve for T-Deck and T-Deck Plus | Accepted |
+| [0002](0002-avoid-scrolling-lists-in-user-interfaces.md) | Avoid scrolling lists in user interfaces | Accepted |
+| [0003](0003-prefer-dynamic-allocation-in-external-ram.md) | Prefer dynamic allocation in external RAM | Accepted |
+| [0004](0004-linux-style-device-model-with-devicetree.md) | Linux-style device model with devicetree | Accepted |
+| [0005](0005-c-api-for-kernel-apps-and-services.md) | C API for the kernel, apps and services | Accepted |
+| [0006](0006-no-exceptions-and-restricted-libstdcxx.md) | No exceptions and a restricted libstdc++ subset | Accepted |
+| [0007](0007-no-file-operations-on-the-lvgl-thread.md) | No file operations on the LVGL thread | Accepted |
+| [0008](0008-rebuild-windows-on-resurface.md) | Rebuild windows when they resurface | Accepted |
+| [0009](0009-lss-generated-themes.md) | LSS-generated themes | Accepted |
+| [0010](0010-keyboard-and-grid-navigation.md) | Keyboard and grid navigation for non-touch devices | Accepted |
+| [0011](0011-density-independent-layout.md) | Density-independent layout | Accepted |
+| [0012](0012-gettext-style-translations.md) | Gettext-style translations | Accepted |
+| [0013](0013-embedded-assets-with-per-device-overrides.md) | Embedded assets with per-device overrides | Accepted |
+| [0014](0014-single-cmake-macro-for-esp32-and-posix.md) | One CMake macro for ESP32 and POSIX | Accepted |
+| [0015](0015-generated-sdkconfig-per-device.md) | Generated sdkconfig per device | Accepted |
+| [0016](0016-spi-bus-locking-by-drivers.md) | SPI bus locking by drivers | Accepted |
+| [0017](0017-file-operations-on-a-temporary-task-with-internal-stack.md) | File operations on a temporary task with a stack in internal RAM | Accepted |
+| [0018](0018-mesh-backends-schedule-their-own-transmissions.md) | Mesh backends schedule their own transmissions | Accepted |

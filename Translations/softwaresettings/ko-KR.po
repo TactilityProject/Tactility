@@ -21,9 +21,6 @@ msgstr "저장소 {}개"
 msgid "{} from {}"
 msgstr "{}, 빌드 날짜 {}"
 
-msgid "Install this update with the web flasher."
-msgstr "이 업데이트는 웹 플래셔로 설치하세요."
-
 msgid "Couldn't check for updates."
 msgstr "업데이트를 확인하지 못했습니다."
 

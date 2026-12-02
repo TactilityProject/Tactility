@@ -4,6 +4,7 @@
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
@@ -35,6 +36,7 @@ constexpr auto* KEY_LEGACY_MIGRATED = "legacySettingsMigrated";
 constexpr auto* KEY_NODE_NAME = "nodeName";
 constexpr auto* KEY_RADIO = "radio";
 constexpr auto* KEY_RX_BOOSTED_GAIN = "rxBoostedGain";
+constexpr auto* KEY_TELEMETRY_SHARING = "telemetrySharing";
 // Earlier versions stored this as the name when the user hadn't chosen one
 constexpr auto* LEGACY_DEFAULT_NODE_NAME = "Tactility";
 
@@ -90,6 +92,9 @@ static void read_settings_file(MeshSettings* settings) {
     }
     if (properties_file_get(file, KEY_RX_BOOSTED_GAIN, value, sizeof(value)) == ERROR_NONE) {
         settings->rx_boosted_gain = strcmp(value, "true") == 0;
+    }
+    if (properties_file_get(file, KEY_TELEMETRY_SHARING, value, sizeof(value)) == ERROR_NONE) {
+        settings->telemetry_sharing = strcmp(value, "true") == 0;
     }
     properties_file_discard(file);
 }
@@ -164,6 +169,59 @@ void mesh_settings_load_muted(void (*visitor)(const char* token, void* context),
     properties_file_discard(file);
 }
 
+constexpr auto* KEY_SHARING_PREFIX = "sharing.";
+
+error_t mesh_settings_save_sharing(const char* token, uint32_t permissions) {
+    FileLock fileLock;
+    PropertiesFile* file = open_for_write();
+    if (file == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    char key[128];
+    snprintf(key, sizeof(key), "%s%s", KEY_SHARING_PREFIX, token);
+    if (permissions == 0) {
+        properties_file_remove(file, key);
+    } else {
+        char value[12];
+        snprintf(value, sizeof(value), "%u", static_cast<unsigned>(permissions));
+        properties_file_set(file, key, value);
+    }
+    return properties_file_close(file);
+}
+
+struct SharingVisit {
+    void (*visitor)(const char* token, uint32_t permissions, void* context);
+    void* context;
+};
+
+error_t mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t permissions, void* context), void* context) {
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (service_paths_get_user_data_path(MESH_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
+        return ERROR_RESOURCE;
+    }
+    FileLock fileLock;
+    if (!file_exists(path)) {
+        return ERROR_NONE;
+    }
+    PropertiesFile* file = properties_file_open(path);
+    if (file == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    SharingVisit visit = { visitor, context };
+    properties_file_for_each(file, [](const char* key, const char* value, void* data) {
+        auto* visit = static_cast<SharingVisit*>(data);
+        const size_t prefixLength = strlen(KEY_SHARING_PREFIX);
+        if (strncmp(key, KEY_SHARING_PREFIX, prefixLength) == 0) {
+            const auto permissions = static_cast<uint32_t>(strtoul(value, nullptr, 10));
+            if (permissions != 0) {
+                visit->visitor(key + prefixLength, permissions, visit->context);
+            }
+        }
+    }, &visit);
+    properties_file_discard(file);
+    return ERROR_NONE;
+}
+
 constexpr auto* KEY_UNREAD_PREFIX = "unread.";
 
 struct UnreadVisit {
@@ -219,6 +277,16 @@ error_t mesh_settings_save(const MeshSettings* settings) {
     properties_file_set(file, KEY_NODE_NAME, settings->node_name);
     properties_file_set(file, KEY_RADIO, settings->radio);
     properties_file_set(file, KEY_RX_BOOSTED_GAIN, settings->rx_boosted_gain ? "true" : "false");
+    return properties_file_close(file);
+}
+
+error_t mesh_settings_save_telemetry_sharing(bool enabled) {
+    FileLock fileLock;
+    PropertiesFile* file = open_for_write();
+    if (file == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    properties_file_set(file, KEY_TELEMETRY_SHARING, enabled ? "true" : "false");
     return properties_file_close(file);
 }
 

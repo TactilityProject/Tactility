@@ -168,6 +168,9 @@ msgstr "Tactility 有可用更新"
 msgid "Version {} is ready to install"
 msgstr "版本 {} 可以安装"
 
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "请从 install.tactilityproject.org 安装版本 {}"
+
 msgid "Emoji"
 msgstr "表情"
 

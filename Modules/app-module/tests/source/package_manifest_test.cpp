@@ -217,3 +217,30 @@ TEST_CASE("package manifest v3: an invalid module binary name rejects the manife
         CHECK_EQ(parse_module_binaries(properties, binaries), ERROR_INVALID_ARGUMENT);
     }
 }
+
+TEST_CASE("package manifest v3: extensions default to none") {
+    PackageManifest package {};
+    AppManifestBinding bindings[1];
+    bindings[0].extensions[0] = 'x';
+    REQUIRE_EQ(package_manifest_parse_v3(minimal_v3_properties(), package, bindings, 1), ERROR_NONE);
+    CHECK_EQ(std::string(bindings[0].extensions), "");
+}
+
+TEST_CASE("package manifest v3: extensions are a comma-separated list") {
+    auto properties = minimal_v3_properties();
+    properties["app.0.extensions"] = "lua,JSON";
+    PackageManifest package {};
+    AppManifestBinding bindings[1] {};
+    REQUIRE_EQ(package_manifest_parse_v3(properties, package, bindings, 1), ERROR_NONE);
+    CHECK_EQ(std::string(bindings[0].extensions), "lua,JSON");
+}
+
+TEST_CASE("package manifest v3: invalid extensions reject the manifest") {
+    for (const char* value : { "", ",", "lua,", ".lua", "a.b", "a b", "abcdefghijklmnop" }) {
+        CAPTURE(value);
+        auto properties = minimal_v3_properties();
+        properties["app.0.extensions"] = value;
+        PackageManifest package {};
+        CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
+    }
+}

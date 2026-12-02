@@ -158,6 +158,16 @@ bool app_package_manifest_is_valid_binary_name(const std::string& value) {
     });
 }
 
+bool app_package_manifest_is_valid_extension(const std::string& value) {
+    return !value.empty() && value.size() <= APP_FILE_EXTENSION_LENGTH && validate_string(value, [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0;
+    });
+}
+
+bool app_package_manifest_is_valid_extension_list(const std::string& value) {
+    return validate_csv_list(value, app_package_manifest_is_valid_extension);
+}
+
 bool app_package_manifest_copy_bounded(char* dest, size_t dest_size, const std::string& value) {
     if (value.size() >= dest_size) {
         return false;

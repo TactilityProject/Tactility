@@ -114,7 +114,10 @@ enum RadioTransmissionState {
     RADIO_TRANSMISSION_STATE_TIMEOUT,
     /** The modem rejected the transmission */
     RADIO_TRANSMISSION_STATE_ERROR,
-    /** Listen-before-talk found the channel busy on every attempt */
+    /**
+     * Nothing was sent: listen-before-talk found the channel busy on every attempt, or the radio was receiving a packet,
+     * which a transmission would have discarded. The sender decides when to try again.
+     */
     RADIO_TRANSMISSION_STATE_CHANNEL_BUSY,
 };
 

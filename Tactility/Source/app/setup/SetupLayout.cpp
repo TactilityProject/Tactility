@@ -305,11 +305,11 @@ void renderCurrent(Context* ctx) {
         lv_obj_remove_state(ctx->backButton, LV_STATE_DISABLED);
         lv_obj_remove_state(ctx->skipButton, LV_STATE_DISABLED);
     }
-    // Without a touch screen, the picked choice has the focus, or the first one
-    if (ctx->phase == Phase::StepChoice && !lvgl_indev_exists(LV_INDEV_TYPE_POINTER) && lv_obj_get_child_count(ctx->choiceChips) > 0) {
-        const int32_t choice = ctx->steps[ctx->stepIndex].choice;
+    // Without a touch screen, the first choice has the focus when none is picked yet. Otherwise the focus stays on the buttons.
+    if (ctx->phase == Phase::StepChoice && !lvgl_indev_exists(LV_INDEV_TYPE_POINTER) && lv_obj_get_child_count(ctx->choiceChips) > 0 &&
+        ctx->steps[ctx->stepIndex].choice < 0) {
         lv_group_focus_obj(ctx->choiceChips);
-        lv_gridnav_set_focused(ctx->choiceChips, lv_obj_get_child(ctx->choiceChips, choice < 0 ? 0 : choice), LV_ANIM_OFF);
+        lv_gridnav_set_focused(ctx->choiceChips, lv_obj_get_child(ctx->choiceChips, 0), LV_ANIM_OFF);
     }
     // A language that was picked with a key moves the focus to Continue
     if (ctx->phase == Phase::Language && ctx->focusContinue && !ctx->busy && !lv_obj_has_state(ctx->continueButton, LV_STATE_DISABLED)) {

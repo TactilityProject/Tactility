@@ -188,7 +188,7 @@ void ioTask(void* arg) {
 
 } // namespace
 
-void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit) {
+void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath) {
     stopRequested = false;
     shellFinished = false;
 
@@ -245,7 +245,7 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit) 
 #ifdef ESP_PLATFORM
         esp_log_level_set("ELF", ESP_LOG_WARN);
 #endif
-        runShell(renderer.columns(), renderer.rows(), &stopRequested, ioHandle);
+        runShell(renderer.columns(), renderer.rows(), &stopRequested, ioHandle, scriptPath);
         shellFinished = true;
         xTaskNotifyGive(ioHandle);
 #ifdef ESP_PLATFORM

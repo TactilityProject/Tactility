@@ -21,9 +21,6 @@ msgstr "{} 个软件源"
 msgid "{} from {}"
 msgstr "{}，构建于 {}"
 
-msgid "Install this update with the web flasher."
-msgstr "请使用网页刷机工具安装此更新。"
-
 msgid "Couldn't check for updates."
 msgstr "无法检查更新。"
 

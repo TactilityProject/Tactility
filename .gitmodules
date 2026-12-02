@@ -19,3 +19,12 @@
 [submodule "Modules/lvgl-module/lss"]
 	path = Modules/lvgl-module/lss
 	url = https://github.com/ByteWelder/LSS.git
+[submodule "Libraries/MeshCore"]
+	path = Libraries/MeshCore
+	url = https://github.com/meshcore-dev/MeshCore.git
+[submodule "Libraries/nanopb"]
+	path = Libraries/nanopb
+	url = https://github.com/nanopb/nanopb.git
+[submodule "Libraries/meshtastic-protobufs"]
+	path = Libraries/meshtastic-protobufs
+	url = https://github.com/meshtastic/protobufs.git
