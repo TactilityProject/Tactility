@@ -7,6 +7,7 @@ DEVICES_DIRECTORY = os.path.join(os.path.dirname(__file__), "..", "Devices")
 
 IGNORE_LIST = {
     "simulator",
+    "linux-desktop",
     "generic-*",
 }
 
