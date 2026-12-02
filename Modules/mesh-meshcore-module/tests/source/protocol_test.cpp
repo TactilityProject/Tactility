@@ -184,3 +184,16 @@ TEST_CASE("Cayenne LPP telemetry survives an encode and decode round trip") {
     CHECK_EQ(decoded.longitude, 1512123000);
     CHECK_EQ(decoded.altitude, 58);
 }
+
+TEST_CASE("Cayenne LPP location without altitude decodes without altitude") {
+    MeshTelemetry own {};
+    own.fields = MESH_TELEMETRY_LOCATION;
+    own.latitude = 520000000;
+    own.longitude = 45000000;
+    uint8_t lpp[32];
+    const size_t length = meshcore_lpp_encode(own, lpp, sizeof(lpp));
+    REQUIRE_GT(length, 0u);
+    MeshTelemetry decoded {};
+    meshcore_lpp_decode(lpp, length, &decoded);
+    CHECK_EQ(decoded.fields, MESH_TELEMETRY_LOCATION);
+}

@@ -10,7 +10,8 @@ extern "C" {
 /**
  * A transmit queue for backends that have no scheduling of their own. It sends frames in order as soon as the radio is
  * free and the duty cycle allows, and retries a frame when the channel was busy.
- * All functions are called from backend functions, on the service thread.
+ * All functions are called from backend functions, on the service thread. mesh_tx_queue_create() and
+ * mesh_tx_queue_destroy() can also be called from the backend's create and destroy functions.
  */
 struct MeshTxQueue;
 
@@ -37,7 +38,7 @@ void mesh_tx_queue_destroy(struct MeshTxQueue* queue);
  */
 error_t mesh_tx_queue_add(struct MeshTxQueue* queue, const uint8_t* data, size_t length, uint32_t seq);
 
-/** Remove the waiting frames of message @a seq */
+/** Remove the waiting frames of message @a seq. A frame of it that is being transmitted isn't retried. */
 void mesh_tx_queue_cancel(struct MeshTxQueue* queue, uint32_t seq);
 
 /** Start transmitting the next frame when possible. Call it from on_tick(). */

@@ -902,6 +902,7 @@ int32_t appMain(int argc, char* argv[]) {
         if ((flags & ctx.selectModemPresetBit) && canStartDialog()) {
             startPresetSelection(&ctx, MESHTASTIC_ID);
         }
+        bool changed = false;
         if (flags & ctx.rxBoostedGainBit) {
             const error_t error = mesh_set_rx_boosted_gain(ctx.rxBoostedGainRequest);
             if (error != ERROR_NONE) {
@@ -913,6 +914,8 @@ int32_t appMain(int argc, char* argv[]) {
             if (error != ERROR_NONE) {
                 LOG_E(TAG, "Failed to set telemetry sharing: %s", error_to_string(error));
             }
+            // A refresh that read the setting before it was applied may show the old state
+            changed = true;
         }
         if ((flags & ctx.advancedBit) && canStartDialog()) {
             startAdvancedWarning(&ctx);
@@ -929,7 +932,6 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
 
-        bool changed = false;
         if (flags & ctx.textResultBit) {
             // Before the handler, which can show the next dialog
             ctx.dialogOpen = false;

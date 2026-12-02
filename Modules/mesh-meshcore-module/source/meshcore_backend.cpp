@@ -76,6 +76,8 @@ struct ChannelSend {
     uint32_t seq;
     uint8_t packetHash[MAX_HASH_SIZE];
     uint8_t repeats;
+    /** The library is done with the packet */
+    bool done;
 };
 
 /** The repeaters between this node and a contact, in the order of sending to the contact */
@@ -155,6 +157,8 @@ class HostRadio final : public mesh::Radio {
     /** txData waits for the host to be free, or for a retry after the channel was busy */
     bool txPending = false;
     bool txComplete = false;
+    /** The message of txData was cancelled, so it isn't retried */
+    bool txCancelled = false;
     int busyRetries = 0;
 
     void tryStart() {
@@ -162,7 +166,7 @@ class HostRadio final : public mesh::Radio {
             return;
         }
         const error_t result = mesh_host_transmit_now(host, txData, txLength);
-        if (result != ERROR_INVALID_STATE) {
+        if (result != ERROR_INVALID_STATE && result != ERROR_NOT_ALLOWED) {
             // A frame that can't be transmitted times out in the library
             txPending = false;
         }
@@ -197,9 +201,27 @@ public:
         }
         if (result == MESH_TRANSMIT_DONE) {
             txComplete = true;
-        } else if (result == MESH_TRANSMIT_CHANNEL_BUSY && busyRetries < CHANNEL_BUSY_RETRIES) {
-            busyRetries++;
-            txPending = true;
+        } else if (result == MESH_TRANSMIT_CHANNEL_BUSY && !txCancelled) {
+            if (busyRetries < CHANNEL_BUSY_RETRIES) {
+                busyRetries++;
+                txPending = true;
+            } else {
+                mesh_host_frame_dropped(host);
+            }
+        }
+    }
+
+    /** Stops sending the packet with @a hash when it waits for the radio or for a retry */
+    void cancel(const uint8_t hash[MAX_HASH_SIZE]) {
+        mesh::Packet packet;
+        uint8_t packetHash[MAX_HASH_SIZE];
+        if (!txActive || !packet.readFrom(txData, static_cast<uint8_t>(txLength))) {
+            return;
+        }
+        packet.calculatePacketHash(packetHash);
+        if (memcmp(packetHash, hash, MAX_HASH_SIZE) == 0) {
+            txCancelled = true;
+            txPending = false;
         }
     }
 
@@ -241,6 +263,7 @@ public:
         txActive = true;
         txPending = true;
         txComplete = false;
+        txCancelled = false;
         busyRetries = 0;
         tryStart();
         return true;
@@ -784,6 +807,19 @@ class Node final : public mesh::Mesh {
         return memcmp(packetHash, hash, MAX_HASH_SIZE) == 0;
     }
 
+    /** Forgets the oldest channel messages that went out, beyond CHANNEL_SENDS_LIMIT. Those that wait are kept. */
+    void trimChannelSends() {
+        size_t count = backend->channelSends.size();
+        for (auto iterator = backend->channelSends.begin(); iterator != backend->channelSends.end() && count > CHANNEL_SENDS_LIMIT;) {
+            if (iterator->done) {
+                iterator = backend->channelSends.erase(iterator);
+                count--;
+            } else {
+                ++iterator;
+            }
+        }
+    }
+
     void onTransmitted(const mesh::Packet* packet, bool transmitted) {
         for (auto iterator = backend->pendingSends.begin(); iterator != backend->pendingSends.end(); ++iterator) {
             if (!samePacket(packet, iterator->packetHash)) {
@@ -797,9 +833,11 @@ class Node final : public mesh::Mesh {
             }
             return;
         }
-        for (const auto& send : backend->channelSends) {
+        for (auto& send : backend->channelSends) {
             if (samePacket(packet, send.packetHash)) {
+                send.done = true;
                 mesh_host_message_transmitted(backend->host, send.seq, transmitted);
+                trimChannelSends();
                 return;
             }
         }
@@ -1026,15 +1064,13 @@ public:
         if (packet == nullptr) {
             return ERROR_RESOURCE;
         }
-        ChannelSend send { .seq = seq, .packetHash = {}, .repeats = 0 };
+        ChannelSend send { .seq = seq, .packetHash = {}, .repeats = 0, .done = false };
         packet->calculatePacketHash(send.packetHash);
         if (!sendFloodInNetwork(packet)) {
             return ERROR_RESOURCE;
         }
         backend->channelSends.push_back(send);
-        while (backend->channelSends.size() > CHANNEL_SENDS_LIMIT) {
-            backend->channelSends.pop_front();
-        }
+        trimChannelSends();
         return ERROR_NONE;
     }
 
@@ -1065,6 +1101,7 @@ public:
 
     /** Removes the packet of a cancelled message from the queue */
     void cancel(const uint8_t hash[MAX_HASH_SIZE]) {
+        backend->radio.cancel(hash);
         for (int i = 0; i < backend->packets.getOutboundTotal(); i++) {
             if (samePacket(backend->packets.getOutboundByIdx(i), hash)) {
                 releasePacket(backend->packets.removeOutboundByIdx(i));

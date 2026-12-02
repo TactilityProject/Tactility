@@ -24,14 +24,22 @@ def main():
     protos = sorted(path for path in glob.glob(os.path.join(PROTOBUFS_DIR, "meshtastic", "*.proto")) if os.path.basename(path) not in EXCLUDED)
     if not protos:
         sys.exit(f"No .proto files in {PROTOBUFS_DIR}: are the submodules checked out?")
-    shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
-    os.makedirs(OUTPUT_DIR)
+    # The previous output stays until the generator succeeded
+    staging_dir = OUTPUT_DIR + ".new"
+    shutil.rmtree(staging_dir, ignore_errors=True)
+    os.makedirs(staging_dir)
     command = [
         sys.executable, GENERATOR,
         f"-I{PROTOBUFS_DIR}",
-        f"--output-dir={OUTPUT_DIR}",
+        f"--output-dir={staging_dir}",
     ] + [os.path.relpath(proto, PROTOBUFS_DIR) for proto in protos]
-    subprocess.run(command, cwd=PROTOBUFS_DIR, check=True)
+    try:
+        subprocess.run(command, cwd=PROTOBUFS_DIR, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+    shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
+    os.rename(staging_dir, OUTPUT_DIR)
 
 
 if __name__ == "__main__":

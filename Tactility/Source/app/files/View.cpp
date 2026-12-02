@@ -374,6 +374,7 @@ void View::startFile(const ::std::string& file_path) {
     if (job == nullptr || file_ops_queue(startFileWork, job, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue opening %s", file_path.c_str());
         delete job;
+        dialog::alert(appInstanceId, tr("Open failed"), i18n::format(tr("Could not open \"{}\"."), { file::getLastPathSegment(file_path) }));
     }
 }
 
@@ -390,6 +391,7 @@ void View::runFile(const ::std::string& file_path) {
     if (job == nullptr || file_ops_queue(runWork, job, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue running %s", file_path.c_str());
         delete job;
+        dialog::alert(appInstanceId, tr("Run failed"), i18n::format(tr("Could not run \"{}\"."), { file::getLastPathSegment(file_path) }));
     }
 }
 

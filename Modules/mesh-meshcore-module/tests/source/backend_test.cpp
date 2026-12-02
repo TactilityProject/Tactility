@@ -18,8 +18,10 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <unistd.h>
 
@@ -57,6 +59,22 @@ public:
 class RealClock final : public mesh::MillisecondClock {
 public:
     unsigned long getMillis() override { return static_cast<unsigned long>(get_micros_since_boot() / 1000); }
+};
+
+/** Releases what a test acquired in reverse order, also when a REQUIRE ends the test early */
+class Teardown {
+    std::vector<std::function<void()>> steps;
+
+public:
+    Teardown() = default;
+    Teardown(const Teardown&) = delete;
+    Teardown& operator=(const Teardown&) = delete;
+    ~Teardown() {
+        for (auto step = steps.rbegin(); step != steps.rend(); ++step) {
+            (*step)();
+        }
+    }
+    void add(std::function<void()> step) { steps.push_back(std::move(step)); }
 };
 
 bool waitFor(const std::function<bool()>& condition) {
@@ -101,22 +119,41 @@ bool fromHex(const char* hex, uint8_t* bytes, size_t length) {
 } // namespace
 
 TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore library") {
+    Teardown teardown;
     char dataPath[] = "/tmp/meshcore_backend_test_XXXXXX";
     REQUIRE_NE(mkdtemp(dataPath), nullptr);
     paths_set_root_path_override(dataPath);
+    teardown.add([&dataPath] {
+        paths_set_root_path_override(nullptr);
+        std::filesystem::remove_all(dataPath);
+    });
 
     // The service uses the first radio, the second one is the other node's
     static Device local { .name = "radio_local", .config = nullptr, .parent = nullptr };
     static Device remote { .name = "radio_remote", .config = nullptr, .parent = nullptr };
     REQUIRE_EQ(device_construct_add(&local, "mock,radio"), ERROR_NONE);
+    teardown.add([] {
+        device_remove(&local);
+        device_destruct(&local);
+    });
     REQUIRE_EQ(device_construct_add(&remote, "mock,radio"), ERROR_NONE);
+    teardown.add([] {
+        device_remove(&remote);
+        device_destruct(&remote);
+    });
     REQUIRE_EQ(device_start(&local), ERROR_NONE);
+    teardown.add([] { device_stop(&local); });
     REQUIRE_EQ(device_start(&remote), ERROR_NONE);
+    teardown.add([] { device_stop(&remote); });
 
     REQUIRE_EQ(mesh_backend_register(&meshcore_backend_api), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(mesh_backend_unregister(&meshcore_backend_api), ERROR_NONE); });
     REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
     REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+    teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
     REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE); });
     REQUIRE_EQ(mesh_set_backend("meshcore"), ERROR_NONE);
     REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
 
@@ -129,11 +166,14 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, profile.spreading_factor);
     radio_set_parameter(&remote, RADIO_PARAMETER_SYNC_WORD, profile.sync_word);
     REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
+    teardown.add([] { radio_set_enabled(&remote, false); });
 
     TaskEventGroup group {};
     task_event_group_construct(&group);
+    teardown.add([&group] { task_event_group_destruct(&group); });
     static RadioRxEventSubscription remoteRx {};
     REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE); });
 
     static RealClock clock;
     static TestRandom random;
@@ -181,18 +221,4 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
         // The acknowledgement comes back as a path return, as the message was flooded
         CHECK(runUntil(other, [] { return other.paths > 0; }));
     }
-
-    CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE);
-    task_event_group_destruct(&group);
-    CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
-    CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE);
-    CHECK_EQ(mesh_backend_unregister(&meshcore_backend_api), ERROR_NONE);
-    radio_set_region(&local, RADIO_REGION_UNSET);
-    radio_set_enabled(&remote, false);
-    device_stop(&remote);
-    device_stop(&local);
-    device_remove(&remote);
-    device_remove(&local);
-    device_destruct(&remote);
-    device_destruct(&local);
 }

@@ -9,7 +9,7 @@ Many devices have no touchscreen. Moving the focus through every widget one by o
 
 ## Decision
 
-- Groups of related focusable widgets go in a grid navigation container with `lvgl_grid_navigation_add()`. Only the container joins the input group. Left and right move within a group and up and down move between groups.
+- Groups of related focusable widgets go in a grid navigation container with `lvgl_grid_navigation_add()`. Only the container joins the input group. Left and right move within a group. Up and down move between the rows of a group, and between groups from its first or last row.
 - Checkable widgets are never direct input group members. Grid navigation forwards only Enter to them.
 - Custom headers put the close button, tabs and actions in grid navigation groups and focus the close button at start when there is no touchscreen.
 - Cards taller than the display are focusable so the keys can scroll to them.

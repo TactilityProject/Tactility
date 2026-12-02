@@ -145,6 +145,8 @@ struct Globals {
     };
     tt::std::vector<SharingEntry> sharing;
     bool sharingLoaded = false;
+    /** Tokens of removed contacts whose grant couldn't be removed from the settings yet. They're denied until it is. */
+    tt::std::vector<tt::std::string> revocations;
     /** Settings of the backends, loaded on first use */
     struct BackendSettingsEntry {
         const MeshBackendApi* api;
@@ -390,6 +392,7 @@ struct MeshHost {
     tt::std::vector<MeshContact> contacts;
     /** The telemetry that nodes reported since the service started */
     struct NodeTelemetry {
+        char backend[MESH_BACKEND_ID_MAX_LENGTH + 1];
         MeshAddress address;
         MeshTelemetry telemetry;
     };
@@ -1615,18 +1618,22 @@ void mesh_host_schedule_tick(MeshHost* host, uint32_t delay_ms) {
     }
 }
 
+void mesh_host_frame_dropped(MeshHost* host) {
+    host->framesFailed++;
+}
+
 void mesh_host_message_transmitted(MeshHost* host, uint32_t seq, bool transmitted) {
     if (seq == 0) {
         return;
     }
     lock();
-    if (transmitted) {
-        MeshDeliveryState delivery;
-        if (host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery == MESH_DELIVERY_QUEUED) {
+    MeshDeliveryState delivery;
+    if (host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery != MESH_DELIVERY_CANCELLED) {
+        if (!transmitted) {
+            setDelivery(host, seq, MESH_DELIVERY_FAILED);
+        } else if (delivery == MESH_DELIVERY_QUEUED) {
             setDelivery(host, seq, MESH_DELIVERY_SENT);
         }
-    } else {
-        setDelivery(host, seq, MESH_DELIVERY_FAILED);
     }
     unlock();
 }
@@ -1704,8 +1711,30 @@ static bool parseToken(const char* token, Globals::UnreadEntry& entry) {
     return true;
 }
 
-/** Reads what this node shares with each contact once. Accesses files, so it's called without the global lock. */
+/** Requires the global lock */
+static void eraseRevocation(const std::string& token) {
+    std::erase_if(globals().revocations, [&token](const tt::std::string& revoked) { return strcmp(revoked.c_str(), token.c_str()) == 0; });
+}
+
+/** Removes the grants of removed contacts that couldn't be removed from the settings before. Accesses files. */
+static void retryRevocations() {
+    mutex_lock(&mutedMutex.handle);
+    lock();
+    const tt::std::vector<tt::std::string> pending = globals().revocations;
+    unlock();
+    for (const auto& token : pending) {
+        if (mesh_settings_save_sharing(token.c_str(), 0) == ERROR_NONE) {
+            lock();
+            eraseRevocation(token.c_str());
+            unlock();
+        }
+    }
+    mutex_unlock(&mutedMutex.handle);
+}
+
+/** Reads what this node shares with each contact, until that succeeds. Accesses files, so it's called without the global lock. */
 static void ensureSharingLoaded() {
+    retryRevocations();
     lock();
     const bool needed = !globals().sharingLoaded;
     unlock();
@@ -1713,16 +1742,26 @@ static void ensureSharingLoaded() {
         return;
     }
     tt::std::vector<Globals::SharingEntry> sharing;
-    mesh_settings_load_sharing([](const char* token, uint32_t permissions, void* data) {
+    const error_t result = mesh_settings_load_sharing([](const char* token, uint32_t permissions, void* data) {
         static_cast<tt::std::vector<Globals::SharingEntry>*>(data)->push_back({ .token = token, .permissions = permissions });
     }, &sharing);
+    if (result != ERROR_NONE) {
+        return;
+    }
     lock();
     if (!globals().sharingLoaded) {
         globals().sharingLoaded = true;
+        std::erase_if(sharing, [](const Globals::SharingEntry& entry) {
+            return std::any_of(globals().revocations.begin(), globals().revocations.end(), [&entry](const tt::std::string& revoked) {
+                return strcmp(revoked.c_str(), entry.token.c_str()) == 0;
+            });
+        });
         globals().sharing = std::move(sharing);
     }
     unlock();
 }
+
+static error_t setSharing(const std::string& token, uint32_t permissions);
 
 /** Requires the global lock */
 static Globals::SharingEntry* findSharing(const std::string& token) {
@@ -2154,7 +2193,7 @@ void mesh_host_telemetry_received(MeshHost* host, const MeshAddress* from, const
     lock();
     MeshHost::NodeTelemetry* entry = nullptr;
     for (auto& existing : host->telemetry) {
-        if (isSameAddress(existing.address, *from)) {
+        if (strcmp(existing.backend, host->activeBackend) == 0 && isSameAddress(existing.address, *from)) {
             entry = &existing;
             break;
         }
@@ -2164,6 +2203,8 @@ void mesh_host_telemetry_received(MeshHost* host, const MeshAddress* from, const
             host->telemetry.pop_front();
         }
         entry = &host->telemetry.emplace_back();
+        strncpy(entry->backend, host->activeBackend, MESH_BACKEND_ID_MAX_LENGTH);
+        entry->backend[MESH_BACKEND_ID_MAX_LENGTH] = '\0';
         entry->address = *from;
     }
     MeshTelemetry& stored = entry->telemetry;
@@ -3181,8 +3222,11 @@ error_t mesh_add_contact(const MeshAddress* address, const char* name) {
 }
 
 error_t mesh_remove_contact(const MeshAddress* address) {
+    ensureSharingLoaded();
     lock();
     error_t result = ERROR_INVALID_STATE;
+    // The contact's own backend, as the selected one can change before the grant is revoked
+    std::string sharingToken;
     if (service != nullptr) {
         auto* contact = findContact(service, *address);
         if (!service->contactsLoaded) {
@@ -3190,6 +3234,9 @@ error_t mesh_remove_contact(const MeshAddress* address) {
         } else if (contact == nullptr) {
             result = ERROR_NOT_FOUND;
         } else {
+            char backend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
+            strncpy(backend, contact->backend, MESH_BACKEND_ID_MAX_LENGTH);
+            sharingToken = mutedToken(backend, address, 0);
             service->contacts.erase(service->contacts.begin() + (contact - service->contacts.data()));
             saveContacts(service);
             emitEvent(MESH_EVENT_CONTACT, service->state, 0, MESH_DELIVERY_RECEIVED);
@@ -3206,8 +3253,22 @@ error_t mesh_remove_contact(const MeshAddress* address) {
     }
     unlock();
     // A contact that is added again doesn't get what was shared with it before
-    if (result == ERROR_NONE && mesh_get_contact_telemetry_sharing(address) != 0) {
-        mesh_set_contact_telemetry_sharing(address, 0);
+    if (result == ERROR_NONE) {
+        mutex_lock(&mutedMutex.handle);
+        lock();
+        // Grants that weren't read yet may still be in the settings
+        const bool shared = !globals().sharingLoaded || findSharing(sharingToken) != nullptr;
+        unlock();
+        if (shared && setSharing(sharingToken, 0) != ERROR_NONE) {
+            // Denied from now on, and removed from the settings at a later change of sharing
+            lock();
+            std::erase_if(globals().sharing, [&sharingToken](const Globals::SharingEntry& entry) {
+                return strcmp(entry.token.c_str(), sharingToken.c_str()) == 0;
+            });
+            globals().revocations.push_back(sharingToken.c_str());
+            unlock();
+        }
+        mutex_unlock(&mutedMutex.handle);
     }
     return result;
 }
@@ -3412,7 +3473,7 @@ error_t mesh_get_telemetry(const MeshAddress* node, MeshTelemetry* telemetry) {
     lock();
     if (service != nullptr) {
         for (const auto& entry : service->telemetry) {
-            if (isSameAddress(entry.address, *node)) {
+            if (strcmp(entry.backend, service->activeBackend) == 0 && isSameAddress(entry.address, *node)) {
                 *telemetry = entry.telemetry;
                 result = ERROR_NONE;
                 break;
@@ -3423,27 +3484,14 @@ error_t mesh_get_telemetry(const MeshAddress* node, MeshTelemetry* telemetry) {
     return result;
 }
 
-error_t mesh_set_contact_telemetry_sharing(const MeshAddress* contact, uint32_t permissions) {
-    ensureSharingLoaded();
+/** Stores and applies what this node shares with the contact of @a token. Requires the muted mutex. */
+static error_t setSharing(const std::string& token, uint32_t permissions) {
     // Stored first and applied after that, so a failed save changes nothing that answering uses
-    mutex_lock(&mutedMutex.handle);
-    lock();
-    ensureSettingsLoaded();
-    const MeshBackendApi* backend = getSelectedBackend();
-    if (backend == nullptr) {
-        unlock();
-        mutex_unlock(&mutedMutex.handle);
-        return ERROR_INVALID_STATE;
-    }
-    const std::string token = mutedToken(backend->id, contact, 0);
-    unlock();
-
     if (mesh_settings_save_sharing(token.c_str(), permissions) != ERROR_NONE) {
-        mutex_unlock(&mutedMutex.handle);
         return ERROR_RESOURCE;
     }
-
     lock();
+    eraseRevocation(token);
     auto* entry = findSharing(token);
     if (permissions == 0) {
         std::erase_if(globals().sharing, [&token](const Globals::SharingEntry& existing) {
@@ -3455,8 +3503,25 @@ error_t mesh_set_contact_telemetry_sharing(const MeshAddress* contact, uint32_t 
         globals().sharing.push_back({ .token = token.c_str(), .permissions = permissions });
     }
     unlock();
-    mutex_unlock(&mutedMutex.handle);
     return ERROR_NONE;
+}
+
+error_t mesh_set_contact_telemetry_sharing(const MeshAddress* contact, uint32_t permissions) {
+    ensureSharingLoaded();
+    mutex_lock(&mutedMutex.handle);
+    lock();
+    ensureSettingsLoaded();
+    const MeshBackendApi* backend = getSelectedBackend();
+    if (backend == nullptr) {
+        unlock();
+        mutex_unlock(&mutedMutex.handle);
+        return ERROR_INVALID_STATE;
+    }
+    const std::string token = mutedToken(backend->id, contact, 0);
+    unlock();
+    const error_t result = setSharing(token, permissions);
+    mutex_unlock(&mutedMutex.handle);
+    return result;
 }
 
 uint32_t mesh_get_contact_telemetry_sharing(const MeshAddress* contact) {
@@ -3474,12 +3539,19 @@ uint32_t mesh_get_contact_telemetry_sharing(const MeshAddress* contact) {
 }
 
 error_t mesh_set_telemetry_sharing_enabled(bool enabled) {
+    // Stored first and applied after that, in the same order as other changes
+    mutex_lock(&mutedMutex.handle);
     lock();
     ensureSettingsLoaded();
-    globals().settings.telemetry_sharing = enabled;
-    const MeshSettings copy = globals().settings;
     unlock();
-    return mesh_settings_save(&copy);
+    const error_t result = mesh_settings_save_telemetry_sharing(enabled);
+    if (result == ERROR_NONE) {
+        lock();
+        globals().settings.telemetry_sharing = enabled;
+        unlock();
+    }
+    mutex_unlock(&mutedMutex.handle);
+    return result;
 }
 
 bool mesh_is_telemetry_sharing_enabled(void) {

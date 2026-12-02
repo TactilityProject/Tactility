@@ -68,10 +68,15 @@ def select_obsolete(objects: list, device_id: str, current_files: set, keep: int
     builds = {}
     for key, modified in objects:
         parsed = parse_build_file(device_id, key)
-        if parsed is None or parsed[1] not in image_names or parsed[0] in current_builds:
+        if parsed is None or parsed[1].endswith(".json") or parsed[0] in current_builds:
+            continue
+        # Without a build id, a name can also be a file of a device whose id starts with this one
+        if parsed[0] == "" and parsed[1] not in image_names:
             continue
         build = builds.setdefault(parsed[0], {"images": set(), "keys": [], "modified": modified})
-        build["images"].add(parsed[1])
+        # Images that the current build no longer has are deleted with their build, but don't count for completeness
+        if parsed[1] in image_names:
+            build["images"].add(parsed[1])
         build["keys"].append(key)
         build["modified"] = max(build["modified"], modified)
     by_age = sorted(builds.values(), key=lambda build: build["modified"], reverse=True)

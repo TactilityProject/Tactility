@@ -119,7 +119,22 @@ bool loopbackOnReceive(void* backend, const uint8_t* data, size_t length, float 
 
 void loopbackOnTick(void* backend) { mesh_tx_queue_pump(queueOf(backend)); }
 
-void loopbackOnTransmitDone(void* backend, MeshTransmitResult result) { mesh_tx_queue_on_transmit_done(queueOf(backend), result); }
+// A test can make the channel look busy, and cancel the last text while its frame is on the radio
+std::atomic<bool> reportBusy = false;
+std::atomic<bool> cancelWhileTransmitting = false;
+std::atomic<int> busyCount = 0;
+std::atomic<uint32_t> lastTextSeq = 0;
+
+void loopbackOnTransmitDone(void* backend, MeshTransmitResult result) {
+    if (reportBusy && result == MESH_TRANSMIT_DONE) {
+        result = MESH_TRANSMIT_CHANNEL_BUSY;
+        busyCount++;
+    }
+    if (cancelWhileTransmitting) {
+        mesh_tx_queue_cancel(queueOf(backend), lastTextSeq);
+    }
+    mesh_tx_queue_on_transmit_done(queueOf(backend), result);
+}
 
 void loopbackCancelSend(void* backend, uint32_t seq) { mesh_tx_queue_cancel(queueOf(backend), seq); }
 
@@ -142,6 +157,7 @@ error_t loopbackSendText(void* backend, uint32_t seq, const MeshAddress*, uint8_
     frame[0] = channel;
     const size_t length = strlen(text);
     memcpy(frame + 1, text, length);
+    lastTextSeq = seq;
     return mesh_tx_queue_add(queueOf(backend), frame, length + 1, seq);
 }
 
@@ -817,6 +833,15 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE_EQ(mesh_request_telemetry(&peer), ERROR_NONE);
         CHECK_EQ(lastPermissions.load(), (uint32_t)(MESH_TELEMETRY_PERMISSION_BASE | MESH_TELEMETRY_PERMISSION_LOCATION));
 
+        // Saving an older copy of the settings doesn't change telemetry sharing
+        MeshSettings older {};
+        mesh_settings_load(&older);
+        older.telemetry_sharing = false;
+        REQUIRE_EQ(mesh_settings_save(&older), ERROR_NONE);
+        MeshSettings reloaded {};
+        mesh_settings_load(&reloaded);
+        CHECK(reloaded.telemetry_sharing);
+
         // A later report without a location keeps the location that was reported before
         REQUIRE_EQ(mesh_get_telemetry(&located, &telemetry), ERROR_NONE);
         CHECK_NE(telemetry.fields & MESH_TELEMETRY_LOCATION, 0u);
@@ -915,6 +940,37 @@ TEST_CASE("mesh service sends and receives through the active backend") {
             CHECK_EQ(thread_join(thread, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
             thread_free(thread);
         }
+    }
+
+    SUBCASE("a frame is retried while the channel is busy, unless it was cancelled") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        MeshInfo before;
+        REQUIRE_EQ(mesh_get_info(&before), ERROR_NONE);
+        reportBusy = true;
+        busyCount = 0;
+
+        // The first attempt and 3 retries, which count as one failed frame
+        uint32_t seq = 0;
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
+        CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
+        CHECK_EQ(busyCount, 4);
+        MeshInfo after;
+        REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
+        CHECK_EQ(after.frames_failed, before.frames_failed + 1);
+
+        busyCount = 0;
+        cancelWhileTransmitting = true;
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "cancelled", &seq), ERROR_NONE);
+        CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
+        delay_millis(50);
+        CHECK_EQ(busyCount, 1);
+        REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
+        CHECK_EQ(after.frames_failed, before.frames_failed + 1);
+
+        reportBusy = false;
+        cancelWhileTransmitting = false;
     }
 
     SUBCASE("messages travel both ways") {

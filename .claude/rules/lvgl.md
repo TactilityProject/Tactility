@@ -26,7 +26,7 @@ Code that runs on the LVGL thread must not do file operations (including reading
 
 See ADR 0010.
 
-- Put groups of related focusable widgets (pills/chips, rows of buttons, toggle tiles) in a grid navigation container with `lvgl_grid_navigation_add()` (`lvgl/grid_navigation.h`). Only the container joins the input group: left/right moves within the group and up/down moves between groups.
+- Put groups of related focusable widgets (pills/chips, rows of buttons, toggle tiles) in a grid navigation container with `lvgl_grid_navigation_add()` (`lvgl/grid_navigation.h`). Only the container joins the input group: left/right moves within the group, up/down moves between its rows and leaves it from the first or last row.
 - Never make checkable widgets (switches, checkable buttons) direct input group members: LVGL toggles them on arrow keys. Grid navigation forwards only Enter to them.
 - Move the focus automatically to where the user is likely to go next. E.g. in a form with only selection buttons (pills), focus the Next, Submit or OK button once a selection is made.
 

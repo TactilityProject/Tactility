@@ -4,6 +4,7 @@
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
@@ -193,15 +194,18 @@ struct SharingVisit {
     void* context;
 };
 
-void mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t permissions, void* context), void* context) {
+error_t mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t permissions, void* context), void* context) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (service_paths_get_user_data_path(MESH_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
-        return;
+        return ERROR_RESOURCE;
     }
     FileLock fileLock;
+    if (!file_exists(path)) {
+        return ERROR_NONE;
+    }
     PropertiesFile* file = properties_file_open(path);
     if (file == nullptr) {
-        return;
+        return ERROR_RESOURCE;
     }
     SharingVisit visit = { visitor, context };
     properties_file_for_each(file, [](const char* key, const char* value, void* data) {
@@ -215,6 +219,7 @@ void mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t perm
         }
     }, &visit);
     properties_file_discard(file);
+    return ERROR_NONE;
 }
 
 constexpr auto* KEY_UNREAD_PREFIX = "unread.";
@@ -272,7 +277,16 @@ error_t mesh_settings_save(const MeshSettings* settings) {
     properties_file_set(file, KEY_NODE_NAME, settings->node_name);
     properties_file_set(file, KEY_RADIO, settings->radio);
     properties_file_set(file, KEY_RX_BOOSTED_GAIN, settings->rx_boosted_gain ? "true" : "false");
-    properties_file_set(file, KEY_TELEMETRY_SHARING, settings->telemetry_sharing ? "true" : "false");
+    return properties_file_close(file);
+}
+
+error_t mesh_settings_save_telemetry_sharing(bool enabled) {
+    FileLock fileLock;
+    PropertiesFile* file = open_for_write();
+    if (file == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    properties_file_set(file, KEY_TELEMETRY_SHARING, enabled ? "true" : "false");
     return properties_file_close(file);
 }
 

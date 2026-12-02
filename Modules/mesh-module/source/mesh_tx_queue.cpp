@@ -19,6 +19,7 @@ struct Frame {
     tt::std::vector<uint8_t> data;
     uint32_t seq = 0;
     int busyRetries = 0;
+    bool cancelled = false;
 };
 
 } // namespace
@@ -74,13 +75,16 @@ error_t mesh_tx_queue_add(MeshTxQueue* queue, const uint8_t* data, size_t length
     if (queue->frames.size() >= queue->limit) {
         return ERROR_RESOURCE;
     }
-    queue->frames.push_back(Frame { .data = tt::std::vector<uint8_t>(data, data + length), .seq = seq, .busyRetries = 0 });
+    queue->frames.push_back(Frame { .data = tt::std::vector<uint8_t>(data, data + length), .seq = seq, .busyRetries = 0, .cancelled = false });
     mesh_tx_queue_pump(queue);
     return ERROR_NONE;
 }
 
 void mesh_tx_queue_cancel(MeshTxQueue* queue, uint32_t seq) {
     std::erase_if(queue->frames, [seq](const Frame& frame) { return frame.seq == seq; });
+    if (queue->transmitting && queue->current.seq == seq) {
+        queue->current.cancelled = true;
+    }
 }
 
 void mesh_tx_queue_pump(MeshTxQueue* queue) {
@@ -120,11 +124,16 @@ void mesh_tx_queue_on_transmit_done(MeshTxQueue* queue, MeshTransmitResult resul
             finish(queue, queue->current, true);
             break;
         case MESH_TRANSMIT_CHANNEL_BUSY:
+            if (queue->current.cancelled) {
+                finish(queue, queue->current, false);
+                break;
+            }
             if (queue->current.busyRetries < CHANNEL_BUSY_RETRIES) {
                 queue->current.busyRetries++;
                 queue->frames.push_front(std::move(queue->current));
                 break;
             }
+            mesh_host_frame_dropped(queue->host);
             finish(queue, queue->current, false);
             break;
         case MESH_TRANSMIT_FAILED:

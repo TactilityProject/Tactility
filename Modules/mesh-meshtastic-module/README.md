@@ -21,7 +21,15 @@ Supported:
   is encrypted with the primary channel's key.
 - NodeInfo: sent at start and every 3 hours with the node's public key, received NodeInfo provides node names and public keys.
 
-The node number is random and stored in the backend's data directory. The node doesn't rebroadcast packets for
-others (like the CLIENT_MUTE role).
+- Rebroadcasting (like the CLIENT role): a packet of another node is sent on once with one hop less, also when this node
+  can't decrypt it. Packets to this node, without hops left, or with another node as next hop aren't sent on. The delay
+  grows with the SNR, so the nodes that are farthest away go first, and the rebroadcast is dropped when another node
+  sends the packet on first.
+- Telemetry: a request asks a node for its position and its device metrics. Positions, device metrics (battery) and
+  environment metrics (temperature, humidity, pressure) are kept when they answer a request, or come from a saved
+  contact. Requests are sent with the node's public key when it is known. Requests of contacts are answered with the
+  position and the battery, as far as the user allows that contact, but only when the request was encrypted with this
+  node's public key, which authenticates the contact. The answer is encrypted with the contact's public key.
 
-Not implemented: positions and telemetry.
+The node number is random and stored in the backend's data directory. The names that nodes announced are stored too, for
+the 50 most recently heard nodes.

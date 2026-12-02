@@ -60,10 +60,8 @@ struct Context {
     lv_obj_t* content = nullptr;
 };
 
-::std::string formatAge(uint64_t thenMs) {
+::std::string formatElapsed(uint64_t seconds) {
     using i18n::format;
-    const uint64_t nowMs = get_micros_since_boot() / 1000;
-    const uint64_t seconds = nowMs > thenMs ? (nowMs - thenMs) / 1000 : 0;
     if (seconds < 60) {
         return format(tr("{} s ago"), { ::std::to_string(seconds) });
     }
@@ -71,6 +69,11 @@ struct Context {
         return format(tr("{} min ago"), { ::std::to_string(seconds / 60) });
     }
     return format(tr("{} h ago"), { ::std::to_string(seconds / 3600) });
+}
+
+::std::string formatAge(uint64_t thenMs) {
+    const uint64_t nowMs = get_micros_since_boot() / 1000;
+    return formatElapsed(nowMs > thenMs ? (nowMs - thenMs) / 1000 : 0);
 }
 
 /** The hashes like "a1,b2,c3" */
@@ -173,8 +176,7 @@ void buildTelemetryLines(Context* ctx, const char* status, tt::std::vector<tt::s
     }
     const int64_t now = static_cast<int64_t>(time(nullptr));
     if (telemetry.received_time != 0 && now >= telemetry.received_time) {
-        const uint64_t nowMs = get_micros_since_boot() / 1000;
-        add(format(tr("Received: {}"), { formatAge(nowMs - static_cast<uint64_t>(now - telemetry.received_time) * 1000) }));
+        add(format(tr("Received: {}"), { formatElapsed(static_cast<uint64_t>(now - telemetry.received_time)) }));
     }
     if (telemetry.fields & MESH_TELEMETRY_LOCATION) {
         add(format(tr("Location: {}, {}"), { formatDecimal(telemetry.latitude / 100, 5), formatDecimal(telemetry.longitude / 100, 5) }));

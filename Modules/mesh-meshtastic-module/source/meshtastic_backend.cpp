@@ -718,6 +718,10 @@ void touchName(Backend* backend, uint32_t nodeNum) {
     if (position == backend->nameUse.end()) {
         return;
     }
+    // A name that wasn't among the stored ones becomes one of them
+    if (static_cast<size_t>(backend->nameUse.end() - position) > MAX_STORED_NAMES) {
+        backend->namesDirty = true;
+    }
     backend->nameUse.erase(position);
     backend->nameUse.push_back(nodeNum);
 }
@@ -775,13 +779,17 @@ void sendRoutingAck(Backend* backend, const Channel& channel, uint32_t to, uint3
     transmit(backend, channel, header, data, 0);
 }
 
-/** The error of a Routing message, NONE for an acknowledgement */
-meshtastic_Routing_Error getRoutingError(const meshtastic_Data& data) {
+/**
+ * Gets the error of a Routing message, NONE for an acknowledgement
+ * @return false when it isn't a valid Routing message
+ */
+bool getRoutingError(const meshtastic_Data& data, meshtastic_Routing_Error* error) {
     meshtastic_Routing routing = meshtastic_Routing_init_zero;
-    if (!meshtastic_decode(meshtastic_Routing_fields, data.payload.bytes, data.payload.size, &routing) || routing.which_variant != meshtastic_Routing_error_reason_tag) {
-        return meshtastic_Routing_Error_NONE;
+    if (!meshtastic_decode(meshtastic_Routing_fields, data.payload.bytes, data.payload.size, &routing)) {
+        return false;
     }
-    return routing.error_reason;
+    *error = (routing.which_variant == meshtastic_Routing_error_reason_tag) ? routing.error_reason : meshtastic_Routing_Error_NONE;
+    return true;
 }
 
 // region Telemetry
@@ -798,25 +806,35 @@ bool isTelemetryAnswer(Backend* backend, const MeshtasticHeader& header, const m
     return true;
 }
 
-void sendTelemetryRequest(Backend* backend, const Channel& channel, uint32_t to, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
+/** @return false when it wasn't queued */
+bool sendTelemetryRequest(Backend* backend, const Channel& channel, uint32_t to, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
     meshtastic_Data data = meshtastic_Data_init_zero;
     if (!setPayload(data, port, fields, message)) {
-        return;
+        return false;
     }
     data.want_response = true;
     MeshtasticHeader header;
     header.to = to;
     header.id = newPacketId();
-    if (!transmit(backend, channel, header, data, 0)) {
-        return;
+    // Sent with the node's public key when it's known, as nodes like this one only answer authenticated requests
+    const auto peerKey = backend->publicKeys.find(to);
+    const bool queued = (peerKey != backend->publicKeys.end() && hasKeyPair(backend))
+        ? transmitPki(backend, peerKey->second, header, data, 0)
+        : transmit(backend, channel, header, data, 0);
+    if (!queued) {
+        return false;
     }
     if (backend->telemetryRequests.size() >= PENDING_TELEMETRY_LIMIT) {
         backend->telemetryRequests.pop_front();
     }
     backend->telemetryRequests.emplace_back(header.id, to);
+    return true;
 }
 
-/** Asks a node for its position and its device metrics, which Meshtastic nodes answer separately */
+/**
+ * Asks a node for its position and its device metrics, which Meshtastic nodes answer separately
+ * @retval ERROR_NONE when at least one of the requests was queued
+ */
 error_t requestTelemetry(void* context, const MeshAddress* node) {
     auto* backend = static_cast<Backend*>(context);
     if (node->length != 4) {
@@ -829,23 +847,28 @@ error_t requestTelemetry(void* context, const MeshAddress* node) {
     const uint32_t to = node->bytes[0] | (node->bytes[1] << 8) | (node->bytes[2] << 16) | ((uint32_t)node->bytes[3] << 24);
     // An empty position and empty device metrics ask for nothing but an answer
     const meshtastic_Position position = meshtastic_Position_init_zero;
-    sendTelemetryRequest(backend, *primary, to, meshtastic_PortNum_POSITION_APP, meshtastic_Position_fields, &position);
+    const bool positionQueued = sendTelemetryRequest(backend, *primary, to, meshtastic_PortNum_POSITION_APP, meshtastic_Position_fields, &position);
     meshtastic_Telemetry request = meshtastic_Telemetry_init_zero;
     request.which_variant = meshtastic_Telemetry_device_metrics_tag;
-    sendTelemetryRequest(backend, *primary, to, meshtastic_PortNum_TELEMETRY_APP, meshtastic_Telemetry_fields, &request);
-    return ERROR_NONE;
+    const bool metricsQueued = sendTelemetryRequest(backend, *primary, to, meshtastic_PortNum_TELEMETRY_APP, meshtastic_Telemetry_fields, &request);
+    return (positionQueued || metricsQueued) ? ERROR_NONE : ERROR_RESOURCE;
 }
 
-void sendTelemetryReply(Backend* backend, const Channel& channel, uint32_t to, uint32_t requestId, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
+/**
+ * Answers a request with the public key of the requester, so only that node can read it
+ * @return false when it wasn't queued
+ */
+bool sendTelemetryReply(Backend* backend, uint32_t to, uint32_t requestId, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
+    const auto peerKey = backend->publicKeys.find(to);
     meshtastic_Data data = meshtastic_Data_init_zero;
-    if (!setPayload(data, port, fields, message)) {
-        return;
+    if (peerKey == backend->publicKeys.end() || !hasKeyPair(backend) || !setPayload(data, port, fields, message)) {
+        return false;
     }
     data.request_id = requestId;
     MeshtasticHeader header;
     header.to = to;
     header.id = newPacketId();
-    transmit(backend, channel, header, data, 0);
+    return transmitPki(backend, peerKey->second, header, data, 0);
 }
 
 uint32_t currentTime() {
@@ -854,7 +877,7 @@ uint32_t currentTime() {
 }
 
 /** Answers a position request with what the host allows the requester */
-void answerPosition(Backend* backend, const Channel& channel, const MeshtasticHeader& header) {
+void answerPosition(Backend* backend, const MeshtasticHeader& header) {
     const MeshAddress requester = toAddress(header.from);
     const uint32_t permissions = mesh_host_get_telemetry_permissions(backend->host, &requester);
     if ((permissions & MESH_TELEMETRY_PERMISSION_LOCATION) == 0) {
@@ -880,15 +903,17 @@ void answerPosition(Backend* backend, const Channel& channel, const MeshtasticHe
     position.time = currentTime();
     // An internal source, so receivers trust the time
     position.location_source = meshtastic_Position_LocSource_LOC_INTERNAL;
-    if (backend->positionReplies.size() >= MAX_KNOWN_KEYS) {
+    if (!sendTelemetryReply(backend, header.from, header.id, meshtastic_PortNum_POSITION_APP, meshtastic_Position_fields, &position)) {
+        return;
+    }
+    if (backend->positionReplies.size() >= MAX_KNOWN_KEYS && !backend->positionReplies.contains(header.from)) {
         backend->positionReplies.erase(backend->positionReplies.begin());
     }
     backend->positionReplies[header.from] = nowMs;
-    sendTelemetryReply(backend, channel, header.from, header.id, meshtastic_PortNum_POSITION_APP, meshtastic_Position_fields, &position);
 }
 
 /** Answers a request for device metrics with what the host allows the requester */
-void answerDeviceMetrics(Backend* backend, const Channel& channel, const MeshtasticHeader& header) {
+void answerDeviceMetrics(Backend* backend, const MeshtasticHeader& header) {
     const MeshAddress requester = toAddress(header.from);
     const uint32_t permissions = mesh_host_get_telemetry_permissions(backend->host, &requester);
     if ((permissions & MESH_TELEMETRY_PERMISSION_BASE) == 0) {
@@ -904,17 +929,21 @@ void answerDeviceMetrics(Backend* backend, const Channel& channel, const Meshtas
     metrics.battery_level = own.battery_level;
     metrics.has_voltage = (own.fields & MESH_TELEMETRY_BATTERY_VOLTAGE) != 0;
     metrics.voltage = static_cast<float>(own.battery_millivolts) / 1000.0f;
-    sendTelemetryReply(backend, channel, header.from, header.id, meshtastic_PortNum_TELEMETRY_APP, meshtastic_Telemetry_fields, &telemetry);
+    sendTelemetryReply(backend, header.from, header.id, meshtastic_PortNum_TELEMETRY_APP, meshtastic_Telemetry_fields, &telemetry);
 }
 
-/** A position that answers a request of this node, or that a saved contact sent */
-void onPosition(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, bool toUs) {
+/**
+ * A position that answers a request of this node, or that a saved contact sent
+ * @param[in] pki whether it was encrypted with this node's public key, which authenticates the sender
+ */
+void onPosition(Backend* backend, const MeshtasticHeader& header, const meshtastic_Data& data, bool toUs, bool pki) {
     meshtastic_Position position = meshtastic_Position_init_zero;
     if (!meshtastic_decode(meshtastic_Position_fields, data.payload.bytes, data.payload.size, &position)) {
         return;
     }
-    if (meshtastic_wants_response(data) && toUs) {
-        answerPosition(backend, channel, header);
+    // Only a request that the sender's key authenticates is answered
+    if (meshtastic_wants_response(data) && toUs && pki) {
+        answerPosition(backend, header);
     }
     const MeshAddress from = toAddress(header.from);
     // A node without a fix sends 0, 0
@@ -933,15 +962,15 @@ void onPosition(Backend* backend, const Channel& channel, const MeshtasticHeader
     mesh_host_telemetry_received(backend->host, &from, &telemetry);
 }
 
-/** Device or environment metrics that answer a request of this node, or that a saved contact sent */
-void onTelemetry(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, bool toUs) {
+/** Device or environment metrics that answer a request of this node, or that a saved contact sent. See onPosition(). */
+void onTelemetry(Backend* backend, const MeshtasticHeader& header, const meshtastic_Data& data, bool toUs, bool pki) {
     meshtastic_Telemetry received = meshtastic_Telemetry_init_zero;
     if (!meshtastic_decode(meshtastic_Telemetry_fields, data.payload.bytes, data.payload.size, &received)) {
         return;
     }
     const bool hasDeviceMetrics = received.which_variant == meshtastic_Telemetry_device_metrics_tag;
-    if (meshtastic_wants_response(data) && toUs && hasDeviceMetrics) {
-        answerDeviceMetrics(backend, channel, header);
+    if (meshtastic_wants_response(data) && toUs && pki && hasDeviceMetrics) {
+        answerDeviceMetrics(backend, header);
     }
     const MeshAddress from = toAddress(header.from);
     if (!isTelemetryAnswer(backend, header, data) && !mesh_host_is_contact(backend->host, &from)) {
@@ -956,21 +985,21 @@ void onTelemetry(Backend* backend, const Channel& channel, const MeshtasticHeade
             telemetry.fields |= MESH_TELEMETRY_BATTERY_LEVEL;
             telemetry.battery_level = static_cast<uint8_t>(metrics.battery_level);
         }
-        if (metrics.has_voltage && metrics.voltage > 0) {
+        if (metrics.has_voltage && std::isfinite(metrics.voltage) && metrics.voltage > 0.0f && metrics.voltage < 100.0f) {
             telemetry.fields |= MESH_TELEMETRY_BATTERY_VOLTAGE;
             telemetry.battery_millivolts = static_cast<uint32_t>(std::lround(metrics.voltage * 1000.0f));
         }
     } else if (received.which_variant == meshtastic_Telemetry_environment_metrics_tag) {
         const auto& metrics = received.variant.environment_metrics;
-        if (metrics.has_temperature) {
+        if (metrics.has_temperature && std::isfinite(metrics.temperature) && metrics.temperature > -100.0f && metrics.temperature < 200.0f) {
             telemetry.fields |= MESH_TELEMETRY_TEMPERATURE;
             telemetry.temperature = static_cast<int32_t>(std::lround(metrics.temperature * 10.0f));
         }
-        if (metrics.has_relative_humidity) {
+        if (metrics.has_relative_humidity && std::isfinite(metrics.relative_humidity) && metrics.relative_humidity >= 0.0f && metrics.relative_humidity <= 100.0f) {
             telemetry.fields |= MESH_TELEMETRY_HUMIDITY;
             telemetry.humidity = static_cast<uint32_t>(std::lround(metrics.relative_humidity * 10.0f));
         }
-        if (metrics.has_barometric_pressure) {
+        if (metrics.has_barometric_pressure && std::isfinite(metrics.barometric_pressure) && metrics.barometric_pressure > 0.0f && metrics.barometric_pressure < 2000.0f) {
             telemetry.fields |= MESH_TELEMETRY_PRESSURE;
             telemetry.pressure = static_cast<uint32_t>(std::lround(metrics.barometric_pressure * 100.0f));
         }
@@ -982,7 +1011,8 @@ void onTelemetry(Backend* backend, const Channel& channel, const MeshtasticHeade
 
 // endregion
 
-void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, float rssi, float snr) {
+/** @param[in] pki whether it was encrypted with this node's public key */
+void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, bool pki, float rssi, float snr) {
     const MeshAddress from = toAddress(header.from);
     const bool toUs = header.to == backend->nodeNum;
 
@@ -1014,15 +1044,16 @@ void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& he
             break;
         }
         case meshtastic_PortNum_POSITION_APP:
-            onPosition(backend, channel, header, data, toUs);
+            onPosition(backend, header, data, toUs, pki);
             break;
         case meshtastic_PortNum_TELEMETRY_APP:
-            onTelemetry(backend, channel, header, data, toUs);
+            onTelemetry(backend, header, data, toUs, pki);
             break;
         case meshtastic_PortNum_ROUTING_APP: {
             const auto iterator = backend->pendingAcks.find(data.request_id);
-            if (toUs && iterator != backend->pendingAcks.end()) {
-                const bool delivered = getRoutingError(data) == meshtastic_Routing_Error_NONE;
+            meshtastic_Routing_Error error;
+            if (toUs && iterator != backend->pendingAcks.end() && getRoutingError(data, &error)) {
+                const bool delivered = error == meshtastic_Routing_Error_NONE;
                 mesh_host_set_delivery(backend->host, iterator->second.first, delivered ? MESH_DELIVERY_DELIVERED : MESH_DELIVERY_FAILED);
                 backend->pendingAcks.erase(iterator);
             }
@@ -1218,7 +1249,10 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
 
     const auto key = std::make_pair(header.from, header.id);
     if (std::find(backend->seenPackets.begin(), backend->seenPackets.end(), key) != backend->seenPackets.end()) {
-        cancelRebroadcast(backend, header.from, header.id);
+        // Another node sent it on, unlike a retry of the sender. Nodes without hop_start don't tell.
+        if (header.hopStart == 0 || header.hopLimit < header.hopStart) {
+            cancelRebroadcast(backend, header.from, header.id);
+        }
         return true;
     }
     backend->seenPackets.push_back(key);
@@ -1251,7 +1285,7 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
                 meshtastic_pki_decrypt(backend->keyPair.privateKey, peerKey->second.data(), header.id, header.from, frame + MESHTASTIC_HEADER_SIZE, payloadLength, plaintext) &&
                 meshtastic_decode(meshtastic_Data_fields, plaintext, payloadLength - MESHTASTIC_PKI_OVERHEAD, &data)) {
                 // Acknowledgements are routing messages, which are encrypted with the primary channel
-                onData(backend, *primary, header, data, rssi, snr);
+                onData(backend, *primary, header, data, true, rssi, snr);
                 return true;
             }
         }
@@ -1263,9 +1297,10 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
             continue;
         }
         meshtastic_Data data = meshtastic_Data_init_zero;
+        // A wrong key can decode to a Data message without a port
         if (meshtastic_crypt(channel.key, header.id, header.from, frame + MESHTASTIC_HEADER_SIZE, plaintext, payloadLength) &&
-            meshtastic_decode(meshtastic_Data_fields, plaintext, payloadLength, &data)) {
-            onData(backend, channel, header, data, rssi, snr);
+            meshtastic_decode(meshtastic_Data_fields, plaintext, payloadLength, &data) && data.portnum != meshtastic_PortNum_UNKNOWN_APP) {
+            onData(backend, channel, header, data, false, rssi, snr);
             return true;
         }
     }
@@ -1385,11 +1420,13 @@ error_t getChannelUri(void* context, uint8_t index, char* uri, size_t uriSize) {
     if (channel == nullptr) {
         return ERROR_NOT_FOUND;
     }
+    // Meshtastic names a primary channel without a name after the modem preset
+    const char* name = channel->followsPreset ? "" : channel->name;
     // Meshtastic channel names have at most 11 characters
-    if (strlen(channel->name) > 11) {
+    if (strlen(name) > 11) {
         return ERROR_OUT_OF_RANGE;
     }
-    return meshtastic_build_channel_url(channel->name, channel->key.bytes, channel->key.length, uri, uriSize) ? ERROR_NONE : ERROR_BUFFER_OVERFLOW;
+    return meshtastic_build_channel_url(name, channel->key.bytes, channel->key.length, uri, uriSize) ? ERROR_NONE : ERROR_BUFFER_OVERFLOW;
 }
 
 error_t setChannel(void* context, const MeshChannel* channel) {

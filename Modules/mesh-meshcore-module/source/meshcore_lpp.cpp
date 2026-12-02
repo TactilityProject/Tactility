@@ -116,15 +116,23 @@ void meshcore_lpp_decode(const uint8_t* data, size_t length, MeshTelemetry* tele
         position += 2 + size;
 
         switch (type) {
-            case LPP_GPS:
-                if ((telemetry->fields & MESH_TELEMETRY_LOCATION) == 0) {
-                    // 0.0001 degrees and 0.01 meters
-                    telemetry->latitude = readValue(value, 3, true) * 1000;
-                    telemetry->longitude = readValue(value + 3, 3, true) * 1000;
-                    telemetry->altitude = readValue(value + 6, 3, true) / 100;
-                    telemetry->fields |= MESH_TELEMETRY_LOCATION | MESH_TELEMETRY_ALTITUDE;
+            case LPP_GPS: {
+                // 0.0001 degrees and 0.01 meters
+                const int32_t latitude = readValue(value, 3, true);
+                const int32_t longitude = readValue(value + 3, 3, true);
+                if ((telemetry->fields & MESH_TELEMETRY_LOCATION) == 0 && latitude >= -900000 && latitude <= 900000 && longitude >= -1800000 && longitude <= 1800000) {
+                    telemetry->latitude = latitude * 1000;
+                    telemetry->longitude = longitude * 1000;
+                    telemetry->fields |= MESH_TELEMETRY_LOCATION;
+                    // A GPS record always has an altitude, and 0 stands for none
+                    const int32_t altitude = readValue(value + 6, 3, true);
+                    if ((telemetry->fields & MESH_TELEMETRY_ALTITUDE) == 0 && altitude != 0) {
+                        telemetry->altitude = altitude / 100;
+                        telemetry->fields |= MESH_TELEMETRY_ALTITUDE;
+                    }
                 }
                 break;
+            }
             case LPP_ALTITUDE:
                 if ((telemetry->fields & MESH_TELEMETRY_ALTITUDE) == 0) {
                     telemetry->altitude = readValue(value, 2, true);

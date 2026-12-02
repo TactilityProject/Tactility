@@ -11,9 +11,9 @@ Static and stack allocation are often preferred in embedded projects. Both live 
 
 State is allocated dynamically with a preference for external RAM:
 
-- Use `memory_alloc_with_policy()` with `MEMORY_CAPABILITY_EXTERNAL`.
-- In C++ use `tt::newObject<T>()` and `tt::deleteObject()` (`<tactility/Memory.hpp>`).
-- Without PSRAM the allocation falls back to internal RAM automatically.
+- Use `memory_alloc_with_policy()` with `MEMORY_CAPABILITY_EXTERNAL` in `MemoryPolicy.desired`.
+- In C++ use `tt::newObject<T>()` and `tt::deleteObject()` (`<tactility/Memory.hpp>`), which do the same.
+- Without PSRAM the allocation falls back to internal RAM automatically. A capability in `MemoryPolicy.required` has no fallback, so the allocation fails without PSRAM.
 
 Static state:
 

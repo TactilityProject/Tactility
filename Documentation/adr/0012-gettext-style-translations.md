@@ -9,7 +9,7 @@ Apps need translations without extra tooling or generated code.
 
 ## Decision
 
-User-visible text uses `tr("English text")` from `<localisation/tr.h>`. The English text is the key. PO files in `Translations/tactility/` are compiled into the firmware.
+User-visible text uses `tr("English text")` from `<localisation/tr.h>`. The English text is the key. The PO files in `Translations/` are installed on devices as language packs. The firmware only embeds the texts of the Setup app and the Wi-Fi password dialog (see `Translations/README.md`).
 
 ## Consequences
 

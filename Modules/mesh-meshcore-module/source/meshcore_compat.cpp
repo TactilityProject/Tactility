@@ -5,6 +5,8 @@
 
 #include <ed_25519.h>
 
+#include <tactility/check.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -48,7 +50,9 @@ bool AES128::setKey(const uint8_t* key, size_t length) {
     psa_crypto_init();
     encryptKey = importAesKey(key, length, PSA_KEY_USAGE_ENCRYPT);
     decryptKey = importAesKey(key, length, PSA_KEY_USAGE_DECRYPT);
-    return encryptKey != PSA_KEY_ID_NULL && decryptKey != PSA_KEY_ID_NULL;
+    // The library ignores the result, so it would send a frame without valid ciphertext
+    check(encryptKey != PSA_KEY_ID_NULL && decryptKey != PSA_KEY_ID_NULL);
+    return true;
 }
 
 void AES128::encryptBlock(uint8_t* output, const uint8_t* input) {

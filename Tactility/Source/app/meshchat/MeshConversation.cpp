@@ -73,7 +73,6 @@ struct Context {
     /** A channel with a key that isn't derived from its name, so it has to be shared */
     bool isPrivateChannel = false;
     /** The mesh network can share the channel with other apps, as a URI */
-    bool canShareChannel = false;
     MeshAddress peer {};
     uint8_t channel = 0;
     ::std::string title;
@@ -692,6 +691,13 @@ void startSelection(Context* ctx, Context::SelectKind kind, const char* title, c
     }, ctx);
 }
 
+/** Whether the channel's backend can share it. Asked each time, as it can't tell while mesh starts. */
+bool canShareChannel(Context* ctx) {
+    char uri[CHANNEL_URI_SIZE];
+    const error_t result = mesh_get_channel_uri(ctx->channel, uri, sizeof(uri));
+    return result == ERROR_NONE || result == ERROR_OUT_OF_RANGE;
+}
+
 void startMenu(Context* ctx) {
     ctx->menuItems.clear();
     ::std::vector<::std::string> items;
@@ -702,7 +708,7 @@ void startMenu(Context* ctx) {
         ctx->menuItems.push_back(static_cast<int>(MenuItem::ChannelKey));
         items.emplace_back(tr("Channel key"));
     }
-    if (!ctx->isContact && ctx->canShareChannel) {
+    if (!ctx->isContact && canShareChannel(ctx)) {
         ctx->menuItems.push_back(static_cast<int>(MenuItem::ChannelQr));
         items.emplace_back(tr("Share as QR code"));
         ctx->menuItems.push_back(static_cast<int>(MenuItem::ChannelUrl));
@@ -787,9 +793,6 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.channel = (uint8_t)atoi(argv[1]);
         MeshChannel channel;
         ctx.isPrivateChannel = ctx.channel != 0 && getChannel(&ctx, &channel) && channel.name[0] != '#';
-        char uri[CHANNEL_URI_SIZE];
-        const error_t uriResult = mesh_get_channel_uri(ctx.channel, uri, sizeof(uri));
-        ctx.canShareChannel = uriResult == ERROR_NONE || uriResult == ERROR_OUT_OF_RANGE;
     }
     ctx.title = argv[2];
 

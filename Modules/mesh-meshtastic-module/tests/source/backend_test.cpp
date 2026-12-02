@@ -17,10 +17,28 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace {
+
+/** Releases what a test acquired in reverse order, also when a REQUIRE ends the test early */
+class Teardown {
+    std::vector<std::function<void()>> steps;
+
+public:
+    Teardown() = default;
+    Teardown(const Teardown&) = delete;
+    Teardown& operator=(const Teardown&) = delete;
+    ~Teardown() {
+        for (auto step = steps.rbegin(); step != steps.rend(); ++step) {
+            (*step)();
+        }
+    }
+    void add(std::function<void()> step) { steps.push_back(std::move(step)); }
+};
 
 bool waitFor(const std::function<bool()>& condition, int steps = 300) {
     for (int i = 0; i < steps; i++) {
@@ -82,21 +100,40 @@ std::string getNewestSender() {
 } // namespace
 
 TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop less") {
+    Teardown teardown;
     char dataPath[] = "/tmp/meshtastic_backend_test_XXXXXX";
     REQUIRE_NE(mkdtemp(dataPath), nullptr);
     paths_set_root_path_override(dataPath);
+    teardown.add([&dataPath] {
+        paths_set_root_path_override(nullptr);
+        std::filesystem::remove_all(dataPath);
+    });
 
     static Device local { .name = "radio_local", .config = nullptr, .parent = nullptr };
     static Device remote { .name = "radio_remote", .config = nullptr, .parent = nullptr };
     REQUIRE_EQ(device_construct_add(&local, "mock,radio"), ERROR_NONE);
+    teardown.add([] {
+        device_remove(&local);
+        device_destruct(&local);
+    });
     REQUIRE_EQ(device_construct_add(&remote, "mock,radio"), ERROR_NONE);
+    teardown.add([] {
+        device_remove(&remote);
+        device_destruct(&remote);
+    });
     REQUIRE_EQ(device_start(&local), ERROR_NONE);
+    teardown.add([] { device_stop(&local); });
     REQUIRE_EQ(device_start(&remote), ERROR_NONE);
+    teardown.add([] { device_stop(&remote); });
 
     REQUIRE_EQ(mesh_backend_register(&meshtastic_backend_api), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(mesh_backend_unregister(&meshtastic_backend_api), ERROR_NONE); });
     REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
     REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+    teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
     REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+    teardown.add([] { service_manager_stop(MESH_SERVICE_ID); });
     REQUIRE_EQ(mesh_set_backend("meshtastic"), ERROR_NONE);
     REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
 
@@ -109,11 +146,14 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, profile.spreading_factor);
     radio_set_parameter(&remote, RADIO_PARAMETER_SYNC_WORD, profile.sync_word);
     REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
+    teardown.add([] { radio_set_enabled(&remote, false); });
 
     TaskEventGroup group {};
     task_event_group_construct(&group);
+    teardown.add([&group] { task_event_group_destruct(&group); });
     static RadioRxEventSubscription remoteRx {};
     REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE); });
     static RadioRxEvent event;
     // The backend announces itself after the start
     delay_millis(300);
@@ -193,18 +233,4 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     REQUIRE_EQ(mesh_add_contact(&phone, "My phone"), ERROR_NONE);
     sendText(&remote, PHONE, 0x1003, "hello again");
     CHECK(waitFor([] { return getNewestSender() == "My phone"; }));
-
-    CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE);
-    task_event_group_destruct(&group);
-    CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
-    CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE);
-    CHECK_EQ(mesh_backend_unregister(&meshtastic_backend_api), ERROR_NONE);
-    radio_set_region(&local, RADIO_REGION_UNSET);
-    radio_set_enabled(&remote, false);
-    device_stop(&remote);
-    device_stop(&local);
-    device_remove(&remote);
-    device_remove(&local);
-    device_destruct(&remote);
-    device_destruct(&local);
 }

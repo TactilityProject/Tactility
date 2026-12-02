@@ -208,6 +208,9 @@ error_t mesh_backend_unregister(const struct MeshBackendApi* api);
  */
 error_t mesh_host_transmit_now(struct MeshHost* host, const uint8_t* data, size_t length);
 
+/** Count a frame that the backend gave up on after the channel stayed busy, as a failed frame */
+void mesh_host_frame_dropped(struct MeshHost* host);
+
 /** @return whether a transmission is ongoing, so mesh_host_transmit_now() would be refused */
 bool mesh_host_is_transmitting(struct MeshHost* host);
 
@@ -285,7 +288,8 @@ void mesh_host_for_each_contact(struct MeshHost* host, bool (*visitor)(const str
 
 /**
  * Report telemetry that a node sent. Values that @a telemetry doesn't have are kept from earlier reports of the node,
- * e.g. when a network sends the location and the battery separately. The host sets the received time.
+ * e.g. when a network sends the location and the battery separately. A new location without altitude clears the earlier
+ * altitude. The host sets the received time.
  */
 void mesh_host_telemetry_received(struct MeshHost* host, const struct MeshAddress* from, const struct MeshTelemetry* telemetry);
 
