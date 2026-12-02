@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <strings.h>
 #include <ranges>
 #include <unordered_map>
 #include <vector>
@@ -97,10 +98,82 @@ error_t app_manager_remove(const char* id) {
         mutex_unlock(&ledger.mutex);
         return ERROR_NOT_FOUND;
     }
+    std::erase_if(ledger.file_handlers, [id](const AppFileHandler& handler) {
+        return strcmp(handler.app_id, id) == 0;
+    });
     ledger.manifests.erase(iterator);
     mutex_unlock(&ledger.mutex);
 
     return ERROR_NONE;
+}
+
+error_t app_manager_set_file_extensions(const char* app_id, const char* extensions) {
+    if (extensions[0] != '\0' && !app_package_manifest_is_valid_extension_list(extensions)) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    if (!ledger.manifests.contains(app_id)) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_NOT_FOUND;
+    }
+    std::erase_if(ledger.file_handlers, [app_id](const AppFileHandler& handler) {
+        return strcmp(handler.app_id, app_id) == 0;
+    });
+    if (extensions[0] != '\0') {
+        AppFileHandler& handler = ledger.file_handlers.emplace_back();
+        strncpy(handler.app_id, app_id, sizeof(handler.app_id) - 1);
+        handler.extensions = extensions;
+    }
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
+void app_manager_set_file_extensions_of(const AppManifestBinding* binding) {
+    if (binding->extensions[0] != '\0' && app_manager_set_file_extensions(binding->manifest.id, binding->extensions) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to register the extensions of %s", binding->manifest.id);
+    }
+}
+
+/** Whether the comma-separated @a extensions contain @a extension, ignoring case */
+static bool contains_extension(const tt::std::string& extensions, const char* extension) {
+    const size_t length = strlen(extension);
+    size_t start = 0;
+    while (start <= extensions.size()) {
+        size_t end = extensions.find(',', start);
+        if (end == tt::std::string::npos) {
+            end = extensions.size();
+        }
+        if (end - start == length && strncasecmp(extensions.c_str() + start, extension, length) == 0) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+error_t app_manager_find_file_handler(const char* path, AppId* out_app_id) {
+    const char* name = strrchr(path, '/');
+    name = name == nullptr ? path : name + 1;
+    const char* dot = strrchr(name, '.');
+    if (dot == nullptr) {
+        return ERROR_NOT_FOUND;
+    }
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    const AppFileHandler* found = nullptr;
+    for (const auto& handler : ledger.file_handlers) {
+        if ((found == nullptr || strcmp(handler.app_id, found->app_id) < 0) && contains_extension(handler.extensions, dot + 1)) {
+            found = &handler;
+        }
+    }
+    if (found != nullptr) {
+        memcpy(*out_app_id, found->app_id, sizeof(AppId));
+    }
+    mutex_unlock(&ledger.mutex);
+    return found != nullptr ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
 error_t app_manager_find_manifest(const char* id, AppManifest* out_manifest) {
@@ -477,6 +550,7 @@ void app_manager_install_path_scan(void) {
     std::vector<std::string> new_package_ids;
     std::vector<PackageManifest> new_packages;
     std::vector<std::vector<std::string>> new_module_binaries;
+    std::vector<std::vector<AppManifestBinding, tt::OptExternalAllocator<AppManifestBinding>>> new_bindings;
     for (const auto& app_dir : found_app_dirs) {
         auto manifest_path = app_dir + "/manifest.properties";
         if (!app_fs_is_file(manifest_path)) {
@@ -509,6 +583,7 @@ void app_manager_install_path_scan(void) {
         new_package_ids.emplace_back(package.id);
         new_packages.push_back(package);
         new_module_binaries.push_back(std::move(module_binaries));
+        new_bindings.push_back(std::move(app_bindings));
         new_records.push_back(std::move(record));
     }
 
@@ -578,6 +653,12 @@ void app_manager_install_path_scan(void) {
             }
             app_manager_remove_package(new_packages[r].id);
             continue;
+        }
+
+        if (app_package_manifest_is_compatible(&new_packages[r])) {
+            for (const auto& binding : new_bindings[r]) {
+                app_manager_set_file_extensions_of(&binding);
+            }
         }
 
         added_package_ids.push_back(new_package_ids[r]);

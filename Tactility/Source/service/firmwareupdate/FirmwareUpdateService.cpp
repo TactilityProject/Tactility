@@ -78,6 +78,8 @@ struct State {
     /** The client of the running download, which onStop() cancels */
     HttpClient* client = nullptr;
     uint32_t notificationId = 0;
+    /** The release of the last notification, which a device without OTA shows once */
+    char notifiedCommit[sizeof(Release::gitCommit)] {};
     /** The file of the release that was found by the last check, relative to the channel's folder */
     char releaseFile[128] {};
     /** Changes with the channel, so the result of a check or install that started before a change is discarded */
@@ -229,19 +231,27 @@ void onNotificationAction(uint32_t /*id*/, void* /*data*/) {
     }
 }
 
+/** Without OTA the update is installed with the web installer, so the notification has no action and can be dismissed */
 void showNotification(const Release& release) {
-    const ::std::string message = i18n::format(tr("Version {} is ready to install"), { release.version });
+    lock();
+    uint32_t id = state->notificationId;
+    const bool installSupported = state->snapshot.installSupported;
+    const bool notifiedBefore = strcmp(state->notifiedCommit, release.gitCommit) == 0;
+    unlock();
+    const ::std::string message = installSupported
+        ? i18n::format(tr("Version {} is ready to install"), { release.version })
+        : i18n::format(tr("Install version {} from install.tactilityproject.org"), { release.version });
     // The Software app is the source, so the notification and its setting show the name of the app
     NotificationContext context = notification_context_for_app(SOFTWARE_APP_ID, message.c_str());
     notification_context_set_title(&context, tr("Tactility update available"));
-    notification_context_set_action(&context, onNotificationAction, nullptr);
-    notification_context_set_sticky(&context, true);
-    lock();
-    uint32_t id = state->notificationId;
-    unlock();
+    if (installSupported) {
+        notification_context_set_action(&context, onNotificationAction, nullptr);
+        notification_context_set_sticky(&context, true);
+    }
     error_t error = id != 0 ? notification_update(id, &context, false) : ERROR_NOT_FOUND;
     if (error == ERROR_NOT_FOUND) {
-        error = notification_send(&context, &id);
+        // A dismissed notification of a device without OTA isn't shown again for the same release
+        error = installSupported || !notifiedBefore ? notification_send(&context, &id) : ERROR_NOT_FOUND;
     }
     if (error != ERROR_NONE) {
         notification_context_destroy(&context);
@@ -249,6 +259,7 @@ void showNotification(const Release& release) {
     }
     lock();
     state->notificationId = id;
+    strcpy(state->notifiedCommit, release.gitCommit);
     unlock();
 }
 

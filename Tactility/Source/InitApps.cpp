@@ -113,6 +113,30 @@ namespace app {
 
 // endregion
 
+static void setFileExtensions(const char* appId, const char* extensions) {
+    if (app_manager_set_file_extensions(appId, extensions) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to register the extensions of %s", appId);
+    }
+}
+
+/** The apps that open files of other apps, such as the Files app, find them by these extensions */
+static void registerFileExtensions() {
+    // Currently only the PNG library is built into Tactility
+    setFileExtensions(app::imageviewer::manifest.id, "png");
+    setFileExtensions(app::terminal::manifest.id, "sh");
+    setFileExtensions(app::notes::manifest.id,
+        "txt,md,rst,adoc,csv,tsv,log,diff,patch,"
+        "bash,awk,sed,tcl,"
+        "c,h,"
+        "py,lua,js,"
+        "yaml,yml,json,json5,toml,"
+        "ini,cfg,conf,config,properties,env,"
+        "gitignore,gitattributes,"
+        "html,htm,css,scss,sass,less,xml,svg,"
+        "codepoints"
+    );
+}
+
 // List of all apps excluding Boot app (as Boot app calls this function indirectly)
 static void registerInternalApps() {
     LOG_I(TAG, "Registering internal apps");
@@ -228,6 +252,8 @@ static void registerInternalApps() {
         app_manager_add(&app::btmanage::manifest);
         app_manager_add(&app::btpeersettings::manifest);
     }
+
+    registerFileExtensions();
 }
 
 // Registers every mounted filesystem's app install directory with app-module (see

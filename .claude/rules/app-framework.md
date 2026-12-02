@@ -1,6 +1,6 @@
 # Architecture: App Framework
 
-Apps are event-driven, C API (`app-module`, `<app/*.h>`), not a C++ class. Each app has an `AppManifest` and a `main(argc, argv)` entry point, like C program's `main()`. Every app instance gets its own dedicated task.
+Apps are event-driven, C API (`app-module`, `<app/*.h>`), not a C++ class (ADR 0005). Each app has an `AppManifest` and a `main(argc, argv)` entry point, like C program's `main()`. Every app instance gets its own dedicated task.
 
 Lifecycle and inter-app communication go through `app_manager_*()` (`app/manager.h`) and `app_event_*()` (`app/event.h`):
 

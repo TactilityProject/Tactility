@@ -19,6 +19,9 @@ typedef char AppId[APP_MANIFEST_ID_LENGTH + 1];
 // Character count, excluding null terminator
 #define APP_MANIFEST_NAME_LENGTH 32
 
+// Character count, excluding null terminator
+#define APP_FILE_EXTENSION_LENGTH 15
+
 /** Broad classification of an app, used for grouping/launcher presentation. */
 enum AppCategory {
     APP_CATEGORY_SYSTEM,

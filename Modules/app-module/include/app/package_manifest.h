@@ -24,6 +24,9 @@ typedef char PackageId[PACKAGE_MANIFEST_ID_LENGTH + 1];
 /** Character count, excluding null terminator, for AppManifestBinding::binary. */
 #define APP_MANIFEST_BINARY_LENGTH 31
 
+/** Character count, excluding null terminator, for AppManifestBinding::extensions. */
+#define APP_MANIFEST_EXTENSIONS_LENGTH 63
+
 /** Largest number of AppManifest entries package_manifest_parse() can produce from a single
  * manifest.properties file. */
 #define PACKAGE_MANIFEST_MAX_APP_MANIFESTS 32
@@ -92,6 +95,8 @@ struct PackageSummary {
 struct AppManifestBinding {
     struct AppManifest manifest;
     char binary[APP_MANIFEST_BINARY_LENGTH + 1];
+    /** Comma-separated file extensions (without dots) that the app opens. Empty when there are none. */
+    char extensions[APP_MANIFEST_EXTENSIONS_LENGTH + 1];
 };
 
 /**

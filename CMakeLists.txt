@@ -49,7 +49,6 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         "TactilityFreeRtos"
         "Libraries/lv_screenshot"
         "Libraries/minitar"
-        "Libraries/ed25519"
         "Libraries/minmea"
         "Libraries/nanosvg"
         "Libraries/QRCode"
@@ -183,13 +182,13 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Libraries/lv_screenshot)
     add_subdirectory(Libraries/QRCode)
     add_subdirectory(Libraries/minitar)
-    add_subdirectory(Libraries/ed25519)
     add_subdirectory(Libraries/minmea)
     add_subdirectory(Libraries/nanosvg)
     add_subdirectory(Modules/lvgl-module)
     add_subdirectory(Modules/audio-decoder-module)
     add_subdirectory(Modules/binfont-module)
     add_subdirectory(Modules/lodepng-module)
+    add_subdirectory(Modules/nanopb-module)
     add_subdirectory(Modules/c-symbols-module)
     add_subdirectory(Modules/cjson-module)
     add_subdirectory(Modules/cpp-symbols-module)

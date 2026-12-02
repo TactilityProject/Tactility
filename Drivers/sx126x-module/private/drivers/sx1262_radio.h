@@ -90,6 +90,11 @@ private:
 
     tt::std::deque<TxItem> txQueue;
     TxItem currentTx;
+    /** The modem keeps receiving the packet that held back a transmission, so doListen() mustn't restart RX */
+    bool resumeReceive = false;
+    // State of isReceptionInProgress(), owned by the radio thread
+    TickType_t receptionSeenAt = 0;
+    bool headerSeen = false;
     RadioTxId lastTxId = 0;
 
     // Parameter store, applied on the next doBegin(). Frequencies/rates are held in base SI
@@ -147,6 +152,12 @@ private:
     int doBegin(enum RadioModulation beginModulation);
     void doEnd();
     void doTransmit();
+    /**
+     * Whether the modem is receiving a packet, which a transmission would abort. Like MeshCore, a detected preamble counts
+     * until a header could have followed it, and a valid header until the longest payload could have ended, as noise
+     * can set these flags too. Radio thread only.
+     */
+    bool isReceptionInProgress();
     bool doListen();
     void doReceive();
 

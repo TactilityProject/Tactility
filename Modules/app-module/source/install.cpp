@@ -314,6 +314,12 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
         return add_package_result;
     }
 
+    if (app_package_manifest_is_compatible(&package)) {
+        for (size_t i = 0; i < count; i++) {
+            app_manager_set_file_extensions_of(&bindings[i]);
+        }
+    }
+
     registry.apps[package.id] = std::move(record);
     return ERROR_NONE;
 }

@@ -56,6 +56,14 @@ struct AppStartContext app_start_context_for_location(struct AppLocation locatio
  */
 error_t app_start_context_from_id(const char* id, struct AppStartContext* out_context);
 
+/**
+ * Starts the app that handles the extension of the file at @a path (see app_manager_find_file_handler()),
+ * with @a path as its only argument.
+ * @retval ERROR_NOT_FOUND no app handles the file
+ * @retval ERROR_NONE on success
+ */
+error_t app_start_file(const char* path, AppInstanceId* out_app_instance_id);
+
 /** Overrides the task's stack allocation config (defaults to the manifest's own, or zeroed/
  * scheduler-default for a location-based context). See AppStackConfig. */
 void app_start_context_set_stack(struct AppStartContext* context, struct AppStackConfig stack);

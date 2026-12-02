@@ -85,14 +85,24 @@ bool hasArgument(int argc, char* argv[], const char* argument) {
     return false;
 }
 
-void runInWindow(Device* display) {
+/** The first argument that isn't an option is a script to run, e.g. a file that was opened in the Files app */
+const char* findScriptPath(int argc, char* argv[]) {
+    for (int i = 0; i < argc; i++) {
+        if (strncmp(argv[i], "--", 2) != 0) {
+            return argv[i];
+        }
+    }
+    return nullptr;
+}
+
+void runInWindow(Device* display, const char* scriptPath) {
     WindowContext ctx { .appInstanceId = app_scheduler_current_app_id() };
     WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    runTerminal(display, ctx.renderer, false);
+    runTerminal(display, ctx.renderer, false, scriptPath);
     window_manager_remove(window);
 }
 
-void runFullscreen(Device* display) {
+void runFullscreen(Device* display, const char* scriptPath) {
     // Stop LVGL, because terminal has custom rendering
     auto lvgl_active = module_is_started(&lvgl_module);
     if (lvgl_active) {
@@ -104,7 +114,7 @@ void runFullscreen(Device* display) {
     TerminalRenderer& renderer = TerminalRendererPpa::isSupported()
         ? static_cast<TerminalRenderer&>(ppaRenderer)
         : static_cast<TerminalRenderer&>(genericRenderer);
-    runTerminal(display, renderer, true);
+    runTerminal(display, renderer, true, scriptPath);
 
     // If needed, restart LVGL
     if (lvgl_active && !module_is_started(&lvgl_module)) {
@@ -133,10 +143,11 @@ int main(int argc, char* argv[]) {
         memory_sufficient &&
         !hasArgument(argc, argv, "--no-lvgl");
 
+    const char* scriptPath = findScriptPath(argc, argv);
     if (useLvgl) {
-        runInWindow(display_device);
+        runInWindow(display_device, scriptPath);
     } else {
-        runFullscreen(display_device);
+        runFullscreen(display_device, scriptPath);
     }
 
     device_put(display_device);

@@ -1,6 +1,6 @@
 # Architecture: Device/Driver/Module System (kernel layer, C API)
 
-The kernel uses a Linux-inspired device model:
+The kernel uses a Linux-inspired device model (ADR 0004):
 
 - **Module** (`struct Module`): loadable unit that registers drivers, hardware and symbols. Lifecycle: `module_construct` → `module_add` → `module_start`. Each device board and platform is a module.
 - **Driver** (`struct Driver`): binds to devices via `compatible` strings (like devicetree). Has `start_device`/`stop_device` callbacks and an `api` pointer for type-specific operations.

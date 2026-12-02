@@ -147,7 +147,6 @@ def process_device(in_path: str, out_path: str, device_directory: str, device_id
     with open(flasher_args_path) as json_data:
         flasher_args = json.load(json_data)
         flash_files = flasher_args["flash_files"]
-        app_file = flasher_args["app"]["file"]
         device_vendor = get_property_or_exit(device_properties, "general", "vendor")
         device_name = get_property_or_exit(device_properties, "general", "name")
         manifest = Manifest(
@@ -164,9 +163,8 @@ def process_device(in_path: str, out_path: str, device_directory: str, device_id
         )
         for offset in flash_files:
             flash_file_entry = flash_files[offset]
-            flash_file_entry_name = os.path.basename(flash_file_entry)
             in_flash_file_path = os.path.join(in_device_binaries_path, flash_file_entry)
-            out_flash_file_name = get_app_file_name(device_id, build_info, app_file) if flash_file_entry == app_file else f"{device_id}-{flash_file_entry_name}"
+            out_flash_file_name = get_build_file_name(device_id, build_info, flash_file_entry)
             out_flash_file_path = os.path.join(out_path, out_flash_file_name)
             if VERBOSE:
                 print(f"Copying {in_flash_file_path} -> {out_flash_file_path}")
@@ -203,10 +201,10 @@ def read_build_info(in_device_binaries_path: str) -> dict:
     with open(build_info_path) as build_info_file:
         return json.load(build_info_file)
 
-def get_app_file_name(device_id: str, build_info: dict, app_file: str) -> str:
-    """Every build has an app image name of its own, so a manifest that a device read before the next publish still refers to its own image"""
+def get_build_file_name(device_id: str, build_info: dict, file: str) -> str:
+    """Every build has file names of its own, so a manifest that was read before the next publish still refers to the files of its own build"""
     build_id = build_info["gitCommit"][:12] or str(build_info["created"])
-    return f"{device_id}-{build_id}-{os.path.basename(app_file)}"
+    return f"{device_id}-{build_id}-{os.path.basename(file)}"
 
 def write_ota_manifest(in_device_binaries_path: str, out_path: str, device_id: str, flasher_args: dict, build_info: dict, version: str):
     """The OTA manifest tells a device which app image of this build it can download to update itself"""
@@ -216,7 +214,7 @@ def write_ota_manifest(in_device_binaries_path: str, out_path: str, device_id: s
         version=version,
         gitCommit=build_info["gitCommit"],
         created=build_info["created"],
-        file=get_app_file_name(device_id, build_info, app_file),
+        file=get_build_file_name(device_id, build_info, app_file),
         size=os.path.getsize(app_file_path),
         layoutId=read_partition_table_md5(os.path.join(in_device_binaries_path, flasher_args["partition-table"]["file"]))
     )

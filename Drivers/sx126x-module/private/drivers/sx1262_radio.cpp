@@ -848,9 +848,74 @@ void Sx1262Radio::doEnd() {
     }
 }
 
+bool Sx1262Radio::isReceptionInProgress() {
+    const RadioModulation currentModulation = getModulation();
+    if (currentModulation == RADIO_MODULATION_LR_FHSS) {
+        return false;
+    }
+    lock();
+    const uint32_t spreading = spreadingFactor;
+    const uint32_t bandwidthHz = static_cast<uint32_t>(bandwidth);
+    const uint32_t coding = codingRate;
+    const uint32_t preambleSymbols = preambleLength;
+    unlock();
+    auto& radio = parts->radio;
+    constexpr uint32_t preambleFlags = RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED | RADIOLIB_SX126X_IRQ_SYNC_WORD_VALID;
+    constexpr uint32_t detected = preambleFlags | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+    constexpr uint32_t ended = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_ERR | RADIOLIB_SX126X_IRQ_CRC_ERR | RADIOLIB_SX126X_IRQ_TIMEOUT;
+    const uint32_t irq = radio.getIrqFlags();
+    if ((irq & detected) == 0 || (irq & ended) != 0) {
+        // A reception that failed without RX done leaves its detection flags latched
+        if ((irq & ended) != 0 && (irq & RADIOLIB_SX126X_IRQ_RX_DONE) == 0) {
+            radio.clearIrqFlags(detected | ended);
+        }
+        receptionSeenAt = 0;
+        headerSeen = false;
+        return false;
+    }
+
+    // The time limits are those of LoRa
+    if (currentModulation != RADIO_MODULATION_LORA || bandwidthHz == 0) {
+        return true;
+    }
+
+    const uint64_t symbolMicros = (1000000ULL << spreading) / bandwidthHz;
+    const uint32_t syncCoefficient = (spreading <= 6) ? 25 : 17;
+    const uint32_t preambleMillis = static_cast<uint32_t>(((preambleSymbols + 8) * 4 + syncCoefficient) * symbolMicros / 4 / 1000) + 1;
+    const uint32_t packetMillis = radio.getTimeOnAir(RADIOLIB_SX126X_MAX_PACKET_LENGTH) / 1000;
+    uint32_t payloadMillis = (packetMillis > preambleMillis) ? packetMillis - preambleMillis : SX1262_TX_TIMEOUT_FALLBACK_MILLIS;
+    // The sender may use a higher coding rate
+    if (coding >= 5 && coding < 8) {
+        payloadMillis = payloadMillis * 8 / coding;
+    }
+
+    const TickType_t now = xTaskGetTickCount();
+    const bool header = (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID) != 0;
+    if (receptionSeenAt == 0 || (header && !headerSeen)) {
+        receptionSeenAt = now;
+        headerSeen = header;
+    }
+    const uint32_t limitMillis = headerSeen ? payloadMillis : preambleMillis;
+    if (now - receptionSeenAt > pdMS_TO_TICKS(limitMillis)) {
+        radio.clearIrqFlags(headerSeen ? detected : preambleFlags);
+        receptionSeenAt = 0;
+        headerSeen = false;
+        return false;
+    }
+    return true;
+}
+
 void Sx1262Radio::doTransmit() {
     currentTx = popNextQueuedTx();
     auto& radio = parts->radio;
+
+    // Standby would abort the packet, so the sender decides when to try again
+    if (isReceptionInProgress()) {
+        LOG_I(TAG, "TX id=%d: receiving a packet", (int)currentTx.id);
+        resumeReceive = true;
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_CHANNEL_BUSY);
+        return;
+    }
 
     int16_t rc = radio.standby();
     if (rc != RADIOLIB_ERR_NONE) {
@@ -920,7 +985,9 @@ bool Sx1262Radio::doListen() {
     auto& radio = parts->radio;
 
     if (getModulation() != RADIO_MODULATION_LR_FHSS) {
-        int16_t rc = radio.startReceiveDutyCycleAuto(preambleLength, 0, SX1262_IRQ_FLAGS);
+        // A packet that held back a transmission is still coming in
+        int16_t rc = resumeReceive ? RADIOLIB_ERR_NONE : radio.startReceiveDutyCycleAuto(preambleLength, 0, SX1262_IRQ_FLAGS);
+        resumeReceive = false;
         if (rc == RADIOLIB_ERR_NONE) {
             while (true) {
                 uint32_t flags = 0;
@@ -1067,16 +1134,8 @@ void Sx1262Radio::handleRequest() {
     } else if (request == Request::Rssi) {
         requestRssi = radio.getRSSI(false);
     } else if (request == Request::Receiving) {
-        const uint32_t irq = radio.getIrqFlags();
-        const uint32_t detected = RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED | RADIOLIB_SX126X_IRQ_SYNC_WORD_VALID | RADIOLIB_SX126X_IRQ_HEADER_VALID;
-        const uint32_t ended = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_ERR | RADIOLIB_SX126X_IRQ_CRC_ERR | RADIOLIB_SX126X_IRQ_TIMEOUT;
-        requestReceiving = ((irq & detected) != 0) && ((irq & ended) == 0);
-        // A reception that failed without RX done leaves its detection flags latched
-        if ((irq & ended) != 0 && (irq & RADIOLIB_SX126X_IRQ_RX_DONE) == 0) {
-            radio.clearIrqFlags(detected | ended);
-        }
+        requestReceiving = isReceptionInProgress();
     }
-
     event_group_set(responses, SX1262_RESPONSE_BIT);
 }
 

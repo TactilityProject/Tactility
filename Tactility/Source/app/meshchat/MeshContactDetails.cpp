@@ -15,6 +15,7 @@
 #include <mesh/mesh.h>
 
 #include <tactility/check.h>
+#include <tactility/log.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/time.h>
 
@@ -22,7 +23,10 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/toolbar.h>
 
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <ctime>
 #include <string>
 
 namespace tt::app::meshchat {
@@ -31,22 +35,33 @@ extern const ::AppManifest contactDetailsManifest;
 
 namespace {
 
+constexpr auto* TAG = "MeshContactDetails";
 constexpr size_t CONTACT_LIMIT = 64;
 constexpr size_t NODE_LIMIT = 128;
 
 struct Context {
     uint32_t appInstanceId;
     MeshAddress address {};
+    TaskEventGroup* eventGroup = nullptr;
+    /** Signaled by the request button */
+    uint32_t requestBit = 0;
+    /** Signaled by the sharing switches, which stored the permissions in sharingRequest first */
+    uint32_t sharingBit = 0;
+    ::std::atomic<uint32_t> sharingRequest { 0 };
     /** One line per fact. Filled by the app's task, shown by updateWidgets(). */
     tt::std::vector<tt::std::string> lines;
+    /** Whether the network supports telemetry, and the lines that describe the contact's telemetry */
+    bool telemetrySupported = false;
+    tt::std::vector<tt::std::string> telemetryLines;
+    /** What this node shares with the contact, and whether sharing is enabled at all */
+    uint32_t sharing = 0;
+    bool sharingEnabled = false;
     // Valid while the window is shown
     lv_obj_t* content = nullptr;
 };
 
-::std::string formatAge(uint64_t thenMs) {
+::std::string formatElapsed(uint64_t seconds) {
     using i18n::format;
-    const uint64_t nowMs = get_micros_since_boot() / 1000;
-    const uint64_t seconds = nowMs > thenMs ? (nowMs - thenMs) / 1000 : 0;
     if (seconds < 60) {
         return format(tr("{} s ago"), { ::std::to_string(seconds) });
     }
@@ -54,6 +69,11 @@ struct Context {
         return format(tr("{} min ago"), { ::std::to_string(seconds / 60) });
     }
     return format(tr("{} h ago"), { ::std::to_string(seconds / 3600) });
+}
+
+::std::string formatAge(uint64_t thenMs) {
+    const uint64_t nowMs = get_micros_since_boot() / 1000;
+    return formatElapsed(nowMs > thenMs ? (nowMs - thenMs) / 1000 : 0);
 }
 
 /** The hashes like "a1,b2,c3" */
@@ -127,13 +147,123 @@ void buildLines(Context* ctx, tt::std::vector<tt::std::string>& lines) {
     }
 }
 
+/** @a value divided by 10^@a decimals, as text. Integer math, because printing floats needs a lot of stack. */
+::std::string formatDecimal(int64_t value, int decimals) {
+    int64_t divisor = 1;
+    for (int i = 0; i < decimals; i++) {
+        divisor *= 10;
+    }
+    const int64_t magnitude = ::std::llabs(value);
+    char text[32];
+    snprintf(text, sizeof(text), "%s%lld.%0*lld", value < 0 ? "-" : "", static_cast<long long>(magnitude / divisor), decimals,
+        static_cast<long long>(magnitude % divisor));
+    return text;
+}
+
+/** Status is the state of the last request, which comes first */
+void buildTelemetryLines(Context* ctx, const char* status, tt::std::vector<tt::std::string>& lines) {
+    using i18n::format;
+    auto add = [&lines](const ::std::string& line) { lines.push_back(line.c_str()); };
+    if (status != nullptr) {
+        add(status);
+    }
+    MeshTelemetry telemetry {};
+    if (mesh_get_telemetry(&ctx->address, &telemetry) != ERROR_NONE) {
+        if (status == nullptr) {
+            add(tr("No telemetry received yet"));
+        }
+        return;
+    }
+    const int64_t now = static_cast<int64_t>(time(nullptr));
+    if (telemetry.received_time != 0 && now >= telemetry.received_time) {
+        add(format(tr("Received: {}"), { formatElapsed(static_cast<uint64_t>(now - telemetry.received_time)) }));
+    }
+    if (telemetry.fields & MESH_TELEMETRY_LOCATION) {
+        add(format(tr("Location: {}, {}"), { formatDecimal(telemetry.latitude / 100, 5), formatDecimal(telemetry.longitude / 100, 5) }));
+    }
+    if (telemetry.fields & MESH_TELEMETRY_ALTITUDE) {
+        add(format(tr("Altitude: {} m"), { ::std::to_string(telemetry.altitude) }));
+    }
+    const bool hasLevel = (telemetry.fields & MESH_TELEMETRY_BATTERY_LEVEL) != 0;
+    const bool hasVoltage = (telemetry.fields & MESH_TELEMETRY_BATTERY_VOLTAGE) != 0;
+    const ::std::string voltage = formatDecimal(telemetry.battery_millivolts / 10, 2);
+    if (hasLevel && hasVoltage) {
+        add(format(tr("Battery: {}%, {} V"), { ::std::to_string(telemetry.battery_level), voltage }));
+    } else if (hasLevel) {
+        add(format(tr("Battery: {}%"), { ::std::to_string(telemetry.battery_level) }));
+    } else if (hasVoltage) {
+        add(format(tr("Battery: {} V"), { voltage }));
+    }
+    if (telemetry.fields & MESH_TELEMETRY_TEMPERATURE) {
+        add(format(tr("Temperature: {} °C"), { formatDecimal(telemetry.temperature, 1) }));
+    }
+    if (telemetry.fields & MESH_TELEMETRY_HUMIDITY) {
+        add(format(tr("Humidity: {}%"), { formatDecimal(telemetry.humidity, 1) }));
+    }
+    if (telemetry.fields & MESH_TELEMETRY_PRESSURE) {
+        add(format(tr("Pressure: {} hPa"), { formatDecimal(telemetry.pressure / 10, 1) }));
+    }
+}
+
 /** The lines are built first, as the window can be rebuilt on another thread while this one reads the service */
-void loadLines(Context* ctx) {
+void loadLines(Context* ctx, const char* telemetryStatus = nullptr) {
     tt::std::vector<tt::std::string> lines;
     buildLines(ctx, lines);
+    const bool telemetrySupported = mesh_supports(MESH_FEATURE_TELEMETRY);
+    tt::std::vector<tt::std::string> telemetryLines;
+    if (telemetrySupported) {
+        buildTelemetryLines(ctx, telemetryStatus, telemetryLines);
+    }
+    // Reads the stored choices once, so it's done here and not on the LVGL thread
+    const uint32_t sharing = mesh_get_contact_telemetry_sharing(&ctx->address);
+    const bool sharingEnabled = mesh_is_telemetry_sharing_enabled();
     lvgl_lock();
     ctx->lines = ::std::move(lines);
+    ctx->telemetrySupported = telemetrySupported;
+    ctx->telemetryLines = ::std::move(telemetryLines);
+    ctx->sharing = sharing;
+    ctx->sharingEnabled = sharingEnabled;
     lvgl_unlock();
+}
+
+void onRequestPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    // Requesting waits for the service thread, which the app's own thread does
+    task_event_group_signal(ctx->eventGroup, ctx->requestBit);
+}
+
+/** The switch is part of the row's button, which toggles it, so keys don't toggle it by moving the focus */
+void onSharingRowPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    auto* row = lv_event_get_current_target_obj(event);
+    const auto permission = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(row)));
+    uint32_t sharing = ctx->sharing ^ permission;
+    // The location is only shared together with the telemetry
+    if ((sharing & MESH_TELEMETRY_PERMISSION_BASE) == 0) {
+        sharing = 0;
+    }
+    ctx->sharing = sharing;
+    ctx->sharingRequest = sharing;
+    // Storing the choice is a file operation, which the app's own thread does
+    task_event_group_signal(ctx->eventGroup, ctx->sharingBit);
+}
+
+/** Requires the LVGL lock */
+void addSharingRow(Context* ctx, lv_obj_t* card, const char* title, uint32_t permission, bool enabled) {
+    auto* row = lvgl_list_add_button(card, nullptr, title);
+    lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(permission)));
+    lv_obj_add_event_cb(row, onSharingRowPressed, LV_EVENT_SHORT_CLICKED, ctx);
+    lv_obj_set_state(row, LV_STATE_DISABLED, !enabled);
+    if (auto* label = lv_obj_get_child(row, -1)) {
+        lv_obj_set_flex_grow(label, 1);
+    }
+    auto* toggle = lv_switch_create(row);
+    lv_obj_set_clickable(toggle, false);
+    if (lv_obj_get_group(toggle) != nullptr) {
+        lv_group_remove_obj(toggle);
+    }
+    lv_obj_set_state(toggle, LV_STATE_CHECKED, (ctx->sharing & permission) != 0);
+    lv_obj_set_state(toggle, LV_STATE_DISABLED, !enabled);
 }
 
 void onBackPressed(lv_event_t* event) {
@@ -153,6 +283,24 @@ void updateWidgets(Context* ctx) {
         lvgl_list_add_text(list, line.c_str());
     }
     lvgl_list_hide_last_divider(list);
+
+    if (ctx->telemetrySupported) {
+        auto* telemetry = createCard(ctx->content);
+        for (const auto& line : ctx->telemetryLines) {
+            lvgl_list_add_text(telemetry, line.c_str());
+        }
+        auto* request = lvgl_list_add_button(telemetry, LV_SYMBOL_REFRESH, tr("Request telemetry"));
+        lv_obj_add_event_cb(request, onRequestPressed, LV_EVENT_SHORT_CLICKED, ctx);
+        lvgl_list_hide_last_divider(telemetry);
+
+        auto* sharing = createCard(ctx->content);
+        addSharingRow(ctx, sharing, tr("Share my telemetry"), MESH_TELEMETRY_PERMISSION_BASE, true);
+        addSharingRow(ctx, sharing, tr("Share my location"), MESH_TELEMETRY_PERMISSION_LOCATION, (ctx->sharing & MESH_TELEMETRY_PERMISSION_BASE) != 0);
+        if (!ctx->sharingEnabled) {
+            lvgl_list_add_text(sharing, tr("Sharing is turned off in the mesh settings"));
+        }
+        lvgl_list_hide_last_divider(sharing);
+    }
     lv_obj_update_layout(ctx->content);
     lv_obj_scroll_to_y(ctx->content, scrollY, LV_ANIM_OFF);
 }
@@ -183,6 +331,9 @@ int32_t appMain(int argc, char* argv[]) {
 
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
+    ctx.eventGroup = &eventGroup;
+    check(task_event_group_claim_bit(&eventGroup, &ctx.requestBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &ctx.sharingBit) == ERROR_NONE);
 
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
@@ -193,13 +344,38 @@ int32_t appMain(int argc, char* argv[]) {
     WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
 
     bool shouldClose = false;
+    // Shown above the telemetry until it arrives
+    ::std::string telemetryStatus;
     while (!shouldClose) {
-        task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
+        uint32_t flags = 0;
+        task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
 
         bool changed = false;
+        if (flags & ctx.requestBit) {
+            const error_t error = mesh_request_telemetry(&ctx.address);
+            if (error == ERROR_NONE) {
+                telemetryStatus = tr("Requested, waiting for an answer");
+            } else if (error == ERROR_INVALID_STATE) {
+                telemetryStatus = getNotReadyText();
+            } else {
+                telemetryStatus = tr("Couldn't send the request");
+            }
+            changed = true;
+        }
+        if (flags & ctx.sharingBit) {
+            if (mesh_set_contact_telemetry_sharing(&ctx.address, ctx.sharingRequest) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to store what is shared with the contact");
+            }
+            changed = true;
+        }
         MeshEvent meshEvent {};
         while (mesh_event_poll(&meshEvents, &meshEvent) == ERROR_NONE) {
             changed |= meshEvent.type == MESH_EVENT_NODE || meshEvent.type == MESH_EVENT_CONTACT || meshEvent.type == MESH_EVENT_STATE;
+            if (meshEvent.type == MESH_EVENT_TELEMETRY && meshEvent.frame.from.length == ctx.address.length &&
+                memcmp(meshEvent.frame.from.bytes, ctx.address.bytes, ctx.address.length) == 0) {
+                telemetryStatus.clear();
+                changed = true;
+            }
         }
 
         AppEvent event {};
@@ -211,7 +387,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
 
         if (changed && !shouldClose) {
-            loadLines(&ctx);
+            loadLines(&ctx, telemetryStatus.empty() ? nullptr : telemetryStatus.c_str());
             lvgl_lock();
             updateWidgets(&ctx);
             lvgl_unlock();

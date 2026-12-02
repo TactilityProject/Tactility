@@ -3,6 +3,7 @@
 #include <tactility/check.h>
 #include <app/execute.h>
 #include <app/install.h>
+#include <app/manager.h>
 #include <app/start.h>
 #include <app/stream.h>
 
@@ -24,8 +25,6 @@
 
 #include <Tactility/app/files/SupportedFiles.h>
 #include <Tactility/app/dialog/Dialog.h>
-#include <Tactility/app/imageviewer/ImageViewer.h>
-#include <Tactility/app/notes/Notes.h>
 #include <Tactility/file/File.h>
 #include <Tactility/StringUtils.h>
 #include <Tactility/i18n/Localisation.h>
@@ -221,6 +220,17 @@ void runWork(void* context) {
     delete job;
 }
 
+// Starting the app that handles a file can load that app from a file
+void startFileWork(void* context) {
+    auto* job = static_cast<RunJob*>(context);
+    AppInstanceId instance_id = 0;
+    if (app_start_file(job->path.c_str(), &instance_id) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to open %s", job->path.c_str());
+        dialog::alert(job->appInstanceId, tr("Open failed"), i18n::format(tr("Could not open \"{}\"."), { file::getLastPathSegment(job->path) }));
+    }
+    delete job;
+}
+
 } // namespace
 
 void View::beginOperation() {
@@ -348,10 +358,8 @@ void View::viewFile(const ::std::string& path, const ::std::string& filename) {
         if (dialog::alert(appInstanceId, tr("Install?"), message, { tr("Yes"), tr("No") }, onAlertClosed, this) != ERROR_NONE) {
             dialogOwner = DialogOwner::None;
         }
-    } else if (isSupportedImageFile(filename)) {
-        imageviewer::start(file_path);
-    } else if (isSupportedTextFile(filename)) {
-        notes::start(file_path);
+    } else if (AppId handler {}; app_manager_find_file_handler(file_path.c_str(), &handler) == ERROR_NONE) {
+        startFile(file_path);
     } else if (isExecutable(filename)) {
         runFile(file_path);
     } else {
@@ -359,6 +367,15 @@ void View::viewFile(const ::std::string& path, const ::std::string& filename) {
     }
 
     onNavigate();
+}
+
+void View::startFile(const ::std::string& file_path) {
+    auto* job = new (::std::nothrow) RunJob { appInstanceId, file_path };
+    if (job == nullptr || file_ops_queue(startFileWork, job, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue opening %s", file_path.c_str());
+        delete job;
+        dialog::alert(appInstanceId, tr("Open failed"), i18n::format(tr("Could not open \"{}\"."), { file::getLastPathSegment(file_path) }));
+    }
 }
 
 void View::runFile(const ::std::string& file_path) {
@@ -374,6 +391,7 @@ void View::runFile(const ::std::string& file_path) {
     if (job == nullptr || file_ops_queue(runWork, job, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue running %s", file_path.c_str());
         delete job;
+        dialog::alert(appInstanceId, tr("Run failed"), i18n::format(tr("Could not run \"{}\"."), { file::getLastPathSegment(file_path) }));
     }
 }
 
@@ -563,8 +581,9 @@ void View::onDirEntryLongPressed(const ::std::string& name) {
 
 bool View::canOpen(const dirent& dir_entry) const {
     const ::std::string name = dir_entry.d_name;
+    AppId handler {};
     return dir_entry.d_type == file::TT_DT_DIR || dir_entry.d_type == file::TT_DT_CHR ||
-        isSupportedAppFile(name) || isSupportedImageFile(name) || isSupportedTextFile(name) || isExecutable(name);
+        isSupportedAppFile(name) || isExecutable(name) || app_manager_find_file_handler(name.c_str(), &handler) == ERROR_NONE;
 }
 
 void View::showEntryMenu(const dirent& dir_entry) {
