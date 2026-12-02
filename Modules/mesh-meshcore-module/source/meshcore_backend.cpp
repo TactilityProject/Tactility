@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <mesh_meshcore/meshcore_backend.h>
+#include <mesh_meshcore/meshcore_lpp.h>
 #include <mesh_meshcore/meshcore_protocol.h>
 
 #include <mesh/backend.h>
+
+#include <Mesh.h>
+#include <helpers/AdvertDataHelpers.h>
+#include <helpers/TxtDataHelpers.h>
+#include <helpers/SimpleMeshTables.h>
+#include <helpers/StaticPoolPacketManager.h>
 
 #include <tactility/Memory.hpp>
 #include <tactility/std/deque.hpp>
@@ -15,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -25,7 +33,6 @@ namespace {
 
 constexpr size_t MAX_CONTACTS = 64;
 constexpr size_t MAX_CHANNELS = 8;
-constexpr size_t SEEN_PACKETS_LIMIT = 64;
 constexpr uint64_t ADVERT_INTERVAL_MS = 12ULL * 3600 * 1000;
 /** How long to wait before a flooded advert that failed is tried again */
 constexpr uint64_t ADVERT_RETRY_MS = 60 * 1000;
@@ -33,15 +40,24 @@ constexpr uint64_t ADVERT_RETRY_MS = 60 * 1000;
 constexpr uint64_t ACK_TIMEOUT_MS = 20 * 1000;
 /** The attempt number of a message is 2 bits wide, so there are 4 attempts */
 constexpr uint8_t MAX_RETRIES = 3;
-/** The deadline of a message whose frame hasn't been transmitted yet. The wait for the ACK starts once it was. */
+/** The deadline of a message whose packet hasn't been transmitted yet. The wait for the ACK starts once it was. */
 constexpr uint64_t WAITING_FOR_TRANSMISSION = UINT64_MAX;
 /** The attempts over a known path come first, and flooding takes over for the others */
 constexpr uint8_t PATH_ATTEMPTS = 2;
 constexpr size_t RECENT_TEXTS_LIMIT = 32;
 constexpr size_t CHANNEL_SENDS_LIMIT = 8;
-constexpr uint8_t TEXT_TYPE_PLAIN = 0;
 constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
-constexpr size_t FRAME_SIZE = 255;
+constexpr size_t MESHCORE_MAX_PATH_SIZE = MAX_PATH_SIZE;
+/** The packets that can be queued, received or sent at the same time */
+constexpr int PACKET_POOL_SIZE = 16;
+/** The delay of an acknowledgement, like MeshCore's companion firmware */
+constexpr uint32_t ACK_DELAY_MS = 200;
+/** How often the mesh runs while it has work: a transmission, or packets that wait */
+constexpr uint32_t BUSY_TICK_MS = 20;
+constexpr uint32_t WAITING_TICK_MS = 200;
+constexpr int CHANNEL_BUSY_RETRIES = 3;
+/** The minimum SNR that a spreading factor needs, from SF7 to SF12, as MeshCore scores received packets */
+constexpr float SNR_THRESHOLDS[] = { -7.5f, -10.0f, -12.5f, -15.0f, -17.5f, -20.0f };
 
 struct Contact {
     uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE];
@@ -52,13 +68,13 @@ struct Channel {
     uint8_t index;
     char name[MESH_NAME_MAX_LENGTH + 1];
     uint8_t key[16];
-    MeshCoreChannel channel;
+    mesh::GroupChannel group;
 };
 
 /** A channel message of this node. Channel messages aren't acknowledged, so repeaters sending it on again is the only sign that it got out. */
 struct ChannelSend {
     uint32_t seq;
-    uint32_t packetHash;
+    uint8_t packetHash[MAX_HASH_SIZE];
     uint8_t repeats;
 };
 
@@ -84,19 +100,207 @@ struct PendingSend {
     /** 0 for the first transmission */
     uint8_t attempt;
     uint32_t ackHashes[MAX_RETRIES + 1];
+    /** The packet of the latest attempt */
+    uint8_t packetHash[MAX_HASH_SIZE];
     uint64_t deadlineMs;
 };
 
+/** A telemetry request that waits for its response, which repeats the tag */
+struct PendingTelemetry {
+    uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE];
+    uint32_t tag;
+};
+
+/** The telemetry requests that wait for a response. Older ones are given up. */
+constexpr size_t PENDING_TELEMETRY_LIMIT = 8;
+
 constexpr auto* PUBLIC_CHANNEL_NAME = "Public";
+
+uint64_t getMillis() {
+    return get_micros_since_boot() / 1000;
+}
+
+bool isWallTimeValid() {
+    return static_cast<int64_t>(time(nullptr)) >= MIN_VALID_WALL_TIME;
+}
+
+/** MeshCore uses seconds since the epoch, or uptime when the clock was never set */
+uint32_t getTimestamp() {
+    const int64_t now = (int64_t)time(nullptr);
+    return (now >= MIN_VALID_WALL_TIME) ? (uint32_t)now : (uint32_t)(getMillis() / 1000);
+}
+
+// region Adapters of the MeshCore library
+
+/**
+ * The radio of the host. The library polls it: a received frame waits here until the library reads it,
+ * and a transmission is complete once the host reported it.
+ */
+class HostRadio final : public mesh::Radio {
+    struct Frame {
+        uint8_t data[MAX_TRANS_UNIT];
+        size_t length;
+        float rssi;
+        float snr;
+    };
+
+    MeshHost* host;
+    tt::std::deque<Frame> received;
+    float lastRssi = 0.0f;
+    float lastSnr = 0.0f;
+    uint8_t txData[MAX_TRANS_UNIT] = {};
+    size_t txLength = 0;
+    /** The library waits for the transmission of txData */
+    bool txActive = false;
+    /** txData waits for the host to be free, or for a retry after the channel was busy */
+    bool txPending = false;
+    bool txComplete = false;
+    int busyRetries = 0;
+
+    void tryStart() {
+        if (!txPending || mesh_host_is_transmitting(host)) {
+            return;
+        }
+        const error_t result = mesh_host_transmit_now(host, txData, txLength);
+        if (result != ERROR_INVALID_STATE) {
+            // A frame that can't be transmitted times out in the library
+            txPending = false;
+        }
+    }
+
+public:
+    explicit HostRadio(MeshHost* host) : host(host) {}
+
+    static constexpr size_t RECEIVE_LIMIT = 8;
+
+    /** @return false when the frame was dropped, because too many frames wait */
+    bool receive(const uint8_t* data, size_t length, float rssi, float snr) {
+        if (received.size() >= RECEIVE_LIMIT || length > MAX_TRANS_UNIT) {
+            return false;
+        }
+        Frame& frame = received.emplace_back();
+        memcpy(frame.data, data, length);
+        frame.length = length;
+        // The library converts the SNR to an integer, so a radio that doesn't report it counts as 0 dB
+        frame.rssi = std::isnan(rssi) ? 0.0f : rssi;
+        frame.snr = std::isnan(snr) ? 0.0f : snr;
+        return true;
+    }
+
+    bool hasReceived() const { return !received.empty(); }
+
+    bool isBusy() const { return txActive; }
+
+    void transmitDone(MeshTransmitResult result) {
+        if (!txActive) {
+            return;
+        }
+        if (result == MESH_TRANSMIT_DONE) {
+            txComplete = true;
+        } else if (result == MESH_TRANSMIT_CHANNEL_BUSY && busyRetries < CHANNEL_BUSY_RETRIES) {
+            busyRetries++;
+            txPending = true;
+        }
+    }
+
+    int recvRaw(uint8_t* bytes, int size) override {
+        if (received.empty()) {
+            return 0;
+        }
+        const Frame& frame = received.front();
+        const int length = std::min(static_cast<int>(frame.length), size);
+        memcpy(bytes, frame.data, length);
+        lastRssi = frame.rssi;
+        lastSnr = frame.snr;
+        received.pop_front();
+        return length;
+    }
+
+    uint32_t getEstAirtimeFor(int length) override {
+        return mesh_host_get_airtime_ms(host, length);
+    }
+
+    float packetScore(float snr, int length) override {
+        MeshRadioProfile profile;
+        mesh_host_get_radio_profile(host, &profile);
+        const int32_t sf = profile.spreading_factor;
+        if (sf < 7 || sf > 12 || snr < SNR_THRESHOLDS[sf - 7]) {
+            return 0.0f;
+        }
+        const float successRate = (snr - SNR_THRESHOLDS[sf - 7]) / 10.0f;
+        const float collisionPenalty = 1.0f - (static_cast<float>(length) / 256.0f);
+        return std::clamp(successRate * collisionPenalty, 0.0f, 1.0f);
+    }
+
+    bool startSendRaw(const uint8_t* bytes, int length) override {
+        if (length <= 0 || length > static_cast<int>(MAX_TRANS_UNIT) || !mesh_host_fits_duty_cycle(host, length)) {
+            return false;
+        }
+        memcpy(txData, bytes, length);
+        txLength = length;
+        txActive = true;
+        txPending = true;
+        txComplete = false;
+        busyRetries = 0;
+        tryStart();
+        return true;
+    }
+
+    bool isSendComplete() override { return txComplete; }
+
+    void onSendFinished() override {
+        txActive = false;
+        txPending = false;
+        txComplete = false;
+    }
+
+    void loop() override { tryStart(); }
+
+    bool isInRecvMode() const override { return !mesh_host_is_transmitting(host); }
+
+    bool isReceiving() override { return mesh_host_is_receiving(host); }
+
+    float getLastRSSI() const override { return lastRssi; }
+
+    float getLastSNR() const override { return lastSnr; }
+};
+
+class Clock final : public mesh::MillisecondClock {
+public:
+    unsigned long getMillis() override { return static_cast<unsigned long>(::getMillis()); }
+};
+
+class Random final : public mesh::RNG {
+public:
+    void random(uint8_t* destination, size_t size) override { meshcore_random(destination, size); }
+};
+
+/** The system clock. MeshCore nodes don't set it, as Tactility keeps the time. */
+class SystemClock final : public mesh::RTCClock {
+public:
+    uint32_t getCurrentTime() override { return getTimestamp(); }
+    void setCurrentTime(uint32_t) override {}
+};
+
+// endregion
+
+class Node;
 
 struct Backend {
     MeshHost* host = nullptr;
-    MeshCoreIdentity identity {};
+    HostRadio radio;
+    Clock clock;
+    Random random;
+    SystemClock systemClock;
+    StaticPoolPacketManager packets { PACKET_POOL_SIZE };
+    SimpleMeshTables tables;
+    Node* node = nullptr;
+    /** The library runs once the radio started */
+    bool started = false;
     tt::std::vector<Contact> contacts;
     tt::std::vector<Channel> channels;
-    tt::std::deque<uint32_t> seenPackets;
     tt::std::vector<PendingSend> pendingSends;
-    /** Paths that an acknowledgement came back over. They are lost on restart. */
+    /** Paths that a contact sent back. They are lost on restart. */
     tt::std::vector<KnownPath> knownPaths;
     /** Paths that the user set. They are kept across restarts and used instead of the learned ones. */
     tt::std::vector<KnownPath> manualPaths;
@@ -112,21 +316,10 @@ struct Backend {
     uint64_t nextFloodAdvertMs = 0;
     /** The contacts changed and are written at the next tick, so that many adverts cause one write */
     bool contactsDirty = false;
+    tt::std::deque<PendingTelemetry> pendingTelemetry;
+
+    explicit Backend(MeshHost* host) : host(host), radio(host) {}
 };
-
-uint64_t getMillis() {
-    return get_micros_since_boot() / 1000;
-}
-
-bool isWallTimeValid() {
-    return static_cast<int64_t>(time(nullptr)) >= MIN_VALID_WALL_TIME;
-}
-
-/** MeshCore uses seconds since the epoch, or uptime when the clock was never set */
-uint32_t getTimestamp() {
-    const int64_t now = (int64_t)time(nullptr);
-    return (now >= MIN_VALID_WALL_TIME) ? (uint32_t)now : (uint32_t)(getMillis() / 1000);
-}
 
 // region Persistence
 
@@ -203,19 +396,27 @@ bool writeFileSafely(const char* path, const uint8_t* data, size_t length) {
     return true;
 }
 
-void loadOrCreateIdentity(Backend* backend) {
+/** identity.bin holds the public key, then the private key */
+void loadOrCreateIdentity(Backend* backend, mesh::LocalIdentity& identity) {
+    constexpr size_t SIZE = PUB_KEY_SIZE + PRV_KEY_SIZE;
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!getPath(backend, "identity.bin", path, sizeof(path))) {
-        meshcore_identity_create(&backend->identity);
-        return;
-    }
+    const bool hasPath = getPath(backend, "identity.bin", path, sizeof(path));
     tt::std::vector<uint8_t> data;
-    if (readFile(path, data) && data.size() == sizeof(MeshCoreIdentity)) {
-        memcpy(&backend->identity, data.data(), sizeof(MeshCoreIdentity));
+    if (hasPath && readFile(path, data) && data.size() == SIZE) {
+        // The library reads the private key first
+        uint8_t keys[SIZE];
+        memcpy(keys, data.data() + PUB_KEY_SIZE, PRV_KEY_SIZE);
+        memcpy(keys + PRV_KEY_SIZE, data.data(), PUB_KEY_SIZE);
+        identity.readFrom(keys, SIZE);
         return;
     }
-    meshcore_identity_create(&backend->identity);
-    if (!writeFile(path, reinterpret_cast<const uint8_t*>(&backend->identity), sizeof(MeshCoreIdentity))) {
+    identity = mesh::LocalIdentity(&backend->random);
+    uint8_t keys[SIZE];
+    identity.writeTo(keys, SIZE);
+    uint8_t file[SIZE];
+    memcpy(file, keys + PRV_KEY_SIZE, PUB_KEY_SIZE);
+    memcpy(file + PUB_KEY_SIZE, keys, PRV_KEY_SIZE);
+    if (!hasPath || !writeFile(path, file, SIZE)) {
         LOG_E(TAG, "Failed to save the identity");
     }
 }
@@ -296,7 +497,8 @@ void addChannel(Backend* backend, uint8_t index, const char* name, const uint8_t
     channel.index = index;
     strncpy(channel.name, name, MESH_NAME_MAX_LENGTH);
     memcpy(channel.key, key, 16);
-    meshcore_channel_from_key(key, &channel.channel);
+    memcpy(channel.group.secret, key, 16);
+    mesh::Utils::sha256(channel.group.hash, PATH_HASH_SIZE, key, 16);
     std::erase_if(backend->channels, [index](const Channel& existing) { return existing.index == index; });
     backend->channels.push_back(channel);
     std::sort(backend->channels.begin(), backend->channels.end(), [](const Channel& a, const Channel& b) { return a.index < b.index; });
@@ -379,189 +581,36 @@ Contact* findContact(Backend* backend, const uint8_t publicKey[MESHCORE_PUBLIC_K
 }
 
 /**
- * Flooded packets get the path hash size of the network, and a code that limits them to the region scope.
- * @return false when the scope's code couldn't be computed, because sending the packet without it would leave the scope
+ * The nodes whose key starts with @a hash: the heard nodes, and the contacts that the user saved.
+ * A saved contact may not be heard yet, e.g. when it advertises rarely, and its messages must be readable too.
  */
-bool applyNetwork(Backend* backend, const MeshCorePacket& original, MeshCorePacket* result) {
-    MeshCorePacket packet = original;
-    if (packet.route != MeshCoreRoute::Flood) {
-        *result = packet;
-        return true;
-    }
-    MeshNetworkSettings network;
-    mesh_host_get_network(backend->host, &network);
-    packet.pathHashSize = static_cast<uint8_t>(std::clamp<int32_t>(network.path_hash_size, 1, MESH_PATH_HASH_SIZE_MAX));
-    if (network.region_scope[0] != '\0') {
-        uint8_t key[16];
-        meshcore_scope_key(network.region_scope, key);
-        uint16_t code;
-        if (!meshcore_transport_code(key, packet, &code)) {
-            return false;
+tt::std::vector<Contact> findSenders(Backend* backend, uint8_t hash) {
+    struct Search {
+        uint8_t hash;
+        tt::std::vector<Contact> senders;
+    } search { .hash = hash, .senders = {} };
+    for (const auto& contact : backend->contacts) {
+        if (contact.publicKey[0] == hash) {
+            search.senders.push_back(contact);
         }
-        packet.route = MeshCoreRoute::TransportFlood;
-        packet.transportCodes[0] = code;
-        packet.transportCodes[1] = 0;
     }
-    *result = packet;
-    return true;
-}
-
-bool transmit(Backend* backend, const MeshCorePacket& original, uint32_t seq) {
-    MeshCorePacket packet;
-    if (!applyNetwork(backend, original, &packet)) {
-        return false;
-    }
-    uint8_t frame[FRAME_SIZE];
-    const size_t length = meshcore_packet_serialize(packet, frame, sizeof(frame));
-    if (length == 0) {
-        return false;
-    }
-    // Our own packets come back when repeated, so remember them as seen
-    backend->seenPackets.push_back(meshcore_packet_hash(packet));
-    while (backend->seenPackets.size() > SEEN_PACKETS_LIMIT) {
-        backend->seenPackets.pop_front();
-    }
-    return mesh_host_transmit(backend->host, frame, length, seq) == ERROR_NONE;
-}
-
-/** A zero hop advert is a direct packet without a path, so repeaters don't send it on. @return false when it couldn't be sent */
-bool sendAdvert(Backend* backend, MeshCoreRoute route = MeshCoreRoute::Flood) {
-    char name[MESH_NAME_MAX_LENGTH + 1];
-    mesh_host_get_node_name(backend->host, name, sizeof(name));
-    MeshCorePacket packet;
-    bool sent = false;
-    if (meshcore_build_advert(backend->identity, getTimestamp(), name, &packet)) {
-        packet.route = route;
-        sent = transmit(backend, packet, 0);
-    }
-    if (sent) {
-        LOG_I(TAG, "Advert sent as \"%s\"", name);
-    }
-    if (route == MeshCoreRoute::Flood) {
-        if (!sent) {
-            backend->nextFloodAdvertMs = getMillis() + ADVERT_RETRY_MS;
-        } else {
-            backend->lastAdvertMs = getMillis();
-            if (isWallTimeValid()) {
-                backend->lastFloodAdvertTime = static_cast<uint32_t>(time(nullptr));
-                saveLastFloodAdvertTime(backend);
+    mesh_host_for_each_contact(backend->host, [](const MeshAddress* address, const char* name, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (address->length != MESHCORE_PUBLIC_KEY_SIZE || address->bytes[0] != search->hash) {
+            return true;
+        }
+        for (const auto& sender : search->senders) {
+            if (memcmp(sender.publicKey, address->bytes, MESHCORE_PUBLIC_KEY_SIZE) == 0) {
+                return true;
             }
         }
-    }
-    return sent;
-}
-
-// region Receiving
-
-bool onAdvert(Backend* backend, const MeshCorePacket& packet, float rssi, float snr) {
-    MeshCoreAdvert advert;
-    if (!meshcore_parse_advert(packet, &advert)) {
-        LOG_D(TAG, "Dropped advert with an invalid signature");
-        return false;
-    }
-    if (memcmp(advert.publicKey, backend->identity.publicKey, MESHCORE_PUBLIC_KEY_SIZE) == 0) {
+        Contact& contact = search->senders.emplace_back();
+        memcpy(contact.publicKey, address->bytes, MESHCORE_PUBLIC_KEY_SIZE);
+        strncpy(contact.name, name, MESH_NAME_MAX_LENGTH);
+        contact.name[MESH_NAME_MAX_LENGTH] = '\0';
         return true;
-    }
-
-    auto* contact = findContact(backend, advert.publicKey);
-    if (contact == nullptr) {
-        if (backend->contacts.size() >= MAX_CONTACTS) {
-            backend->contacts.erase(backend->contacts.begin());
-        }
-        backend->contacts.push_back({});
-        contact = &backend->contacts.back();
-        memcpy(contact->publicKey, advert.publicKey, MESHCORE_PUBLIC_KEY_SIZE);
-    }
-    strncpy(contact->name, advert.name.c_str(), MESH_NAME_MAX_LENGTH);
-    contact->name[MESH_NAME_MAX_LENGTH] = '\0';
-    backend->contactsDirty = true;
-
-    const MeshAddress address = toAddress(advert.publicKey);
-    mesh_host_advert_heard(backend->host, &address, contact->name, rssi, snr);
-    return true;
-}
-
-/** @return false when no known channel decrypts the message */
-bool onGroupText(Backend* backend, const MeshCorePacket& packet, float rssi, float snr) {
-    for (const auto& channel : backend->channels) {
-        MeshCoreText text;
-        if (!meshcore_parse_group_text(channel.channel, packet, &text)) {
-            continue;
-        }
-        if ((text.flags >> 2) != TEXT_TYPE_PLAIN) {
-            return true;
-        }
-        // Channel messages carry the sender's name as a "name: " prefix
-        tt::std::string sender;
-        tt::std::string body = text.text;
-        const size_t separator = text.text.find(": ");
-        if (separator != tt::std::string::npos) {
-            sender = text.text.substr(0, separator);
-            body = text.text.substr(separator + 2);
-        }
-        mesh_host_receive_text(backend->host, nullptr, channel.index, sender.c_str(), body.c_str(), rssi, snr, text.timestamp);
-        return true;
-    }
-    return false;
-}
-
-/** Identifies a message by its time, sender and text, and not by its attempt number, so that its retries get the same id */
-uint64_t getTextId(uint32_t timestamp, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], const tt::std::string& text) {
-    uint64_t hash = 14695981039346656037ULL;
-    const auto add = [&hash](uint8_t byte) { hash = (hash ^ byte) * 1099511628211ULL; };
-    for (size_t i = 0; i < sizeof(timestamp); i++) {
-        add(static_cast<uint8_t>(timestamp >> (8 * i)));
-    }
-    for (size_t i = 0; i < MESHCORE_PUBLIC_KEY_SIZE; i++) {
-        add(publicKey[i]);
-    }
-    for (char character : text) {
-        add(static_cast<uint8_t>(character));
-    }
-    return hash;
-}
-
-/** @return false when the message isn't for this node or its sender is unknown */
-bool onTextMessage(Backend* backend, const MeshCorePacket& packet, float rssi, float snr) {
-    uint8_t destinationHash;
-    uint8_t sourceHash;
-    if (!meshcore_peek_text_message(packet, &destinationHash, &sourceHash) || destinationHash != backend->identity.publicKey[0]) {
-        return false;
-    }
-
-    // Hashes are 1 byte, so several contacts may match: the MAC tells which one sent it
-    for (const auto& contact : backend->contacts) {
-        if (contact.publicKey[0] != sourceHash) {
-            continue;
-        }
-        MeshCoreText text;
-        uint32_t ackHash;
-        if (!meshcore_parse_text_message(backend->identity, contact.publicKey, packet, &text, &ackHash)) {
-            continue;
-        }
-
-        MeshCorePacket ack;
-        meshcore_build_ack(ackHash, &ack);
-        transmit(backend, ack, 0);
-
-        const uint64_t textId = getTextId(text.timestamp, contact.publicKey, text.text);
-        if (std::find(backend->recentTexts.begin(), backend->recentTexts.end(), textId) != backend->recentTexts.end()) {
-            return true;
-        }
-        backend->recentTexts.push_back(textId);
-        while (backend->recentTexts.size() > RECENT_TEXTS_LIMIT) {
-            backend->recentTexts.pop_front();
-        }
-
-        if ((text.flags >> 2) == TEXT_TYPE_PLAIN) {
-            const MeshAddress address = toAddress(contact.publicKey);
-            mesh_host_node_heard(backend->host, &address, nullptr, rssi, snr);
-            mesh_host_receive_text(backend->host, &address, 0, contact.name, text.text.c_str(), rssi, snr, text.timestamp);
-        }
-        return true;
-    }
-    LOG_D(TAG, "Text message from an unknown sender (hash %02X)", sourceHash);
-    return false;
+    }, &search);
+    return search.senders;
 }
 
 const KnownPath* findKnownPath(Backend* backend, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE]) {
@@ -584,18 +633,13 @@ void forgetPath(Backend* backend, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SI
     });
 }
 
-/** The path of a flooded acknowledgement lists the repeaters from the contact to this node, so it is stored reversed */
-void learnPath(Backend* backend, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], const MeshCorePacket& ack) {
-    if (ack.route != MeshCoreRoute::Flood && ack.route != MeshCoreRoute::TransportFlood) {
-        return;
-    }
+/** @param pathLength the path length as the library encodes it: the hash size above the hop count */
+void learnPath(Backend* backend, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], const uint8_t* hops, uint8_t pathLength) {
     KnownPath path {};
     memcpy(path.publicKey, publicKey, MESHCORE_PUBLIC_KEY_SIZE);
-    path.length = ack.pathLength;
-    path.hashSize = ack.pathHashSize;
-    for (uint8_t hop = 0; hop < ack.pathLength; hop++) {
-        memcpy(path.hops + hop * ack.pathHashSize, ack.path + (ack.pathLength - 1 - hop) * ack.pathHashSize, ack.pathHashSize);
-    }
+    path.length = pathLength & 63;
+    path.hashSize = (pathLength >> 6) + 1;
+    memcpy(path.hops, hops, static_cast<size_t>(path.length) * path.hashSize);
     forgetPath(backend, publicKey);
     if (backend->knownPaths.size() >= MAX_CONTACTS) {
         backend->knownPaths.erase(backend->knownPaths.begin());
@@ -603,66 +647,490 @@ void learnPath(Backend* backend, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZ
     backend->knownPaths.push_back(path);
 }
 
-/** Marks the message that @a ackHash belongs to as delivered */
-void completeSend(Backend* backend, uint32_t ackHash, const MeshCorePacket* ack, const KnownPath* path) {    // An acknowledgement of an earlier attempt that arrives late counts too
-    for (auto iterator = backend->pendingSends.begin(); iterator != backend->pendingSends.end(); ++iterator) {
-        if (std::find(iterator->ackHashes, iterator->ackHashes + iterator->attempt + 1, ackHash) != iterator->ackHashes + iterator->attempt + 1) {
-            mesh_host_set_delivery(backend->host, iterator->seq, MESH_DELIVERY_DELIVERED);
-            if (path != nullptr) {
-                forgetPath(backend, iterator->publicKey);
-                backend->knownPaths.push_back(*path);
-                memcpy(backend->knownPaths.back().publicKey, iterator->publicKey, MESHCORE_PUBLIC_KEY_SIZE);
-            } else if (ack != nullptr) {
-                learnPath(backend, iterator->publicKey, *ack);
+uint8_t encodePathLength(const KnownPath& path) {
+    return static_cast<uint8_t>(((path.hashSize - 1) << 6) | (path.length & 63));
+}
+
+uint32_t readU32(const uint8_t* data) {
+    return data[0] | (data[1] << 8) | (data[2] << 16) | (static_cast<uint32_t>(data[3]) << 24);
+}
+
+/** Identifies a message by its time, sender and text, and not by its attempt number, so that its retries get the same id */
+uint64_t getTextId(uint32_t timestamp, const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], const char* text) {
+    uint64_t hash = 14695981039346656037ULL;
+    const auto add = [&hash](uint8_t byte) { hash = (hash ^ byte) * 1099511628211ULL; };
+    for (size_t i = 0; i < sizeof(timestamp); i++) {
+        add(static_cast<uint8_t>(timestamp >> (8 * i)));
+    }
+    for (size_t i = 0; i < MESHCORE_PUBLIC_KEY_SIZE; i++) {
+        add(publicKey[i]);
+    }
+    for (; *text != '\0'; text++) {
+        add(static_cast<uint8_t>(*text));
+    }
+    return hash;
+}
+
+/** A MeshCore node on the host's radio. The library routes, encrypts and schedules, this class connects it to the host. */
+class Node final : public mesh::Mesh {
+    Backend* backend;
+    /** The candidates of the latest searchPeersByHash() */
+    tt::std::vector<Contact> senders;
+
+    void completeSend(uint32_t ackHash) {
+        // An acknowledgement of an earlier attempt that arrives late counts too
+        for (auto iterator = backend->pendingSends.begin(); iterator != backend->pendingSends.end(); ++iterator) {
+            if (std::find(iterator->ackHashes, iterator->ackHashes + iterator->attempt + 1, ackHash) != iterator->ackHashes + iterator->attempt + 1) {
+                mesh_host_set_delivery(backend->host, iterator->seq, MESH_DELIVERY_DELIVERED);
+                backend->pendingSends.erase(iterator);
+                return;
             }
-            backend->pendingSends.erase(iterator);
-            break;
         }
     }
-}
 
-bool onAck(Backend* backend, const MeshCorePacket& packet) {
-    uint32_t ackHash;
-    if (!meshcore_parse_ack(packet, &ackHash)) {
-        return false;
-    }
-    completeSend(backend, ackHash, &packet, nullptr);
-    return true;
-}
-
-/** A recipient answers a flooded message with the path it took, and the acknowledgement as extra */
-bool onPathReturn(Backend* backend, const MeshCorePacket& packet) {
-    if (packet.payloadLength < 2 || packet.payload[0] != backend->identity.publicKey[0]) {
-        return false;
-    }
-    for (const auto& contact : backend->contacts) {
-        MeshCorePathReturn result;
-        if (contact.publicKey[0] != packet.payload[1] || !meshcore_parse_path_return(backend->identity, contact.publicKey, packet, &result)) {
-            continue;
+    bool onTelemetryResponse(const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], const uint8_t* data, size_t length) {
+        if (length < 4) {
+            return false;
         }
-        if (result.hasAck) {
-            KnownPath path {};
-            path.length = result.hopCount;
-            path.hashSize = result.hashSize;
-            memcpy(path.hops, result.hops, static_cast<size_t>(result.hopCount) * result.hashSize);
-            completeSend(backend, result.ackHash, nullptr, &path);
+        const uint32_t tag = readU32(data);
+        const auto pending = std::find_if(backend->pendingTelemetry.begin(), backend->pendingTelemetry.end(), [publicKey, tag](const PendingTelemetry& existing) {
+            return existing.tag == tag && memcmp(existing.publicKey, publicKey, MESHCORE_PUBLIC_KEY_SIZE) == 0;
+        });
+        if (pending == backend->pendingTelemetry.end()) {
+            return false;
         }
+        backend->pendingTelemetry.erase(pending);
+        MeshTelemetry telemetry {};
+        meshcore_lpp_decode(data + 4, length - 4, &telemetry);
+        const MeshAddress address = toAddress(publicKey);
+        mesh_host_telemetry_received(backend->host, &address, &telemetry);
         return true;
     }
-    return false;
+
+    /**
+     * Answers a telemetry request with what the host allows the requester. A flooded request is answered with the path it took,
+     * so the requester learns the way back.
+     */
+    void answerTelemetry(const Contact& contact, const mesh::Packet* request, const uint8_t* secret, const uint8_t* data, size_t length) {
+        const MeshAddress address = toAddress(contact.publicKey);
+        uint32_t permissions = mesh_host_get_telemetry_permissions(backend->host, &address);
+        // The requester can ask for less with the inverse of a mask. Its bits are those of MeshTelemetryPermission.
+        if (length > 5) {
+            permissions &= static_cast<uint8_t>(~data[5]);
+        }
+        if ((permissions & MESH_TELEMETRY_PERMISSION_BASE) == 0) {
+            return;
+        }
+        MeshTelemetry own;
+        mesh_host_get_own_telemetry(backend->host, permissions, &own);
+        uint8_t response[4 + 64];
+        memcpy(response, data, 4);
+        const size_t responseLength = 4 + meshcore_lpp_encode(own, response + 4, 64);
+        const mesh::Identity identity(contact.publicKey);
+        if (request->isRouteFlood()) {
+            if (mesh::Packet* reply = createPathReturn(identity, secret, request->path, request->path_len, PAYLOAD_TYPE_RESPONSE, response, responseLength)) {
+                sendFloodInNetwork(reply);
+            }
+        } else if (mesh::Packet* reply = createDatagram(PAYLOAD_TYPE_RESPONSE, identity, secret, response, responseLength)) {
+            sendToContact(contact.publicKey, reply);
+        }
+    }
+
+    void onText(const Contact& contact, const mesh::Packet* packet, const uint8_t* secret, uint8_t* data, size_t length) {
+        if (length <= 5) {
+            return;
+        }
+        const uint32_t timestamp = readU32(data);
+        // The decrypted data is padded with zeros, the text ends before them
+        data[length] = 0;
+        const char* text = reinterpret_cast<const char*>(data + 5);
+        const size_t textLength = strlen(text);
+        if ((data[4] >> 2) != TXT_TYPE_PLAIN) {
+            return;
+        }
+
+        // The hash of the timestamp, flags and text with the sender's key proves that the message arrived.
+        // The 5th byte repeats the extended attempt number and the 6th is random, to make the packet unique.
+        uint8_t ack[6];
+        mesh::Utils::sha256(ack, 4, data, 5 + textLength, contact.publicKey, PUB_KEY_SIZE);
+        ack[4] = data[5 + textLength + 1];
+        getRNG()->random(ack + 5, 1);
+        if (packet->isRouteFlood()) {
+            // The path that the message took tells the sender how to reach this node directly
+            if (mesh::Packet* reply = createPathReturn(mesh::Identity(contact.publicKey), secret, packet->path, packet->path_len, PAYLOAD_TYPE_ACK, ack, sizeof(ack))) {
+                sendFloodInNetwork(reply, ACK_DELAY_MS);
+            }
+        } else if (mesh::Packet* reply = createAck(ack, sizeof(ack))) {
+            sendToContact(contact.publicKey, reply, ACK_DELAY_MS);
+        }
+
+        const uint64_t textId = getTextId(timestamp, contact.publicKey, text);
+        if (std::find(backend->recentTexts.begin(), backend->recentTexts.end(), textId) != backend->recentTexts.end()) {
+            return;
+        }
+        backend->recentTexts.push_back(textId);
+        while (backend->recentTexts.size() > RECENT_TEXTS_LIMIT) {
+            backend->recentTexts.pop_front();
+        }
+        const MeshAddress address = toAddress(contact.publicKey);
+        const float rssi = backend->radio.getLastRSSI();
+        mesh_host_node_heard(backend->host, &address, nullptr, rssi, packet->getSNR());
+        mesh_host_receive_text(backend->host, &address, 0, contact.name, text, rssi, packet->getSNR(), timestamp);
+    }
+
+    static bool samePacket(const mesh::Packet* packet, const uint8_t hash[MAX_HASH_SIZE]) {
+        uint8_t packetHash[MAX_HASH_SIZE];
+        packet->calculatePacketHash(packetHash);
+        return memcmp(packetHash, hash, MAX_HASH_SIZE) == 0;
+    }
+
+    void onTransmitted(const mesh::Packet* packet, bool transmitted) {
+        for (auto iterator = backend->pendingSends.begin(); iterator != backend->pendingSends.end(); ++iterator) {
+            if (!samePacket(packet, iterator->packetHash)) {
+                continue;
+            }
+            mesh_host_message_transmitted(backend->host, iterator->seq, transmitted);
+            if (transmitted) {
+                iterator->deadlineMs = getMillis() + ACK_TIMEOUT_MS;
+            } else {
+                backend->pendingSends.erase(iterator);
+            }
+            return;
+        }
+        for (const auto& send : backend->channelSends) {
+            if (samePacket(packet, send.packetHash)) {
+                mesh_host_message_transmitted(backend->host, send.seq, transmitted);
+                return;
+            }
+        }
+    }
+
+protected:
+    float getAirtimeBudgetFactor() const override {
+        // The share of the airtime is 1 / (1 + factor)
+        const uint32_t percent = mesh_host_get_duty_cycle_percent(backend->host);
+        return (percent >= 100 || percent == 0) ? 0.0f : 100.0f / static_cast<float>(percent) - 1.0f;
+    }
+
+    int searchPeersByHash(const uint8_t* hash) override {
+        senders = findSenders(backend, hash[0]);
+        return static_cast<int>(senders.size());
+    }
+
+    void getPeerSharedSecret(uint8_t* secret, int index) override {
+        self_id.calcSharedSecret(secret, senders[index].publicKey);
+    }
+
+    void onPeerDataRecv(mesh::Packet* packet, uint8_t type, int index, const uint8_t* secret, uint8_t* data, size_t length) override {
+        const Contact contact = senders[index];
+        if (type == PAYLOAD_TYPE_TXT_MSG) {
+            onText(contact, packet, secret, data, length);
+        } else if (type == PAYLOAD_TYPE_REQ && length >= 5 && data[4] == MESHCORE_REQUEST_TELEMETRY) {
+            answerTelemetry(contact, packet, secret, data, length);
+        } else if (type == PAYLOAD_TYPE_RESPONSE) {
+            onTelemetryResponse(contact.publicKey, data, length);
+        }
+    }
+
+    bool onPeerPathRecv(mesh::Packet*, int index, const uint8_t*, uint8_t* path, uint8_t pathLength, uint8_t extraType, uint8_t* extra, uint8_t extraLength) override {
+        const Contact contact = senders[index];
+        learnPath(backend, contact.publicKey, path, pathLength);
+        if (extraType == PAYLOAD_TYPE_ACK && extraLength >= 4) {
+            completeSend(readU32(extra));
+        } else if (extraType == PAYLOAD_TYPE_RESPONSE) {
+            onTelemetryResponse(contact.publicKey, extra, extraLength);
+        }
+        // The library answers a flooded path with this node's path
+        return true;
+    }
+
+    void onAckRecv(mesh::Packet* packet, uint32_t ackHash) override {
+        const size_t before = backend->pendingSends.size();
+        completeSend(ackHash);
+        if (backend->pendingSends.size() != before) {
+            packet->markDoNotRetransmit();
+        }
+    }
+
+    void onAdvertRecv(mesh::Packet* packet, const mesh::Identity& identity, uint32_t, const uint8_t* appData, size_t appDataLength) override {
+        AdvertDataParser parser(appData, static_cast<uint8_t>(appDataLength));
+        if (!parser.isValid()) {
+            return;
+        }
+        auto* contact = findContact(backend, identity.pub_key);
+        if (contact == nullptr) {
+            if (backend->contacts.size() >= MAX_CONTACTS) {
+                backend->contacts.erase(backend->contacts.begin());
+            }
+            contact = &backend->contacts.emplace_back();
+            *contact = {};
+            memcpy(contact->publicKey, identity.pub_key, MESHCORE_PUBLIC_KEY_SIZE);
+        }
+        if (parser.hasName()) {
+            strncpy(contact->name, parser.getName(), MESH_NAME_MAX_LENGTH);
+            contact->name[MESH_NAME_MAX_LENGTH] = '\0';
+        }
+        backend->contactsDirty = true;
+        const MeshAddress address = toAddress(identity.pub_key);
+        mesh_host_advert_heard(backend->host, &address, contact->name, backend->radio.getLastRSSI(), packet->getSNR());
+    }
+
+    int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int maxMatches) override {
+        int count = 0;
+        for (const auto& channel : backend->channels) {
+            if (count < maxMatches && channel.group.hash[0] == hash[0]) {
+                channels[count++] = channel.group;
+            }
+        }
+        return count;
+    }
+
+    void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& group, uint8_t* data, size_t length) override {
+        if (type != PAYLOAD_TYPE_GRP_TXT || length < 5 || (data[4] >> 2) != TXT_TYPE_PLAIN) {
+            return;
+        }
+        const auto channel = std::find_if(backend->channels.begin(), backend->channels.end(), [&group](const Channel& candidate) {
+            return memcmp(candidate.group.secret, group.secret, sizeof(group.secret)) == 0;
+        });
+        if (channel == backend->channels.end()) {
+            return;
+        }
+        data[length] = 0;
+        // Channel messages carry the sender's name as a "name: " prefix
+        const tt::std::string text(reinterpret_cast<const char*>(data + 5));
+        tt::std::string sender;
+        tt::std::string body = text;
+        const size_t separator = text.find(": ");
+        if (separator != tt::std::string::npos) {
+            sender = text.substr(0, separator);
+            body = text.substr(separator + 2);
+        }
+        mesh_host_receive_text(backend->host, nullptr, channel->index, sender.c_str(), body.c_str(), backend->radio.getLastRSSI(), packet->getSNR(), readU32(data));
+    }
+
+    void logRx(mesh::Packet* packet, int, float) override {
+        // A channel message of this node that a repeater sends on
+        if (packet->getPayloadType() != PAYLOAD_TYPE_GRP_TXT) {
+            return;
+        }
+        for (auto& send : backend->channelSends) {
+            if (samePacket(packet, send.packetHash)) {
+                if (send.repeats < UINT8_MAX) {
+                    send.repeats++;
+                }
+                mesh_host_set_repeats(backend->host, send.seq, send.repeats);
+                return;
+            }
+        }
+    }
+
+    void logTx(mesh::Packet* packet, int) override { onTransmitted(packet, true); }
+
+    void logTxFail(mesh::Packet* packet, int) override { onTransmitted(packet, false); }
+
+public:
+    explicit Node(Backend* backend) :
+        mesh::Mesh(backend->radio, backend->clock, backend->random, backend->systemClock, backend->packets, backend->tables),
+        backend(backend) {}
+
+    /**
+     * Floods a packet with the path hash size of the network, and a code that limits it to the region scope.
+     * @return false when the scope's code couldn't be computed, because sending the packet without it would leave the scope
+     */
+    bool sendFloodInNetwork(mesh::Packet* packet, uint32_t delayMs = 0) {
+        MeshNetworkSettings network;
+        mesh_host_get_network(backend->host, &network);
+        const auto hashSize = static_cast<uint8_t>(std::clamp<int32_t>(network.path_hash_size, 1, 3));
+        if (network.region_scope[0] == '\0') {
+            sendFlood(packet, delayMs, hashSize);
+            return true;
+        }
+        uint8_t key[16];
+        meshcore_scope_key(network.region_scope, key);
+        uint16_t codes[2] = { 0, 0 };
+        if (!meshcore_transport_code(key, packet->getPayloadType(), packet->payload, packet->payload_len, &codes[0])) {
+            releasePacket(packet);
+            return false;
+        }
+        sendFlood(packet, codes, delayMs, hashSize);
+        return true;
+    }
+
+    /** Sends a packet over the known path of a contact, or floods it when there is none */
+    bool sendToContact(const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], mesh::Packet* packet, uint32_t delayMs = 0) {
+        if (const KnownPath* path = findKnownPath(backend, publicKey)) {
+            sendDirect(packet, path->hops, encodePathLength(*path), delayMs);
+            return true;
+        }
+        return sendFloodInNetwork(packet, delayMs);
+    }
+
+    /** A zero hop advert is a direct packet without a path, so repeaters don't send it on */
+    bool sendAdvert(bool flood) {
+        char name[MESH_NAME_MAX_LENGTH + 1];
+        mesh_host_get_node_name(backend->host, name, sizeof(name));
+        uint8_t appData[MAX_ADVERT_DATA_SIZE];
+        const uint8_t appDataLength = AdvertDataBuilder(ADV_TYPE_CHAT, name).encodeTo(appData);
+        mesh::Packet* packet = createAdvert(self_id, appData, appDataLength);
+        if (packet == nullptr) {
+            return false;
+        }
+        if (flood) {
+            return sendFloodInNetwork(packet);
+        }
+        sendZeroHop(packet);
+        return true;
+    }
+
+    /** Builds and sends an attempt of a direct message: over the known path for the first ones, flooded after that */
+    bool sendAttempt(PendingSend& send, uint8_t attempt) {
+        const size_t textLength = send.text.size();
+        uint8_t data[5 + MAX_TEXT_LENGTH + 2];
+        if (textLength > MAX_TEXT_LENGTH) {
+            return false;
+        }
+        memcpy(data, &send.timestamp, 4);
+        data[4] = attempt & 3;
+        memcpy(data + 5, send.text.c_str(), textLength);
+        mesh::Utils::sha256(reinterpret_cast<uint8_t*>(&send.ackHashes[attempt]), 4, data, 5 + textLength, self_id.pub_key, PUB_KEY_SIZE);
+        uint8_t secret[PUB_KEY_SIZE];
+        self_id.calcSharedSecret(secret, send.publicKey);
+        mesh::Packet* packet = createDatagram(PAYLOAD_TYPE_TXT_MSG, mesh::Identity(send.publicKey), secret, data, 5 + textLength);
+        if (packet == nullptr) {
+            return false;
+        }
+        packet->calculatePacketHash(send.packetHash);
+        if (attempt < send.pathAttempts || send.manualPath) {
+            sendDirect(packet, send.path.hops, encodePathLength(send.path));
+            return true;
+        }
+        return sendFloodInNetwork(packet);
+    }
+
+    /**
+     * @retval ERROR_OUT_OF_RANGE when it doesn't fit in a packet
+     * @retval ERROR_RESOURCE when no packet is free
+     */
+    error_t sendChannelText(uint32_t seq, const Channel& channel, const char* text) {
+        char name[MESH_NAME_MAX_LENGTH + 1];
+        mesh_host_get_node_name(backend->host, name, sizeof(name));
+        uint8_t data[MAX_PACKET_PAYLOAD];
+        const uint32_t timestamp = getTimestamp();
+        memcpy(data, &timestamp, 4);
+        data[4] = TXT_TYPE_PLAIN << 2;
+        const int length = snprintf(reinterpret_cast<char*>(data + 5), sizeof(data) - 5, "%s: %s", name, text);
+        if (length < 0 || 5 + length > MAX_GROUP_DATA_LENGTH) {
+            return ERROR_OUT_OF_RANGE;
+        }
+        mesh::Packet* packet = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel.group, data, 5 + length);
+        if (packet == nullptr) {
+            return ERROR_RESOURCE;
+        }
+        ChannelSend send { .seq = seq, .packetHash = {}, .repeats = 0 };
+        packet->calculatePacketHash(send.packetHash);
+        if (!sendFloodInNetwork(packet)) {
+            return ERROR_RESOURCE;
+        }
+        backend->channelSends.push_back(send);
+        while (backend->channelSends.size() > CHANNEL_SENDS_LIMIT) {
+            backend->channelSends.pop_front();
+        }
+        return ERROR_NONE;
+    }
+
+    error_t requestTelemetry(const uint8_t publicKey[MESHCORE_PUBLIC_KEY_SIZE], uint32_t tag) {
+        // The tag, the request type, an empty permission mask and random bytes that make the packet unique
+        uint8_t data[13] = {};
+        memcpy(data, &tag, 4);
+        data[4] = MESHCORE_REQUEST_TELEMETRY;
+        getRNG()->random(data + 9, 4);
+        uint8_t secret[PUB_KEY_SIZE];
+        self_id.calcSharedSecret(secret, publicKey);
+        mesh::Packet* packet = createDatagram(PAYLOAD_TYPE_REQ, mesh::Identity(publicKey), secret, data, sizeof(data));
+        return (packet != nullptr && sendToContact(publicKey, packet)) ? ERROR_NONE : ERROR_RESOURCE;
+    }
+
+    error_t sendRaw(const uint8_t* data, size_t length) {
+        mesh::Packet* packet = obtainNewPacket();
+        if (packet == nullptr) {
+            return ERROR_RESOURCE;
+        }
+        if (!tryParsePacket(packet, data, static_cast<int>(length))) {
+            releasePacket(packet);
+            return ERROR_INVALID_ARGUMENT;
+        }
+        sendPacket(packet, 1);
+        return ERROR_NONE;
+    }
+
+    /** Removes the packet of a cancelled message from the queue */
+    void cancel(const uint8_t hash[MAX_HASH_SIZE]) {
+        for (int i = 0; i < backend->packets.getOutboundTotal(); i++) {
+            if (samePacket(backend->packets.getOutboundByIdx(i), hash)) {
+                releasePacket(backend->packets.removeOutboundByIdx(i));
+                return;
+            }
+        }
+    }
+
+    bool isDutyCycleBlocked() {
+        return getRemainingTxBudget() < getEstAirtimeFor(MAX_TRANS_UNIT) / 2 || !mesh_host_fits_duty_cycle(backend->host, MAX_TRANS_UNIT);
+    }
+
+    uint32_t getEstAirtimeFor(int length) { return backend->radio.getEstAirtimeFor(length); }
+
+    static constexpr size_t MAX_TEXT_LENGTH = 10 * CIPHER_BLOCK_SIZE;
+};
+
+/** Runs the library, and asks the host to call again while it has work */
+void runNode(Backend* backend) {
+    if (!backend->started) {
+        return;
+    }
+    backend->node->loop();
+    if (backend->radio.isBusy() || backend->radio.hasReceived() || backend->packets.getOutboundCount(static_cast<uint32_t>(getMillis())) > 0) {
+        mesh_host_schedule_tick(backend->host, BUSY_TICK_MS);
+    } else if (backend->packets.getFreeCount() < PACKET_POOL_SIZE) {
+        mesh_host_schedule_tick(backend->host, WAITING_TICK_MS);
+    }
 }
 
-// endregion
+/** @return false when it couldn't be sent */
+bool sendAdvert(Backend* backend, bool flood = true) {
+    const bool sent = backend->node->sendAdvert(flood);
+    if (sent) {
+        char name[MESH_NAME_MAX_LENGTH + 1];
+        mesh_host_get_node_name(backend->host, name, sizeof(name));
+        LOG_I(TAG, "Advert sent as \"%s\"", name);
+    }
+    if (flood) {
+        if (!sent) {
+            backend->nextFloodAdvertMs = getMillis() + ADVERT_RETRY_MS;
+        } else {
+            backend->lastAdvertMs = getMillis();
+            if (isWallTimeValid()) {
+                backend->lastFloodAdvertTime = static_cast<uint32_t>(time(nullptr));
+                saveLastFloodAdvertTime(backend);
+            }
+        }
+    }
+    runNode(backend);
+    return sent;
+}
 
 // region MeshBackendApi
 
 void* create(MeshHost* host) {
-    auto* backend = tt::newObject<Backend>();
+    auto* backend = tt::newObject<Backend>(host);
     if (backend == nullptr) {
         return nullptr;
     }
-    backend->host = host;
-    loadOrCreateIdentity(backend);
+    backend->node = tt::newObject<Node>(backend);
+    if (backend->node == nullptr) {
+        tt::deleteObject(backend);
+        return nullptr;
+    }
+    loadOrCreateIdentity(backend, backend->node->self_id);
     loadContacts(backend);
     loadManualPaths(backend);
     loadChannels(backend);
@@ -674,6 +1142,7 @@ void destroy(void* context) {
     if (backend->contactsDirty) {
         saveContacts(backend);
     }
+    tt::deleteObject(backend->node);
     tt::deleteObject(backend);
 }
 
@@ -849,9 +1318,11 @@ error_t getRadioProfile(void*, RadioRegion region, RadioModulation modulation, s
 /** A zero hop advert only reaches direct neighbours, which keeps frequent restarts from flooding the network */
 void onStart(void* context) {
     auto* backend = static_cast<Backend*>(context);
+    backend->node->begin();
+    backend->started = true;
     loadLastFloodAdvertTime(backend);
     backend->floodAdvertPending = true;
-    sendAdvert(backend, MeshCoreRoute::Direct);
+    sendAdvert(backend, false);
 }
 
 error_t getContactUri(void* context, const MeshAddress* contact, const char* name, char* uri, size_t uriSize) {
@@ -859,9 +1330,9 @@ error_t getContactUri(void* context, const MeshAddress* contact, const char* nam
     if (contact != nullptr && contact->length != MESHCORE_PUBLIC_KEY_SIZE) {
         return ERROR_INVALID_ARGUMENT;
     }
-    const uint8_t* publicKey = (contact != nullptr) ? contact->bytes : backend->identity.publicKey;
+    const uint8_t* publicKey = (contact != nullptr) ? contact->bytes : backend->node->self_id.pub_key;
     // Contacts are shown as companions, as the type of a contact isn't stored
-    return meshcore_build_contact_uri(name, publicKey, 1, uri, uriSize) ? ERROR_NONE : ERROR_BUFFER_OVERFLOW;
+    return meshcore_build_contact_uri(name, publicKey, ADV_TYPE_CHAT, uri, uriSize) ? ERROR_NONE : ERROR_BUFFER_OVERFLOW;
 }
 
 bool isValidContactAddress(void*, const MeshAddress* address) {
@@ -869,88 +1340,53 @@ bool isValidContactAddress(void*, const MeshAddress* address) {
 }
 
 error_t sendAdvertOnRequest(void* context, MeshAdvertRoute route) {
-    return sendAdvert(static_cast<Backend*>(context), route == MESH_ADVERT_ZERO_HOP ? MeshCoreRoute::Direct : MeshCoreRoute::Flood) ? ERROR_NONE : ERROR_RESOURCE;
+    auto* backend = static_cast<Backend*>(context);
+    if (!backend->started) {
+        return ERROR_RESOURCE;
+    }
+    return sendAdvert(backend, route != MESH_ADVERT_ZERO_HOP) ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 void onNodeNameChanged(void* context) {
-    sendAdvert(static_cast<Backend*>(context));
+    auto* backend = static_cast<Backend*>(context);
+    if (backend->started) {
+        sendAdvert(backend);
+    }
 }
 
+/** The library reads the frame later, so only a frame that isn't a packet is reported as unreadable */
 bool onReceive(void* context, const uint8_t* data, size_t length, float rssi, float snr) {
     auto* backend = static_cast<Backend*>(context);
-    MeshCorePacket packet;
-    if (!meshcore_packet_parse(data, length, &packet)) {
+    mesh::Packet packet;
+    if (length > MAX_TRANS_UNIT || !backend->node->tryParsePacket(&packet, data, static_cast<int>(length))) {
+        LOG_D(TAG, "Unreadable frame (%u bytes)", static_cast<unsigned>(length));
         return false;
     }
-
-    const uint32_t hash = meshcore_packet_hash(packet);
-    if (packet.payloadType == MeshCorePayload::GroupText) {
-        for (auto& send : backend->channelSends) {
-            if (send.packetHash == hash) {
-                if (send.repeats < UINT8_MAX) {
-                    send.repeats++;
-                }
-                mesh_host_set_repeats(backend->host, send.seq, send.repeats);
-                return true;
-            }
-        }
+    if (!backend->radio.receive(data, length, rssi, snr)) {
+        LOG_W(TAG, "Dropped a frame, as too many wait");
     }
-    if (std::find(backend->seenPackets.begin(), backend->seenPackets.end(), hash) != backend->seenPackets.end()) {
-        return true;
-    }
-    backend->seenPackets.push_back(hash);
-    while (backend->seenPackets.size() > SEEN_PACKETS_LIMIT) {
-        backend->seenPackets.pop_front();
-    }
-
-    switch (packet.payloadType) {
-        case MeshCorePayload::Advert:
-            return onAdvert(backend, packet, rssi, snr);
-        case MeshCorePayload::GroupText:
-            return onGroupText(backend, packet, rssi, snr);
-        case MeshCorePayload::TextMessage:
-            return onTextMessage(backend, packet, rssi, snr);
-        case MeshCorePayload::Ack:
-            return onAck(backend, packet);
-        case MeshCorePayload::Path:
-            return onPathReturn(backend, packet);
-        default:
-            // Payload types this backend doesn't support, e.g. path and trace packets
-            return false;
-    }
-}
-
-/** Builds an attempt: over the known path for the first ones, flooded after that */
-bool buildAttempt(Backend* backend, const PendingSend& send, uint8_t attempt, MeshCorePacket* packet, uint32_t* ackHash) {
-    if (!meshcore_build_text_message(backend->identity, send.publicKey, send.timestamp, attempt, send.text.c_str(), packet, ackHash)) {
-        return false;
-    }
-    if (attempt < send.pathAttempts || send.manualPath) {
-        packet->route = MeshCoreRoute::Direct;
-        packet->pathLength = send.path.length;
-        packet->pathHashSize = send.path.hashSize;
-        memcpy(packet->path, send.path.hops, static_cast<size_t>(send.path.length) * send.path.hashSize);
-    }
+    runNode(backend);
     return true;
 }
 
 /** Sends the message again as the next attempt */
 bool retry(Backend* backend, PendingSend& send) {
-    MeshCorePacket packet;
     const uint8_t attempt = send.attempt + 1;
-    uint32_t ackHash;
-    if (!buildAttempt(backend, send, attempt, &packet, &ackHash) || !transmit(backend, packet, send.seq)) {
+    if (!backend->node->sendAttempt(send, attempt)) {
         return false;
     }
     send.attempt = attempt;
     mesh_host_set_retry(backend->host, send.seq, attempt, MAX_RETRIES);
-    send.ackHashes[attempt] = ackHash;
     send.deadlineMs = WAITING_FOR_TRANSMISSION;
     return true;
 }
 
 void onTick(void* context) {
     auto* backend = static_cast<Backend*>(context);
+    runNode(backend);
+    if (!backend->started) {
+        return;
+    }
     const uint64_t nowMs = getMillis();
     if (backend->contactsDirty) {
         saveContacts(backend);
@@ -983,36 +1419,31 @@ void onTick(void* context) {
             iterator = backend->pendingSends.erase(iterator);
         }
     }
+    runNode(backend);
 }
 
 error_t sendText(void* context, uint32_t seq, const MeshAddress* to, uint8_t channelIndex, const char* text) {
     auto* backend = static_cast<Backend*>(context);
-    MeshCorePacket packet;
+    if (!backend->started) {
+        return ERROR_RESOURCE;
+    }
 
     if (to == nullptr) {
         for (const auto& channel : backend->channels) {
-            if (channel.index != channelIndex) {
-                continue;
+            if (channel.index == channelIndex) {
+                const error_t result = backend->node->sendChannelText(seq, channel, text);
+                runNode(backend);
+                return result;
             }
-            char name[MESH_NAME_MAX_LENGTH + 1];
-            mesh_host_get_node_name(backend->host, name, sizeof(name));
-            if (!meshcore_build_group_text(channel.channel, getTimestamp(), name, text, &packet)) {
-                return ERROR_OUT_OF_RANGE;
-            }
-            if (!transmit(backend, packet, seq)) {
-                return ERROR_RESOURCE;
-            }
-            backend->channelSends.push_back({ .seq = seq, .packetHash = meshcore_packet_hash(packet), .repeats = 0 });
-            while (backend->channelSends.size() > CHANNEL_SENDS_LIMIT) {
-                backend->channelSends.pop_front();
-            }
-            return ERROR_NONE;
         }
         return ERROR_NOT_FOUND;
     }
 
     if (to->length != MESHCORE_PUBLIC_KEY_SIZE) {
         return ERROR_INVALID_ARGUMENT;
+    }
+    if (strlen(text) > Node::MAX_TEXT_LENGTH) {
+        return ERROR_OUT_OF_RANGE;
     }
     PendingSend send {};
     send.seq = seq;
@@ -1026,32 +1457,40 @@ error_t sendText(void* context, uint32_t seq, const MeshAddress* to, uint8_t cha
             send.manualPath |= &manual == path;
         }
     }
-    uint32_t ackHash;
-    if (!buildAttempt(backend, send, 0, &packet, &ackHash)) {
-        return ERROR_OUT_OF_RANGE;
-    }
-    if (!transmit(backend, packet, seq)) {
+    if (!backend->node->sendAttempt(send, 0)) {
         return ERROR_RESOURCE;
     }
-    send.ackHashes[0] = ackHash;
     send.deadlineMs = WAITING_FOR_TRANSMISSION;
     backend->pendingSends.push_back(send);
+    runNode(backend);
     return ERROR_NONE;
 }
 
-void onFrameDone(void* context, uint32_t seq, bool transmitted) {
+error_t requestTelemetry(void* context, const MeshAddress* node) {
     auto* backend = static_cast<Backend*>(context);
-    for (auto iterator = backend->pendingSends.begin(); iterator != backend->pendingSends.end(); ++iterator) {
-        if (iterator->seq != seq) {
-            continue;
-        }
-        if (transmitted) {
-            iterator->deadlineMs = getMillis() + ACK_TIMEOUT_MS;
-        } else {
-            backend->pendingSends.erase(iterator);
-        }
-        return;
+    if (node->length != MESHCORE_PUBLIC_KEY_SIZE) {
+        return ERROR_INVALID_ARGUMENT;
     }
+    if (!backend->started) {
+        return ERROR_RESOURCE;
+    }
+    PendingTelemetry pending {};
+    memcpy(pending.publicKey, node->bytes, MESHCORE_PUBLIC_KEY_SIZE);
+    meshcore_random(reinterpret_cast<uint8_t*>(&pending.tag), sizeof(pending.tag));
+    const error_t result = backend->node->requestTelemetry(node->bytes, pending.tag);
+    if (result != ERROR_NONE) {
+        return result;
+    }
+    // Only the latest request to a node is answered
+    std::erase_if(backend->pendingTelemetry, [node](const PendingTelemetry& existing) {
+        return memcmp(existing.publicKey, node->bytes, MESHCORE_PUBLIC_KEY_SIZE) == 0;
+    });
+    if (backend->pendingTelemetry.size() >= PENDING_TELEMETRY_LIMIT) {
+        backend->pendingTelemetry.pop_front();
+    }
+    backend->pendingTelemetry.push_back(pending);
+    runNode(backend);
+    return ERROR_NONE;
 }
 
 error_t setContactPath(void* context, const MeshAddress* contact, const uint8_t* hops, size_t hopCount, size_t hashSize) {
@@ -1128,7 +1567,40 @@ error_t resetContactPath(void* context, const MeshAddress* contact) {
 
 void cancelSend(void* context, uint32_t seq) {
     auto* backend = static_cast<Backend*>(context);
+    for (const auto& send : backend->pendingSends) {
+        if (send.seq == seq) {
+            backend->node->cancel(send.packetHash);
+        }
+    }
+    for (const auto& send : backend->channelSends) {
+        if (send.seq == seq) {
+            backend->node->cancel(send.packetHash);
+        }
+    }
     std::erase_if(backend->pendingSends, [seq](const PendingSend& send) { return send.seq == seq; });
+    std::erase_if(backend->channelSends, [seq](const ChannelSend& send) { return send.seq == seq; });
+}
+
+void onTransmitDone(void* context, MeshTransmitResult result) {
+    auto* backend = static_cast<Backend*>(context);
+    backend->radio.transmitDone(result);
+    runNode(backend);
+}
+
+error_t sendRaw(void* context, const uint8_t* data, size_t length) {
+    auto* backend = static_cast<Backend*>(context);
+    if (!backend->started) {
+        return ERROR_RESOURCE;
+    }
+    const error_t result = backend->node->sendRaw(data, length);
+    runNode(backend);
+    return result;
+}
+
+void getTxQueueInfo(void* context, uint32_t* length, bool* dutyCycleBlocked) {
+    auto* backend = static_cast<Backend*>(context);
+    *length = static_cast<uint32_t>(backend->packets.getOutboundTotal());
+    *dutyCycleBlocked = *length > 0 && backend->started && backend->node->isDutyCycleBlocked();
 }
 
 error_t getChannels(void* context, MeshChannel* channels, size_t maxCount, size_t* count) {
@@ -1204,11 +1676,14 @@ const MeshBackendApi meshcore_backend_api = {
     .on_node_name_changed = onNodeNameChanged,
     .remove_channel = removeChannel,
     .send_advert = sendAdvertOnRequest,
-    .on_frame_done = onFrameDone,
+    .on_transmit_done = onTransmitDone,
     .cancel_send = cancelSend,
     .on_contact_removed = nullptr,
     .set_contact_path = setContactPath,
     .get_contact_path = getContactPath,
     .reset_contact_path = resetContactPath,
-    .features = MESH_FEATURE_NAMED_CHANNELS | MESH_FEATURE_KEYED_CHANNELS | MESH_FEATURE_ADVERTS | MESH_FEATURE_CONTACT_PATHS,
+    .features = MESH_FEATURE_NAMED_CHANNELS | MESH_FEATURE_KEYED_CHANNELS | MESH_FEATURE_ADVERTS | MESH_FEATURE_CONTACT_PATHS | MESH_FEATURE_TELEMETRY,
+    .request_telemetry = requestTelemetry,
+    .send_raw = sendRaw,
+    .get_tx_queue_info = getTxQueueInfo,
 };

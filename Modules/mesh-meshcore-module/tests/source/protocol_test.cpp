@@ -1,59 +1,20 @@
 #include "doctest.h"
 
 #include <mesh_meshcore/meshcore_backend.h>
-#include <mesh_meshcore/meshcore_packet.h>
+#include <mesh_meshcore/meshcore_lpp.h>
 #include <mesh_meshcore/meshcore_protocol.h>
+
+#include <Utils.h>
 
 #include <cstdlib>
 #include <cstring>
 #include <string>
 
-TEST_CASE("MeshCore packets survive a serialize and parse round trip") {
-    MeshCorePacket packet;
-    packet.route = MeshCoreRoute::TransportFlood;
-    packet.payloadType = MeshCorePayload::GroupText;
-    packet.transportCodes[0] = 0x1234;
-    packet.transportCodes[1] = 0xABCD;
-    packet.pathLength = 3;
-    packet.path[0] = 0x11;
-    packet.path[1] = 0x22;
-    packet.path[2] = 0x33;
-    packet.payloadLength = 5;
-    memcpy(packet.payload, "hello", 5);
-
-    uint8_t frame[255];
-    const size_t length = meshcore_packet_serialize(packet, frame, sizeof(frame));
-    CHECK_EQ(length, 1 + 4 + 1 + 3 + 5);
-    // Route 0, payload type 5 in bits 2-5
-    CHECK_EQ(frame[0], 0x14);
-    CHECK_EQ(frame[5], 3);
-
-    MeshCorePacket parsed;
-    REQUIRE(meshcore_packet_parse(frame, length, &parsed));
-    CHECK_EQ(parsed.route, MeshCoreRoute::TransportFlood);
-    CHECK_EQ(parsed.payloadType, MeshCorePayload::GroupText);
-    CHECK_EQ(parsed.transportCodes[1], 0xABCD);
-    CHECK_EQ(parsed.pathLength, 3);
-    CHECK_EQ(parsed.path[2], 0x33);
-    CHECK_EQ(parsed.payloadLength, 5);
-    CHECK_EQ(memcmp(parsed.payload, "hello", 5), 0);
-    CHECK_EQ(meshcore_packet_hash(parsed), meshcore_packet_hash(packet));
-}
-
-TEST_CASE("MeshCore parser rejects truncated frames") {
-    const uint8_t header_only[] = { 0x15 };
-    MeshCorePacket packet;
-    CHECK_FALSE(meshcore_packet_parse(header_only, sizeof(header_only), &packet));
-    // Path length claims 10 hops but only 2 bytes follow
-    const uint8_t short_path[] = { 0x15, 10, 0x01, 0x02 };
-    CHECK_FALSE(meshcore_packet_parse(short_path, sizeof(short_path), &packet));
-}
-
 TEST_CASE("MeshCore public channel hash matches the well-known value") {
-    MeshCoreChannel channel;
-    meshcore_channel_from_key(MESHCORE_PUBLIC_CHANNEL_KEY, &channel);
+    uint8_t hash;
+    mesh::Utils::sha256(&hash, 1, MESHCORE_PUBLIC_CHANNEL_KEY, 16);
     // The public channel is addressed with hash 0x11
-    CHECK_EQ(channel.hash, 0x11);
+    CHECK_EQ(hash, 0x11);
 }
 
 TEST_CASE("MeshCore hashtag channel keys are derived from the name") {
@@ -64,114 +25,6 @@ TEST_CASE("MeshCore hashtag channel keys are derived from the name") {
     CHECK(memcmp(key, again, sizeof(key)) == 0);
     meshcore_hashtag_channel_key("#other", again);
     CHECK(memcmp(key, again, sizeof(key)) != 0);
-}
-
-TEST_CASE("MeshCore group text round trip") {
-    MeshCoreChannel channel;
-    meshcore_channel_from_key(MESHCORE_PUBLIC_CHANNEL_KEY, &channel);
-
-    MeshCorePacket packet;
-    REQUIRE(meshcore_build_group_text(channel, 1750000000, "alice", "hi there", &packet));
-    CHECK_EQ(packet.payload[0], channel.hash);
-
-    MeshCoreText text;
-    REQUIRE(meshcore_parse_group_text(channel, packet, &text));
-    CHECK_EQ(text.timestamp, 1750000000);
-    CHECK_EQ(text.text, "alice: hi there");
-
-    // Another key fails the MAC
-    uint8_t otherKey[16] = { 1 };
-    MeshCoreChannel other;
-    meshcore_channel_from_key(otherKey, &other);
-    other.hash = channel.hash;
-    CHECK_FALSE(meshcore_parse_group_text(other, packet, &text));
-}
-
-TEST_CASE("MeshCore adverts are signed and verified") {
-    MeshCoreIdentity identity;
-    meshcore_identity_create(&identity);
-
-    MeshCorePacket packet;
-    REQUIRE(meshcore_build_advert(identity, 1234, "Tactility", &packet));
-
-    MeshCoreAdvert advert;
-    REQUIRE(meshcore_parse_advert(packet, &advert));
-    CHECK_EQ(advert.timestamp, 1234);
-    CHECK_EQ(advert.name, "Tactility");
-    CHECK_EQ(advert.type, MeshCoreNodeType::Chat);
-    CHECK_EQ(memcmp(advert.publicKey, identity.publicKey, 32), 0);
-
-    // Tampering breaks the signature
-    packet.payload[packet.payloadLength - 1] ^= 0x01;
-    CHECK_FALSE(meshcore_parse_advert(packet, &advert));
-}
-
-TEST_CASE("MeshCore direct messages decrypt at the recipient and produce matching ACK hashes") {
-    MeshCoreIdentity alice;
-    MeshCoreIdentity bob;
-    meshcore_identity_create(&alice);
-    meshcore_identity_create(&bob);
-
-    uint8_t aliceSecret[32];
-    uint8_t bobSecret[32];
-    meshcore_shared_secret(alice, bob.publicKey, aliceSecret);
-    meshcore_shared_secret(bob, alice.publicKey, bobSecret);
-    CHECK_EQ(memcmp(aliceSecret, bobSecret, 32), 0);
-
-    MeshCorePacket packet;
-    uint32_t sentAckHash = 0;
-    REQUIRE(meshcore_build_text_message(alice, bob.publicKey, 42, 0, "secret", &packet, &sentAckHash));
-
-    uint8_t destinationHash;
-    uint8_t sourceHash;
-    REQUIRE(meshcore_peek_text_message(packet, &destinationHash, &sourceHash));
-    CHECK_EQ(destinationHash, bob.publicKey[0]);
-    CHECK_EQ(sourceHash, alice.publicKey[0]);
-
-    MeshCoreText text;
-    uint32_t receivedAckHash = 0;
-    REQUIRE(meshcore_parse_text_message(bob, alice.publicKey, packet, &text, &receivedAckHash));
-    CHECK_EQ(text.text, "secret");
-    CHECK_EQ(text.timestamp, 42);
-    CHECK_EQ(receivedAckHash, sentAckHash);
-
-    MeshCorePacket ack;
-    meshcore_build_ack(receivedAckHash, &ack);
-    uint32_t parsedAckHash = 0;
-    REQUIRE(meshcore_parse_ack(ack, &parsedAckHash));
-    CHECK_EQ(parsedAckHash, sentAckHash);
-}
-
-TEST_CASE("MeshCore path returns carry the path and the acknowledgement") {
-    MeshCoreIdentity alice;
-    MeshCoreIdentity bob;
-    meshcore_identity_create(&alice);
-    meshcore_identity_create(&bob);
-
-    // Bob's reply to a message of Alice: 2 hops with 1 byte hashes, then the ACK as extra
-    const uint8_t ackHash[4] = { 0x11, 0x22, 0x33, 0x44 };
-    const uint8_t plaintext[] = { 2, 0xAA, 0xBB, static_cast<uint8_t>(MeshCorePayload::Ack), ackHash[0], ackHash[1], ackHash[2], ackHash[3] };
-    uint8_t secret[32];
-    meshcore_shared_secret(bob, alice.publicKey, secret);
-    MeshCorePacket packet;
-    packet.payloadType = MeshCorePayload::Path;
-    packet.payload[0] = alice.publicKey[0];
-    packet.payload[1] = bob.publicKey[0];
-    const size_t encrypted = meshcore_encrypt_then_mac(secret, packet.payload + 2, plaintext, sizeof(plaintext));
-    REQUIRE_GT(encrypted, 0);
-    packet.payloadLength = static_cast<uint8_t>(2 + encrypted);
-
-    MeshCorePathReturn result;
-    REQUIRE(meshcore_parse_path_return(alice, bob.publicKey, packet, &result));
-    CHECK_EQ(result.hopCount, 2);
-    CHECK_EQ(result.hashSize, 1);
-    CHECK_EQ(result.hops[0], 0xAA);
-    CHECK_EQ(result.hops[1], 0xBB);
-    REQUIRE(result.hasAck);
-    CHECK_EQ(result.ackHash, 0x44332211u);
-
-    // Another peer can't read it
-    CHECK_FALSE(meshcore_parse_path_return(alice, alice.publicKey, packet, &result));
 }
 
 TEST_CASE("MeshCore contact URIs match the format of the MeshCore app") {
@@ -227,17 +80,11 @@ TEST_CASE("a region scope limits a packet with a code that other MeshCore nodes 
     meshcore_scope_key("#nl", hashtagKey);
     CHECK_EQ(memcmp(key, hashtagKey, sizeof(key)), 0);
 
-    MeshCorePacket packet;
-    packet.payloadType = MeshCorePayload::TextMessage;
-    packet.payloadLength = 5;
-    memcpy(packet.payload, "hello", 5);
+    // Payload type 2 is a text message, 4 an advert
     uint16_t code = 0;
-    REQUIRE(meshcore_transport_code(key, packet, &code));
+    REQUIRE(meshcore_transport_code(key, 2, reinterpret_cast<const uint8_t*>("hello"), 5, &code));
     CHECK_EQ(code, 0xEEC8);
-
-    packet.payloadType = MeshCorePayload::Advert;
-    packet.payloadLength = 0;
-    REQUIRE(meshcore_transport_code(key, packet, &code));
+    REQUIRE(meshcore_transport_code(key, 4, nullptr, 0, &code));
     CHECK_EQ(code, 0xF329);
 }
 
@@ -288,4 +135,52 @@ TEST_CASE("every MeshCore preset can be used in the region that it selects") {
             CHECK(fits);
         }
     }
+}
+
+TEST_CASE("Cayenne LPP telemetry is decoded like MeshCore encodes it") {
+    // Battery 3.70 V on the node's channel, a temperature of 21.5 degrees, then GPS: 52.3731, 4.8922 at 12.34 m, then padding
+    const uint8_t lpp[] = {
+        0x01, 0x74, 0x01, 0x72,
+        0x01, 0x67, 0x00, 0xD7,
+        0x02, 0x88, 0x07, 0xFD, 0xD3, 0x00, 0xBF, 0x1A, 0x00, 0x04, 0xD2,
+        0x00, 0x00, 0x00,
+    };
+    MeshTelemetry telemetry {};
+    meshcore_lpp_decode(lpp, sizeof(lpp), &telemetry);
+    CHECK_EQ(telemetry.fields, MESH_TELEMETRY_BATTERY_VOLTAGE | MESH_TELEMETRY_TEMPERATURE | MESH_TELEMETRY_LOCATION | MESH_TELEMETRY_ALTITUDE);
+    CHECK_EQ(telemetry.battery_millivolts, 3700u);
+    CHECK_EQ(telemetry.temperature, 215);
+    CHECK_EQ(telemetry.latitude, 523731000);
+    CHECK_EQ(telemetry.longitude, 48922000);
+    CHECK_EQ(telemetry.altitude, 12);
+
+    // Negative coordinates, and a type of unknown size stops decoding
+    const uint8_t southWest[] = { 0x01, 0x88, 0xF8, 0x02, 0x2D, 0xFF, 0x40, 0xE6, 0xFF, 0xFF, 0x9C, 0x01, 0xEE, 0x01, 0x01, 0x74, 0x01, 0x72 };
+    MeshTelemetry negative {};
+    meshcore_lpp_decode(southWest, sizeof(southWest), &negative);
+    CHECK_EQ(negative.fields, MESH_TELEMETRY_LOCATION | MESH_TELEMETRY_ALTITUDE);
+    CHECK_EQ(negative.latitude, -523731000);
+    CHECK_EQ(negative.longitude, -48922000);
+    CHECK_EQ(negative.altitude, -1);
+}
+
+TEST_CASE("Cayenne LPP telemetry survives an encode and decode round trip") {
+    MeshTelemetry own {};
+    own.fields = MESH_TELEMETRY_BATTERY_VOLTAGE | MESH_TELEMETRY_LOCATION | MESH_TELEMETRY_ALTITUDE;
+    own.battery_millivolts = 4123;
+    own.latitude = -337891234;
+    own.longitude = 1512123456;
+    own.altitude = 58;
+    uint8_t lpp[32];
+    const size_t length = meshcore_lpp_encode(own, lpp, sizeof(lpp));
+    CHECK_EQ(length, 4u + 11u);
+    CHECK_EQ(meshcore_lpp_encode(own, lpp, 8), 0u);
+
+    MeshTelemetry decoded {};
+    meshcore_lpp_decode(lpp, length, &decoded);
+    CHECK_EQ(decoded.fields, own.fields);
+    CHECK_EQ(decoded.battery_millivolts, 4120u);
+    CHECK_EQ(decoded.latitude, -337891000);
+    CHECK_EQ(decoded.longitude, 1512123000);
+    CHECK_EQ(decoded.altitude, 58);
 }

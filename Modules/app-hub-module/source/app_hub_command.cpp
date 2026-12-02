@@ -5,12 +5,12 @@
 #include <app/manifest.h>
 
 #include <tactility/concurrent/task_event_group.h>
+#include <tactility/std/vector.hpp>
 #include <tactility/time.h>
 
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <vector>
 
 constexpr TickType_t OPERATION_TIMEOUT = pdMS_TO_TICKS(180000);
 constexpr size_t DESCRIPTION_MAX_SIZE = 2048;
@@ -102,10 +102,10 @@ static error_t refresh(const char* /*id*/, uint32_t* operation_id) {
 }
 
 /** Collects the apps first, as printing can block while app_hub_search() holds the service's lock */
-static std::vector<AppHubApp> search(const char* query) {
-    std::vector<AppHubApp> apps;
+static tt::std::vector<AppHubApp> search(const char* query) {
+    tt::std::vector<AppHubApp> apps;
     app_hub_search(query, [](const AppHubApp* app, void* context) {
-        static_cast<std::vector<AppHubApp>*>(context)->push_back(*app);
+        static_cast<tt::std::vector<AppHubApp>*>(context)->push_back(*app);
         return true;
     }, &apps);
     return apps;

@@ -22,6 +22,14 @@ extern "C" {
 /** The service, as seen by a backend */
 struct MeshHost;
 
+/** How a transmission that was started with mesh_host_transmit_now() ended */
+enum MeshTransmitResult {
+    MESH_TRANSMIT_DONE,
+    /** Listen-before-talk found the channel busy, so nothing was sent */
+    MESH_TRANSMIT_CHANNEL_BUSY,
+    MESH_TRANSMIT_FAILED,
+};
+
 /** Radio configuration a backend needs for a region */
 struct MeshRadioProfile {
     enum RadioModulation modulation;
@@ -79,11 +87,12 @@ struct MeshBackendApi {
     /** @return false when the frame couldn't be read, e.g. a malformed frame or a channel without a known key */
     bool (*on_receive)(void* backend, const uint8_t* data, size_t length, float rssi, float snr);
 
-    /** Called about once per second */
+    /** Called about once per second, and when the time that the backend asked for with mesh_host_schedule_tick() is reached */
     void (*on_tick)(void* backend);
 
     /**
-     * Encode and transmit an outgoing text message with mesh_host_transmit(), passing @a seq along.
+     * Encode and transmit an outgoing text message. Once its frame is out or failed, the backend reports it with
+     * mesh_host_message_transmitted().
      * @param[in] to the recipient, NULL for a channel message
      */
     error_t (*send_text)(void* backend, uint32_t seq, const struct MeshAddress* to, uint8_t channel, const char* text);
@@ -121,14 +130,10 @@ struct MeshBackendApi {
      */
     error_t (*send_advert)(void* backend, enum MeshAdvertRoute route);
 
-    /**
-     * Optional. A frame that was sent with mesh_host_transmit() and a @a seq other than 0 left the host's queue.
-     * A frame can wait there for a long time, for example while the duty cycle budget is used up.
-     * @param[in] transmitted false when it failed, in which case the message was marked as failed
-     */
-    void (*on_frame_done)(void* backend, uint32_t seq, bool transmitted);
+    /** The transmission that the backend started with mesh_host_transmit_now() ended */
+    void (*on_transmit_done)(void* backend, enum MeshTransmitResult result);
 
-    /** Optional. The message with sequence number @a seq was cancelled, so it must not be sent again. */
+    /** Optional. The message with sequence number @a seq was cancelled, so it must not be sent (again). */
     void (*cancel_send)(void* backend, uint32_t seq);
 
     /**
@@ -152,6 +157,33 @@ struct MeshBackendApi {
 
     /** The MeshFeature values that the backend supports, combined, see mesh_supports() */
     uint32_t features;
+
+    /**
+     * Optional, required for MESH_FEATURE_TELEMETRY. Ask a node for its telemetry, see mesh_request_telemetry().
+     * The backend reports the answer with mesh_host_telemetry_received().
+     * @retval ERROR_NOT_FOUND when the backend doesn't know the node's key
+     */
+    error_t (*request_telemetry)(void* backend, const struct MeshAddress* node);
+
+    /**
+     * Optional. Transmit a frame that the caller of mesh_raw_send() encoded.
+     * @retval ERROR_RESOURCE when the frame can't be queued
+     */
+    error_t (*send_raw)(void* backend, const uint8_t* data, size_t length);
+
+    /**
+     * Optional. The frames that wait to be transmitted, for mesh_get_info().
+     * @param[out] duty_cycle_blocked whether they are held back because the airtime budget is used up
+     */
+    void (*get_tx_queue_info)(void* backend, uint32_t* length, bool* duty_cycle_blocked);
+
+    /**
+     * Optional. See mesh_get_channel_uri().
+     * @retval ERROR_NOT_FOUND when there is no such channel
+     * @retval ERROR_OUT_OF_RANGE when the channel can't be shared, e.g. because its name is too long for other apps
+     * @retval ERROR_BUFFER_OVERFLOW when the URI doesn't fit
+     */
+    error_t (*get_channel_uri)(void* backend, uint8_t index, char* uri, size_t uri_size);
 };
 
 /**
@@ -167,11 +199,44 @@ error_t mesh_backend_unregister(const struct MeshBackendApi* api);
 // region Host functions, only to be called from backend functions
 
 /**
- * Queue a frame for transmission. The service enforces the airtime budget of the region.
- * @param[in] seq the message this frame belongs to: its delivery state becomes MESH_DELIVERY_SENT once the
- * frame is out. 0 for frames that don't belong to a message.
+ * Start transmitting a frame now. The backend decides when frames are sent, and the host reports the end of the
+ * transmission with on_transmit_done(). The host refuses frames that exceed the duty cycle of the region.
+ * @retval ERROR_OUT_OF_RANGE when the frame is empty or too long
+ * @retval ERROR_INVALID_STATE when another transmission is ongoing or there is no radio
+ * @retval ERROR_NOT_ALLOWED when the frame doesn't fit the duty cycle, see mesh_host_fits_duty_cycle()
+ * @retval ERROR_RESOURCE when the radio couldn't start the transmission
  */
-error_t mesh_host_transmit(struct MeshHost* host, const uint8_t* data, size_t length, uint32_t seq);
+error_t mesh_host_transmit_now(struct MeshHost* host, const uint8_t* data, size_t length);
+
+/** @return whether a transmission is ongoing, so mesh_host_transmit_now() would be refused */
+bool mesh_host_is_transmitting(struct MeshHost* host);
+
+/** @return whether the radio is receiving a frame, for listen-before-talk. False when the radio can't tell. */
+bool mesh_host_is_receiving(struct MeshHost* host);
+
+/** Get the radio profile that the backend runs with */
+void mesh_host_get_radio_profile(struct MeshHost* host, struct MeshRadioProfile* profile);
+
+/** @return the estimated airtime of a frame of @a length bytes with the radio profile of the backend */
+uint32_t mesh_host_get_airtime_ms(struct MeshHost* host, size_t length);
+
+/** @return the share of the airtime that the region allows in percent, over a sliding hour. 100 when there is no limit. */
+uint32_t mesh_host_get_duty_cycle_percent(struct MeshHost* host);
+
+/** @return whether a frame of @a length bytes can be transmitted now without exceeding the duty cycle of the region */
+bool mesh_host_fits_duty_cycle(struct MeshHost* host, size_t length);
+
+/**
+ * Ask for an on_tick() call after @a delay_ms, for timing finer than the regular tick. The earliest of the pending
+ * requests counts, and the regular tick also counts as the requested call.
+ */
+void mesh_host_schedule_tick(struct MeshHost* host, uint32_t delay_ms);
+
+/**
+ * Report that the frame of an outgoing message was transmitted or failed. A queued message becomes MESH_DELIVERY_SENT,
+ * a failed one MESH_DELIVERY_FAILED.
+ */
+void mesh_host_message_transmitted(struct MeshHost* host, uint32_t seq, bool transmitted);
 
 /**
  * Store an incoming text message.
@@ -210,6 +275,31 @@ void mesh_host_advert_heard(struct MeshHost* host, const struct MeshAddress* add
  * apart from what it remembers about nodes that it only heard
  */
 bool mesh_host_is_contact(struct MeshHost* host, const struct MeshAddress* address);
+
+/**
+ * Calls @a visitor for each contact that the user saved for the active backend, until it returns false.
+ * A backend can use it to know the keys of contacts that it hasn't heard yet.
+ * @warning @a visitor runs with the host's lock held: it must not call mesh_host_*() functions.
+ */
+void mesh_host_for_each_contact(struct MeshHost* host, bool (*visitor)(const struct MeshAddress* address, const char* name, void* context), void* context);
+
+/**
+ * Report telemetry that a node sent. Values that @a telemetry doesn't have are kept from earlier reports of the node,
+ * e.g. when a network sends the location and the battery separately. The host sets the received time.
+ */
+void mesh_host_telemetry_received(struct MeshHost* host, const struct MeshAddress* from, const struct MeshTelemetry* telemetry);
+
+/**
+ * @return the MeshTelemetryPermission values that this node grants @a requester, combined. 0 when sharing is disabled or
+ * @a requester isn't a saved contact. A backend answers a telemetry request only when this isn't 0.
+ */
+uint32_t mesh_host_get_telemetry_permissions(struct MeshHost* host, const struct MeshAddress* requester);
+
+/**
+ * Get the telemetry of this node that @a permissions allow: the battery, and the location when location services have one.
+ * @param[in] permissions MeshTelemetryPermission values, combined
+ */
+void mesh_host_get_own_telemetry(struct MeshHost* host, uint32_t permissions, struct MeshTelemetry* telemetry);
 
 /**
  * Runs @a work on the file operations task and waits until it has completed. The backend state can be used by @a work,

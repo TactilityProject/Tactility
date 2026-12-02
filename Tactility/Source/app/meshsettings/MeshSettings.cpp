@@ -66,6 +66,7 @@ struct Context {
     uint32_t changeNameBit = 0;
     uint32_t advancedBit = 0;
     uint32_t rxBoostedGainBit = 0;
+    uint32_t telemetrySharingBit = 0;
     /** Signaled by the legal warning, which stores the pressed button in advancedResult first */
     uint32_t advancedResultBit = 0;
     int32_t advancedResult = WINDOW_DIALOG_DISMISSED;
@@ -108,6 +109,8 @@ struct Context {
     bool rxBoostedGain = false;
     /** What the switch asked for, apart from the value that was loaded for display, which a refresh can replace */
     ::std::atomic<bool> rxBoostedGainRequest { false };
+    bool telemetrySharing = false;
+    ::std::atomic<bool> telemetrySharingRequest { false };
     bool hasMeshCore = false;
     bool hasMeshtastic = false;
     tt::std::string radioSettingTexts[RADIO_SETTING_COUNT];
@@ -129,6 +132,7 @@ struct Context {
     lv_obj_t* advancedSwitch = nullptr;
     lv_obj_t* rxBoostedGainRow = nullptr;
     lv_obj_t* rxBoostedGainSwitch = nullptr;
+    lv_obj_t* telemetrySharingSwitch = nullptr;
     lv_obj_t* radioSettingRows[RADIO_SETTING_COUNT] = {};
     lv_obj_t* radioSettingLabels[RADIO_SETTING_COUNT] = {};
     lv_obj_t* meshtasticTitle = nullptr;
@@ -186,6 +190,7 @@ void updateLabels(Context* ctx) {
     lv_obj_set_state(ctx->advancedSwitch, LV_STATE_CHECKED, ctx->showAdvanced);
     lv_obj_set_hidden(ctx->rxBoostedGainRow, !ctx->hasRxBoostedGain);
     lv_obj_set_state(ctx->rxBoostedGainSwitch, LV_STATE_CHECKED, ctx->rxBoostedGain);
+    lv_obj_set_state(ctx->telemetrySharingSwitch, LV_STATE_CHECKED, ctx->telemetrySharing);
     for (size_t i = 0; i < RADIO_SETTING_COUNT; i++) {
         lv_obj_set_hidden(ctx->radioSettingRows[i], !ctx->showAdvanced);
         lv_label_set_text(ctx->radioSettingLabels[i], ctx->radioSettingTexts[i].c_str());
@@ -267,6 +272,7 @@ void loadState(Context* ctx) {
     }
     ctx->radioChoice = radioNames.size() >= 2;
     ctx->hasRxBoostedGain = mesh_get_rx_boosted_gain(&ctx->rxBoostedGain) == ERROR_NONE;
+    ctx->telemetrySharing = mesh_is_telemetry_sharing_enabled();
     ctx->regionText = settings::radio::getRegionLabel(settings::radio::loadRegion());
     char preset[MESH_NAME_MAX_LENGTH + 1];
     ctx->hasPresets = mesh_get_preset(nullptr, preset, sizeof(preset)) == ERROR_NONE;
@@ -333,6 +339,15 @@ void onRxBoostedGainSwitch(lv_event_t* event) {
     ctx->rxBoostedGain = requested;
     // Saving the setting is a file operation, which the app's own thread does
     task_event_group_signal(ctx->eventGroup, ctx->rxBoostedGainBit);
+}
+
+void onTelemetrySharingSwitch(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    const bool requested = lv_obj_has_state(ctx->telemetrySharingSwitch, LV_STATE_CHECKED);
+    ctx->telemetrySharingRequest = requested;
+    ctx->telemetrySharing = requested;
+    // Saving the setting is a file operation, which the app's own thread does
+    task_event_group_signal(ctx->eventGroup, ctx->telemetrySharingBit);
 }
 
 void onSelectPathHashSizePressed(lv_event_t* event) { signalRadioSetting(event, RadioSetting::PathHashSize); }
@@ -751,6 +766,12 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_add_event_cb(ctx->rxBoostedGainSwitch, onRxBoostedGainSwitch, LV_EVENT_VALUE_CHANGED, ctx);
     lvgl_grid_navigation_add(ctx->rxBoostedGainRow);
 
+    auto* telemetrySharingRow = createRow(card);
+    lv_label_set_text(createTitleAndValue(telemetrySharingRow, tr("Share telemetry")), tr("With the contacts that you allow it"));
+    ctx->telemetrySharingSwitch = lv_switch_create(telemetrySharingRow);
+    lv_obj_add_event_cb(ctx->telemetrySharingSwitch, onTelemetrySharingSwitch, LV_EVENT_VALUE_CHANGED, ctx);
+    lvgl_grid_navigation_add(telemetrySharingRow);
+
     auto* advancedRow = createRow(card);
     auto* advancedLabel = lv_label_create(advancedRow);
     lv_label_set_text(advancedLabel, tr("Advanced settings"));
@@ -818,6 +839,7 @@ void destroyWidgets(void* userData) {
     ctx->advancedSwitch = nullptr;
     ctx->rxBoostedGainRow = nullptr;
     ctx->rxBoostedGainSwitch = nullptr;
+    ctx->telemetrySharingSwitch = nullptr;
     for (auto& row : ctx->radioSettingRows) {
         row = nullptr;
     }
@@ -844,6 +866,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&eventGroup, &ctx.changeNameBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.advancedBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.rxBoostedGainBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &ctx.telemetrySharingBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.textResultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.advancedResultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.selectResultBit) == ERROR_NONE);
@@ -883,6 +906,12 @@ int32_t appMain(int argc, char* argv[]) {
             const error_t error = mesh_set_rx_boosted_gain(ctx.rxBoostedGainRequest);
             if (error != ERROR_NONE) {
                 LOG_E(TAG, "Failed to set the RX boosted gain: %s", error_to_string(error));
+            }
+        }
+        if (flags & ctx.telemetrySharingBit) {
+            const error_t error = mesh_set_telemetry_sharing_enabled(ctx.telemetrySharingRequest);
+            if (error != ERROR_NONE) {
+                LOG_E(TAG, "Failed to set telemetry sharing: %s", error_to_string(error));
             }
         }
         if ((flags & ctx.advancedBit) && canStartDialog()) {

@@ -7,6 +7,7 @@
 #include <mesh/mesh_store.h>
 
 #include <localisation/localisation.h>
+#include <location/location.h>
 
 #include <app/start.h>
 
@@ -28,6 +29,7 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
+#include <tactility/drivers/power_supply.h>
 #include <tactility/file_ops.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
@@ -55,7 +57,6 @@ constexpr size_t OPEN_APP_STACK_SIZE = 4096;
 constexpr int OPEN_APP_STOP_WAIT_STEPS = 100;
 constexpr size_t MAX_BACKENDS = 4;
 constexpr size_t MAX_NODES = 128;
-constexpr size_t TX_QUEUE_LIMIT = 16;
 constexpr uint64_t TICK_INTERVAL_MS = 1000;
 constexpr uint64_t FLUSH_MAX_AGE_MS = 30000;
 constexpr size_t MAX_UNREAD_ENTRIES = 256;
@@ -63,12 +64,13 @@ constexpr size_t MAX_UNREAD_ENTRIES = 256;
 constexpr size_t UNREAD_COUNT_LIMIT = MESH_UNREAD_COUNT_LIMIT;
 constexpr auto* MESH_APP_ID = "tactility.mesh";
 constexpr uint64_t DUTY_CYCLE_WINDOW_MS = 3600 * 1000;
-constexpr int CHANNEL_BUSY_RETRIES = 3;
 constexpr uint32_t CALL_DONE_BIT = (1 << 0);
 constexpr int DESTROY_ATTEMPTS = 10;
 constexpr uint32_t DESTROY_RETRY_DELAY_MS = 200;
 // 2023-11-14: a system clock before this was never set
 constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
+/** The nodes whose telemetry is kept */
+constexpr size_t MAX_TELEMETRY_NODES = 16;
 
 struct GlobalMutex {
     Mutex handle {};
@@ -136,6 +138,13 @@ struct Globals {
     /** Conversations that have notifications turned off, as tokens of mutedToken(). Loaded on first use. */
     tt::std::vector<tt::std::string> muted;
     bool mutedLoaded = false;
+    /** What this node shares with each contact, keyed by the tokens of mutedToken(). Loaded on first use. */
+    struct SharingEntry {
+        tt::std::string token;
+        uint32_t permissions;
+    };
+    tt::std::vector<SharingEntry> sharing;
+    bool sharingLoaded = false;
     /** Settings of the backends, loaded on first use */
     struct BackendSettingsEntry {
         const MeshBackendApi* api;
@@ -360,12 +369,6 @@ void emitFrame(MeshState state, MeshFrameKind kind, size_t length, float rssi, f
     queueEvent(event);
 }
 
-struct Frame {
-    tt::std::vector<uint8_t> data;
-    uint32_t seq = 0;
-    int busyRetries = 0;
-};
-
 struct AirtimeRecord {
     uint64_t timeMs;
     uint32_t airtimeMs;
@@ -385,6 +388,12 @@ struct MeshHost {
     tt::std::vector<MeshNode> nodes;
     /** The saved contacts of the backend that owns the open storage */
     tt::std::vector<MeshContact> contacts;
+    /** The telemetry that nodes reported since the service started */
+    struct NodeTelemetry {
+        MeshAddress address;
+        MeshTelemetry telemetry;
+    };
+    tt::std::deque<NodeTelemetry> telemetry;
     /** False when the contacts of the storage backend couldn't be read. They must not be saved then, as that would replace the saved ones. */
     bool contactsLoaded = false;
     /** The contacts changed and are written by the file operations task */
@@ -412,14 +421,13 @@ struct MeshHost {
     void* backend = nullptr;
     MeshRadioProfile profile {};
     RadioRegion appliedRegion = RADIO_REGION_UNSET;
-    tt::std::deque<Frame> txQueue;
     bool txInFlight = false;
     RadioTxId txId = 0;
-    Frame txFrame;
     tt::std::deque<AirtimeRecord> airtime;
     RadioRxEvent rxEvent {};
-    bool dutyCycleLogged = false;
     uint64_t lastTickMs = 0;
+    /** When the backend asked for its next tick, 0 for none */
+    uint64_t backendTickMs = 0;
     uint32_t framesSent = 0;
     uint32_t framesFailed = 0;
     uint32_t framesReceived = 0;
@@ -785,8 +793,8 @@ void deactivateBackend(MeshHost* host) {
     destroyBackend(host->api, host->backend);
     host->api = nullptr;
     host->backend = nullptr;
-    host->txQueue.clear();
     host->txInFlight = false;
+    host->backendTickMs = 0;
     radioOff(host);
 
     lock();
@@ -1100,47 +1108,14 @@ uint32_t getDutyCyclePercent(MeshHost* host) {
     return (host->profile.modulation == RADIO_MODULATION_ESPNOW) ? 100 : mesh_airtime_duty_cycle_percent(host->appliedRegion, host->profile.frequency);
 }
 
-void notifyFrameDone(MeshHost* host, uint32_t seq, bool transmitted) {
-    if (seq != 0 && host->api != nullptr && host->api->on_frame_done != nullptr) {
-        host->api->on_frame_done(host->backend, seq, transmitted);
-    }
-}
-
-void pumpTx(MeshHost* host) {
-    if (host->txInFlight || host->txQueue.empty() || host->api == nullptr) {
-        return;
-    }
-
-    const auto& frame = host->txQueue.front();
-    const uint32_t airtimeMs = mesh_airtime_estimate_ms(host->profile, frame.data.size());
+/** Requires the profile and region of the active backend */
+bool fitsDutyCycle(MeshHost* host, size_t length) {
     const uint32_t dutyCycle = getDutyCyclePercent(host);
-    const uint64_t nowMs = getMillis();
-    if (dutyCycle < 100) {
-        const uint64_t budgetMs = DUTY_CYCLE_WINDOW_MS * dutyCycle / 100;
-        if (getAirtimeUsedMs(host, nowMs) + airtimeMs > budgetMs) {
-            if (!host->dutyCycleLogged) {
-                LOG_W(TAG, "Duty cycle budget used up, holding %u frames", (unsigned)host->txQueue.size());
-                host->dutyCycleLogged = true;
-            }
-            return;
-        }
+    if (dutyCycle >= 100) {
+        return true;
     }
-    host->dutyCycleLogged = false;
-
-    host->txFrame = std::move(host->txQueue.front());
-    host->txQueue.pop_front();
-    if (radio_transmit(host->radio, host->txFrame.data.data(), host->txFrame.data.size(), &host->txId) != ERROR_NONE) {
-        host->framesFailed++;
-        if (host->txFrame.seq != 0) {
-            lock();
-            setDelivery(host, host->txFrame.seq, MESH_DELIVERY_FAILED);
-            unlock();
-        }
-        notifyFrameDone(host, host->txFrame.seq, false);
-        return;
-    }
-    host->txInFlight = true;
-    host->airtime.push_back({ .timeMs = nowMs, .airtimeMs = airtimeMs });
+    const uint64_t budgetMs = DUTY_CYCLE_WINDOW_MS * dutyCycle / 100;
+    return getAirtimeUsedMs(host, getMillis()) + mesh_airtime_estimate_ms(host->profile, length) <= budgetMs;
 }
 
 void onTxEvent(MeshHost* host, const RadioTxEvent& event) {
@@ -1148,42 +1123,26 @@ void onTxEvent(MeshHost* host, const RadioTxEvent& event) {
         return;
     }
 
-    const uint32_t seq = host->txFrame.seq;
+    MeshTransmitResult result;
     switch (event.state) {
         case RADIO_TRANSMISSION_STATE_TRANSMITTED:
-            host->txInFlight = false;
             host->framesSent++;
-            if (seq != 0) {
-                lock();
-                MeshDeliveryState delivery;
-                if (host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery == MESH_DELIVERY_QUEUED) {
-                    setDelivery(host, seq, MESH_DELIVERY_SENT);
-                }
-                unlock();
-            }
-            notifyFrameDone(host, seq, true);
+            result = MESH_TRANSMIT_DONE;
             break;
         case RADIO_TRANSMISSION_STATE_CHANNEL_BUSY:
-            host->txInFlight = false;
-            if (host->txFrame.busyRetries < CHANNEL_BUSY_RETRIES) {
-                host->txFrame.busyRetries++;
-                host->txQueue.push_front(std::move(host->txFrame));
-                break;
-            }
-            [[fallthrough]];
+            result = MESH_TRANSMIT_CHANNEL_BUSY;
+            break;
         case RADIO_TRANSMISSION_STATE_TIMEOUT:
         case RADIO_TRANSMISSION_STATE_ERROR:
-            host->txInFlight = false;
             host->framesFailed++;
-            if (seq != 0) {
-                lock();
-                setDelivery(host, seq, MESH_DELIVERY_FAILED);
-                unlock();
-            }
-            notifyFrameDone(host, seq, false);
+            result = MESH_TRANSMIT_FAILED;
             break;
         default:
-            break;
+            return;
+    }
+    host->txInFlight = false;
+    if (host->api != nullptr) {
+        host->api->on_transmit_done(host->backend, result);
     }
 }
 
@@ -1250,6 +1209,13 @@ void runCalls(MeshHost* host) {
     }
 }
 
+void tickBackend(MeshHost* host) {
+    host->backendTickMs = 0;
+    if (host->api != nullptr) {
+        host->api->on_tick(host->backend);
+    }
+}
+
 void tick(MeshHost* host) {
     // Radios can start after the service, e.g. once the hotplug poller detects an add-on
     if (host->radio == nullptr && attachRadio(host)) {
@@ -1266,9 +1232,7 @@ void tick(MeshHost* host) {
         deactivateBackend(host);
         setStateLocked(host, MESH_STATE_ERROR);
     }
-    if (host->api != nullptr) {
-        host->api->on_tick(host->backend);
-    }
+    tickBackend(host);
     lock();
     if (host->store.shouldFlush(getMillis(), FLUSH_MAX_AGE_MS)) {
         host->storeFlushPending = true;
@@ -1285,8 +1249,13 @@ int32_t threadMain(void* context) {
     configure(host);
 
     while (host->running) {
+        const uint64_t beforeWaitMs = getMillis();
+        uint64_t waitMs = TICK_INTERVAL_MS - std::min(beforeWaitMs - host->lastTickMs, TICK_INTERVAL_MS);
+        if (host->backendTickMs != 0) {
+            waitMs = std::min(waitMs, host->backendTickMs - std::min(beforeWaitMs, host->backendTickMs));
+        }
         uint32_t flags = 0;
-        task_event_group_wait_any(&host->group, &flags, pdMS_TO_TICKS(TICK_INTERVAL_MS));
+        task_event_group_wait_any(&host->group, &flags, pdMS_TO_TICKS(waitMs));
         if (!host->running) {
             break;
         }
@@ -1298,8 +1267,9 @@ int32_t threadMain(void* context) {
         if (nowMs - host->lastTickMs >= TICK_INTERVAL_MS) {
             host->lastTickMs = nowMs;
             tick(host);
+        } else if (host->backendTickMs != 0 && nowMs >= host->backendTickMs) {
+            tickBackend(host);
         }
-        pumpTx(host);
     }
 
     runCalls(host);
@@ -1594,15 +1564,71 @@ error_t mesh_backend_unregister(const MeshBackendApi* api) {
 
 // region Host functions
 
-error_t mesh_host_transmit(MeshHost* host, const uint8_t* data, size_t length, uint32_t seq) {
+error_t mesh_host_transmit_now(MeshHost* host, const uint8_t* data, size_t length) {
     if (length == 0 || length > RADIO_RX_MAX_PACKET_LENGTH) {
         return ERROR_OUT_OF_RANGE;
     }
-    if (host->txQueue.size() >= TX_QUEUE_LIMIT) {
+    if (host->txInFlight || host->radio == nullptr) {
+        return ERROR_INVALID_STATE;
+    }
+    if (!fitsDutyCycle(host, length)) {
+        return ERROR_NOT_ALLOWED;
+    }
+    if (radio_transmit(host->radio, data, length, &host->txId) != ERROR_NONE) {
+        host->framesFailed++;
         return ERROR_RESOURCE;
     }
-    host->txQueue.push_back(Frame { .data = tt::std::vector<uint8_t>(data, data + length), .seq = seq, .busyRetries = 0 });
+    host->txInFlight = true;
+    host->airtime.push_back({ .timeMs = getMillis(), .airtimeMs = mesh_airtime_estimate_ms(host->profile, length) });
     return ERROR_NONE;
+}
+
+bool mesh_host_is_transmitting(MeshHost* host) {
+    return host->txInFlight;
+}
+
+bool mesh_host_is_receiving(MeshHost* host) {
+    bool receiving = false;
+    return host->radio != nullptr && radio_is_receiving(host->radio, &receiving) == ERROR_NONE && receiving;
+}
+
+void mesh_host_get_radio_profile(MeshHost* host, MeshRadioProfile* profile) {
+    *profile = host->profile;
+}
+
+uint32_t mesh_host_get_airtime_ms(MeshHost* host, size_t length) {
+    return mesh_airtime_estimate_ms(host->profile, length);
+}
+
+uint32_t mesh_host_get_duty_cycle_percent(MeshHost* host) {
+    return getDutyCyclePercent(host);
+}
+
+bool mesh_host_fits_duty_cycle(MeshHost* host, size_t length) {
+    return fitsDutyCycle(host, length);
+}
+
+void mesh_host_schedule_tick(MeshHost* host, uint32_t delay_ms) {
+    const uint64_t tickMs = getMillis() + delay_ms;
+    if (host->backendTickMs == 0 || tickMs < host->backendTickMs) {
+        host->backendTickMs = tickMs;
+    }
+}
+
+void mesh_host_message_transmitted(MeshHost* host, uint32_t seq, bool transmitted) {
+    if (seq == 0) {
+        return;
+    }
+    lock();
+    if (transmitted) {
+        MeshDeliveryState delivery;
+        if (host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery == MESH_DELIVERY_QUEUED) {
+            setDelivery(host, seq, MESH_DELIVERY_SENT);
+        }
+    } else {
+        setDelivery(host, seq, MESH_DELIVERY_FAILED);
+    }
+    unlock();
 }
 
 /** Identifies a conversation in the stored settings: the backend, then the peer in hexadecimal or the channel */
@@ -1678,11 +1704,42 @@ static bool parseToken(const char* token, Globals::UnreadEntry& entry) {
     return true;
 }
 
+/** Reads what this node shares with each contact once. Accesses files, so it's called without the global lock. */
+static void ensureSharingLoaded() {
+    lock();
+    const bool needed = !globals().sharingLoaded;
+    unlock();
+    if (!needed) {
+        return;
+    }
+    tt::std::vector<Globals::SharingEntry> sharing;
+    mesh_settings_load_sharing([](const char* token, uint32_t permissions, void* data) {
+        static_cast<tt::std::vector<Globals::SharingEntry>*>(data)->push_back({ .token = token, .permissions = permissions });
+    }, &sharing);
+    lock();
+    if (!globals().sharingLoaded) {
+        globals().sharingLoaded = true;
+        globals().sharing = std::move(sharing);
+    }
+    unlock();
+}
+
+/** Requires the global lock */
+static Globals::SharingEntry* findSharing(const std::string& token) {
+    for (auto& entry : globals().sharing) {
+        if (strcmp(entry.token.c_str(), token.c_str()) == 0) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 /**
  * Reads the stored unread counts and the muted conversations once. The files are read without the global lock, as
  * other threads need it to show the state. Service thread.
  */
 static void preloadStored() {
+    ensureSharingLoaded();
     lock();
     const bool unreadNeeded = !globals().unreadLoaded;
     const bool mutedNeeded = !globals().mutedLoaded;
@@ -2090,6 +2147,119 @@ bool mesh_host_is_contact(MeshHost* host, const MeshAddress* address) {
     const bool found = findContact(host, *address) != nullptr;
     unlock();
     return found;
+}
+
+void mesh_host_telemetry_received(MeshHost* host, const MeshAddress* from, const MeshTelemetry* telemetry) {
+    const int64_t now = (int64_t)time(nullptr);
+    lock();
+    MeshHost::NodeTelemetry* entry = nullptr;
+    for (auto& existing : host->telemetry) {
+        if (isSameAddress(existing.address, *from)) {
+            entry = &existing;
+            break;
+        }
+    }
+    if (entry == nullptr) {
+        if (host->telemetry.size() >= MAX_TELEMETRY_NODES) {
+            host->telemetry.pop_front();
+        }
+        entry = &host->telemetry.emplace_back();
+        entry->address = *from;
+    }
+    MeshTelemetry& stored = entry->telemetry;
+    const uint32_t fields = telemetry->fields;
+    if (fields & MESH_TELEMETRY_LOCATION) {
+        stored.latitude = telemetry->latitude;
+        stored.longitude = telemetry->longitude;
+        // An altitude from an earlier location doesn't belong to this one
+        stored.fields &= ~MESH_TELEMETRY_ALTITUDE;
+    }
+    if (fields & MESH_TELEMETRY_ALTITUDE) {
+        stored.altitude = telemetry->altitude;
+    }
+    if (fields & MESH_TELEMETRY_BATTERY_VOLTAGE) {
+        stored.battery_millivolts = telemetry->battery_millivolts;
+    }
+    if (fields & MESH_TELEMETRY_BATTERY_LEVEL) {
+        stored.battery_level = telemetry->battery_level;
+    }
+    if (fields & MESH_TELEMETRY_TEMPERATURE) {
+        stored.temperature = telemetry->temperature;
+    }
+    if (fields & MESH_TELEMETRY_HUMIDITY) {
+        stored.humidity = telemetry->humidity;
+    }
+    if (fields & MESH_TELEMETRY_PRESSURE) {
+        stored.pressure = telemetry->pressure;
+    }
+    stored.fields |= fields;
+    stored.received_time = (now >= MIN_VALID_WALL_TIME) ? now : 0;
+
+    MeshEvent event {};
+    event.timestamp = get_micros_since_boot();
+    event.type = MESH_EVENT_TELEMETRY;
+    event.state = host->state;
+    event.delivery = MESH_DELIVERY_RECEIVED;
+    event.frame.from = *from;
+    queueEvent(event);
+    unlock();
+}
+
+uint32_t mesh_host_get_telemetry_permissions(MeshHost* host, const MeshAddress* requester) {
+    lock();
+    uint32_t permissions = 0;
+    if (globals().settings.telemetry_sharing && globals().sharingLoaded && findContact(host, *requester) != nullptr) {
+        if (const auto* entry = findSharing(mutedToken(host->storageBackend, requester, 0))) {
+            permissions = entry->permissions;
+        }
+    }
+    unlock();
+    return permissions;
+}
+
+void mesh_host_get_own_telemetry(MeshHost*, uint32_t permissions, MeshTelemetry* telemetry) {
+    *telemetry = {};
+    if (permissions & MESH_TELEMETRY_PERMISSION_BASE) {
+        Device* power = nullptr;
+        device_for_each_of_type(&POWER_SUPPLY_TYPE, &power, [](Device* device, void* context) {
+            if (device_is_ready(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_VOLTAGE)) {
+                *static_cast<Device**>(context) = device;
+                return false;
+            }
+            return true;
+        });
+        PowerSupplyPropertyValue value {};
+        if (power != nullptr && power_supply_get_property(power, POWER_SUPPLY_PROP_VOLTAGE, &value) == ERROR_NONE && value.int_value > 0) {
+            telemetry->battery_millivolts = static_cast<uint32_t>(value.int_value);
+            telemetry->fields |= MESH_TELEMETRY_BATTERY_VOLTAGE;
+        }
+        if (power != nullptr && power_supply_supports_property(power, POWER_SUPPLY_PROP_CAPACITY) &&
+            power_supply_get_property(power, POWER_SUPPLY_PROP_CAPACITY, &value) == ERROR_NONE) {
+            telemetry->battery_level = static_cast<uint8_t>(std::clamp(value.int_value, 0, 100));
+            telemetry->fields |= MESH_TELEMETRY_BATTERY_LEVEL;
+        }
+    }
+    Location location {};
+    if ((permissions & MESH_TELEMETRY_PERMISSION_LOCATION) && location_is_enabled() && location_get(&location) == ERROR_NONE &&
+        !std::isnan(location.latitude) && !std::isnan(location.longitude)) {
+        telemetry->latitude = static_cast<int32_t>(std::lround(location.latitude * 1e7));
+        telemetry->longitude = static_cast<int32_t>(std::lround(location.longitude * 1e7));
+        telemetry->fields |= MESH_TELEMETRY_LOCATION;
+        if (!std::isnan(location.altitude)) {
+            telemetry->altitude = static_cast<int32_t>(std::lround(location.altitude));
+            telemetry->fields |= MESH_TELEMETRY_ALTITUDE;
+        }
+    }
+}
+
+void mesh_host_for_each_contact(MeshHost* host, bool (*visitor)(const MeshAddress* address, const char* name, void* context), void* context) {
+    lock();
+    for (const auto& contact : host->contacts) {
+        if (strncmp(contact.backend, host->storageBackend, MESH_BACKEND_ID_MAX_LENGTH) == 0 && !visitor(&contact.address, contact.name, context)) {
+            break;
+        }
+    }
+    unlock();
 }
 
 void mesh_host_advert_heard(MeshHost* host, const MeshAddress* address, const char* name, float rssi, float snr) {
@@ -2746,7 +2916,6 @@ error_t mesh_cancel(uint32_t seq) {
     strncpy(backend, message.backend, sizeof(backend) - 1);
     backend[sizeof(backend) - 1] = '\0';
     post(host, [host, seq, backend = std::string(backend)] {
-        std::erase_if(host->txQueue, [seq](const Frame& frame) { return frame.seq == seq; });
         if (host->api != nullptr && host->api->cancel_send != nullptr && backend == host->api->id) {
             host->api->cancel_send(host->backend, seq);
         }
@@ -2763,7 +2932,7 @@ error_t mesh_raw_send(const char* backend, const uint8_t* data, size_t length) {
     error_t result = ERROR_INVALID_STATE;
     const error_t callResult = callOnServiceThread([&](MeshHost* host) {
         if (host->api != nullptr && strcmp(backend, host->api->id) == 0) {
-            result = mesh_host_transmit(host, data, length, 0);
+            result = (host->api->send_raw != nullptr) ? host->api->send_raw(host->backend, data, length) : ERROR_NOT_SUPPORTED;
         }
     });
     return (callResult != ERROR_NONE) ? callResult : result;
@@ -2784,13 +2953,9 @@ error_t mesh_get_info(MeshInfo* info) {
         info->duty_cycle_window_ms = DUTY_CYCLE_WINDOW_MS;
         info->airtime_used_ms = getAirtimeUsedMs(host, nowMs);
         info->airtime_budget_ms = dutyCycle < 100 ? static_cast<uint32_t>(DUTY_CYCLE_WINDOW_MS * dutyCycle / 100) : 0;
-        // Blocked now means the frame at the front of the queue doesn't fit the budget, by the check that pumpTx() makes
-        info->duty_cycle_blocked = false;
-        if (dutyCycle < 100 && !host->txQueue.empty() && !host->txInFlight) {
-            const uint32_t frameAirtimeMs = mesh_airtime_estimate_ms(host->profile, host->txQueue.front().data.size());
-            info->duty_cycle_blocked = info->airtime_used_ms + frameAirtimeMs > info->airtime_budget_ms;
+        if (host->api != nullptr && host->api->get_tx_queue_info != nullptr) {
+            host->api->get_tx_queue_info(host->backend, &info->tx_queue_length, &info->duty_cycle_blocked);
         }
-        info->tx_queue_length = static_cast<uint32_t>(host->txQueue.size());
         info->frames_sent = host->framesSent;
         info->frames_failed = host->framesFailed;
         info->frames_received = host->framesReceived;
@@ -3040,6 +3205,10 @@ error_t mesh_remove_contact(const MeshAddress* address) {
         }
     }
     unlock();
+    // A contact that is added again doesn't get what was shared with it before
+    if (result == ERROR_NONE && mesh_get_contact_telemetry_sharing(address) != 0) {
+        mesh_set_contact_telemetry_sharing(address, 0);
+    }
     return result;
 }
 
@@ -3069,6 +3238,19 @@ error_t mesh_get_contact_uri(const MeshAddress* contact, char* uri, size_t uri_s
         }
         result = (host->api->get_contact_uri != nullptr)
             ? host->api->get_contact_uri(host->backend, contact, name, uri, uri_size)
+            : ERROR_NOT_SUPPORTED;
+    });
+    return (callResult != ERROR_NONE) ? callResult : result;
+}
+
+error_t mesh_get_channel_uri(uint8_t index, char* uri, size_t uri_size) {
+    error_t result = ERROR_INVALID_STATE;
+    const error_t callResult = callOnServiceThread([&](MeshHost* host) {
+        if (host->api == nullptr) {
+            return;
+        }
+        result = (host->api->get_channel_uri != nullptr)
+            ? host->api->get_channel_uri(host->backend, index, uri, uri_size)
             : ERROR_NOT_SUPPORTED;
     });
     return (callResult != ERROR_NONE) ? callResult : result;
@@ -3209,6 +3391,106 @@ error_t mesh_reset_contact_path(const MeshAddress* contact) {
     });
     return (callResult != ERROR_NONE) ? callResult : result;
 }
+
+// region Telemetry
+
+error_t mesh_request_telemetry(const MeshAddress* node) {
+    error_t result = ERROR_INVALID_STATE;
+    const error_t callResult = callOnServiceThread([&](MeshHost* host) {
+        if (host->api == nullptr) {
+            return;
+        }
+        result = (host->api->request_telemetry != nullptr)
+            ? host->api->request_telemetry(host->backend, node)
+            : ERROR_NOT_SUPPORTED;
+    });
+    return (callResult != ERROR_NONE) ? callResult : result;
+}
+
+error_t mesh_get_telemetry(const MeshAddress* node, MeshTelemetry* telemetry) {
+    error_t result = ERROR_NOT_FOUND;
+    lock();
+    if (service != nullptr) {
+        for (const auto& entry : service->telemetry) {
+            if (isSameAddress(entry.address, *node)) {
+                *telemetry = entry.telemetry;
+                result = ERROR_NONE;
+                break;
+            }
+        }
+    }
+    unlock();
+    return result;
+}
+
+error_t mesh_set_contact_telemetry_sharing(const MeshAddress* contact, uint32_t permissions) {
+    ensureSharingLoaded();
+    // Stored first and applied after that, so a failed save changes nothing that answering uses
+    mutex_lock(&mutedMutex.handle);
+    lock();
+    ensureSettingsLoaded();
+    const MeshBackendApi* backend = getSelectedBackend();
+    if (backend == nullptr) {
+        unlock();
+        mutex_unlock(&mutedMutex.handle);
+        return ERROR_INVALID_STATE;
+    }
+    const std::string token = mutedToken(backend->id, contact, 0);
+    unlock();
+
+    if (mesh_settings_save_sharing(token.c_str(), permissions) != ERROR_NONE) {
+        mutex_unlock(&mutedMutex.handle);
+        return ERROR_RESOURCE;
+    }
+
+    lock();
+    auto* entry = findSharing(token);
+    if (permissions == 0) {
+        std::erase_if(globals().sharing, [&token](const Globals::SharingEntry& existing) {
+            return strcmp(existing.token.c_str(), token.c_str()) == 0;
+        });
+    } else if (entry != nullptr) {
+        entry->permissions = permissions;
+    } else {
+        globals().sharing.push_back({ .token = token.c_str(), .permissions = permissions });
+    }
+    unlock();
+    mutex_unlock(&mutedMutex.handle);
+    return ERROR_NONE;
+}
+
+uint32_t mesh_get_contact_telemetry_sharing(const MeshAddress* contact) {
+    ensureSharingLoaded();
+    lock();
+    ensureSettingsLoaded();
+    uint32_t permissions = 0;
+    if (const MeshBackendApi* backend = getSelectedBackend()) {
+        if (const auto* entry = findSharing(mutedToken(backend->id, contact, 0))) {
+            permissions = entry->permissions;
+        }
+    }
+    unlock();
+    return permissions;
+}
+
+error_t mesh_set_telemetry_sharing_enabled(bool enabled) {
+    lock();
+    ensureSettingsLoaded();
+    globals().settings.telemetry_sharing = enabled;
+    const MeshSettings copy = globals().settings;
+    unlock();
+    return mesh_settings_save(&copy);
+}
+
+bool mesh_is_telemetry_sharing_enabled(void) {
+    lock();
+    ensureSettingsLoaded();
+    const bool enabled = globals().settings.telemetry_sharing;
+    unlock();
+    return enabled;
+}
+
+// endregion
 
 error_t mesh_send_advert(MeshAdvertRoute route) {
     error_t result = ERROR_INVALID_STATE;

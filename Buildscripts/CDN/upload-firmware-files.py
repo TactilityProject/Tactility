@@ -35,30 +35,53 @@ def get_upload_args(file_name: str):
         return {"CacheControl": "public, max-age=60"}
     return {}
 
-def select_obsolete(objects: list, device_id: str, current_file: str, keep: int) -> list:
+def parse_build_file(device_id: str, file_name: str):
     """
-    The files of a device that can be deleted. Every build has files named <device>-<build id>-<name>.
-    @param objects (key, last modified) of the files in the channel's folder, keys without the folder
-    @param current_file the file that a new manifest refers to, which is always kept
-    @return the keys to delete: the files with the same name beyond the newest `keep` builds. The file named <device>-<name>, without a build id, counts as a build too.
+    @return (build id, image name) of a file named <device>-<build id>-<name>, or ("", name) for <device>-<name>, or None for another device's file.
+    A build id is a commit hash or a timestamp, so the files of a device whose id starts with this device's id don't match.
     """
     prefix = f"{device_id}-"
-    if not current_file.startswith(prefix):
+    if not file_name.startswith(prefix):
+        return None
+    match = re.match(r"^([0-9a-f]{12}|[0-9]+)-(.+)$", file_name[len(prefix):])
+    if match:
+        return match.group(1), match.group(2)
+    return "", file_name[len(prefix):]
+
+def select_obsolete(objects: list, device_id: str, current_files: set, keep: int) -> list:
+    """
+    The files of a device that can be deleted. Every build has files named <device>-<build id>-<name>.
+    Builds are kept or deleted as a whole, so a kept build never misses a file that its manifest refers to.
+    @param objects (key, last modified) of the files in the channel's folder, keys without the folder
+    @param current_files the files that the new manifests refer to, which are always kept
+    @param keep the builds to keep, including the current one
+    @return the keys to delete: the files of the builds beyond the newest `keep` complete ones. The files named <device>-<name>,
+    without a build id, count as a build too. An incomplete build is an upload that failed before its manifests, so no device
+    refers to it, but when fewer complete builds than `keep` exist, e.g. after the images of a build changed, the newest
+    incomplete ones are kept instead.
+    """
+    current = [parse_build_file(device_id, name) for name in current_files]
+    if not current or any(parsed is None for parsed in current):
         return []
-    parts = current_file[len(prefix):].split("-", 1)
-    if len(parts) != 2:
-        return []
-    image_name = parts[1]
-    # A build id is a commit hash or a timestamp, so the images of a device whose id starts with this device's id don't match
-    pattern = re.compile(f"^{re.escape(prefix)}([0-9a-f]{{12}}|[0-9]+)-{re.escape(image_name)}$")
-    # A manifest that a device read before this publish can still refer to it, so it is kept like any other previous build
-    legacy = f"{prefix}{image_name}"
-    images = sorted(
-        (item for item in objects if (pattern.match(item[0]) or item[0] == legacy) and item[0] != current_file),
-        key=lambda item: item[1],
-        reverse=True
-    )
-    return [key for key, _ in images[max(keep - 1, 0):]]
+    current_builds = {build for build, _ in current}
+    image_names = {image for _, image in current}
+    builds = {}
+    for key, modified in objects:
+        parsed = parse_build_file(device_id, key)
+        if parsed is None or parsed[1] not in image_names or parsed[0] in current_builds:
+            continue
+        build = builds.setdefault(parsed[0], {"images": set(), "keys": [], "modified": modified})
+        build["images"].add(parsed[1])
+        build["keys"].append(key)
+        build["modified"] = max(build["modified"], modified)
+    by_age = sorted(builds.values(), key=lambda build: build["modified"], reverse=True)
+    complete = [build for build in by_age if build["images"] == image_names]
+    incomplete = [build for build in by_age if build["images"] != image_names]
+    kept_count = max(keep - 1, 0)
+    kept = complete[:kept_count]
+    kept += incomplete[:kept_count - len(kept)]
+    kept_ids = {id(build) for build in kept}
+    return sorted(key for build in by_age if id(build) not in kept_ids for key in build["keys"])
 
 def list_objects(s3, folder: str) -> list:
     """@return (key, last modified) of the files in the folder, keys without the folder"""
@@ -86,8 +109,7 @@ def clean_up(s3, path: str, version: str, keep: int):
             if not file_name.endswith("-ota.json"):
                 continue
             device_id = file_name.removesuffix("-ota.json")
-            for current_file in sorted(get_current_files(path, device_id)):
-                obsolete.extend(select_obsolete(objects, device_id, current_file, keep))
+            obsolete.extend(select_obsolete(objects, device_id, get_current_files(path, device_id), keep))
         deleted = 0
         for start in range(0, len(obsolete), 1000):
             batch = obsolete[start:start + 1000]

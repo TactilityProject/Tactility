@@ -3,6 +3,7 @@
 #include <mesh_meshtastic/meshtastic_protocol.h>
 
 #include <mesh/backend.h>
+#include <mesh/tx_queue.h>
 
 #include <tactility/Memory.hpp>
 #include <tactility/std/deque.hpp>
@@ -17,7 +18,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
+#include <ctime>
 #include <unistd.h>
 #include <utility>
 
@@ -33,12 +36,28 @@ namespace {
 
 constexpr size_t MAX_CHANNELS = 8;
 constexpr size_t SEEN_PACKETS_LIMIT = 64;
+constexpr size_t TX_QUEUE_LIMIT = 16;
 constexpr size_t MAX_KNOWN_NAMES = 128;
+/** The names of the nodes that were heard most recently are kept across restarts */
+constexpr size_t MAX_STORED_NAMES = 50;
+/** The packets of other nodes that wait to be sent on */
+constexpr size_t PENDING_REBROADCASTS_LIMIT = 8;
+/** Meshtastic's contention window: 2^3 to 2^8 slots, from the weakest to the strongest signal */
+constexpr int CONTENTION_WINDOW_MIN = 3;
+constexpr int CONTENTION_WINDOW_MAX = 8;
+constexpr float CONTENTION_SNR_MIN = -20.0f;
+constexpr float CONTENTION_SNR_MAX = 10.0f;
 constexpr size_t MAX_KNOWN_KEYS = 128;
 constexpr uint64_t KEY_REQUEST_INTERVAL_MS = 60 * 1000;
 constexpr uint64_t NODE_INFO_REPLY_INTERVAL_MS = 30 * 1000;
 constexpr uint64_t NODE_INFO_INTERVAL_MS = 3ULL * 3600 * 1000;
 constexpr uint64_t ACK_TIMEOUT_MS = 60 * 1000;
+/** Seconds since the Unix epoch below which the clock wasn't set */
+constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
+/** A node is answered with this node's position at most this often, like Meshtastic firmware does */
+constexpr uint64_t POSITION_REPLY_INTERVAL_MS = 3 * 60 * 1000;
+/** The telemetry requests that wait for an answer. Older ones are given up. */
+constexpr size_t PENDING_TELEMETRY_LIMIT = 8;
 constexpr auto* DEFAULT_CHANNEL_NAME = "LongFast";
 constexpr int32_t MAX_RADIO_POWER = 22;
 
@@ -99,12 +118,40 @@ struct Channel {
     bool followsPreset;
 };
 
+/**
+ * A channel message of this node. Channel messages aren't acknowledged, so hearing other nodes send it on is the sign that it
+ * reached the mesh, which is what Meshtastic takes as an implicit acknowledgement.
+ */
+struct ChannelSend {
+    uint32_t packetId;
+    uint32_t seq;
+    uint8_t repeats;
+};
+
+constexpr size_t CHANNEL_SENDS_LIMIT = 8;
+
+/** A packet of another node that this node sends on, unless another node does it first */
+struct PendingRebroadcast {
+    uint32_t from;
+    uint32_t id;
+    uint64_t dueMs;
+    size_t length;
+    uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
+};
+
 struct Backend {
     MeshHost* host = nullptr;
+    MeshTxQueue* txQueue = nullptr;
     uint32_t nodeNum = 0;
     tt::std::vector<Channel> channels;
     tt::std::deque<std::pair<uint32_t, uint32_t>> seenPackets;
     tt::std::map<uint32_t, tt::std::string> names;
+    /** The names in memory differ from names.bin, which onTick() writes */
+    bool namesDirty = false;
+    /** The nodes of names, the one that was heard longest ago first */
+    tt::std::vector<uint32_t> nameUse;
+    tt::std::deque<PendingRebroadcast> rebroadcasts;
+    tt::std::deque<ChannelSend> channelSends;
     /** Packet id of a sent direct message, to the message's sequence number and deadline */
     tt::std::map<uint32_t, std::pair<uint32_t, uint64_t>> pendingAcks;
     uint64_t lastNodeInfoMs = 0;
@@ -123,6 +170,10 @@ struct Backend {
     tt::std::map<uint32_t, uint64_t> keyRequests;
     /** When a node was last answered with a NodeInfo, so a node that keeps asking doesn't get an answer every time */
     tt::std::map<uint32_t, uint64_t> nodeInfoReplies;
+    /** Packet id of a sent position or telemetry request, to the node it was sent to */
+    tt::std::deque<std::pair<uint32_t, uint32_t>> telemetryRequests;
+    /** When a node was last answered with this node's position */
+    tt::std::map<uint32_t, uint64_t> positionReplies;
 };
 
 uint64_t getMillis() {
@@ -345,6 +396,48 @@ void savePublicKeys(Backend* backend) {
     backend->keysSaveFailed = !saved;
 }
 
+// names.bin: records of the node number (4 bytes, little-endian) and the name, zero-padded
+constexpr size_t NAME_RECORD_SIZE = 4 + MESH_NAME_MAX_LENGTH + 1;
+
+void loadNames(Backend* backend) {
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    tt::std::vector<uint8_t> data;
+    if (mesh_host_get_data_path(backend->host, "names.bin", path, sizeof(path)) != ERROR_NONE || !readFile(path, data)) {
+        return;
+    }
+    for (size_t offset = 0; offset + NAME_RECORD_SIZE <= data.size() && backend->names.size() < MAX_KNOWN_NAMES; offset += NAME_RECORD_SIZE) {
+        const uint32_t nodeNum = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | ((uint32_t)data[offset + 3] << 24);
+        const char* name = reinterpret_cast<const char*>(data.data() + offset + 4);
+        if (!backend->names.contains(nodeNum)) {
+            backend->nameUse.push_back(nodeNum);
+        }
+        backend->names[nodeNum] = tt::std::string(name, strnlen(name, MESH_NAME_MAX_LENGTH));
+    }
+}
+
+/** Writes the names. When that fails they stay marked as unsaved, and onTick() tries again. */
+void saveNames(Backend* backend) {
+    tt::std::vector<uint8_t> data;
+    // The most recently heard ones, oldest first, so a load keeps the order
+    const size_t first = backend->nameUse.size() > MAX_STORED_NAMES ? backend->nameUse.size() - MAX_STORED_NAMES : 0;
+    for (size_t i = first; i < backend->nameUse.size(); i++) {
+        const uint32_t nodeNum = backend->nameUse[i];
+        const tt::std::string& name = backend->names[nodeNum];
+        uint8_t record[NAME_RECORD_SIZE] = {};
+        for (int i = 0; i < 4; i++) {
+            record[i] = (uint8_t)(nodeNum >> (8 * i));
+        }
+        memcpy(record + 4, name.c_str(), std::min(name.size(), static_cast<size_t>(MESH_NAME_MAX_LENGTH)));
+        data.insert(data.end(), record, record + sizeof(record));
+    }
+    bool saved = false;
+    runFileWork(backend, [backend, &data, &saved] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        saved = mesh_host_get_data_path(backend->host, "names.bin", path, sizeof(path)) == ERROR_NONE && writeFile(path, data.data(), data.size());
+    });
+    backend->namesDirty = !saved;
+}
+
 /** Marks the key of a node as the most recently used, which decides what is evicted when the cache is full */
 void touchPublicKey(Backend* backend, uint32_t nodeNum) {
     const auto position = std::find(backend->keyUse.begin(), backend->keyUse.end(), nodeNum);
@@ -366,12 +459,12 @@ void forgetPublicKey(Backend* backend, uint32_t nodeNum) {
  * The first key that a node announces is pinned. A different one doesn't replace it, as anyone could announce a key for a
  * node number. The user resets it by removing the contact.
  */
-void rememberPublicKey(Backend* backend, uint32_t nodeNum, const tt::std::vector<uint8_t>& publicKey) {
-    if (publicKey.size() != MESHTASTIC_PUBLIC_KEY_SIZE) {
+void rememberPublicKey(Backend* backend, uint32_t nodeNum, const uint8_t* publicKey, size_t length) {
+    if (length != MESHTASTIC_PUBLIC_KEY_SIZE) {
         return;
     }
     std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE> key {};
-    memcpy(key.data(), publicKey.data(), key.size());
+    memcpy(key.data(), publicKey, key.size());
     const auto existing = backend->publicKeys.find(nodeNum);
     if (existing != backend->publicKeys.end()) {
         if (existing->second != key) {
@@ -501,9 +594,10 @@ const Channel* findChannel(Backend* backend, uint8_t index) {
     return nullptr;
 }
 
-bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header, const MeshtasticData& data, uint32_t seq) {
-    const tt::std::vector<uint8_t> plaintext = meshtastic_encode_data(data);
-    if (plaintext.size() > MESHTASTIC_MAX_PAYLOAD_SIZE) {
+bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header, const meshtastic_Data& data, uint32_t seq) {
+    uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE];
+    size_t plaintextLength;
+    if (!meshtastic_encode(meshtastic_Data_fields, &data, plaintext, sizeof(plaintext), &plaintextLength)) {
         return false;
     }
     uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
@@ -511,20 +605,21 @@ bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header,
     header.channelHash = channel.hash;
     header.relayNode = (uint8_t)backend->nodeNum;
     meshtastic_write_header(header, frame);
-    if (!meshtastic_crypt(channel.key, header.id, header.from, plaintext.data(), frame + MESHTASTIC_HEADER_SIZE, plaintext.size())) {
+    if (!meshtastic_crypt(channel.key, header.id, header.from, plaintext, frame + MESHTASTIC_HEADER_SIZE, plaintextLength)) {
         return false;
     }
     backend->seenPackets.emplace_back(header.from, header.id);
     while (backend->seenPackets.size() > SEEN_PACKETS_LIMIT) {
         backend->seenPackets.pop_front();
     }
-    return mesh_host_transmit(backend->host, frame, MESHTASTIC_HEADER_SIZE + plaintext.size(), seq) == ERROR_NONE;
+    return mesh_tx_queue_add(backend->txQueue, frame, MESHTASTIC_HEADER_SIZE + plaintextLength, seq) == ERROR_NONE;
 }
 
 /** Sends a direct message encrypted with the public key of the recipient. The channel hash is 0 for these. */
-bool transmitPki(Backend* backend, const std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE>& peerKey, MeshtasticHeader header, const MeshtasticData& data, uint32_t seq) {
-    const tt::std::vector<uint8_t> plaintext = meshtastic_encode_data(data);
-    if (plaintext.size() + MESHTASTIC_PKI_OVERHEAD > MESHTASTIC_MAX_PAYLOAD_SIZE) {
+bool transmitPki(Backend* backend, const std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE>& peerKey, MeshtasticHeader header, const meshtastic_Data& data, uint32_t seq) {
+    uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE - MESHTASTIC_PKI_OVERHEAD];
+    size_t plaintextLength;
+    if (!meshtastic_encode(meshtastic_Data_fields, &data, plaintext, sizeof(plaintext), &plaintextLength)) {
         return false;
     }
     uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
@@ -536,39 +631,53 @@ bool transmitPki(Backend* backend, const std::array<uint8_t, MESHTASTIC_PUBLIC_K
     do {
         extraNonce = randomU32();
     } while (extraNonce == 0);
-    if (!meshtastic_pki_encrypt(backend->keyPair.privateKey, peerKey.data(), header.id, header.from, extraNonce, plaintext.data(), plaintext.size(), frame + MESHTASTIC_HEADER_SIZE)) {
+    if (!meshtastic_pki_encrypt(backend->keyPair.privateKey, peerKey.data(), header.id, header.from, extraNonce, plaintext, plaintextLength, frame + MESHTASTIC_HEADER_SIZE)) {
         return false;
     }
     backend->seenPackets.emplace_back(header.from, header.id);
     while (backend->seenPackets.size() > SEEN_PACKETS_LIMIT) {
         backend->seenPackets.pop_front();
     }
-    return mesh_host_transmit(backend->host, frame, MESHTASTIC_HEADER_SIZE + plaintext.size() + MESHTASTIC_PKI_OVERHEAD, seq) == ERROR_NONE;
+    return mesh_tx_queue_add(backend->txQueue, frame, MESHTASTIC_HEADER_SIZE + plaintextLength + MESHTASTIC_PKI_OVERHEAD, seq) == ERROR_NONE;
+}
+
+/** Encodes @a message into the payload of @a data. @return false when it doesn't fit. */
+bool setPayload(meshtastic_Data& data, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
+    data.portnum = port;
+    size_t length;
+    if (!meshtastic_encode(fields, message, data.payload.bytes, sizeof(data.payload.bytes), &length)) {
+        return false;
+    }
+    data.payload.size = static_cast<pb_size_t>(length);
+    return true;
 }
 
 /** Announces this node, to everyone or to one node, which can be asked to answer with its own NodeInfo */
 void sendNodeInfo(Backend* backend, uint32_t to = MESHTASTIC_BROADCAST, bool wantResponse = false) {
     char name[MESH_NAME_MAX_LENGTH + 1];
     mesh_host_get_node_name(backend->host, name, sizeof(name));
-    MeshtasticUser user;
-    user.id = meshtastic_node_id(backend->nodeNum);
-    user.longName = name;
-    user.shortName = user.longName.substr(0, 4);
+    meshtastic_User user = meshtastic_User_init_zero;
+    strncpy(user.id, meshtastic_node_id(backend->nodeNum).c_str(), sizeof(user.id) - 1);
+    strncpy(user.long_name, name, sizeof(user.long_name) - 1);
+    strncpy(user.short_name, name, 4);
+    user.hw_model = meshtastic_HardwareModel_PRIVATE_HW;
     if (hasKeyPair(backend)) {
-        user.publicKey.assign(backend->keyPair.publicKey, backend->keyPair.publicKey + MESHTASTIC_PUBLIC_KEY_SIZE);
+        user.public_key.size = MESHTASTIC_PUBLIC_KEY_SIZE;
+        memcpy(user.public_key.bytes, backend->keyPair.publicKey, MESHTASTIC_PUBLIC_KEY_SIZE);
     }
 
-    MeshtasticData data;
-    data.port = MeshtasticPort::NodeInfo;
-    data.payload = meshtastic_encode_user(user);
-    data.wantResponse = wantResponse;
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    if (!setPayload(data, meshtastic_PortNum_NODEINFO_APP, meshtastic_User_fields, &user)) {
+        return;
+    }
+    data.want_response = wantResponse;
 
     MeshtasticHeader header;
     header.to = to;
     header.id = newPacketId();
     const Channel* primary = findChannel(backend, 0);
     if (primary != nullptr && transmit(backend, *primary, header, data, 0)) {
-        LOG_I(TAG, "NodeInfo sent as %s \"%s\"", user.id.c_str(), name);
+        LOG_I(TAG, "NodeInfo sent as %s \"%s\"", user.id, name);
     }
     if (to == MESHTASTIC_BROADCAST) {
         backend->lastNodeInfoMs = getMillis();
@@ -603,69 +712,318 @@ void replyWithNodeInfo(Backend* backend, uint32_t nodeNum) {
     sendNodeInfo(backend, nodeNum, false);
 }
 
+/** Marks the name of a node as the most recently heard, which decides what is evicted and what is stored */
+void touchName(Backend* backend, uint32_t nodeNum) {
+    const auto position = std::find(backend->nameUse.begin(), backend->nameUse.end(), nodeNum);
+    if (position == backend->nameUse.end()) {
+        return;
+    }
+    backend->nameUse.erase(position);
+    backend->nameUse.push_back(nodeNum);
+}
+
+void setName(Backend* backend, uint32_t nodeNum, const char* name) {
+    if (!backend->names.contains(nodeNum)) {
+        if (backend->names.size() >= MAX_KNOWN_NAMES) {
+            backend->names.erase(backend->nameUse.front());
+            backend->nameUse.erase(backend->nameUse.begin());
+        }
+        backend->nameUse.push_back(nodeNum);
+    } else {
+        touchName(backend, nodeNum);
+    }
+    auto& known = backend->names[nodeNum];
+    if (known != name) {
+        known = name;
+        backend->namesDirty = true;
+    }
+}
+
+/** The name that the user saved for the node as a contact, or else the name that the node announced, or else its id */
 tt::std::string getSenderName(Backend* backend, uint32_t nodeNum) {
+    struct Search {
+        MeshAddress address;
+        tt::std::string name;
+    } search { .address = toAddress(nodeNum), .name = {} };
+    mesh_host_for_each_contact(backend->host, [](const MeshAddress* address, const char* name, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (address->length != search->address.length || memcmp(address->bytes, search->address.bytes, address->length) != 0) {
+            return true;
+        }
+        search->name = name;
+        return false;
+    }, &search);
+    if (!search.name.empty()) {
+        return search.name;
+    }
     const auto iterator = backend->names.find(nodeNum);
     return (iterator != backend->names.end()) ? iterator->second : meshtastic_node_id(nodeNum);
 }
 
 void sendRoutingAck(Backend* backend, const Channel& channel, uint32_t to, uint32_t requestId) {
-    MeshtasticData data;
-    data.port = MeshtasticPort::Routing;
-    data.payload = meshtastic_encode_routing_ack();
-    data.requestId = requestId;
+    meshtastic_Routing routing = meshtastic_Routing_init_zero;
+    routing.which_variant = meshtastic_Routing_error_reason_tag;
+    routing.error_reason = meshtastic_Routing_Error_NONE;
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    if (!setPayload(data, meshtastic_PortNum_ROUTING_APP, meshtastic_Routing_fields, &routing)) {
+        return;
+    }
+    data.request_id = requestId;
     MeshtasticHeader header;
     header.to = to;
     header.id = newPacketId();
     transmit(backend, channel, header, data, 0);
 }
 
-/** Routing.error_reason, field 3 */
-uint32_t getRoutingError(const tt::std::vector<uint8_t>& payload) {
-    if (payload.size() >= 2 && payload[0] == 0x18) {
-        return payload[1] & 0x7F;
+/** The error of a Routing message, NONE for an acknowledgement */
+meshtastic_Routing_Error getRoutingError(const meshtastic_Data& data) {
+    meshtastic_Routing routing = meshtastic_Routing_init_zero;
+    if (!meshtastic_decode(meshtastic_Routing_fields, data.payload.bytes, data.payload.size, &routing) || routing.which_variant != meshtastic_Routing_error_reason_tag) {
+        return meshtastic_Routing_Error_NONE;
     }
-    return 0;
+    return routing.error_reason;
 }
 
-void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const MeshtasticData& data, float rssi, float snr) {
+// region Telemetry
+
+/** Whether @a data answers a position or telemetry request that this node sent to its sender */
+bool isTelemetryAnswer(Backend* backend, const MeshtasticHeader& header, const meshtastic_Data& data) {
+    const auto request = std::find_if(backend->telemetryRequests.begin(), backend->telemetryRequests.end(), [&](const std::pair<uint32_t, uint32_t>& sent) {
+        return sent.first == data.request_id && sent.second == header.from;
+    });
+    if (request == backend->telemetryRequests.end()) {
+        return false;
+    }
+    backend->telemetryRequests.erase(request);
+    return true;
+}
+
+void sendTelemetryRequest(Backend* backend, const Channel& channel, uint32_t to, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    if (!setPayload(data, port, fields, message)) {
+        return;
+    }
+    data.want_response = true;
+    MeshtasticHeader header;
+    header.to = to;
+    header.id = newPacketId();
+    if (!transmit(backend, channel, header, data, 0)) {
+        return;
+    }
+    if (backend->telemetryRequests.size() >= PENDING_TELEMETRY_LIMIT) {
+        backend->telemetryRequests.pop_front();
+    }
+    backend->telemetryRequests.emplace_back(header.id, to);
+}
+
+/** Asks a node for its position and its device metrics, which Meshtastic nodes answer separately */
+error_t requestTelemetry(void* context, const MeshAddress* node) {
+    auto* backend = static_cast<Backend*>(context);
+    if (node->length != 4) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    const Channel* primary = findChannel(backend, 0);
+    if (primary == nullptr) {
+        return ERROR_NOT_FOUND;
+    }
+    const uint32_t to = node->bytes[0] | (node->bytes[1] << 8) | (node->bytes[2] << 16) | ((uint32_t)node->bytes[3] << 24);
+    // An empty position and empty device metrics ask for nothing but an answer
+    const meshtastic_Position position = meshtastic_Position_init_zero;
+    sendTelemetryRequest(backend, *primary, to, meshtastic_PortNum_POSITION_APP, meshtastic_Position_fields, &position);
+    meshtastic_Telemetry request = meshtastic_Telemetry_init_zero;
+    request.which_variant = meshtastic_Telemetry_device_metrics_tag;
+    sendTelemetryRequest(backend, *primary, to, meshtastic_PortNum_TELEMETRY_APP, meshtastic_Telemetry_fields, &request);
+    return ERROR_NONE;
+}
+
+void sendTelemetryReply(Backend* backend, const Channel& channel, uint32_t to, uint32_t requestId, meshtastic_PortNum port, const pb_msgdesc_t* fields, const void* message) {
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    if (!setPayload(data, port, fields, message)) {
+        return;
+    }
+    data.request_id = requestId;
+    MeshtasticHeader header;
+    header.to = to;
+    header.id = newPacketId();
+    transmit(backend, channel, header, data, 0);
+}
+
+uint32_t currentTime() {
+    const int64_t now = (int64_t)time(nullptr);
+    return (now >= MIN_VALID_WALL_TIME) ? (uint32_t)now : 0;
+}
+
+/** Answers a position request with what the host allows the requester */
+void answerPosition(Backend* backend, const Channel& channel, const MeshtasticHeader& header) {
+    const MeshAddress requester = toAddress(header.from);
+    const uint32_t permissions = mesh_host_get_telemetry_permissions(backend->host, &requester);
+    if ((permissions & MESH_TELEMETRY_PERMISSION_LOCATION) == 0) {
+        return;
+    }
+    const uint64_t nowMs = getMillis();
+    const auto previous = backend->positionReplies.find(header.from);
+    if (previous != backend->positionReplies.end() && nowMs - previous->second < POSITION_REPLY_INTERVAL_MS) {
+        return;
+    }
+    MeshTelemetry own;
+    mesh_host_get_own_telemetry(backend->host, MESH_TELEMETRY_PERMISSION_LOCATION, &own);
+    if ((own.fields & MESH_TELEMETRY_LOCATION) == 0) {
+        return;
+    }
+    meshtastic_Position position = meshtastic_Position_init_zero;
+    position.has_latitude_i = true;
+    position.latitude_i = own.latitude;
+    position.has_longitude_i = true;
+    position.longitude_i = own.longitude;
+    position.has_altitude = (own.fields & MESH_TELEMETRY_ALTITUDE) != 0;
+    position.altitude = own.altitude;
+    position.time = currentTime();
+    // An internal source, so receivers trust the time
+    position.location_source = meshtastic_Position_LocSource_LOC_INTERNAL;
+    if (backend->positionReplies.size() >= MAX_KNOWN_KEYS) {
+        backend->positionReplies.erase(backend->positionReplies.begin());
+    }
+    backend->positionReplies[header.from] = nowMs;
+    sendTelemetryReply(backend, channel, header.from, header.id, meshtastic_PortNum_POSITION_APP, meshtastic_Position_fields, &position);
+}
+
+/** Answers a request for device metrics with what the host allows the requester */
+void answerDeviceMetrics(Backend* backend, const Channel& channel, const MeshtasticHeader& header) {
+    const MeshAddress requester = toAddress(header.from);
+    const uint32_t permissions = mesh_host_get_telemetry_permissions(backend->host, &requester);
+    if ((permissions & MESH_TELEMETRY_PERMISSION_BASE) == 0) {
+        return;
+    }
+    MeshTelemetry own;
+    mesh_host_get_own_telemetry(backend->host, MESH_TELEMETRY_PERMISSION_BASE, &own);
+    meshtastic_Telemetry telemetry = meshtastic_Telemetry_init_zero;
+    telemetry.time = currentTime();
+    telemetry.which_variant = meshtastic_Telemetry_device_metrics_tag;
+    auto& metrics = telemetry.variant.device_metrics;
+    metrics.has_battery_level = (own.fields & MESH_TELEMETRY_BATTERY_LEVEL) != 0;
+    metrics.battery_level = own.battery_level;
+    metrics.has_voltage = (own.fields & MESH_TELEMETRY_BATTERY_VOLTAGE) != 0;
+    metrics.voltage = static_cast<float>(own.battery_millivolts) / 1000.0f;
+    sendTelemetryReply(backend, channel, header.from, header.id, meshtastic_PortNum_TELEMETRY_APP, meshtastic_Telemetry_fields, &telemetry);
+}
+
+/** A position that answers a request of this node, or that a saved contact sent */
+void onPosition(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, bool toUs) {
+    meshtastic_Position position = meshtastic_Position_init_zero;
+    if (!meshtastic_decode(meshtastic_Position_fields, data.payload.bytes, data.payload.size, &position)) {
+        return;
+    }
+    if (meshtastic_wants_response(data) && toUs) {
+        answerPosition(backend, channel, header);
+    }
+    const MeshAddress from = toAddress(header.from);
+    // A node without a fix sends 0, 0
+    const bool hasLocation = position.has_latitude_i && position.has_longitude_i && (position.latitude_i != 0 || position.longitude_i != 0);
+    if (!hasLocation || (!isTelemetryAnswer(backend, header, data) && !mesh_host_is_contact(backend->host, &from))) {
+        return;
+    }
+    MeshTelemetry telemetry {};
+    telemetry.fields = MESH_TELEMETRY_LOCATION;
+    telemetry.latitude = position.latitude_i;
+    telemetry.longitude = position.longitude_i;
+    if (position.has_altitude) {
+        telemetry.fields |= MESH_TELEMETRY_ALTITUDE;
+        telemetry.altitude = position.altitude;
+    }
+    mesh_host_telemetry_received(backend->host, &from, &telemetry);
+}
+
+/** Device or environment metrics that answer a request of this node, or that a saved contact sent */
+void onTelemetry(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, bool toUs) {
+    meshtastic_Telemetry received = meshtastic_Telemetry_init_zero;
+    if (!meshtastic_decode(meshtastic_Telemetry_fields, data.payload.bytes, data.payload.size, &received)) {
+        return;
+    }
+    const bool hasDeviceMetrics = received.which_variant == meshtastic_Telemetry_device_metrics_tag;
+    if (meshtastic_wants_response(data) && toUs && hasDeviceMetrics) {
+        answerDeviceMetrics(backend, channel, header);
+    }
+    const MeshAddress from = toAddress(header.from);
+    if (!isTelemetryAnswer(backend, header, data) && !mesh_host_is_contact(backend->host, &from)) {
+        return;
+    }
+    MeshTelemetry telemetry {};
+    // Above 100 means that the node is powered externally
+    if (hasDeviceMetrics) {
+        const auto& metrics = received.variant.device_metrics;
+        // Above 100 means that the node is powered externally
+        if (metrics.has_battery_level && metrics.battery_level <= 100) {
+            telemetry.fields |= MESH_TELEMETRY_BATTERY_LEVEL;
+            telemetry.battery_level = static_cast<uint8_t>(metrics.battery_level);
+        }
+        if (metrics.has_voltage && metrics.voltage > 0) {
+            telemetry.fields |= MESH_TELEMETRY_BATTERY_VOLTAGE;
+            telemetry.battery_millivolts = static_cast<uint32_t>(std::lround(metrics.voltage * 1000.0f));
+        }
+    } else if (received.which_variant == meshtastic_Telemetry_environment_metrics_tag) {
+        const auto& metrics = received.variant.environment_metrics;
+        if (metrics.has_temperature) {
+            telemetry.fields |= MESH_TELEMETRY_TEMPERATURE;
+            telemetry.temperature = static_cast<int32_t>(std::lround(metrics.temperature * 10.0f));
+        }
+        if (metrics.has_relative_humidity) {
+            telemetry.fields |= MESH_TELEMETRY_HUMIDITY;
+            telemetry.humidity = static_cast<uint32_t>(std::lround(metrics.relative_humidity * 10.0f));
+        }
+        if (metrics.has_barometric_pressure) {
+            telemetry.fields |= MESH_TELEMETRY_PRESSURE;
+            telemetry.pressure = static_cast<uint32_t>(std::lround(metrics.barometric_pressure * 100.0f));
+        }
+    }
+    if (telemetry.fields != 0) {
+        mesh_host_telemetry_received(backend->host, &from, &telemetry);
+    }
+}
+
+// endregion
+
+void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, float rssi, float snr) {
     const MeshAddress from = toAddress(header.from);
     const bool toUs = header.to == backend->nodeNum;
 
-    switch (data.port) {
-        case MeshtasticPort::TextMessage: {
+    switch (data.portnum) {
+        case meshtastic_PortNum_TEXT_MESSAGE_APP: {
             if (!toUs && header.to != MESHTASTIC_BROADCAST) {
                 return;
             }
             if (toUs && header.wantAck) {
                 sendRoutingAck(backend, channel, header.from, header.id);
             }
-            const tt::std::string text(data.payload.begin(), data.payload.end());
+            const tt::std::string text(reinterpret_cast<const char*>(data.payload.bytes), data.payload.size);
             const tt::std::string sender = getSenderName(backend, header.from);
             // Channel messages have no peer, so they group by channel instead of by sender
             mesh_host_receive_text(backend->host, toUs ? &from : nullptr, channel.index, sender.c_str(), text.c_str(), rssi, snr, 0);
             break;
         }
-        case MeshtasticPort::NodeInfo: {
-            MeshtasticUser user;
-            if (meshtastic_decode_user(data.payload.data(), data.payload.size(), &user) && !user.longName.empty()) {
-                if (backend->names.size() >= MAX_KNOWN_NAMES && !backend->names.contains(header.from)) {
-                    backend->names.erase(backend->names.begin());
-                }
-                backend->names[header.from] = user.longName;
-                rememberPublicKey(backend, header.from, user.publicKey);
-                mesh_host_advert_heard(backend->host, &from, user.longName.c_str(), rssi, snr);
+        case meshtastic_PortNum_NODEINFO_APP: {
+            meshtastic_User user = meshtastic_User_init_zero;
+            if (meshtastic_decode(meshtastic_User_fields, data.payload.bytes, data.payload.size, &user) && user.long_name[0] != '\0') {
+                setName(backend, header.from, user.long_name);
+                rememberPublicKey(backend, header.from, user.public_key.bytes, user.public_key.size);
+                mesh_host_advert_heard(backend->host, &from, user.long_name, rssi, snr);
                 // A node that asks for this node's NodeInfo, to learn its public key, gets it right away
-                if (data.wantResponse && toUs) {
+                if (meshtastic_wants_response(data) && toUs) {
                     replyWithNodeInfo(backend, header.from);
                 }
             }
             break;
         }
-        case MeshtasticPort::Routing: {
-            const auto iterator = backend->pendingAcks.find(data.requestId);
+        case meshtastic_PortNum_POSITION_APP:
+            onPosition(backend, channel, header, data, toUs);
+            break;
+        case meshtastic_PortNum_TELEMETRY_APP:
+            onTelemetry(backend, channel, header, data, toUs);
+            break;
+        case meshtastic_PortNum_ROUTING_APP: {
+            const auto iterator = backend->pendingAcks.find(data.request_id);
             if (toUs && iterator != backend->pendingAcks.end()) {
-                const uint32_t error = getRoutingError(data.payload);
-                mesh_host_set_delivery(backend->host, iterator->second.first, error == 0 ? MESH_DELIVERY_DELIVERED : MESH_DELIVERY_FAILED);
+                const bool delivered = getRoutingError(data) == meshtastic_Routing_Error_NONE;
+                mesh_host_set_delivery(backend->host, iterator->second.first, delivered ? MESH_DELIVERY_DELIVERED : MESH_DELIVERY_FAILED);
                 backend->pendingAcks.erase(iterator);
             }
             break;
@@ -683,9 +1041,15 @@ void* create(MeshHost* host) {
         return nullptr;
     }
     backend->host = host;
+    backend->txQueue = mesh_tx_queue_create(host, TX_QUEUE_LIMIT, nullptr, nullptr);
+    if (backend->txQueue == nullptr) {
+        tt::deleteObject(backend);
+        return nullptr;
+    }
     loadOrCreateNodeNum(backend);
     loadOrCreateKeyPair(backend);
     loadPublicKeys(backend);
+    loadNames(backend);
     loadChannels(backend);
     LOG_I(TAG, "Node %s", meshtastic_node_id(backend->nodeNum).c_str());
     return backend;
@@ -696,6 +1060,10 @@ void destroy(void* context) {
     if (backend->keysDirty) {
         savePublicKeys(backend);
     }
+    if (backend->namesDirty) {
+        saveNames(backend);
+    }
+    mesh_tx_queue_destroy(backend->txQueue);
     tt::deleteObject(backend);
 }
 
@@ -766,6 +1134,67 @@ void onNodeNameChanged(void* context) {
     sendNodeInfo(static_cast<Backend*>(context));
 }
 
+// region Rebroadcasting
+
+/**
+ * Like Meshtastic, a node with a weaker signal waits less, so the node that reaches furthest sends the packet on first.
+ * A slot is 2.5 LoRa symbols, as in Meshtastic.
+ */
+uint32_t getRebroadcastDelayMs(Backend* backend, float snr) {
+    const float position = std::clamp((std::isnan(snr) ? CONTENTION_SNR_MIN : snr) - CONTENTION_SNR_MIN, 0.0f, CONTENTION_SNR_MAX - CONTENTION_SNR_MIN) / (CONTENTION_SNR_MAX - CONTENTION_SNR_MIN);
+    const int window = CONTENTION_WINDOW_MIN + static_cast<int>(std::lround(position * (CONTENTION_WINDOW_MAX - CONTENTION_WINDOW_MIN)));
+    MeshRadioProfile profile;
+    mesh_host_get_radio_profile(backend->host, &profile);
+    const float symbolMs = profile.bandwidth > 0 ? static_cast<float>(1u << profile.spreading_factor) * 1000.0f / static_cast<float>(profile.bandwidth) : 0.0f;
+    const uint32_t slotMs = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(2.5f * symbolMs)));
+    return (randomU32() % (1u << window)) * slotMs;
+}
+
+/** Queues a packet of another node to be sent on with one hop less, which is how Meshtastic floods packets */
+void scheduleRebroadcast(Backend* backend, const MeshtasticHeader& received, const uint8_t* frame, size_t length, float snr) {
+    // A packet with a next hop is routed by that node only
+    const bool otherNextHop = received.nextHop != 0 && received.nextHop != (uint8_t)backend->nodeNum;
+    if (received.hopLimit == 0 || received.to == backend->nodeNum || otherNextHop || backend->rebroadcasts.size() >= PENDING_REBROADCASTS_LIMIT) {
+        return;
+    }
+    PendingRebroadcast& rebroadcast = backend->rebroadcasts.emplace_back();
+    rebroadcast.from = received.from;
+    rebroadcast.id = received.id;
+    rebroadcast.length = length;
+    memcpy(rebroadcast.frame, frame, length);
+    MeshtasticHeader header = received;
+    header.hopLimit--;
+    header.relayNode = (uint8_t)backend->nodeNum;
+    meshtastic_write_header(header, rebroadcast.frame);
+    const uint32_t delayMs = getRebroadcastDelayMs(backend, snr);
+    rebroadcast.dueMs = getMillis() + delayMs;
+    mesh_host_schedule_tick(backend->host, delayMs);
+}
+
+/** Another node sent the packet on, so this node doesn't have to */
+void cancelRebroadcast(Backend* backend, uint32_t from, uint32_t id) {
+    std::erase_if(backend->rebroadcasts, [from, id](const PendingRebroadcast& rebroadcast) {
+        return rebroadcast.from == from && rebroadcast.id == id;
+    });
+}
+
+void sendDueRebroadcasts(Backend* backend) {
+    const uint64_t nowMs = getMillis();
+    while (!backend->rebroadcasts.empty()) {
+        auto due = std::min_element(backend->rebroadcasts.begin(), backend->rebroadcasts.end(), [](const PendingRebroadcast& a, const PendingRebroadcast& b) {
+            return a.dueMs < b.dueMs;
+        });
+        if (due->dueMs > nowMs) {
+            mesh_host_schedule_tick(backend->host, static_cast<uint32_t>(due->dueMs - nowMs));
+            return;
+        }
+        mesh_tx_queue_add(backend->txQueue, due->frame, due->length, 0);
+        backend->rebroadcasts.erase(due);
+    }
+}
+
+// endregion
+
 bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, float snr) {
     auto* backend = static_cast<Backend*>(context);
     MeshtasticHeader header;
@@ -774,11 +1203,22 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
         return false;
     }
     if (header.from == backend->nodeNum) {
+        // Another node sent a channel message of this node on
+        for (auto& send : backend->channelSends) {
+            if (send.packetId == header.id) {
+                if (send.repeats < UINT8_MAX) {
+                    send.repeats++;
+                }
+                mesh_host_set_repeats(backend->host, send.seq, send.repeats);
+                break;
+            }
+        }
         return true;
     }
 
     const auto key = std::make_pair(header.from, header.id);
     if (std::find(backend->seenPackets.begin(), backend->seenPackets.end(), key) != backend->seenPackets.end()) {
+        cancelRebroadcast(backend, header.from, header.id);
         return true;
     }
     backend->seenPackets.push_back(key);
@@ -787,7 +1227,12 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
     }
 
     const MeshAddress from = toAddress(header.from);
-    mesh_host_node_heard(backend->host, &from, nullptr, rssi, snr);
+    // The name may be known from before a restart, while the node only announces it every few hours
+    const auto knownName = backend->names.find(header.from);
+    mesh_host_node_heard(backend->host, &from, knownName != backend->names.end() ? knownName->second.c_str() : nullptr, rssi, snr);
+    touchName(backend, header.from);
+    // Also packets that this node can't read, like Meshtastic's default rebroadcast mode
+    scheduleRebroadcast(backend, header, frame, length, snr);
 
     // A direct message with a public key has channel hash 0. The overhead makes it too short for anything else to be valid.
     const size_t payloadLength = length - MESHTASTIC_HEADER_SIZE;
@@ -797,14 +1242,14 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
     if (header.channelHash == 0 && header.to == backend->nodeNum && payloadLength > MESHTASTIC_PKI_OVERHEAD && hasKeyPair(backend)) {
         const auto peerKey = backend->publicKeys.find(header.from);
         const Channel* primary = findChannel(backend, 0);
-        MeshtasticData data;
+        meshtastic_Data data = meshtastic_Data_init_zero;
         if (peerKey == backend->publicKeys.end()) {
             pkiKeyMissing = true;
         } else {
             touchPublicKey(backend, header.from);
             if (primary != nullptr &&
                 meshtastic_pki_decrypt(backend->keyPair.privateKey, peerKey->second.data(), header.id, header.from, frame + MESHTASTIC_HEADER_SIZE, payloadLength, plaintext) &&
-                meshtastic_decode_data(plaintext, payloadLength - MESHTASTIC_PKI_OVERHEAD, &data)) {
+                meshtastic_decode(meshtastic_Data_fields, plaintext, payloadLength - MESHTASTIC_PKI_OVERHEAD, &data)) {
                 // Acknowledgements are routing messages, which are encrypted with the primary channel
                 onData(backend, *primary, header, data, rssi, snr);
                 return true;
@@ -817,9 +1262,9 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
         if (channel.hash != header.channelHash) {
             continue;
         }
-        MeshtasticData data;
+        meshtastic_Data data = meshtastic_Data_init_zero;
         if (meshtastic_crypt(channel.key, header.id, header.from, frame + MESHTASTIC_HEADER_SIZE, plaintext, payloadLength) &&
-            meshtastic_decode_data(plaintext, payloadLength, &data)) {
+            meshtastic_decode(meshtastic_Data_fields, plaintext, payloadLength, &data)) {
             onData(backend, channel, header, data, rssi, snr);
             return true;
         }
@@ -837,6 +1282,7 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
 
 void onTick(void* context) {
     auto* backend = static_cast<Backend*>(context);
+    mesh_tx_queue_pump(backend->txQueue);
     const uint64_t nowMs = getMillis();
     const bool wasPersisted = backend->keyPersisted;
     retryPersistKeyPair(backend);
@@ -847,6 +1293,10 @@ void onTick(void* context) {
     if (backend->keysDirty) {
         savePublicKeys(backend);
     }
+    if (backend->namesDirty) {
+        saveNames(backend);
+    }
+    sendDueRebroadcasts(backend);
     if (nowMs - backend->lastNodeInfoMs >= NODE_INFO_INTERVAL_MS) {
         sendNodeInfo(backend);
     }
@@ -863,9 +1313,14 @@ void onTick(void* context) {
 error_t sendText(void* context, uint32_t seq, const MeshAddress* to, uint8_t channelIndex, const char* text) {
     auto* backend = static_cast<Backend*>(context);
 
-    MeshtasticData data;
-    data.port = MeshtasticPort::TextMessage;
-    data.payload.assign(text, text + strlen(text));
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
+    const size_t textLength = strlen(text);
+    if (textLength > sizeof(data.payload.bytes)) {
+        return ERROR_OUT_OF_RANGE;
+    }
+    memcpy(data.payload.bytes, text, textLength);
+    data.payload.size = static_cast<pb_size_t>(textLength);
 
     MeshtasticHeader header;
     header.id = newPacketId();
@@ -898,6 +1353,11 @@ error_t sendText(void* context, uint32_t seq, const MeshAddress* to, uint8_t cha
     }
     if (header.wantAck) {
         backend->pendingAcks[header.id] = { seq, getMillis() + ACK_TIMEOUT_MS };
+    } else {
+        backend->channelSends.push_back({ .packetId = header.id, .seq = seq, .repeats = 0 });
+        while (backend->channelSends.size() > CHANNEL_SENDS_LIMIT) {
+            backend->channelSends.pop_front();
+        }
     }
     return ERROR_NONE;
 }
@@ -917,6 +1377,19 @@ error_t getChannels(void* context, MeshChannel* channels, size_t maxCount, size_
         out.key_length = channel.key.length;
     }
     return ERROR_NONE;
+}
+
+error_t getChannelUri(void* context, uint8_t index, char* uri, size_t uriSize) {
+    auto* backend = static_cast<Backend*>(context);
+    const Channel* channel = findChannel(backend, index);
+    if (channel == nullptr) {
+        return ERROR_NOT_FOUND;
+    }
+    // Meshtastic channel names have at most 11 characters
+    if (strlen(channel->name) > 11) {
+        return ERROR_OUT_OF_RANGE;
+    }
+    return meshtastic_build_channel_url(channel->name, channel->key.bytes, channel->key.length, uri, uriSize) ? ERROR_NONE : ERROR_BUFFER_OVERFLOW;
 }
 
 error_t setChannel(void* context, const MeshChannel* channel) {
@@ -949,6 +1422,22 @@ error_t removeChannel(void* context, uint8_t index) {
 
 // endregion
 
+void onTransmitDone(void* context, MeshTransmitResult result) {
+    mesh_tx_queue_on_transmit_done(static_cast<Backend*>(context)->txQueue, result);
+}
+
+void cancelSend(void* context, uint32_t seq) {
+    mesh_tx_queue_cancel(static_cast<Backend*>(context)->txQueue, seq);
+}
+
+error_t sendRaw(void* context, const uint8_t* data, size_t length) {
+    return mesh_tx_queue_add(static_cast<Backend*>(context)->txQueue, data, length, 0);
+}
+
+void getTxQueueInfo(void* context, uint32_t* length, bool* dutyCycleBlocked) {
+    mesh_tx_queue_get_info(static_cast<Backend*>(context)->txQueue, length, dutyCycleBlocked);
+}
+
 } // namespace
 
 const MeshBackendApi meshtastic_backend_api = {
@@ -970,11 +1459,15 @@ const MeshBackendApi meshtastic_backend_api = {
     .on_node_name_changed = onNodeNameChanged,
     .remove_channel = removeChannel,
     .send_advert = nullptr,
-    .on_frame_done = nullptr,
-    .cancel_send = nullptr,
+    .on_transmit_done = onTransmitDone,
+    .cancel_send = cancelSend,
     .on_contact_removed = onContactRemoved,
     .set_contact_path = nullptr,
     .get_contact_path = nullptr,
     .reset_contact_path = nullptr,
-    .features = MESH_FEATURE_KEYED_CHANNELS,
+    .features = MESH_FEATURE_KEYED_CHANNELS | MESH_FEATURE_TELEMETRY,
+    .request_telemetry = requestTelemetry,
+    .send_raw = sendRaw,
+    .get_tx_queue_info = getTxQueueInfo,
+    .get_channel_uri = getChannelUri,
 };

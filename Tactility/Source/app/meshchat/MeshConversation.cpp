@@ -3,6 +3,7 @@
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/app/meshchat/MeshChatCommon.h>
+#include <Tactility/app/qrcode/QrCode.h>
 
 #include <app/event.h>
 #include <app/manager.h>
@@ -39,6 +40,9 @@ extern const ::AppManifest conversationManifest;
 
 namespace {
 
+/** Fits the URIs of channels, e.g. a Meshtastic URL with a 32-byte key */
+constexpr size_t CHANNEL_URI_SIZE = 256;
+
 constexpr auto* TAG = "MeshConversation";
 /** The messages that are loaded at once: the newest ones when the conversation opens, and older ones on request */
 constexpr size_t PAGE_SIZE = 50;
@@ -68,6 +72,8 @@ struct Context {
     bool isContact = true;
     /** A channel with a key that isn't derived from its name, so it has to be shared */
     bool isPrivateChannel = false;
+    /** The mesh network can share the channel with other apps, as a URI */
+    bool canShareChannel = false;
     MeshAddress peer {};
     uint8_t channel = 0;
     ::std::string title;
@@ -600,6 +606,39 @@ void showChannelKey(Context* ctx) {
     dialog::alert(ctx->appInstanceId, tr("Channel key"), text);
 }
 
+/** Gets the URI of the channel, or shows why there is none. @return false when there is none */
+bool getChannelUri(Context* ctx, char* uri, size_t uriSize) {
+    const error_t error = mesh_get_channel_uri(ctx->channel, uri, uriSize);
+    if (error == ERROR_NONE) {
+        return true;
+    }
+    ::std::string reason;
+    if (error == ERROR_OUT_OF_RANGE) {
+        reason = tr("Other apps only accept a channel name of up to 11 characters.");
+    } else if (error == ERROR_INVALID_STATE) {
+        reason = getNotReadyText();
+    } else {
+        reason = error_to_string(error);
+    }
+    dialog::alert(ctx->appInstanceId, tr("Couldn't share channel"), reason);
+    return false;
+}
+
+/** Shows the channel as a QR code that other mesh apps scan to add it */
+void showChannelQr(Context* ctx) {
+    char uri[CHANNEL_URI_SIZE];
+    if (getChannelUri(ctx, uri, sizeof(uri))) {
+        qrcode::start(uri);
+    }
+}
+
+void showChannelUrl(Context* ctx) {
+    char uri[CHANNEL_URI_SIZE];
+    if (getChannelUri(ctx, uri, sizeof(uri))) {
+        dialog::alert(ctx->appInstanceId, tr("Channel URL"), uri);
+    }
+}
+
 /** Shows a confirmation. Its result is handled by the app's task, as it removes things from the mesh. */
 void startConfirmation(Context* ctx, Context::Confirm kind, const char* title, const char* message, const char* confirmLabel) {
     ctx->confirmKind = kind;
@@ -642,7 +681,7 @@ void onDeleteHistoryResult(Context* ctx, int32_t result) {
 }
 
 /** The order of these matches the options of the selection dialog, see startMenu() */
-enum class MenuItem { Details, ChannelKey, Notifications, DeleteHistory, Remove };
+enum class MenuItem { Details, ChannelKey, ChannelQr, ChannelUrl, Notifications, DeleteHistory, Remove };
 
 void startSelection(Context* ctx, Context::SelectKind kind, const char* title, const ::std::vector<::std::string>& items) {
     ctx->selectKind = kind;
@@ -662,6 +701,12 @@ void startMenu(Context* ctx) {
     } else if (ctx->isPrivateChannel) {
         ctx->menuItems.push_back(static_cast<int>(MenuItem::ChannelKey));
         items.emplace_back(tr("Channel key"));
+    }
+    if (!ctx->isContact && ctx->canShareChannel) {
+        ctx->menuItems.push_back(static_cast<int>(MenuItem::ChannelQr));
+        items.emplace_back(tr("Share as QR code"));
+        ctx->menuItems.push_back(static_cast<int>(MenuItem::ChannelUrl));
+        items.emplace_back(tr("Channel URL"));
     }
     ctx->menuItems.push_back(static_cast<int>(MenuItem::Notifications));
     items.emplace_back(tr("Notifications"));
@@ -685,6 +730,12 @@ void onMenuSelected(Context* ctx, int32_t selected) {
         }
         case MenuItem::ChannelKey:
             showChannelKey(ctx);
+            break;
+        case MenuItem::ChannelQr:
+            showChannelQr(ctx);
+            break;
+        case MenuItem::ChannelUrl:
+            showChannelUrl(ctx);
             break;
         case MenuItem::Notifications:
             {
@@ -736,6 +787,9 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.channel = (uint8_t)atoi(argv[1]);
         MeshChannel channel;
         ctx.isPrivateChannel = ctx.channel != 0 && getChannel(&ctx, &channel) && channel.name[0] != '#';
+        char uri[CHANNEL_URI_SIZE];
+        const error_t uriResult = mesh_get_channel_uri(ctx.channel, uri, sizeof(uri));
+        ctx.canShareChannel = uriResult == ERROR_NONE || uriResult == ERROR_OUT_OF_RANGE;
     }
     ctx.title = argv[2];
 

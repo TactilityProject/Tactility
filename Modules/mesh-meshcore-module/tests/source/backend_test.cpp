@@ -1,0 +1,198 @@
+#include "doctest.h"
+
+#include <mesh_meshcore/meshcore_backend.h>
+
+#include <mesh/mesh.h>
+#include <mesh/mesh_service.h>
+#include <mesh/mesh_settings.h>
+
+#include <service/manager.h>
+
+#include <tactility/delay.h>
+#include <tactility/device.h>
+#include <tactility/drivers/radio.h>
+#include <tactility/paths.h>
+#include <tactility/time.h>
+
+#include "test_node.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+
+#include <unistd.h>
+
+namespace {
+
+/** The radio of the other node: a mock radio device that the test polls */
+class DeviceRadio final : public mesh::Radio {
+    Device* device;
+    RadioRxEventSubscription* subscription;
+    RadioRxEvent event {};
+    bool sending = false;
+
+public:
+    DeviceRadio(Device* device, RadioRxEventSubscription* subscription) : device(device), subscription(subscription) {}
+
+    int recvRaw(uint8_t* bytes, int size) override {
+        if (radio_rx_event_poll(subscription, &event) != ERROR_NONE) {
+            return 0;
+        }
+        const int length = std::min(static_cast<int>(event.length), size);
+        memcpy(bytes, event.data, length);
+        return length;
+    }
+    uint32_t getEstAirtimeFor(int) override { return 10; }
+    float packetScore(float, int) override { return 1.0f; }
+    bool startSendRaw(const uint8_t* bytes, int length) override {
+        sending = radio_transmit(device, bytes, length, nullptr) == ERROR_NONE;
+        return sending;
+    }
+    bool isSendComplete() override { return sending; }
+    void onSendFinished() override { sending = false; }
+    bool isInRecvMode() const override { return !sending; }
+};
+
+class RealClock final : public mesh::MillisecondClock {
+public:
+    unsigned long getMillis() override { return static_cast<unsigned long>(get_micros_since_boot() / 1000); }
+};
+
+bool waitFor(const std::function<bool()>& condition) {
+    for (int i = 0; i < 300; i++) {
+        if (condition()) {
+            return true;
+        }
+        delay_millis(10);
+    }
+    return false;
+}
+
+/** Runs the other node until @a condition holds */
+bool runUntil(TestNode& node, const std::function<bool()>& condition) {
+    for (int i = 0; i < 500; i++) {
+        node.loop();
+        if (condition()) {
+            return true;
+        }
+        delay_millis(10);
+    }
+    return false;
+}
+
+MeshDeliveryState getDelivery(uint32_t seq) {
+    MeshMessage message {};
+    mesh_message_get(seq, &message);
+    return message.delivery;
+}
+
+bool fromHex(const char* hex, uint8_t* bytes, size_t length) {
+    for (size_t i = 0; i < length; i++) {
+        char pair[3] = { hex[i * 2], hex[i * 2 + 1], '\0' };
+        if (pair[0] == '\0' || pair[1] == '\0') {
+            return false;
+        }
+        bytes[i] = static_cast<uint8_t>(strtoul(pair, nullptr, 16));
+    }
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore library") {
+    char dataPath[] = "/tmp/meshcore_backend_test_XXXXXX";
+    REQUIRE_NE(mkdtemp(dataPath), nullptr);
+    paths_set_root_path_override(dataPath);
+
+    // The service uses the first radio, the second one is the other node's
+    static Device local { .name = "radio_local", .config = nullptr, .parent = nullptr };
+    static Device remote { .name = "radio_remote", .config = nullptr, .parent = nullptr };
+    REQUIRE_EQ(device_construct_add(&local, "mock,radio"), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add(&remote, "mock,radio"), ERROR_NONE);
+    REQUIRE_EQ(device_start(&local), ERROR_NONE);
+    REQUIRE_EQ(device_start(&remote), ERROR_NONE);
+
+    REQUIRE_EQ(mesh_backend_register(&meshcore_backend_api), ERROR_NONE);
+    REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
+    REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+    REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+    REQUIRE_EQ(mesh_set_backend("meshcore"), ERROR_NONE);
+    REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+
+    // Tune the other node's radio like the backend
+    MeshRadioProfile profile;
+    REQUIRE_EQ(meshcore_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile), ERROR_NONE);
+    REQUIRE_EQ(radio_set_modulation(&remote, profile.modulation), ERROR_NONE);
+    radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, profile.frequency);
+    radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, profile.bandwidth);
+    radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, profile.spreading_factor);
+    radio_set_parameter(&remote, RADIO_PARAMETER_SYNC_WORD, profile.sync_word);
+    REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
+
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    static RadioRxEventSubscription remoteRx {};
+    REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
+
+    static RealClock clock;
+    static TestRandom random;
+    static TestTime time;
+    static StaticPoolPacketManager packets { 8 };
+    static SimpleMeshTables tables;
+    static DeviceRadio radio { &remote, &remoteRx };
+    static TestNode other { radio, clock, random, time, packets, tables };
+    other.begin();
+
+    // Each node knows the other's key: the service's from its contact URI, the other node's as a saved contact
+    char uri[256];
+    REQUIRE_EQ(mesh_get_contact_uri(nullptr, uri, sizeof(uri)), ERROR_NONE);
+    const char* key = strstr(uri, "public_key=");
+    REQUIRE_NE(key, nullptr);
+    REQUIRE(fromHex(key + strlen("public_key="), other.peer.pub_key, PUB_KEY_SIZE));
+    MeshAddress otherAddress { .length = PUB_KEY_SIZE, .bytes = {} };
+    memcpy(otherAddress.bytes, other.self_id.pub_key, PUB_KEY_SIZE);
+    REQUIRE_EQ(mesh_add_contact(&otherAddress, "other"), ERROR_NONE);
+
+    SUBCASE("an advert of the other node is verified and heard") {
+        other.sendSelfAdvert("other node");
+        MeshNode nodes[4];
+        size_t count = 0;
+        CHECK(runUntil(other, [&] {
+            return mesh_get_nodes(nodes, 4, &count) == ERROR_NONE && count == 1 && std::string(nodes[0].name) == "other node";
+        }));
+    }
+
+    SUBCASE("a direct message is read and acknowledged") {
+        uint32_t seq = 0;
+        REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "hello other", &seq), ERROR_NONE);
+        REQUIRE(runUntil(other, [] { return !other.texts.empty(); }));
+        CHECK_EQ(other.texts.back(), "hello other");
+        CHECK(runUntil(other, [seq] { return getDelivery(seq) == MESH_DELIVERY_DELIVERED; }));
+    }
+
+    SUBCASE("a direct message of the other node arrives and is acknowledged") {
+        other.sendText("hi tactility");
+        MeshMessage history[4];
+        size_t count = 0;
+        REQUIRE(runUntil(other, [&] { return mesh_history_get(0, history, 4, &count) == ERROR_NONE && count >= 1; }));
+        CHECK_EQ(std::string(history[0].text), "hi tactility");
+        CHECK_FALSE(history[0].outgoing);
+        // The acknowledgement comes back as a path return, as the message was flooded
+        CHECK(runUntil(other, [] { return other.paths > 0; }));
+    }
+
+    CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE);
+    task_event_group_destruct(&group);
+    CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+    CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE);
+    CHECK_EQ(mesh_backend_unregister(&meshcore_backend_api), ERROR_NONE);
+    radio_set_region(&local, RADIO_REGION_UNSET);
+    radio_set_enabled(&remote, false);
+    device_stop(&remote);
+    device_stop(&local);
+    device_remove(&remote);
+    device_remove(&local);
+    device_destruct(&remote);
+    device_destruct(&local);
+}

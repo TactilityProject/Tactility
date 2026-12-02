@@ -3,6 +3,10 @@
 [Meshtastic](https://meshtastic.org) protocol backend for the mesh service (`mesh-module`). It registers itself with
 `mesh_backend_register()` as `meshtastic`. It has a GPL-3.0 license, and none of its headers are part of the app SDK.
 
+The protobufs come from the official definitions (`Libraries/meshtastic-protobufs`, a git submodule). `generated/` holds their
+nanopb code (`nanopb-module`), which `generate-protobufs.py` regenerates after either submodule moved
+(requires `pip install protobuf grpcio-tools`).
+
 Supported:
 
 - The LongFast, LongModerate, LongSlow, MediumFast, MediumSlow, ShortFast, ShortSlow and ShortTurbo modem presets (sync word 0x2B), in the frequency slot that the primary channel's

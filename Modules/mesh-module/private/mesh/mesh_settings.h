@@ -13,6 +13,8 @@ struct MeshSettings {
     char radio[MESH_NAME_MAX_LENGTH + 1];
     /** For radios that support it, which is the SX126x family */
     bool rx_boosted_gain;
+    /** Whether contacts that have permission can get this node's telemetry */
+    bool telemetry_sharing;
 };
 
 /** The settings of one backend, which are kept for backends that aren't selected */
@@ -56,6 +58,15 @@ void mesh_settings_load_unread(void (*visitor)(const char* token, uint32_t count
 
 /** Stores the number of unread messages of conversations in one update, under tokens that mesh_settings_load_unread() visits */
 error_t mesh_settings_save_unread(const char* const* tokens, const uint32_t* counts, size_t length);
+
+/** Visits what this node shares with each contact, as the tokens that mesh_settings_save_sharing() was given */
+void mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t permissions, void* context), void* context);
+
+/**
+ * Stores the MeshTelemetryPermission values that this node shares with a contact.
+ * @param[in] token identifies the contact, e.g. "meshcore.p<hex>"
+ */
+error_t mesh_settings_save_sharing(const char* token, uint32_t permissions);
 
 /** Loads the settings, or defaults when there are none */
 void mesh_settings_load(struct MeshSettings* settings);

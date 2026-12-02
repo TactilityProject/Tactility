@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <meshtastic/apponly.pb.h>
+#include <meshtastic/mesh.pb.h>
+#include <meshtastic/portnums.pb.h>
+#include <meshtastic/telemetry.pb.h>
+
 #include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
@@ -11,14 +16,6 @@ constexpr uint32_t MESHTASTIC_BROADCAST = 0xFFFFFFFF;
 constexpr size_t MESHTASTIC_HEADER_SIZE = 16;
 constexpr size_t MESHTASTIC_MAX_PAYLOAD_SIZE = 237;
 constexpr uint8_t MESHTASTIC_DEFAULT_HOP_LIMIT = 3;
-
-/** Port numbers of the Data payload */
-enum class MeshtasticPort : uint32_t {
-    TextMessage = 1,
-    Position = 3,
-    NodeInfo = 4,
-    Routing = 5,
-};
 
 /** The 16-byte over-the-air header, little-endian */
 struct MeshtasticHeader {
@@ -32,23 +29,6 @@ struct MeshtasticHeader {
     uint8_t channelHash = 0;
     uint8_t nextHop = 0;
     uint8_t relayNode = 0;
-};
-
-/** The decoded Data protobuf, limited to the fields this backend uses */
-struct MeshtasticData {
-    MeshtasticPort port = MeshtasticPort::TextMessage;
-    tt::std::vector<uint8_t> payload;
-    bool wantResponse = false;
-    uint32_t requestId = 0;
-};
-
-/** The decoded User protobuf (NodeInfo payload) */
-struct MeshtasticUser {
-    tt::std::string id;
-    tt::std::string longName;
-    tt::std::string shortName;
-    /** The 32-byte Curve25519 public key, empty when the node has none */
-    tt::std::vector<uint8_t> publicKey;
 };
 
 constexpr size_t MESHTASTIC_PUBLIC_KEY_SIZE = 32;
@@ -112,17 +92,26 @@ bool meshtastic_pki_encrypt(const uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE]
  */
 bool meshtastic_pki_decrypt(const uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE], const uint8_t peerPublicKey[MESHTASTIC_PUBLIC_KEY_SIZE], uint32_t packetId, uint32_t from, const uint8_t* input, size_t length, uint8_t* output);
 
-tt::std::vector<uint8_t> meshtastic_encode_data(const MeshtasticData& data);
+/**
+ * Encode a message of one of the Meshtastic protobufs, e.g. meshtastic_Data with meshtastic_Data_fields
+ * @param[out] length the encoded length, which is 0 for a message without fields
+ * @return false when it doesn't fit in @a capacity
+ */
+bool meshtastic_encode(const pb_msgdesc_t* fields, const void* message, uint8_t* buffer, size_t capacity, size_t* length);
 
-/** @return false when the bytes are not a valid Data message */
-bool meshtastic_decode_data(const uint8_t* bytes, size_t length, MeshtasticData* data);
+/** @return false when the bytes are not a valid message of the type that @a fields describes */
+bool meshtastic_decode(const pb_msgdesc_t* fields, const uint8_t* bytes, size_t length, void* message);
 
-tt::std::vector<uint8_t> meshtastic_encode_user(const MeshtasticUser& user);
+/** Whether a Data message asks for a response, with want_response or the bitfield */
+bool meshtastic_wants_response(const meshtastic_Data& data);
 
-bool meshtastic_decode_user(const uint8_t* bytes, size_t length, MeshtasticUser* user);
-
-/** A Routing message with error_reason NONE, the payload of an acknowledgement */
-tt::std::vector<uint8_t> meshtastic_encode_routing_ack();
+/**
+ * Build the URL that the Meshtastic apps open, or scan as a QR code, to add a channel:
+ * https://meshtastic.org/e/?add=true# and a ChannelSet with the channel, in URL-safe base64 without padding
+ * @param[in] psk the key of the channel, or the 1-byte index of a default key
+ * @return false when the name is too long for a Meshtastic channel, or the URL doesn't fit
+ */
+bool meshtastic_build_channel_url(const char* name, const uint8_t* psk, size_t pskLength, char* url, size_t urlSize);
 
 /** @return the node id in Meshtastic's "!aabbccdd" notation */
 tt::std::string meshtastic_node_id(uint32_t nodeNum);

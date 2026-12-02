@@ -226,6 +226,7 @@ void startFileWork(void* context) {
     AppInstanceId instance_id = 0;
     if (app_start_file(job->path.c_str(), &instance_id) != ERROR_NONE) {
         LOG_W(TAG, "Failed to open %s", job->path.c_str());
+        dialog::alert(job->appInstanceId, tr("Open failed"), i18n::format(tr("Could not open \"{}\"."), { file::getLastPathSegment(job->path) }));
     }
     delete job;
 }
