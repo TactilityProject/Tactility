@@ -58,9 +58,7 @@
 
 	// Battery voltage sits behind a 2:1 divider before reaching the ADC (see the deprecated HAL's
 	// old Power.cpp: adcReadValue() * 2). 3300mV matches its uncalibrated fallback reference
-	// voltage. Charge-percent curve is battery-sense's own fixed 3200-4200mV estimate (see
-	// TactilityKernel/source/drivers/battery_sense.cpp) rather than the old driver's 3300-4200mV
-	// ChargeFromVoltage curve - a shared kernel driver, not a per-board tunable.
+	// voltage.
 	battery-sense {
 		compatible = "battery-sense";
 		io-channel = <&adc0 0>;

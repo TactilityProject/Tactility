@@ -9,6 +9,8 @@
 
 #include <http/download.h>
 
+#include <localisation/localisation.h>
+
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
@@ -523,12 +525,40 @@ error_t refreshRepository(const Repository& repository, int32_t index, tt::std::
         const tt::std::vector<tt::std::string>& known;
         tt::std::vector<tt::std::string> added;
     } filter { knownIds, {} };
+    // The untranslated list says which translated lists there are: the one of the device's language replaces it
+    std::string listLocale;
+    bool checkLocales = true;
+    char deviceLocale[16];
+    if (localisation_get_locale(deviceLocale, sizeof(deviceLocale)) != ERROR_NONE) {
+        deviceLocale[0] = '\0';
+    }
     int32_t pageCount = 1;
     for (int32_t page = 1; page <= pageCount; page++) {
-        const std::string url = app_hub_catalog_get_page_url(repository.url.c_str(), page);
+        const std::string url = app_hub_catalog_get_page_url(repository.url.c_str(), page, listLocale);
         const error_t error = download(url.c_str(), getCertificate(repository.official), downloadPath, &state->workerEvents, state->stopBit);
         if (error != ERROR_NONE) {
+            // A translated list that fails before any of its apps were added falls back to the untranslated list
+            if (error == ERROR_RESOURCE && page == 1 && !listLocale.empty()) {
+                LOG_W(TAG, "Falling back to the untranslated list of %s", repository.url.c_str());
+                listLocale.clear();
+                page = 0;
+                continue;
+            }
             return error;
+        }
+        if (checkLocales) {
+            checkLocales = false;
+            std::vector<std::string> locales;
+            if (!app_hub_catalog_read_locales(downloadPath, locales)) {
+                file_remove(downloadPath);
+                return ERROR_INVALID_ARGUMENT;
+            }
+            listLocale = app_hub_catalog_pick_locale(locales, deviceLocale);
+            if (!listLocale.empty()) {
+                file_remove(downloadPath);
+                page = 0;
+                continue;
+            }
         }
         const bool appended = app_hub_catalog_append_page(downloadPath, tempCatalogPath, pageCount, index, [](const AppHubCatalogEntry& entry, void* context) {
             auto* filter = static_cast<Filter*>(context);
@@ -625,7 +655,11 @@ error_t fetchDetails(const char* id, const Source& source, AppHubCatalogDetails&
     const std::string fileName = app_hub_catalog_get_details_file(id);
     const std::string path = std::string(tempDirectory) + "/" + std::to_string(nextRequest++) + "-" + fileName;
     error = download(app_hub_catalog_get_download_url(source.url.c_str(), fileName).c_str(), getCertificate(source.official), path.c_str(), events, stopBits);
-    if (error == ERROR_NONE && !app_hub_catalog_read_details(path.c_str(), details)) {
+    char locale[16];
+    if (localisation_get_locale(locale, sizeof(locale)) != ERROR_NONE) {
+        locale[0] = '\0';
+    }
+    if (error == ERROR_NONE && !app_hub_catalog_read_details(path.c_str(), details, locale)) {
         error = ERROR_INVALID_ARGUMENT;
     }
     if (path_exists(path.c_str())) {

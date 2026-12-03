@@ -1,0 +1,20 @@
+description: >
+  A battery, referred to by the drivers that estimate its charge level from its voltage
+  (`monitored-battery = <&battery>;`).
+
+compatible: "simple-battery"
+
+properties:
+  ocv-capacity-curve:
+    type: int
+    default: BATTERY_CURVE_LIPO_1S
+    description: >
+      Reference discharge curve, open-circuit voltage to capacity (see tactility/drivers/battery_curve.h),
+      e.g. `<BATTERY_CURVE_LIPO_2S>`.
+  ocv-capacity-points:
+    type: array
+    element-type: const uint16_t
+    description: >
+      Custom discharge curve that overrides ocv-capacity-curve: flattened (millivolt, percentage) pairs
+      ordered by descending voltage, e.g. `[4200 100 3700 50 3300 0]`.
+      Use the curve from the datasheet of the battery when it is available.

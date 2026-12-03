@@ -4,6 +4,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/battery.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 #include <freertos/FreeRTOS.h>
@@ -12,10 +13,6 @@
 #include <new>
 
 constexpr auto* TAG = "M5PM1";
-
-// Rough LiPo discharge curve floor, used together with the configured reference voltage
-// (the 100% point) to estimate a charge percentage from the sensed battery voltage.
-static constexpr uint16_t POWER_SUPPLY_MIN_MV = 3200;
 
 // ---------------------------------------------------------------------------
 // Register map
@@ -69,12 +66,6 @@ static constexpr TickType_t TIMEOUT = pdMS_TO_TICKS(50);
 // Power supply child device
 // ---------------------------------------------------------------------------
 
-static int estimate_capacity_from_mv(uint16_t battery_mv, uint32_t reference_mv) {
-    if (battery_mv <= POWER_SUPPLY_MIN_MV) return 0;
-    if (battery_mv >= reference_mv) return 100;
-    return (battery_mv - POWER_SUPPLY_MIN_MV) * 100 / ((int)reference_mv - POWER_SUPPLY_MIN_MV);
-}
-
 static bool ps_supports_property(Device*, PowerSupplyProperty property) {
     return property == POWER_SUPPLY_PROP_IS_CHARGING ||
         property == POWER_SUPPLY_PROP_VOLTAGE ||
@@ -97,10 +88,12 @@ static error_t ps_get_property(Device* device, PowerSupplyProperty property, Pow
         uint16_t battery_mv;
         error_t error = m5pm1_get_battery_voltage(parent, &battery_mv);
         if (error != ERROR_NONE) return error;
-        out_value->int_value = (property == POWER_SUPPLY_PROP_VOLTAGE)
-            ? battery_mv
-            : estimate_capacity_from_mv(battery_mv, GET_CONFIG(parent)->power_supply_reference_voltage_mv);
-        return ERROR_NONE;
+        const auto* config = GET_CONFIG(parent);
+        if (property == POWER_SUPPLY_PROP_VOLTAGE) {
+            out_value->int_value = battery_mv;
+            return ERROR_NONE;
+        }
+        return battery_get_capacity(config->monitored_battery, battery_mv, &out_value->int_value);
     }
 
     return ERROR_NOT_SUPPORTED;

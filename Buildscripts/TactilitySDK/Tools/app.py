@@ -7,6 +7,7 @@ import shutil
 import sys
 import subprocess
 import tarfile
+import unicodedata
 
 import _device_host
 import extract_texts
@@ -113,7 +114,8 @@ def exit_with_error(message):
 
 def read_properties_file(path):
     properties = {}
-    with open(path, "r") as file:
+    # Translated values aren't ASCII
+    with open(path, "r", encoding="utf-8") as file:
         for line in file:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
@@ -336,11 +338,62 @@ def validate_manifest(manifest):
                 if key not in manifest:
                     exit_with_error(f"Invalid manifest format: {key} not found")
             index += 1
+        validate_translated_names(manifest)
+        validate_translated_descriptions(manifest)
     else:
         for key in ("app.id", "app.version.name", "app.version.code", "app.name"):
             if key not in manifest:
                 exit_with_error(f"Invalid manifest format: {key} not found")
     validate_sdk_compatibility(manifest["target.sdk"])
+
+# The size of an app name in the firmware (APP_MANIFEST_NAME_LENGTH), in UTF-8 bytes
+APP_NAME_MAX_BYTES = 32
+
+# The width of a text in columns: Chinese, Japanese and Korean characters are twice as wide
+def display_width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in text)
+
+# Translated app names are optional: "app.N.name.<locale>", like "app.0.name.de-DE" (see app_package_manifest_get_localised_name()).
+# The firmware ignores an invalid one, so they're checked here. Keep them short: a launcher tile shows about 10 characters.
+def validate_translated_names(manifest):
+    for key, value in manifest.items():
+        match = re.fullmatch(r"app\.(\d+)\.name\.(.+)", key)
+        if match is None:
+            continue
+        if f"app.{match.group(1)}.id" not in manifest:
+            exit_with_error(f"Invalid manifest format: {key} belongs to no app")
+        if not is_valid_locale(match.group(2)):
+            exit_with_error(f"Invalid manifest format: {key} has no locale like de or de-DE")
+        if not value or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+            exit_with_error(f"Invalid manifest format: {key} is empty or has control characters")
+        if len(value.encode("utf-8")) > APP_NAME_MAX_BYTES:
+            exit_with_error(f"Invalid manifest format: {key} is {len(value.encode('utf-8'))} bytes, at most {APP_NAME_MAX_BYTES} are allowed")
+        english = manifest.get(f"app.{match.group(1)}.name", "")
+        if display_width(value) > max(display_width(english), 12):
+            print_warning(f"{key} \"{value}\" is wider than the name \"{english}\": a launcher tile cuts off long names")
+
+# The length of "description.short" in the app catalog, in characters
+SHORT_DESCRIPTION_MAX_LENGTH = 32
+
+def is_valid_locale(locale):
+    return re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", locale) is not None
+
+# The package name and descriptions are optional too: "name.<locale>", "description.<locale>" and "description.short.<locale>".
+# Only the app catalog (App Hub) shows them, so they follow its limits.
+def validate_translated_descriptions(manifest):
+    for key, value in manifest.items():
+        match = re.fullmatch(r"(name|description\.short|description)\.(.+)", key)
+        if match is None or match.group(2) == "short":
+            continue
+        base, locale = match.groups()
+        if not is_valid_locale(locale):
+            exit_with_error(f"Invalid manifest format: {key} has no locale like de or de-DE")
+        if not value or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+            exit_with_error(f"Invalid manifest format: {key} is empty or has control characters")
+        if base == "name" and len(value.encode("utf-8")) > APP_NAME_MAX_BYTES:
+            exit_with_error(f"Invalid manifest format: {key} is {len(value.encode('utf-8'))} bytes, at most {APP_NAME_MAX_BYTES} are allowed")
+        if base == "description.short" and len(value) > SHORT_DESCRIPTION_MAX_LENGTH:
+            exit_with_error(f"Invalid manifest format: {key} is {len(value)} characters, at most {SHORT_DESCRIPTION_MAX_LENGTH} are allowed")
 
 # Maps each binary this app builds to the directory its own CMake project lives in. A v2
 # manifest always describes exactly one app, built at the app's own root (see

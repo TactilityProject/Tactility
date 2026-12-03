@@ -3,6 +3,7 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/battery.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 
@@ -46,15 +47,6 @@ static bool ps_supports_property(Device*, PowerSupplyProperty property) {
     return property == POWER_SUPPLY_PROP_VOLTAGE || property == POWER_SUPPLY_PROP_CAPACITY;
 }
 
-// battery_mv <= min_mv -> 0%, battery_mv >= reference_mv -> 100%, linear in between. min_mv is
-// configurable (power-supply-min-voltage-mv) since it depends on the pack's cell count - a 1S
-// LiPo's empty floor is very different from e.g. a 2S pack's.
-static int estimate_capacity_from_mv(int battery_mv, uint32_t min_mv, uint32_t reference_mv) {
-    if ((uint32_t)battery_mv <= min_mv) return 0;
-    if ((uint32_t)battery_mv >= reference_mv) return 100;
-    return (battery_mv - (int)min_mv) * 100 / ((int)reference_mv - (int)min_mv);
-}
-
 static error_t ps_get_property(Device* device, PowerSupplyProperty property, PowerSupplyPropertyValue* out_value) {
     if (property != POWER_SUPPLY_PROP_VOLTAGE && property != POWER_SUPPLY_PROP_CAPACITY) {
         return ERROR_NOT_SUPPORTED;
@@ -70,10 +62,11 @@ static error_t ps_get_property(Device* device, PowerSupplyProperty property, Pow
     int battery_mv = static_cast<int>(volts * 1000.0f);
 
     const auto* parent_config = GET_CONFIG(parent);
-    out_value->int_value = (property == POWER_SUPPLY_PROP_VOLTAGE)
-        ? battery_mv
-        : estimate_capacity_from_mv(battery_mv, parent_config->power_supply_min_voltage_mv, parent_config->power_supply_reference_voltage_mv);
-    return ERROR_NONE;
+    if (property == POWER_SUPPLY_PROP_VOLTAGE) {
+        out_value->int_value = battery_mv;
+        return ERROR_NONE;
+    }
+    return battery_get_capacity(parent_config->monitored_battery, battery_mv, &out_value->int_value);
 }
 
 static bool ps_supports_charge_control(Device*) { return false; }

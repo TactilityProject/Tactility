@@ -17,3 +17,9 @@ properties:
     description: |
       Voltage divider correction factor, fixed-point with 3 decimals (1000 = 1.000, i.e. no division).
       battery_mv = adc_mv * multiplier / 1000.
+  monitored-battery:
+    type: phandle
+    default: "NULL"
+    description: >
+      The "simple-battery" node used to compute POWER_SUPPLY_PROP_CAPACITY, e.g. `<&battery>`.
+      Without it, the battery is estimated as a 1S LiPo.

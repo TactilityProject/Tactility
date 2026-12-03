@@ -114,6 +114,26 @@ error_t lvgl_pointer_add(struct Device* device, lv_display_t* display, uint8_t m
  */
 int8_t lvgl_pointer_get_slot_index(lv_indev_t* indev);
 
+/** A finger that is down on the touch device, as reported by lvgl_pointer_get_touches(). */
+struct LvglPointerTouch {
+    /** The slot that tracks this finger. It stays the same while the finger is down, so it identifies the finger. */
+    uint8_t slot;
+    /** Display coordinates, after calibration and rotation, as in the slot indev's own events. */
+    lv_point_t point;
+};
+
+/**
+ * @brief Returns every finger that is down on the same touch device as the given indev, in slot order.
+ * An event callback receives events from one slot at a time. Use this for gestures that need all fingers at once,
+ * such as pinch and rotate. The points are the ones LVGL last processed for each slot, so they match the events.
+ * @warning Caller must hold the LVGL lock.
+ * @param[in] indev any indev returned by lvgl_pointer_add(), e.g. lv_event_get_indev() in an event callback
+ * @param[out] out_touches array of at least max_count entries
+ * @param[in] max_count the number of entries in out_touches
+ * @return the number of entries written, 0 when indev wasn't created by lvgl_pointer_add()
+ */
+uint8_t lvgl_pointer_get_touches(lv_indev_t* indev, struct LvglPointerTouch* out_touches, uint8_t max_count);
+
 /**
  * @brief Removes every slot indev in the same pool as the given indev (i.e. all indevs returned
  * together by one lvgl_pointer_add() call).

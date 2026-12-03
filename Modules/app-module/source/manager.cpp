@@ -383,6 +383,29 @@ error_t app_manager_stop(AppInstanceId app_instance_id) {
     return app_scheduler_stop(app_instance_id, pdMS_TO_TICKS(2000));
 }
 
+error_t app_manager_get_app_id(AppInstanceId app_instance_id, char* buffer, size_t buffer_size) {
+    if (buffer == nullptr || buffer_size == 0) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    buffer[0] = '\0';
+
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    if (iterator == ledger.instances.end() || iterator->second.manifestId.empty()) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_NOT_FOUND;
+    }
+    const std::string& manifest_id = iterator->second.manifestId;
+    if (manifest_id.size() >= buffer_size) {
+        mutex_unlock(&ledger.mutex);
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    memcpy(buffer, manifest_id.c_str(), manifest_id.size() + 1);
+    mutex_unlock(&ledger.mutex);
+    return ERROR_NONE;
+}
+
 AppInstanceState app_manager_get_state(AppInstanceId app_instance_id) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);

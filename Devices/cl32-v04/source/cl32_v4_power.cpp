@@ -5,6 +5,7 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/battery.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
@@ -26,8 +27,6 @@ constexpr uint8_t POWER_STATE_CHARGING = 2;
 constexpr uint8_t SUPPLY_VOLTAGE = 0x13;
 constexpr uint8_t BATTERY_VOLTAGE = 0x14;
 constexpr int MV_PER_LSB = 25;
-constexpr int MIN_MV = 3200;
-constexpr int MAX_MV = 4200;
 
 // ---------------------------------------------------------------------------
 // Power supply
@@ -46,12 +45,6 @@ static error_t read_battery_mv(Device* chip_device, int* out_mv) {
     }
     *out_mv = raw * MV_PER_LSB;
     return ERROR_NONE;
-}
-
-static int estimate_capacity_from_mv(int battery_mv) {
-    if (battery_mv <= MIN_MV) return 0;
-    if (battery_mv >= MAX_MV) return 100;
-    return (battery_mv - MIN_MV) * 100 / (MAX_MV - MIN_MV);
 }
 
 static error_t read_power_state(Device* chip_device, uint8_t* out_state) {
@@ -81,8 +74,12 @@ static error_t ps_get_property(Device* device, PowerSupplyProperty property, Pow
         return error;
     }
 
-    out_value->int_value = (property == POWER_SUPPLY_PROP_VOLTAGE) ? battery_mv : estimate_capacity_from_mv(battery_mv);
-    return ERROR_NONE;
+    const auto* config = GET_CONFIG(device_get_parent(device));
+    if (property == POWER_SUPPLY_PROP_VOLTAGE) {
+        out_value->int_value = battery_mv;
+        return ERROR_NONE;
+    }
+    return battery_get_capacity(config->monitored_battery, battery_mv, &out_value->int_value);
 }
 
 static bool ps_supports_charge_control(Device*) { return false; }

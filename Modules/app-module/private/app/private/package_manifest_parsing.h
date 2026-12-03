@@ -58,6 +58,12 @@ error_t package_manifest_parse_module_binaries_v3(const std::map<std::string, st
 
 bool app_package_manifest_validate_string(const std::string& value, bool (*is_valid_char)(char));
 
+/** Finds the translated name of an app in a manifest map, see app_package_manifest_get_localised_name().
+ * @retval ERROR_NONE on success
+ * @retval ERROR_NOT_FOUND it isn't a V3 manifest, it has no app @a app_id, or the name has no translation for the locale
+ * @retval ERROR_INVALID_ARGUMENT the translation is invalid */
+error_t package_manifest_find_localised_name(const std::map<std::string, std::string>& properties, const std::string& app_id, const std::string& locale, std::string& out_name);
+
 /** Convenience wrapper around app_package_manifest_parse(): parses @a path once to learn
  * PackageManifest::app_manifest_count, then resizes @a out_bindings to fit exactly and parses
  * again to fill it - so the caller never needs to pre-allocate a fixed maximum.

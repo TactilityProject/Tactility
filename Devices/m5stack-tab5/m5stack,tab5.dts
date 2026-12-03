@@ -1,6 +1,7 @@
 /dts-v1/;
 
 #include <tactility/bindings/root.h>
+#include <tactility/bindings/battery.h>
 #include <tactility/bindings/esp32_ble.h>
 #include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_grove.h>
@@ -25,6 +26,12 @@
 / {
 	compatible = "root";
 	model = "Tab5";
+
+	// 2S NP-F550 pack
+	battery {
+		compatible = "simple-battery";
+		ocv-capacity-curve = <BATTERY_CURVE_LIPO_2S>;
+	};
 
 	wifi0 {
 		compatible = "espressif,esp32-wifi";
@@ -118,10 +125,8 @@
 			compatible = "ti,ina226";
 			reg = <0x41>;
 			shunt-milliohms = <5>;
-			// 2S NP-F550 pack
 			power-supply;
-			power-supply-reference-voltage-mv = <8400>;
-			power-supply-min-voltage-mv = <6400>;
+			monitored-battery = <&battery>;
 		};
 
 		sc2356 {

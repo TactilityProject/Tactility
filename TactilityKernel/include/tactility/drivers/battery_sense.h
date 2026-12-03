@@ -15,6 +15,8 @@ struct BatterySenseConfig {
     uint32_t reference_voltage_mv;
     /** Voltage divider correction factor, fixed-point with 3 decimals (1000 = 1.000, i.e. no division) */
     uint32_t multiplier;
+    /** The "simple-battery" device used to derive POWER_SUPPLY_PROP_CAPACITY, NULL for a 1S LiPo */
+    struct Device* monitored_battery;
 };
 
 #ifdef __cplusplus
