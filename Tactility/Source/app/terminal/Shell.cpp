@@ -45,7 +45,7 @@ void signalInput(void* context) {
 
 } // namespace
 
-void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t renderTask) {
+void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t renderTask, const char* scriptPath) {
     auto* buffers = tt::newObject<StreamBuffers>();
     if (buffers == nullptr) {
         LOG_E(TAG, "Out of memory");
@@ -77,6 +77,10 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     if (result == ERROR_NONE) {
         app_start_context_set_streams(&context, bindings, sizeof(bindings) / sizeof(bindings[0]));
         app_start_context_set_parent(&context, app_scheduler_current_app_id());
+        const char* arguments[] = { "shell", scriptPath };
+        if (scriptPath != nullptr) {
+            app_start_context_set_arguments_ext(&context, 2, arguments);
+        }
         result = app_start_with_context(&context, &shellId);
     }
     if (result != ERROR_NONE) {

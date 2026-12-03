@@ -1,5 +1,6 @@
 dependencies:
   - Platforms/platform-posix
+  - Drivers/sdl-module
   - Drivers/mock-drivers-module
   - Drivers/audio-stream-module
 dts: simulator.dts

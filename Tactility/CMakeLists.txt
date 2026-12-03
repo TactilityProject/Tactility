@@ -19,9 +19,9 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     get_property(TACTILITY_DEVICE_PROJECT GLOBAL PROPERTY TACTILITY_DEVICE_PROJECT)
     get_property(TACTILITY_DEVICE_ID GLOBAL PROPERTY TACTILITY_DEVICE_ID)
 else ()
-    set(TACTILITY_DEVICE_ID simulator)
+    get_property(TACTILITY_DEVICE_ID GLOBAL PROPERTY TACTILITY_DEVICE_ID)
     set(COMPONENT_LIB Tactility)
-    set(TACTILITY_DEVICE_PROJECT Simulator)
+    get_property(TACTILITY_DEVICE_PROJECT GLOBAL PROPERTY TACTILITY_DEVICE_PROJECT)
 endif ()
 
 set(DEVICETREE_LOCATION "${PROJECT_ROOT}/Devices/${TACTILITY_DEVICE_ID}")
@@ -53,6 +53,7 @@ list(APPEND REQUIRES_LIST
     mesh-module
     mesh-meshcore-module
     mesh-meshtastic-module
+    nanopb-module
     notification-module
     posix-symbols-module
     pthread-module

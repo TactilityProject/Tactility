@@ -1,0 +1,8 @@
+description: Bluetooth of a Linux host, managed by BlueZ through D-Bus
+
+compatible: "bluez,bluetooth"
+
+properties:
+  _unused:
+    type: int
+    default: 0

@@ -80,6 +80,16 @@ int main(int argc, char* argv[]) {
 
     LineEditor::setTerminalColumns(getTerminalColumns());
 
+    // "<name> <script> [arguments...]" runs the script first, like a command that is typed in the session
+    if (argc >= 2) {
+        int found = 0;
+        Shell::runCommand(argc - 1, argv + 1, &found);
+        if (found == 0) {
+            printf("shell: %s: not found\n", argv[1]);
+        }
+        endLineIfNeeded();
+    }
+
     puts("Type 'exit' to quit shell.");
 
     // Heap-allocated: its history buffer is several KB, which the interpreter needs on the stack

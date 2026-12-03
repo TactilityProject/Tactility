@@ -1,0 +1,262 @@
+#include "doctest.h"
+
+#include <mesh_meshtastic/meshtastic_backend.h>
+#include <mesh_meshtastic/meshtastic_protocol.h>
+
+#include <mesh/mesh.h>
+#include <mesh/mesh_service.h>
+#include <mesh/mesh_settings.h>
+
+#include <service/manager.h>
+
+#include <tactility/concurrent/task_event_group.h>
+#include <tactility/delay.h>
+#include <tactility/device.h>
+#include <tactility/drivers/radio.h>
+#include <tactility/paths.h>
+
+#include <mock/mock_radio.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace {
+
+/** Releases what a test acquired in reverse order, also when a REQUIRE ends the test early */
+class Teardown {
+    std::vector<std::function<void()>> steps;
+
+public:
+    Teardown() = default;
+    Teardown(const Teardown&) = delete;
+    Teardown& operator=(const Teardown&) = delete;
+    ~Teardown() {
+        for (auto step = steps.rbegin(); step != steps.rend(); ++step) {
+            (*step)();
+        }
+    }
+    void add(std::function<void()> step) { steps.push_back(std::move(step)); }
+};
+
+bool waitFor(const std::function<bool()>& condition, int steps = 300) {
+    for (int i = 0; i < steps; i++) {
+        if (condition()) {
+            return true;
+        }
+        delay_millis(10);
+    }
+    return false;
+}
+
+/** A broadcast of another node on the default LongFast channel */
+void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& data) {
+    const uint8_t psk = 1;
+    MeshtasticChannelKey key {};
+    REQUIRE(meshtastic_expand_psk(&psk, 1, &key));
+    uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE];
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Data_fields, &data, plaintext, sizeof(plaintext), &length));
+    MeshtasticHeader header;
+    header.to = MESHTASTIC_BROADCAST;
+    header.from = from;
+    header.id = id;
+    header.hopLimit = 0;
+    header.channelHash = meshtastic_channel_hash("LongFast", key);
+    uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
+    meshtastic_write_header(header, frame);
+    REQUIRE(meshtastic_crypt(key, id, from, plaintext, frame + MESHTASTIC_HEADER_SIZE, length));
+    REQUIRE_EQ(radio_transmit(radio, frame, MESHTASTIC_HEADER_SIZE + length, nullptr), ERROR_NONE);
+}
+
+void sendNodeInfo(Device* radio, uint32_t from, uint32_t id, const meshtastic_User& user) {
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_NODEINFO_APP;
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_User_fields, &user, data.payload.bytes, sizeof(data.payload.bytes), &length));
+    data.payload.size = static_cast<pb_size_t>(length);
+    sendData(radio, from, id, data);
+}
+
+void sendText(Device* radio, uint32_t from, uint32_t id, const char* text) {
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
+    data.payload.size = static_cast<pb_size_t>(strlen(text));
+    memcpy(data.payload.bytes, text, data.payload.size);
+    sendData(radio, from, id, data);
+}
+
+/** The sender name of the newest message */
+std::string getNewestSender() {
+    MeshMessage history[1];
+    size_t count = 0;
+    if (mesh_history_get(0, history, 1, &count) != ERROR_NONE || count == 0) {
+        return "";
+    }
+    return history[0].sender_name;
+}
+
+} // namespace
+
+TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop less") {
+    Teardown teardown;
+    char dataPath[] = "/tmp/meshtastic_backend_test_XXXXXX";
+    REQUIRE_NE(mkdtemp(dataPath), nullptr);
+    paths_set_root_path_override(dataPath);
+    teardown.add([&dataPath] {
+        paths_set_root_path_override(nullptr);
+        std::filesystem::remove_all(dataPath);
+    });
+
+    static Device local { .name = "radio_local", .config = nullptr, .parent = nullptr };
+    static Device remote { .name = "radio_remote", .config = nullptr, .parent = nullptr };
+    REQUIRE_EQ(device_construct_add(&local, "mock,radio"), ERROR_NONE);
+    teardown.add([] {
+        device_remove(&local);
+        device_destruct(&local);
+    });
+    REQUIRE_EQ(device_construct_add(&remote, "mock,radio"), ERROR_NONE);
+    teardown.add([] {
+        device_remove(&remote);
+        device_destruct(&remote);
+    });
+    REQUIRE_EQ(device_start(&local), ERROR_NONE);
+    teardown.add([] { device_stop(&local); });
+    REQUIRE_EQ(device_start(&remote), ERROR_NONE);
+    teardown.add([] { device_stop(&remote); });
+
+    REQUIRE_EQ(mesh_backend_register(&meshtastic_backend_api), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(mesh_backend_unregister(&meshtastic_backend_api), ERROR_NONE); });
+    REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
+    REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+    teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
+    REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+    teardown.add([] { service_manager_stop(MESH_SERVICE_ID); });
+    REQUIRE_EQ(mesh_set_backend("meshtastic"), ERROR_NONE);
+    REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+
+    // Tune the other node's radio like the backend
+    MeshRadioProfile profile;
+    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile), ERROR_NONE);
+    REQUIRE_EQ(radio_set_modulation(&remote, profile.modulation), ERROR_NONE);
+    radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, profile.frequency);
+    radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, profile.bandwidth);
+    radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, profile.spreading_factor);
+    radio_set_parameter(&remote, RADIO_PARAMETER_SYNC_WORD, profile.sync_word);
+    REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
+    teardown.add([] { radio_set_enabled(&remote, false); });
+
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    teardown.add([&group] { task_event_group_destruct(&group); });
+    static RadioRxEventSubscription remoteRx {};
+    REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE); });
+    static RadioRxEvent event;
+    // The backend announces itself after the start
+    delay_millis(300);
+    while (radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE) {}
+
+    // A broadcast of another node, which this node doesn't have to be able to read
+    MeshtasticHeader header;
+    header.to = MESHTASTIC_BROADCAST;
+    header.from = 0x11223344;
+    header.id = 0x55667788;
+    header.hopLimit = 3;
+    header.hopStart = 3;
+    header.channelHash = 0x08;
+    uint8_t frame[MESHTASTIC_HEADER_SIZE + 8];
+    meshtastic_write_header(header, frame);
+    memset(frame + MESHTASTIC_HEADER_SIZE, 0xA5, 8);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+
+    MeshtasticHeader rebroadcast;
+    REQUIRE(waitFor([&] {
+        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
+    }, 1500));
+    CHECK_EQ(rebroadcast.from, header.from);
+    CHECK_EQ(rebroadcast.hopLimit, 2);
+    CHECK_EQ(rebroadcast.hopStart, 3);
+    CHECK_EQ(event.length, sizeof(frame));
+    CHECK_EQ(memcmp(event.data + MESHTASTIC_HEADER_SIZE, frame + MESHTASTIC_HEADER_SIZE, 8), 0);
+
+    // A packet without hops left, or that was heard before, isn't sent on
+    header.id = 0x55667789;
+    header.hopLimit = 0;
+    meshtastic_write_header(header, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    header.id = 0x55667788;
+    header.hopLimit = 3;
+    meshtastic_write_header(header, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    CHECK_FALSE(waitFor([&] { return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && event.length == sizeof(frame); }, 300));
+
+    // A rebroadcast that waits in the transmit queue for a busy channel is dropped when another node sends the packet on
+    mock_radio_set_busy_for(&local, 10000);
+    header.id = 0x5566778A;
+    header.hopLimit = 3;
+    meshtastic_write_header(header, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    REQUIRE(waitFor([] {
+        MeshInfo info;
+        return mesh_get_info(&info) == ERROR_NONE && info.tx_queue_length > 0;
+    }, 1500));
+    MeshtasticHeader forwarded = header;
+    forwarded.hopLimit = 2;
+    forwarded.relayNode = 0x99;
+    meshtastic_write_header(forwarded, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    CHECK(waitFor([] {
+        MeshInfo info;
+        return mesh_get_info(&info) == ERROR_NONE && info.tx_queue_length == 0;
+    }));
+    mock_radio_set_busy_for(&local, 0);
+    CHECK_FALSE(waitFor([&] {
+        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
+    }, 100));
+
+    // A channel message of this node that another node sends on was heard by the mesh
+    uint32_t seq = 0;
+    REQUIRE_EQ(mesh_send_text(nullptr, 0, "hello mesh", &seq), ERROR_NONE);
+    MeshtasticHeader sent;
+    REQUIRE(waitFor([&] {
+        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &sent) && sent.to == MESHTASTIC_BROADCAST;
+    }, 600));
+    sent.hopLimit--;
+    sent.relayNode = 0x44;
+    uint8_t relayed[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
+    memcpy(relayed, event.data, event.length);
+    meshtastic_write_header(sent, relayed);
+    REQUIRE_EQ(radio_transmit(&remote, relayed, event.length, nullptr), ERROR_NONE);
+    CHECK(waitFor([seq] {
+        MeshMessage message {};
+        return mesh_message_get(seq, &message) == ERROR_NONE && message.delivery == MESH_DELIVERY_REPEATED;
+    }));
+
+    // A name that a node announced is known after a restart, when the node didn't announce it again
+    constexpr uint32_t PHONE = 0xACAAD170;
+    meshtastic_User user = meshtastic_User_init_zero;
+    strcpy(user.id, "!acaad170");
+    strcpy(user.long_name, "Bytewelder-Phone");
+    sendNodeInfo(&remote, PHONE, 0x1001, user);
+    MeshNode nodes[4];
+    size_t nodeCount = 0;
+    REQUIRE(waitFor([&] { return mesh_get_nodes(nodes, 4, &nodeCount) == ERROR_NONE && nodeCount > 0 && std::string(nodes[nodeCount - 1].name) == "Bytewelder-Phone"; }));
+    CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+    REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+    REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+    sendText(&remote, PHONE, 0x1002, "hello");
+    CHECK(waitFor([] { return getNewestSender() == "Bytewelder-Phone"; }));
+    REQUIRE(waitFor([&] { return mesh_get_nodes(nodes, 4, &nodeCount) == ERROR_NONE && nodeCount == 1; }));
+    CHECK_EQ(std::string(nodes[0].name), "Bytewelder-Phone");
+
+    // The name that the user saved for a contact comes first
+    const MeshAddress phone = { .length = 4, .bytes = { 0x70, 0xD1, 0xAA, 0xAC } };
+    REQUIRE_EQ(mesh_add_contact(&phone, "My phone"), ERROR_NONE);
+    sendText(&remote, PHONE, 0x1003, "hello again");
+    CHECK(waitFor([] { return getNewestSender() == "My phone"; }));
+}

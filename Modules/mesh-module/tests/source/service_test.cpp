@@ -5,8 +5,11 @@
 #include <mesh/mesh_service.h>
 #include <mesh/mesh_settings.h>
 #include <mesh/mesh_store.h>
+#include <mesh/tx_queue.h>
 
 #include <service/manager.h>
+
+#include <mock/mock_radio.h>
 
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
@@ -38,15 +41,26 @@ namespace {
 
 int startCount = 0;
 
+struct Loopback {
+    MeshHost* host;
+    MeshTxQueue* queue;
+};
+
+MeshHost* hostOf(void* backend) { return static_cast<Loopback*>(backend)->host; }
+MeshTxQueue* queueOf(void* backend) { return static_cast<Loopback*>(backend)->queue; }
+
 void* loopbackCreate(MeshHost* host) {
     // Backends load their state here
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (mesh_host_get_data_path(host, "state.bin", path, sizeof(path)) != ERROR_NONE) {
         return nullptr;
     }
-    return host;
+    return new Loopback { .host = host, .queue = mesh_tx_queue_create(host, 16, nullptr, nullptr) };
 }
-void loopbackDestroy(void*) {}
+void loopbackDestroy(void* backend) {
+    mesh_tx_queue_destroy(queueOf(backend));
+    delete static_cast<Loopback*>(backend);
+}
 
 const char* const loopbackPresets[] = { "Default", "Other", "Wide", nullptr };
 
@@ -89,7 +103,7 @@ constexpr uint8_t UNREADABLE_CHANNEL = 0xFF;
 constexpr uint8_t ADVERT_CHANNEL = 0xFE;
 
 bool loopbackOnReceive(void* backend, const uint8_t* data, size_t length, float rssi, float snr) {
-    auto* host = static_cast<MeshHost*>(backend);
+    auto* host = hostOf(backend);
     if (length < 1 || data[0] == UNREADABLE_CHANNEL) {
         return false;
     }
@@ -105,7 +119,30 @@ bool loopbackOnReceive(void* backend, const uint8_t* data, size_t length, float 
     return true;
 }
 
-void loopbackOnTick(void*) {}
+void loopbackOnTick(void* backend) { mesh_tx_queue_pump(queueOf(backend)); }
+
+// A test can make the channel look busy, and cancel the last text while its frame is on the radio
+std::atomic<bool> reportBusy = false;
+std::atomic<bool> cancelWhileTransmitting = false;
+std::atomic<int> busyCount = 0;
+std::atomic<uint32_t> lastTextSeq = 0;
+
+void loopbackOnTransmitDone(void* backend, MeshTransmitResult result) {
+    if (reportBusy && result == MESH_TRANSMIT_DONE) {
+        result = MESH_TRANSMIT_CHANNEL_BUSY;
+        busyCount++;
+    }
+    if (cancelWhileTransmitting) {
+        mesh_tx_queue_cancel(queueOf(backend), lastTextSeq);
+    }
+    mesh_tx_queue_on_transmit_done(queueOf(backend), result);
+}
+
+void loopbackCancelSend(void* backend, uint32_t seq) { mesh_tx_queue_cancel(queueOf(backend), seq); }
+
+error_t loopbackSendRaw(void* backend, const uint8_t* data, size_t length) { return mesh_tx_queue_add(queueOf(backend), data, length, 0); }
+
+void loopbackGetTxQueueInfo(void* backend, uint32_t* length, bool* blocked) { mesh_tx_queue_get_info(queueOf(backend), length, blocked); }
 
 error_t loopbackGetContactUri(void*, const MeshAddress* contact, const char* name, char* uri, size_t uriSize) {
     snprintf(uri, uriSize, "loopback://%s/%02x", name, contact != nullptr ? contact->bytes[0] : 0);
@@ -122,7 +159,26 @@ error_t loopbackSendText(void* backend, uint32_t seq, const MeshAddress*, uint8_
     frame[0] = channel;
     const size_t length = strlen(text);
     memcpy(frame + 1, text, length);
-    return mesh_host_transmit(static_cast<MeshHost*>(backend), frame, length + 1, seq);
+    lastTextSeq = seq;
+    return mesh_tx_queue_add(queueOf(backend), frame, length + 1, seq);
+}
+
+// A request is answered right away with the permissions that the host grants the node, as the battery voltage
+std::atomic<uint32_t> lastPermissions = 0;
+error_t loopbackRequestTelemetry(void* backend, const MeshAddress* node) {
+    auto* host = hostOf(backend);
+    lastPermissions = mesh_host_get_telemetry_permissions(host, node);
+    MeshTelemetry telemetry {};
+    telemetry.fields = MESH_TELEMETRY_BATTERY_VOLTAGE;
+    telemetry.battery_millivolts = 3700 + lastPermissions;
+    if (node->bytes[0] == 0x44) {
+        telemetry.fields |= MESH_TELEMETRY_LOCATION | MESH_TELEMETRY_ALTITUDE;
+        telemetry.latitude = 520000000;
+        telemetry.longitude = 45000000;
+        telemetry.altitude = 12;
+    }
+    mesh_host_telemetry_received(host, node, &telemetry);
+    return ERROR_NONE;
 }
 
 const MeshBackendApi loopbackApi = {
@@ -142,7 +198,12 @@ const MeshBackendApi loopbackApi = {
     .get_contact_uri = loopbackGetContactUri,
     .is_valid_contact_address = loopbackIsValidContactAddress,
     .on_node_name_changed = loopbackOnNodeNameChanged,
-    .features = MESH_FEATURE_KEYED_CHANNELS,
+    .on_transmit_done = loopbackOnTransmitDone,
+    .cancel_send = loopbackCancelSend,
+    .features = MESH_FEATURE_KEYED_CHANNELS | MESH_FEATURE_TELEMETRY,
+    .request_telemetry = loopbackRequestTelemetry,
+    .send_raw = loopbackSendRaw,
+    .get_tx_queue_info = loopbackGetTxQueueInfo,
 };
 
 // endregion
@@ -729,6 +790,78 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         CHECK(waitFor([before] { return nameChangeCount > before; }));
     }
 
+    SUBCASE("telemetry is requested, kept per node and only shared with permission") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        CHECK(mesh_supports(MESH_FEATURE_TELEMETRY));
+
+        TaskEventGroup group {};
+        task_event_group_construct(&group);
+        MeshEventSubscription meshEvents {};
+        REQUIRE_EQ(mesh_event_subscribe(&meshEvents, &group), ERROR_NONE);
+
+        const MeshAddress located = { .length = 1, .bytes = { 0x44 } };
+        MeshTelemetry telemetry {};
+        CHECK_EQ(mesh_get_telemetry(&located, &telemetry), ERROR_NOT_FOUND);
+        REQUIRE_EQ(mesh_request_telemetry(&located), ERROR_NONE);
+        MeshEvent event {};
+        bool reported = false;
+        CHECK(waitFor([&] {
+            while (mesh_event_poll(&meshEvents, &event) == ERROR_NONE) {
+                reported |= event.type == MESH_EVENT_TELEMETRY && event.frame.from.bytes[0] == 0x44;
+            }
+            return reported;
+        }));
+        REQUIRE_EQ(mesh_get_telemetry(&located, &telemetry), ERROR_NONE);
+        CHECK_EQ(telemetry.fields, MESH_TELEMETRY_BATTERY_VOLTAGE | MESH_TELEMETRY_LOCATION | MESH_TELEMETRY_ALTITUDE);
+        CHECK_EQ(telemetry.latitude, 520000000);
+        CHECK_EQ(telemetry.altitude, 12);
+        CHECK_EQ(telemetry.battery_millivolts, 3700u);
+
+        // Nothing is shared with a node that isn't a contact, nor without permission or while sharing is disabled
+        const MeshAddress peer = { .length = 1, .bytes = { 0x45 } };
+        CHECK_FALSE(mesh_is_telemetry_sharing_enabled());
+        REQUIRE_EQ(mesh_request_telemetry(&peer), ERROR_NONE);
+        CHECK_EQ(lastPermissions.load(), 0u);
+        REQUIRE_EQ(mesh_add_contact(&peer, "peer"), ERROR_NONE);
+        CHECK_EQ(mesh_get_contact_telemetry_sharing(&peer), 0u);
+        REQUIRE_EQ(mesh_set_contact_telemetry_sharing(&peer, MESH_TELEMETRY_PERMISSION_BASE | MESH_TELEMETRY_PERMISSION_LOCATION), ERROR_NONE);
+        CHECK_EQ(mesh_get_contact_telemetry_sharing(&peer), (uint32_t)(MESH_TELEMETRY_PERMISSION_BASE | MESH_TELEMETRY_PERMISSION_LOCATION));
+        REQUIRE_EQ(mesh_request_telemetry(&peer), ERROR_NONE);
+        CHECK_EQ(lastPermissions.load(), 0u);
+        REQUIRE_EQ(mesh_set_telemetry_sharing_enabled(true), ERROR_NONE);
+        CHECK(mesh_is_telemetry_sharing_enabled());
+        REQUIRE_EQ(mesh_request_telemetry(&peer), ERROR_NONE);
+        CHECK_EQ(lastPermissions.load(), (uint32_t)(MESH_TELEMETRY_PERMISSION_BASE | MESH_TELEMETRY_PERMISSION_LOCATION));
+
+        // Saving an older copy of the settings doesn't change telemetry sharing
+        MeshSettings older {};
+        mesh_settings_load(&older);
+        older.telemetry_sharing = false;
+        REQUIRE_EQ(mesh_settings_save(&older), ERROR_NONE);
+        MeshSettings reloaded {};
+        mesh_settings_load(&reloaded);
+        CHECK(reloaded.telemetry_sharing);
+
+        // A later report without a location keeps the location that was reported before
+        REQUIRE_EQ(mesh_get_telemetry(&located, &telemetry), ERROR_NONE);
+        CHECK_NE(telemetry.fields & MESH_TELEMETRY_LOCATION, 0u);
+
+        // The permissions are stored, and a removed contact loses them
+        std::string stored;
+        mesh_settings_load_sharing([](const char* token, uint32_t permissions, void* context) {
+            *static_cast<std::string*>(context) += std::string(token) + "=" + std::to_string(permissions) + ";";
+        }, &stored);
+        CHECK_EQ(stored, "loopback.p45=3;");
+        REQUIRE_EQ(mesh_remove_contact(&peer), ERROR_NONE);
+        CHECK_EQ(mesh_get_contact_telemetry_sharing(&peer), 0u);
+        REQUIRE_EQ(mesh_set_telemetry_sharing_enabled(false), ERROR_NONE);
+
+        mesh_event_unsubscribe(&meshEvents);
+        task_event_group_destruct(&group);
+    }
+
     SUBCASE("the radio can be selected") {
         static Device espNow { .name = "radio_espnow", .config = nullptr, .parent = nullptr };
         espNowFake = {};
@@ -809,6 +942,44 @@ TEST_CASE("mesh service sends and receives through the active backend") {
             CHECK_EQ(thread_join(thread, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
             thread_free(thread);
         }
+    }
+
+    SUBCASE("a frame is retried while the channel is busy, unless it was cancelled") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        MeshInfo before;
+        REQUIRE_EQ(mesh_get_info(&before), ERROR_NONE);
+
+        // A short busy period, like a packet that the radio receives, doesn't make the frame fail
+        mock_radio_set_busy_for(&local, 500);
+        uint32_t seq = 0;
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "after busy", &seq), ERROR_NONE);
+        CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
+
+        // A frame is tried for at least 4 seconds, and then counts as one failed frame
+        reportBusy = true;
+        busyCount = 0;
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
+        delay_millis(3000);
+        CHECK_NE(getDelivery(seq), MESH_DELIVERY_FAILED);
+        CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
+        CHECK_GT(busyCount, 4);
+        MeshInfo after;
+        REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
+        CHECK_EQ(after.frames_failed, before.frames_failed + 1);
+
+        busyCount = 0;
+        cancelWhileTransmitting = true;
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "cancelled", &seq), ERROR_NONE);
+        CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
+        delay_millis(300);
+        CHECK_EQ(busyCount, 1);
+        REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
+        CHECK_EQ(after.frames_failed, before.frames_failed + 1);
+
+        reportBusy = false;
+        cancelWhileTransmitting = false;
     }
 
     SUBCASE("messages travel both ways") {
@@ -968,6 +1139,14 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         CHECK_EQ(mesh_cancel(seq), ERROR_INVALID_STATE);
         CHECK_EQ(mesh_raw_send("other", reply, sizeof(reply)), ERROR_INVALID_STATE);
         CHECK_EQ(mesh_raw_send("loopback", reply, sizeof(reply)), ERROR_NONE);
+        // The loopback backend can't share channels
+        char channelUri[64];
+        CHECK_EQ(mesh_get_channel_uri(0, channelUri, sizeof(channelUri)), ERROR_NOT_SUPPORTED);
+        // The frames leave the backend's queue
+        CHECK(waitFor([] {
+            MeshInfo info;
+            return mesh_get_info(&info) == ERROR_NONE && info.tx_queue_length == 0 && info.frames_sent > 0;
+        }));
 
         CHECK_EQ(mesh_event_unsubscribe(&meshEvents), ERROR_NONE);
         CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE);

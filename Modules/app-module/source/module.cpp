@@ -75,6 +75,8 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_manager_stop),
     DEFINE_MODULE_SYMBOL(app_manager_get_state),
     DEFINE_MODULE_SYMBOL(app_manager_find_manifest),
+    DEFINE_MODULE_SYMBOL(app_manager_set_file_extensions),
+    DEFINE_MODULE_SYMBOL(app_manager_find_file_handler),
     DEFINE_MODULE_SYMBOL(app_manager_for_each_manifest),
     DEFINE_MODULE_SYMBOL(app_manager_add),
     DEFINE_MODULE_SYMBOL(app_manager_remove),
@@ -126,6 +128,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_start_for_result),
     DEFINE_MODULE_SYMBOL(app_start_with_streams),
     DEFINE_MODULE_SYMBOL(app_start_for_result_with_streams),
+    DEFINE_MODULE_SYMBOL(app_start_file),
     // app/stream
     DEFINE_MODULE_SYMBOL(app_stream_bind_alias_fd),
     DEFINE_MODULE_SYMBOL(app_stream_subscribe),

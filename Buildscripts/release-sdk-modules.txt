@@ -16,3 +16,4 @@ bluetooth-module
 wifi-module
 binfont-module
 notification-module
+nanopb-module

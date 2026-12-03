@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <mesh_meshtastic/meshtastic_protocol.h>
 
+#include <pb_decode.h>
+#include <pb_encode.h>
 #include <psa/crypto.h>
 
 #include <cstdio>
@@ -8,121 +10,8 @@
 
 namespace {
 
-// Protobuf wire types
-constexpr uint8_t WIRE_VARINT = 0;
-constexpr uint8_t WIRE_FIXED64 = 1;
-constexpr uint8_t WIRE_LENGTH_DELIMITED = 2;
-constexpr uint8_t WIRE_FIXED32 = 5;
-
-void writeVarint(tt::std::vector<uint8_t>& out, uint64_t value) {
-    do {
-        uint8_t byte = value & 0x7F;
-        value >>= 7;
-        if (value != 0) {
-            byte |= 0x80;
-        }
-        out.push_back(byte);
-    } while (value != 0);
-}
-
-void writeTag(tt::std::vector<uint8_t>& out, uint32_t field, uint8_t wireType) {
-    writeVarint(out, ((uint64_t)field << 3) | wireType);
-}
-
-void writeBytes(tt::std::vector<uint8_t>& out, uint32_t field, const uint8_t* bytes, size_t length) {
-    writeTag(out, field, WIRE_LENGTH_DELIMITED);
-    writeVarint(out, length);
-    out.insert(out.end(), bytes, bytes + length);
-}
-
-void writeString(tt::std::vector<uint8_t>& out, uint32_t field, const tt::std::string& value) {
-    writeBytes(out, field, reinterpret_cast<const uint8_t*>(value.data()), value.size());
-}
-
-void writeFixed32(tt::std::vector<uint8_t>& out, uint32_t field, uint32_t value) {
-    writeTag(out, field, WIRE_FIXED32);
-    for (int i = 0; i < 4; i++) {
-        out.push_back((uint8_t)(value >> (8 * i)));
-    }
-}
-
-class ProtobufReader {
-    const uint8_t* data;
-    size_t length;
-    size_t position = 0;
-
-public:
-    ProtobufReader(const uint8_t* data, size_t length) : data(data), length(length) {}
-
-    bool atEnd() const { return position >= length; }
-
-    bool readVarint(uint64_t* value) {
-        *value = 0;
-        for (int shift = 0; shift < 64; shift += 7) {
-            if (position >= length) {
-                return false;
-            }
-            const uint8_t byte = data[position++];
-            *value |= (uint64_t)(byte & 0x7F) << shift;
-            if ((byte & 0x80) == 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    bool readField(uint32_t* field, uint8_t* wireType) {
-        uint64_t tag;
-        if (!readVarint(&tag) || (tag >> 3) == 0) {
-            return false;
-        }
-        *field = (uint32_t)(tag >> 3);
-        *wireType = (uint8_t)(tag & 0x07);
-        return true;
-    }
-
-    bool readBytes(const uint8_t** bytes, size_t* bytesLength) {
-        uint64_t size;
-        if (!readVarint(&size) || size > length - position) {
-            return false;
-        }
-        *bytes = data + position;
-        *bytesLength = (size_t)size;
-        position += (size_t)size;
-        return true;
-    }
-
-    bool readFixed32(uint32_t* value) {
-        if (position + 4 > length) {
-            return false;
-        }
-        *value = data[position] | (data[position + 1] << 8) | (data[position + 2] << 16) | ((uint32_t)data[position + 3] << 24);
-        position += 4;
-        return true;
-    }
-
-    bool skip(uint8_t wireType) {
-        uint64_t ignored;
-        const uint8_t* bytes;
-        size_t bytesLength;
-        switch (wireType) {
-            case WIRE_VARINT:
-                return readVarint(&ignored);
-            case WIRE_FIXED64:
-                if (position + 8 > length) return false;
-                position += 8;
-                return true;
-            case WIRE_LENGTH_DELIMITED:
-                return readBytes(&bytes, &bytesLength);
-            case WIRE_FIXED32:
-                if (position + 4 > length) return false;
-                position += 4;
-                return true;
-            default:
-                return false;
-        }
-    }
-};
+/** Bit 1 of Data.bitfield mirrors want_response */
+constexpr uint8_t BITFIELD_WANT_RESPONSE = 1 << 1;
 
 } // namespace
 
@@ -371,102 +260,70 @@ bool meshtastic_pki_decrypt(const uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE]
     return ok;
 }
 
-tt::std::vector<uint8_t> meshtastic_encode_data(const MeshtasticData& data) {
-    tt::std::vector<uint8_t> out;
-    writeTag(out, 1, WIRE_VARINT);
-    writeVarint(out, (uint32_t)data.port);
-    writeBytes(out, 2, data.payload.data(), data.payload.size());
-    if (data.wantResponse) {
-        writeTag(out, 3, WIRE_VARINT);
-        writeVarint(out, 1);
+bool meshtastic_encode(const pb_msgdesc_t* fields, const void* message, uint8_t* buffer, size_t capacity, size_t* length) {
+    pb_ostream_t stream = pb_ostream_from_buffer(buffer, capacity);
+    if (!pb_encode(&stream, fields, message)) {
+        return false;
     }
-    if (data.requestId != 0) {
-        writeFixed32(out, 6, data.requestId);
-    }
-    return out;
-}
-
-bool meshtastic_decode_data(const uint8_t* bytes, size_t length, MeshtasticData* data) {
-    ProtobufReader reader(bytes, length);
-    *data = {};
-    bool hasPort = false;
-    while (!reader.atEnd()) {
-        uint32_t field;
-        uint8_t wireType;
-        if (!reader.readField(&field, &wireType)) {
-            return false;
-        }
-        uint64_t value;
-        const uint8_t* fieldBytes;
-        size_t fieldLength;
-        if (field == 1 && wireType == WIRE_VARINT) {
-            if (!reader.readVarint(&value)) return false;
-            data->port = (MeshtasticPort)value;
-            hasPort = true;
-        } else if (field == 2 && wireType == WIRE_LENGTH_DELIMITED) {
-            if (!reader.readBytes(&fieldBytes, &fieldLength)) return false;
-            data->payload.assign(fieldBytes, fieldBytes + fieldLength);
-        } else if (field == 3 && wireType == WIRE_VARINT) {
-            if (!reader.readVarint(&value)) return false;
-            data->wantResponse = value != 0;
-        } else if (field == 6 && wireType == WIRE_FIXED32) {
-            if (!reader.readFixed32(&data->requestId)) return false;
-        } else if (!reader.skip(wireType)) {
-            return false;
-        }
-    }
-    return hasPort;
-}
-
-tt::std::vector<uint8_t> meshtastic_encode_user(const MeshtasticUser& user) {
-    tt::std::vector<uint8_t> out;
-    writeString(out, 1, user.id);
-    writeString(out, 2, user.longName);
-    writeString(out, 3, user.shortName);
-    // hw_model PRIVATE_HW
-    writeTag(out, 5, WIRE_VARINT);
-    writeVarint(out, 255);
-    if (user.publicKey.size() == MESHTASTIC_PUBLIC_KEY_SIZE) {
-        writeBytes(out, 8, user.publicKey.data(), user.publicKey.size());
-    }
-    return out;
-}
-
-bool meshtastic_decode_user(const uint8_t* bytes, size_t length, MeshtasticUser* user) {
-    ProtobufReader reader(bytes, length);
-    *user = {};
-    while (!reader.atEnd()) {
-        uint32_t field;
-        uint8_t wireType;
-        if (!reader.readField(&field, &wireType)) {
-            return false;
-        }
-        const uint8_t* fieldBytes;
-        size_t fieldLength;
-        if (field >= 1 && field <= 3 && wireType == WIRE_LENGTH_DELIMITED) {
-            if (!reader.readBytes(&fieldBytes, &fieldLength)) return false;
-            tt::std::string value(reinterpret_cast<const char*>(fieldBytes), fieldLength);
-            if (field == 1) user->id = value;
-            else if (field == 2) user->longName = value;
-            else user->shortName = value;
-        } else if (field == 8 && wireType == WIRE_LENGTH_DELIMITED) {
-            if (!reader.readBytes(&fieldBytes, &fieldLength)) return false;
-            if (fieldLength == MESHTASTIC_PUBLIC_KEY_SIZE) {
-                user->publicKey.assign(fieldBytes, fieldBytes + fieldLength);
-            }
-        } else if (!reader.skip(wireType)) {
-            return false;
-        }
-    }
+    *length = stream.bytes_written;
     return true;
 }
 
-tt::std::vector<uint8_t> meshtastic_encode_routing_ack() {
-    // Routing { error_reason: NONE }
-    tt::std::vector<uint8_t> out;
-    writeTag(out, 3, WIRE_VARINT);
-    writeVarint(out, 0);
-    return out;
+bool meshtastic_decode(const pb_msgdesc_t* fields, const uint8_t* bytes, size_t length, void* message) {
+    pb_istream_t stream = pb_istream_from_buffer(bytes, length);
+    return pb_decode(&stream, fields, message);
+}
+
+bool meshtastic_wants_response(const meshtastic_Data& data) {
+    return data.want_response || (data.has_bitfield && (data.bitfield & BITFIELD_WANT_RESPONSE) != 0);
+}
+
+namespace {
+
+constexpr auto* CHANNEL_URL_PREFIX = "https://meshtastic.org/e/?add=true#";
+
+/** URL-safe base64 without padding. @return false when it doesn't fit */
+bool toBase64Url(const uint8_t* data, size_t length, char* output, size_t outputSize) {
+    static constexpr char ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    size_t written = 0;
+    for (size_t i = 0; i < length; i += 3) {
+        const uint32_t group = (data[i] << 16) | ((i + 1 < length ? data[i + 1] : 0) << 8) | (i + 2 < length ? data[i + 2] : 0);
+        const size_t characters = (length - i >= 3) ? 4 : (length - i) + 1;
+        for (size_t c = 0; c < characters; c++) {
+            if (written + 1 >= outputSize) {
+                return false;
+            }
+            output[written++] = ALPHABET[(group >> (18 - 6 * c)) & 0x3F];
+        }
+    }
+    if (written >= outputSize) {
+        return false;
+    }
+    output[written] = '\0';
+    return true;
+}
+
+} // namespace
+
+bool meshtastic_build_channel_url(const char* name, const uint8_t* psk, size_t pskLength, char* url, size_t urlSize) {
+    meshtastic_ChannelSet channelSet = meshtastic_ChannelSet_init_zero;
+    meshtastic_ChannelSettings& settings = channelSet.settings[0];
+    if (strlen(name) >= sizeof(settings.name) || pskLength > sizeof(settings.psk.bytes)) {
+        return false;
+    }
+    channelSet.settings_count = 1;
+    strcpy(settings.name, name);
+    memcpy(settings.psk.bytes, psk, pskLength);
+    settings.psk.size = static_cast<pb_size_t>(pskLength);
+
+    uint8_t encoded[meshtastic_ChannelSettings_size + 8];
+    size_t length;
+    const size_t prefixLength = strlen(CHANNEL_URL_PREFIX);
+    if (!meshtastic_encode(meshtastic_ChannelSet_fields, &channelSet, encoded, sizeof(encoded), &length) || urlSize <= prefixLength) {
+        return false;
+    }
+    memcpy(url, CHANNEL_URL_PREFIX, prefixLength);
+    return toBase64Url(encoded, length, url + prefixLength, urlSize - prefixLength);
 }
 
 tt::std::string meshtastic_node_id(uint32_t nodeNum) {

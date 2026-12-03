@@ -3,7 +3,7 @@
 #include <devicetree.h>
 
 #ifndef ESP_PLATFORM
-#include <Simulator.h>
+#include <DeviceMain.h>
 #endif
 
 extern "C" {

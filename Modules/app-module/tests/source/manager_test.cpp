@@ -773,3 +773,71 @@ TEST_CASE("a package listener that removes itself is not called again") {
     CHECK_EQ(app_manager_add_package_listener(selfRemovingListener, &selfRemovingListenerState), ERROR_NONE);
     app_manager_remove_package_listener(selfRemovingListener, &selfRemovingListenerState);
 }
+
+TEST_CASE("app_manager_find_file_handler finds the app that handles an extension") {
+    AppManifest viewer { "test.handler.viewer", "Viewer", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    AppManifest editor { "test.handler.editor", "Editor", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    REQUIRE_EQ(app_manager_add(&viewer), ERROR_NONE);
+    REQUIRE_EQ(app_manager_add(&editor), ERROR_NONE);
+
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.missing", "lua"), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.viewer", ","), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.viewer", ".lua"), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua,"), ERROR_INVALID_ARGUMENT);
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua,txt,c"), ERROR_NONE);
+
+    AppId found {};
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.LUA", &found), ERROR_NONE);
+    CHECK_EQ(std::string(found), "test.handler.viewer");
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.txt", &found), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.c", &found), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard.lua/hello", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.png", &found), ERROR_NOT_FOUND);
+    // Part of a listed extension doesn't match
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.lu", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.cc", &found), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_file_handler("/sdcard/hello.", &found), ERROR_NOT_FOUND);
+
+    // Setting the extensions again replaces them
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua"), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("hello.txt", &found), ERROR_NOT_FOUND);
+
+    // The lowest app id wins, and the other handler takes over when it is removed
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.editor", "md,lua"), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NONE);
+    CHECK_EQ(std::string(found), "test.handler.editor");
+    app_manager_remove("test.handler.editor");
+    CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NONE);
+    CHECK_EQ(std::string(found), "test.handler.viewer");
+
+    // An empty list removes the extensions
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", ""), ERROR_NONE);
+    CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NOT_FOUND);
+
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.viewer", "lua"), ERROR_NONE);
+    app_manager_remove("test.handler.viewer");
+    CHECK_EQ(app_manager_find_file_handler("hello.lua", &found), ERROR_NOT_FOUND);
+}
+
+TEST_CASE("app_start_file starts the handler with the file as its argument") {
+    ensure_fake_loader_registered();
+
+    AppManifest runner { "test.handler.runner", "Runner", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    REQUIRE_EQ(app_manager_add(&runner), ERROR_NONE);
+    REQUIRE_EQ(app_manager_set_file_extensions("test.handler.runner", "lua"), ERROR_NONE);
+
+    AppInstanceId instance_id = 0;
+    CHECK_EQ(app_start_file("/sdcard/hello.txt", &instance_id), ERROR_NOT_FOUND);
+
+    arguments_stashed.store(false, std::memory_order_relaxed);
+    // fake_run() returns right away when it gets one argument
+    REQUIRE_EQ(app_start_file("/sdcard/hello.lua", &instance_id), ERROR_NONE);
+    REQUIRE(wait_for_arguments_stashed(1000));
+    REQUIRE_EQ(last_received_argc, 1);
+    REQUIRE_EQ(last_received_argv.size(), 1u);
+    CHECK_EQ(last_received_argv[0], "/sdcard/hello.lua");
+
+    CHECK(wait_for_state(instance_id, APP_INSTANCE_STATE_STOPPED, 1000));
+    app_manager_remove("test.handler.runner");
+}

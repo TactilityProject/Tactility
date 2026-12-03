@@ -3,6 +3,11 @@
 [MeshCore](https://github.com/meshcore-dev/MeshCore) protocol backend for the mesh service (`mesh-module`).
 It registers itself with `mesh_backend_register()` as `meshcore`.
 
+It runs the official MeshCore library (`Libraries/MeshCore`, a git submodule) without Arduino: `compat/` provides the parts
+of Arduino and its Crypto library that the library uses, on PSA Crypto. The library parses, encrypts, routes and schedules
+packets, including its airtime budget, which follows the duty cycle of the region. The backend connects it to the mesh
+service and keeps the contacts, channels, paths, message retries and telemetry.
+
 Supported:
 
 - Identity: an Ed25519 key pair created on first start and stored in the backend's data directory.
@@ -10,8 +15,9 @@ Supported:
 - Channel messages (`GRP_TXT`): the "Public" channel is preconfigured on a new node. It can be removed, and added again with
   `mesh_set_channel()` and the name "Public" without a key. More channels can be added with `mesh_set_channel()`
   (16-byte keys, or hashtag names without a key).
-- Direct messages (`TXT_MSG`) to and from known contacts, sent as flood packets. Received messages are
-  acknowledged, and acknowledgements of sent messages mark them as delivered.
+- Direct messages (`TXT_MSG`) to and from known contacts, over the path that the contact sent back or set by the user, and
+  flooded otherwise. Received messages are acknowledged, and acknowledgements of sent messages mark them as delivered.
+- Telemetry requests and answers (Cayenne LPP).
 
 This node is a chat node: it does not repeat packets for others.
 
@@ -26,4 +32,4 @@ A radio with `RADIO_MODULATION_ESPNOW` (no LoRa) uses MeshCore's ESP-NOW transpo
 unencrypted broadcast frames on Wi-Fi channel 1 at 20 dBm. It reaches other Tactility and MeshCore ESP-NOW nodes in
 Wi-Fi range, not LoRa nodes.
 
-Not implemented: path learning (direct routing), requests to repeaters and room servers, multi-part messages.
+Not implemented: requests to repeaters and room servers, multi-part messages.

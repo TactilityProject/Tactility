@@ -7,6 +7,7 @@
 
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -72,13 +73,16 @@ TEST_CASE("Meshtastic header round trip") {
 }
 
 TEST_CASE("Meshtastic Data encoding and AES-CTR round trip") {
-    MeshtasticData data;
-    data.port = MeshtasticPort::TextMessage;
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
     const char* text = "hello mesh";
-    data.payload.assign(text, text + strlen(text));
-    data.requestId = 0x12345678;
+    data.payload.size = static_cast<pb_size_t>(strlen(text));
+    memcpy(data.payload.bytes, text, data.payload.size);
+    data.request_id = 0x12345678;
 
-    const auto encoded = meshtastic_encode_data(data);
+    uint8_t encoded[64];
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Data_fields, &data, encoded, sizeof(encoded), &length));
     // portnum = 1, then the payload
     CHECK_EQ(encoded[0], 0x08);
     CHECK_EQ(encoded[1], 0x01);
@@ -88,45 +92,43 @@ TEST_CASE("Meshtastic Data encoding and AES-CTR round trip") {
     const auto key = defaultKey();
     uint8_t ciphertext[64];
     uint8_t plaintext[64];
-    REQUIRE(meshtastic_crypt(key, 42, 0xAABBCCDD, encoded.data(), ciphertext, encoded.size()));
-    CHECK_NE(memcmp(ciphertext, encoded.data(), encoded.size()), 0);
-    REQUIRE(meshtastic_crypt(key, 42, 0xAABBCCDD, ciphertext, plaintext, encoded.size()));
+    REQUIRE(meshtastic_crypt(key, 42, 0xAABBCCDD, encoded, ciphertext, length));
+    CHECK_NE(memcmp(ciphertext, encoded, length), 0);
+    REQUIRE(meshtastic_crypt(key, 42, 0xAABBCCDD, ciphertext, plaintext, length));
 
-    MeshtasticData decoded;
-    REQUIRE(meshtastic_decode_data(plaintext, encoded.size(), &decoded));
-    CHECK_EQ(decoded.port, MeshtasticPort::TextMessage);
-    CHECK_EQ(std::string(decoded.payload.begin(), decoded.payload.end()), text);
-    CHECK_EQ(decoded.requestId, 0x12345678);
+    meshtastic_Data decoded = meshtastic_Data_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_Data_fields, plaintext, length, &decoded));
+    CHECK_EQ(decoded.portnum, meshtastic_PortNum_TEXT_MESSAGE_APP);
+    CHECK_EQ(std::string(reinterpret_cast<const char*>(decoded.payload.bytes), decoded.payload.size), text);
+    CHECK_EQ(decoded.request_id, 0x12345678);
 
     // Decrypting with another packet id yields garbage
-    REQUIRE(meshtastic_crypt(key, 43, 0xAABBCCDD, ciphertext, plaintext, encoded.size()));
-    CHECK_NE(memcmp(plaintext, encoded.data(), encoded.size()), 0);
+    REQUIRE(meshtastic_crypt(key, 43, 0xAABBCCDD, ciphertext, plaintext, length));
+    CHECK_NE(memcmp(plaintext, encoded, length), 0);
+
+    // Too small for the message
+    CHECK_FALSE(meshtastic_encode(meshtastic_Data_fields, &data, encoded, 4, &length));
 }
 
-TEST_CASE("Meshtastic User encoding round trip") {
-    MeshtasticUser user;
-    user.id = meshtastic_node_id(0xDEADBEEF);
-    user.longName = "Tactility";
-    user.shortName = "Tact";
-    CHECK_EQ(user.id, "!deadbeef");
+TEST_CASE("Meshtastic User encoding round trip with a public key") {
+    meshtastic_User user = meshtastic_User_init_zero;
+    strcpy(user.id, meshtastic_node_id(0xDEADBEEF).c_str());
+    strcpy(user.long_name, "Tactility");
+    strcpy(user.short_name, "Tact");
+    user.public_key.size = 32;
+    memset(user.public_key.bytes, 0x5A, 32);
+    CHECK_EQ(std::string(user.id), "!deadbeef");
 
-    const auto encoded = meshtastic_encode_user(user);
-    MeshtasticUser decoded;
-    REQUIRE(meshtastic_decode_user(encoded.data(), encoded.size(), &decoded));
-    CHECK_EQ(decoded.id, "!deadbeef");
-    CHECK_EQ(decoded.longName, "Tactility");
-    CHECK_EQ(decoded.shortName, "Tact");
-}
-
-TEST_CASE("Meshtastic User carries a public key") {
-    MeshtasticUser user;
-    user.id = meshtastic_node_id(1);
-    user.longName = "Tactility";
-    user.publicKey.assign(32, 0x5A);
-    const auto encoded = meshtastic_encode_user(user);
-    MeshtasticUser decoded;
-    REQUIRE(meshtastic_decode_user(encoded.data(), encoded.size(), &decoded));
-    CHECK(decoded.publicKey == user.publicKey);
+    uint8_t encoded[128];
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_User_fields, &user, encoded, sizeof(encoded), &length));
+    meshtastic_User decoded = meshtastic_User_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_User_fields, encoded, length, &decoded));
+    CHECK_EQ(std::string(decoded.id), "!deadbeef");
+    CHECK_EQ(std::string(decoded.long_name), "Tactility");
+    CHECK_EQ(std::string(decoded.short_name), "Tact");
+    REQUIRE_EQ(decoded.public_key.size, 32);
+    CHECK_EQ(memcmp(decoded.public_key.bytes, user.public_key.bytes, 32), 0);
 }
 
 TEST_CASE("X25519 public key matches the RFC 7748 vector") {
@@ -149,23 +151,26 @@ TEST_CASE("Meshtastic public key encryption round trip") {
     REQUIRE(meshtastic_generate_key_pair(&alice));
     REQUIRE(meshtastic_generate_key_pair(&bob));
 
-    MeshtasticData data;
-    data.port = MeshtasticPort::TextMessage;
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
     const char text[] = "direct message";
-    data.payload.assign(text, text + sizeof(text) - 1);
-    const auto encoded = meshtastic_encode_data(data);
+    data.payload.size = sizeof(text) - 1;
+    memcpy(data.payload.bytes, text, data.payload.size);
+    uint8_t encoded[64];
+    size_t encodedLength = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Data_fields, &data, encoded, sizeof(encoded), &encodedLength));
 
     uint8_t frame[256];
-    REQUIRE(meshtastic_pki_encrypt(alice.privateKey, bob.publicKey, 0x1234, 0xAABBCCDD, 0x55667788, encoded.data(), encoded.size(), frame));
+    REQUIRE(meshtastic_pki_encrypt(alice.privateKey, bob.publicKey, 0x1234, 0xAABBCCDD, 0x55667788, encoded, encodedLength, frame));
 
     uint8_t plaintext[256];
-    REQUIRE(meshtastic_pki_decrypt(bob.privateKey, alice.publicKey, 0x1234, 0xAABBCCDD, frame, encoded.size() + MESHTASTIC_PKI_OVERHEAD, plaintext));
-    CHECK_EQ(memcmp(plaintext, encoded.data(), encoded.size()), 0);
+    REQUIRE(meshtastic_pki_decrypt(bob.privateKey, alice.publicKey, 0x1234, 0xAABBCCDD, frame, encodedLength + MESHTASTIC_PKI_OVERHEAD, plaintext));
+    CHECK_EQ(memcmp(plaintext, encoded, encodedLength), 0);
 
     // A different packet id, a wrong key or a changed byte fails the authentication
-    CHECK_FALSE(meshtastic_pki_decrypt(bob.privateKey, alice.publicKey, 0x1235, 0xAABBCCDD, frame, encoded.size() + MESHTASTIC_PKI_OVERHEAD, plaintext));
+    CHECK_FALSE(meshtastic_pki_decrypt(bob.privateKey, alice.publicKey, 0x1235, 0xAABBCCDD, frame, encodedLength + MESHTASTIC_PKI_OVERHEAD, plaintext));
     frame[0] ^= 1;
-    CHECK_FALSE(meshtastic_pki_decrypt(bob.privateKey, alice.publicKey, 0x1234, 0xAABBCCDD, frame, encoded.size() + MESHTASTIC_PKI_OVERHEAD, plaintext));
+    CHECK_FALSE(meshtastic_pki_decrypt(bob.privateKey, alice.publicKey, 0x1234, 0xAABBCCDD, frame, encodedLength + MESHTASTIC_PKI_OVERHEAD, plaintext));
 }
 
 TEST_CASE("a Meshtastic preset either fits the region or is refused") {
@@ -207,4 +212,121 @@ TEST_CASE("ShortTurbo is refused where its bandwidth exceeds the band") {
     CHECK_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, shortTurbo, &profile), ERROR_NOT_SUPPORTED);
     CHECK_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_US_915, RADIO_MODULATION_LORA, shortTurbo, &profile), ERROR_NONE);
     CHECK_EQ(profile.bandwidth, 500000);
+}
+
+TEST_CASE("Meshtastic Position encoding matches the protobuf wire format and round trips") {
+    meshtastic_Position position = meshtastic_Position_init_zero;
+    position.has_latitude_i = true;
+    position.latitude_i = 523731000;
+    position.has_longitude_i = true;
+    position.longitude_i = -48922000;
+    position.has_altitude = true;
+    position.altitude = -3;
+    position.time = 1764600000;
+    uint8_t bytes[64];
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Position_fields, &position, bytes, sizeof(bytes), &length));
+    // latitude_i is sfixed32 field 1: tag 0x0D, then little-endian
+    REQUIRE_GE(length, 5u);
+    CHECK_EQ(bytes[0], 0x0D);
+    CHECK_EQ(bytes[1], 0x38);
+    CHECK_EQ(bytes[4], 0x1F);
+
+    meshtastic_Position decoded = meshtastic_Position_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_Position_fields, bytes, length, &decoded));
+    CHECK(decoded.has_latitude_i);
+    CHECK_EQ(decoded.latitude_i, 523731000);
+    CHECK_EQ(decoded.longitude_i, -48922000);
+    CHECK(decoded.has_altitude);
+    CHECK_EQ(decoded.altitude, -3);
+    CHECK_EQ(decoded.time, 1764600000u);
+
+    // An empty position, as a request sends it, encodes to nothing and has no location
+    const meshtastic_Position empty = meshtastic_Position_init_zero;
+    REQUIRE(meshtastic_encode(meshtastic_Position_fields, &empty, bytes, sizeof(bytes), &length));
+    CHECK_EQ(length, 0u);
+    REQUIRE(meshtastic_decode(meshtastic_Position_fields, bytes, length, &decoded));
+    CHECK_FALSE(decoded.has_latitude_i);
+}
+
+TEST_CASE("Meshtastic Telemetry decodes the device and environment metrics of firmware") {
+    // time, device_metrics { battery_level: 87, voltage: 4.1 }
+    const uint8_t device[] = { 0x0D, 0xC0, 0x5A, 0x2D, 0x69, 0x12, 0x07, 0x08, 0x57, 0x15, 0x33, 0x33, 0x83, 0x40 };
+    meshtastic_Telemetry telemetry = meshtastic_Telemetry_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_Telemetry_fields, device, sizeof(device), &telemetry));
+    REQUIRE_EQ(telemetry.which_variant, meshtastic_Telemetry_device_metrics_tag);
+    CHECK_EQ(telemetry.variant.device_metrics.battery_level, 87u);
+    CHECK_EQ(telemetry.variant.device_metrics.voltage, doctest::Approx(4.1f));
+
+    // environment_metrics { temperature: 21.5, relative_humidity: 40, barometric_pressure: 1013.25 }
+    const uint8_t environment[] = { 0x1A, 0x0F, 0x0D, 0x00, 0x00, 0xAC, 0x41, 0x15, 0x00, 0x00, 0x20, 0x42, 0x1D, 0x00, 0x50, 0x7D, 0x44 };
+    telemetry = meshtastic_Telemetry_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_Telemetry_fields, environment, sizeof(environment), &telemetry));
+    REQUIRE_EQ(telemetry.which_variant, meshtastic_Telemetry_environment_metrics_tag);
+    CHECK_EQ(telemetry.variant.environment_metrics.temperature, doctest::Approx(21.5f));
+    CHECK_EQ(telemetry.variant.environment_metrics.relative_humidity, doctest::Approx(40.0f));
+    CHECK_EQ(telemetry.variant.environment_metrics.barometric_pressure, doctest::Approx(1013.25f));
+
+    // A request is an empty device_metrics, which firmware answers
+    meshtastic_Telemetry request = meshtastic_Telemetry_init_zero;
+    request.which_variant = meshtastic_Telemetry_device_metrics_tag;
+    uint8_t requestBytes[16];
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Telemetry_fields, &request, requestBytes, sizeof(requestBytes), &length));
+    REQUIRE_EQ(length, 2u);
+    CHECK_EQ(requestBytes[0], 0x12);
+    CHECK_EQ(requestBytes[1], 0x00);
+}
+
+TEST_CASE("Meshtastic Data asks for a response with want_response or the bitfield") {
+    const uint8_t bitfield[] = { 0x08, 0x03, 0x12, 0x00, 0x48, 0x02 };
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_Data_fields, bitfield, sizeof(bitfield), &data));
+    CHECK_EQ(data.portnum, meshtastic_PortNum_POSITION_APP);
+    CHECK(meshtastic_wants_response(data));
+    const uint8_t mqttOnly[] = { 0x08, 0x43, 0x12, 0x00, 0x48, 0x01 };
+    data = meshtastic_Data_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_Data_fields, mqttOnly, sizeof(mqttOnly), &data));
+    CHECK_EQ(data.portnum, meshtastic_PortNum_TELEMETRY_APP);
+    CHECK_FALSE(meshtastic_wants_response(data));
+}
+
+TEST_CASE("a Meshtastic channel URL carries the channel as a ChannelSet that the apps add") {
+    uint8_t psk[32];
+    for (size_t i = 0; i < sizeof(psk); i++) {
+        psk[i] = static_cast<uint8_t>(i * 7 + 1);
+    }
+    char url[256];
+    REQUIRE(meshtastic_build_channel_url("Family", psk, sizeof(psk), url, sizeof(url)));
+    const std::string prefix = "https://meshtastic.org/e/?add=true#";
+    REQUIRE_EQ(std::string(url).substr(0, prefix.size()), prefix);
+
+    // URL-safe base64 without padding
+    const std::string encoded = std::string(url).substr(prefix.size());
+    CHECK_EQ(encoded.find_first_of("+/="), std::string::npos);
+    const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::vector<uint8_t> bytes;
+    uint32_t buffer = 0;
+    int bits = 0;
+    for (const char character : encoded) {
+        const size_t value = alphabet.find(character);
+        REQUIRE_NE(value, std::string::npos);
+        buffer = (buffer << 6) | static_cast<uint32_t>(value);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            bytes.push_back(static_cast<uint8_t>(buffer >> bits));
+        }
+    }
+
+    meshtastic_ChannelSet channelSet = meshtastic_ChannelSet_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_ChannelSet_fields, bytes.data(), bytes.size(), &channelSet));
+    REQUIRE_EQ(channelSet.settings_count, 1);
+    CHECK_EQ(std::string(channelSet.settings[0].name), "Family");
+    REQUIRE_EQ(channelSet.settings[0].psk.size, sizeof(psk));
+    CHECK_EQ(memcmp(channelSet.settings[0].psk.bytes, psk, sizeof(psk)), 0);
+
+    // Meshtastic channel names have at most 11 characters, and the URL must fit
+    CHECK_FALSE(meshtastic_build_channel_url("A long channel", psk, sizeof(psk), url, sizeof(url)));
+    CHECK_FALSE(meshtastic_build_channel_url("Family", psk, sizeof(psk), url, 60));
 }

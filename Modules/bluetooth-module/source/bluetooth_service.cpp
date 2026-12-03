@@ -11,6 +11,7 @@
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
+#include <tactility/device_listener.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/bluetooth_hid_device.h>
 #include <tactility/drivers/bluetooth_midi.h>
@@ -39,7 +40,13 @@ struct BluetoothService {
     Thread* thread = nullptr;
     // Guards thread and thread_active
     Mutex thread_mutex {};
+    // Guards attaching and detaching the device, which happen on the service thread and on device events
+    Mutex attach_mutex {};
     bool thread_active = false;
+    // Set while the service is stopped, so late device events don't attach a device. Guarded by attach_mutex.
+    bool stopped = false;
+    // Makes the thread handle the radio state it found already on. Set before the thread starts.
+    bool sync_radio_state = false;
     std::atomic<bool> running {false};
     // Set when the radio was turned on through the service. Other apps can use the radio without the service interfering.
     std::atomic<bool> managed {false};
@@ -339,6 +346,13 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
 
 static int32_t thread_main(void* context) {
     auto* data = static_cast<BluetoothService*>(context);
+    if (data->sync_radio_state) {
+        data->sync_radio_state = false;
+        BtEvent on_event {};
+        on_event.type = BT_EVENT_RADIO_STATE_CHANGED;
+        on_event.radio_state = BT_RADIO_STATE_ON;
+        on_bluetooth_event(data, on_event);
+    }
     while (data->running.load()) {
         task_event_group_wait_any(&data->event_group, nullptr, THREAD_POLL_INTERVAL);
         if (!data->running.load()) {
@@ -427,6 +441,7 @@ static void* create_service(const ServiceManifest* /*manifest*/) {
     if (data != nullptr) {
         mutex_construct(&data->mutex);
         mutex_construct(&data->thread_mutex);
+        mutex_construct(&data->attach_mutex);
     }
     return data;
 }
@@ -435,6 +450,7 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* context) 
     auto* data = static_cast<BluetoothService*>(context);
     mutex_destruct(&data->mutex);
     mutex_destruct(&data->thread_mutex);
+    mutex_destruct(&data->attach_mutex);
     tt::deleteObject(data);
 }
 
@@ -448,15 +464,17 @@ static void release_resources(BluetoothService* data) {
     data->device = nullptr;
 }
 
-static error_t on_start(ServiceInstance* /*instance*/, void* context) {
-    auto* data = static_cast<BluetoothService*>(context);
-
-    Device* device = nullptr;
-    if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &device) != ERROR_NONE) {
-        LOG_W(TAG, "No Bluetooth device found");
-        return ERROR_NONE;
-    }
+/** Starts using a Bluetooth device. The device is referenced. Call with attach_mutex held. */
+static error_t attach_device(BluetoothService* data, Device* device) {
     data->device = device;
+    // State of a previous attachment doesn't apply to this one
+    data->managed = false;
+    data->auto_scan_enabled = false;
+    data->auto_scan_pending = false;
+    mutex_lock(&data->mutex);
+    data->hid_host_connected = false;
+    data->scan_results.clear();
+    mutex_unlock(&data->mutex);
 
     task_event_group_construct(&data->event_group);
     if (task_event_group_claim_bit(&data->event_group, &data->stop_bit) != ERROR_NONE) {
@@ -473,9 +491,12 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
     // Runs here instead of after boot, so the radio comes up before Wi-Fi does. Both bring up the same co-processor
     // transport on boards with ESP-Hosted, and doing it concurrently makes both fail.
     data->running = true;
+    BtRadioState radio_state = BT_RADIO_STATE_OFF;
     if (bluetooth_settings_get_enable()) {
         LOG_I(TAG, "Auto-enabling Bluetooth");
         data->managed = true;
+        // Enabling a radio that is on already causes no event
+        data->sync_radio_state = bluetooth_get_radio_state(device, &radio_state) == ERROR_NONE && radio_state == BT_RADIO_STATE_ON;
         if (bluetooth_set_radio_enabled(device, true) != ERROR_NONE) {
             LOG_E(TAG, "Failed to enable Bluetooth radio");
         } else if (!start_thread(data)) {
@@ -483,21 +504,80 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
             data->managed = false;
             bluetooth_set_radio_enabled(device, false);
         }
+    } else if (bluetooth_get_radio_state(device, &radio_state) == ERROR_NONE && radio_state == BT_RADIO_STATE_ON) {
+        // A radio that is on already (e.g. of the host OS) has events too, but it isn't managed: no automatic scans
+        if (!start_thread(data)) {
+            data->running = false;
+            release_resources(data);
+            return ERROR_RESOURCE;
+        }
     }
 
     service = data;
     return ERROR_NONE;
 }
 
-static void on_stop(ServiceInstance* /*instance*/, void* context) {
-    auto* data = static_cast<BluetoothService*>(context);
+/** Call with attach_mutex held */
+static void detach_device(BluetoothService* data) {
     if (data->device == nullptr) {
         return;
     }
-
     service = nullptr;
     stop_thread(data);
     release_resources(data);
+}
+
+// A device that is probed starts after the service, and can stop and start again
+static void on_device_event(Device* device, DeviceEvent event, void* context) {
+    auto* data = static_cast<BluetoothService*>(context);
+    if (device_get_type(device) != &BLUETOOTH_TYPE) {
+        return;
+    }
+    mutex_lock(&data->attach_mutex);
+    if (event == DEVICE_EVENT_STARTED && !data->stopped && data->device == nullptr && device_get(device) == ERROR_NONE) {
+        LOG_I(TAG, "Bluetooth device %s started", device->name);
+        attach_device(data, device);
+    } else if (event == DEVICE_EVENT_STOPPING && data->device == device) {
+        detach_device(data);
+    }
+    mutex_unlock(&data->attach_mutex);
+}
+
+static error_t on_start(ServiceInstance* /*instance*/, void* context) {
+    auto* data = static_cast<BluetoothService*>(context);
+    device_listener_add(on_device_event, data);
+
+    error_t result = ERROR_NONE;
+    mutex_lock(&data->attach_mutex);
+    data->stopped = false;
+    // The device can have attached through its event already
+    Device* device = nullptr;
+    if (data->device == nullptr) {
+        if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &device) == ERROR_NONE) {
+            result = attach_device(data, device);
+        } else {
+            LOG_I(TAG, "No Bluetooth device yet");
+        }
+    }
+    mutex_unlock(&data->attach_mutex);
+
+    // The service manager doesn't call on_stop() for a failed start
+    if (result != ERROR_NONE) {
+        device_listener_remove(on_device_event, data);
+        mutex_lock(&data->attach_mutex);
+        data->stopped = true;
+        mutex_unlock(&data->attach_mutex);
+    }
+    return result;
+}
+
+static void on_stop(ServiceInstance* /*instance*/, void* context) {
+    auto* data = static_cast<BluetoothService*>(context);
+    device_listener_remove(on_device_event, data);
+    mutex_lock(&data->attach_mutex);
+    data->stopped = true;
+    detach_device(data);
+    mutex_unlock(&data->attach_mutex);
 }
 
 // endregion
@@ -626,16 +706,18 @@ const ServiceManifest bluetooth_service_manifest = {
 };
 
 void bluetooth_service_for_each_scan_result(void* context, bool (*on_peer)(const BluetoothPeer* peer, void* context)) {
-    if (service == nullptr) {
+    // The service object outlives a detach, which only clears the pointer
+    BluetoothService* current = service;
+    if (current == nullptr) {
         return;
     }
-    mutex_lock(&service->mutex);
-    for (const auto& peer : service->scan_results) {
+    mutex_lock(&current->mutex);
+    for (const auto& peer : current->scan_results) {
         if (!on_peer(&peer, context)) {
             break;
         }
     }
-    mutex_unlock(&service->mutex);
+    mutex_unlock(&current->mutex);
 }
 
 void bluetooth_service_for_each_paired_peer(void* context, bool (*on_peer)(const BluetoothPeer* peer, void* context)) {

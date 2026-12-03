@@ -121,6 +121,8 @@ error_t package_manifest_parse_v2(const std::map<std::string, std::string>& prop
     AppManifestBinding& binding = out_bindings[0];
     AppManifest& manifest = binding.manifest;
 
+    binding.extensions[0] = '\0';
+
     // v2 predates the "binary" key - the single app always installs as bin/<platform>/app.{elf,so}.
     if (!app_package_manifest_copy_bounded(binding.binary, sizeof(binding.binary), "app")) {
         LOG_E(TAG, "Binary name too long");

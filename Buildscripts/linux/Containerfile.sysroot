@@ -1,0 +1,28 @@
+# The libraries and headers that Linux builds link against: Debian bookworm of the target architecture.
+# Built by build-linux.sh with --platform linux/<architecture> (emulated with qemu when it isn't the host's).
+FROM docker.io/library/debian:bookworm
+
+ARG DEBIAN_ARCH
+ARG TRIPLET
+
+# Some container engines ignore the platform, and the build would silently link against the wrong libraries
+RUN test "$(dpkg --print-architecture)" = "${DEBIAN_ARCH}" \
+    || { echo "The image is for $(dpkg --print-architecture), not ${DEBIAN_ARCH}"; exit 1; }
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libc6-dev linux-libc-dev \
+        libasound2-dev libpulse-dev libpipewire-0.3-dev \
+        libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev \
+        libwayland-dev libdecor-0-dev \
+        libdrm-dev libgbm-dev libegl-dev libgles-dev libgl-dev \
+        libdbus-1-dev libudev-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Only the headers, the libraries and the dynamic loader
+RUN mkdir -p /out/usr/lib /out/usr/share \
+    && cp -a /usr/include /out/usr/ \
+    && cp -a /usr/lib/${TRIPLET} /out/usr/lib/ \
+    && cp -a /usr/share/pkgconfig /out/usr/share/ \
+    && for loader in /usr/lib/ld-linux-*.so.* /usr/lib64/ld-linux-*.so.*; do \
+        if [ -e "$loader" ]; then cp -a --parents "$loader" /out; fi; \
+    done

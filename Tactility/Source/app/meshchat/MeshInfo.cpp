@@ -21,6 +21,7 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/toolbar.h>
 
+#include <cstring>
 #include <string>
 
 namespace tt::app::meshchat {
@@ -48,6 +49,15 @@ void buildLines(tt::std::vector<tt::std::string>& lines) {
     auto add = [&lines](const ::std::string& line) { lines.push_back(line.c_str()); };
     add(format(tr("Status: {}"), { mesh_state_to_string(info.state) }));
     add(format(tr("Network: {}"), { info.backend }));
+    // The key of this node is part of the URI that other mesh apps scan to add it
+    char uri[256];
+    if (mesh_get_contact_uri(nullptr, uri, sizeof(uri)) == ERROR_NONE) {
+        constexpr auto* KEY_PARAMETER = "public_key=";
+        if (const char* key = strstr(uri, KEY_PARAMETER)) {
+            key += strlen(KEY_PARAMETER);
+            add(format(tr("Public key: {}"), { ::std::string(key, strcspn(key, "&")) }));
+        }
+    }
     add(format(tr("Region: {}"), { radio_region_to_string(info.region) }));
     if (info.radio.frequency > 0) {
         // Integer math, because printing floats needs a lot of stack

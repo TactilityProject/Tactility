@@ -47,6 +47,22 @@ error_t app_start_context_from_id(const char* id, AppStartContext* out_context) 
     return ERROR_NONE;
 }
 
+error_t app_start_file(const char* path, AppInstanceId* out_app_instance_id) {
+    AppId app_id {};
+    error_t error = app_manager_find_file_handler(path, &app_id);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    AppStartContext context;
+    error = app_start_context_from_id(app_id, &context);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    const char* const argv[] = { path };
+    app_start_context_set_arguments_ext(&context, 1, argv);
+    return app_start_with_context(&context, out_app_instance_id);
+}
+
 void app_start_context_set_stack(AppStartContext* context, AppStackConfig stack) {
     context->stack = stack;
 }

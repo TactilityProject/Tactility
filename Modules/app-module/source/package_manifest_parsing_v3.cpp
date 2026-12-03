@@ -146,6 +146,20 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
         }
     }
 
+    // <index>.extensions (optional): comma-separated file extensions the app opens
+    out_binding.extensions[0] = '\0';
+    auto extensions_iterator = properties.find(prefix + "extensions");
+    if (extensions_iterator != properties.end()) {
+        if (!app_package_manifest_is_valid_extension_list(extensions_iterator->second)) {
+            LOG_E(TAG, "Invalid %sextensions", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+        if (!app_package_manifest_copy_bounded(out_binding.extensions, sizeof(out_binding.extensions), extensions_iterator->second)) {
+            LOG_E(TAG, "%sextensions too long", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+    }
+
     out_manifest.category = APP_CATEGORY_USER;
 
     return ERROR_NONE;

@@ -1,0 +1,28 @@
+/dts-v1/;
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/linux_gpio.h>
+#include <bindings/networkmanager_wifi.h>
+#include <bindings/bluez_bluetooth.h>
+
+/ {
+	model = "Linux Desktop";
+	compatible = "root";
+
+	// The Raspberry Pi header pins (BCM numbering). Absent on machines without this chip.
+	gpio0 {
+		compatible = "posix,linux-gpio";
+		gpio-count = <28>;
+		path = "/dev/gpiochip0";
+	};
+
+	// Absent when the host has no NetworkManager or no WiFi
+	wifi0 {
+		compatible = "freedesktop,networkmanager-wifi";
+	};
+
+	// Absent when the host has no BlueZ or no Bluetooth adapter
+	bluetooth0 {
+		compatible = "bluez,bluetooth";
+	};
+};

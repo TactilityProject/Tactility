@@ -306,13 +306,10 @@ void updateFirmwareWidgets(Context* ctx) {
                 : i18n::format(tr("Version {}, built on {}"), { snapshot.release.version, formatDate(snapshot.release.created) });
             if (canInstall(snapshot)) {
                 action = tr("Update");
-            } else if (snapshot.installSupported) {
+            } else {
                 // Only a full install writes the partition table and sizes that the release needs
                 detail += "\n";
                 detail += tr("This update needs a full install with the web flasher.");
-            } else {
-                detail += "\n";
-                detail += tr("Install this update with the web flasher.");
             }
             break;
         case firmwareupdate::Status::Installing:
@@ -427,7 +424,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_grow(wrapper, 1);
     lv_obj_set_style_pad_row(wrapper, LV_DPX(8), LV_STATE_DEFAULT);
 
-    createFirmwareCard(wrapper, ctx);
+    // Without OTA there is nothing to check or install here
+    if (ctx->snapshot.installSupported) {
+        createFirmwareCard(wrapper, ctx);
+    }
     createRepositoriesCard(wrapper, ctx);
 }
 
@@ -654,10 +654,12 @@ int32_t appMain(int argc, char* argv[]) {
         return -1;
     }
 
-    firmwareupdate::requestCheck(false);
-    offerRestart(&ctx);
-    explainIncompatible(&ctx);
-    explainNotPublished(&ctx);
+    if (ctx.snapshot.installSupported) {
+        firmwareupdate::requestCheck(false);
+        offerRestart(&ctx);
+        explainIncompatible(&ctx);
+        explainNotPublished(&ctx);
+    }
 
     bool shouldClose = false;
     while (!shouldClose) {
@@ -716,9 +718,11 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
 
-        offerRestart(&ctx);
-        explainIncompatible(&ctx);
-        explainNotPublished(&ctx);
+        if (ctx.snapshot.installSupported) {
+            offerRestart(&ctx);
+            explainIncompatible(&ctx);
+            explainNotPublished(&ctx);
+        }
 
         AppEvent event {};
         while (app_event_poll(&appEvents, &event) == ERROR_NONE) {

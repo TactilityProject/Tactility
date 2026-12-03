@@ -3,10 +3,117 @@
 
 #include <app/install.h>
 
+#include <tactility/paths.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+/** A ustar archive with the files, in their order. A name that ends with '/' is a directory. */
+std::string make_tar(const std::vector<std::pair<std::string, std::string>>& files) {
+    std::string archive;
+    for (const auto& [name, content] : files) {
+        const bool directory = name.back() == '/';
+        char header[512] = {};
+        strncpy(header, name.c_str(), 99);
+        snprintf(header + 100, 8, "%07o", directory ? 0755 : 0644);
+        snprintf(header + 108, 8, "%07o", 0);
+        snprintf(header + 116, 8, "%07o", 0);
+        snprintf(header + 124, 12, "%011o", static_cast<unsigned>(content.size()));
+        snprintf(header + 136, 12, "%011o", 0);
+        header[156] = directory ? '5' : '0';
+        memcpy(header + 257, "ustar", 6);
+        memcpy(header + 263, "00", 2);
+        // The checksum is calculated with the checksum field as spaces
+        memset(header + 148, ' ', 8);
+        unsigned checksum = 0;
+        for (const char byte : header) {
+            checksum += static_cast<unsigned char>(byte);
+        }
+        snprintf(header + 148, 8, "%06o", checksum);
+        archive.append(header, sizeof(header));
+        archive += content;
+        archive.append((512 - content.size() % 512) % 512, '\0');
+    }
+    // The end of the archive, padded like tar does
+    archive.append(1024, '\0');
+    archive.append((10240 - archive.size() % 10240) % 10240, '\0');
+    return archive;
+}
+
+/** A scratch directory as the root path */
+struct ScratchRoot {
+    std::string path;
+
+    ScratchRoot() {
+        char pattern[] = "/tmp/app_install_test_XXXXXX";
+        REQUIRE(mkdtemp(pattern) != nullptr);
+        path = pattern;
+        paths_set_root_path_override(path.c_str());
+    }
+
+    ~ScratchRoot() {
+        paths_set_root_path_override(nullptr);
+        std::filesystem::remove_all(path);
+    }
+};
+
+constexpr auto* MANIFEST =
+    "manifest.version=0.3\n"
+    "id=test.platform\n"
+    "version.name=1.0.0\n"
+    "version.code=1\n"
+    "target.sdk=0.8.0\n"
+    "target.platforms=all\n"
+    "app.0.id=test.platform.app\n"
+    "app.0.name=App\n"
+    "app.0.binary=main\n";
+
+}
+
 TEST_CASE("app_install counts the started installs") {
     const uint32_t before = app_install_get_started_count();
     CHECK_FALSE(app_install_is_active());
     CHECK_NE(app_install("/nonexistent/package.app"), ERROR_NONE);
     CHECK_FALSE(app_install_is_active());
     CHECK_EQ(app_install_get_started_count(), before + 1);
+}
+
+void write_package(const std::string& path, const std::string& archive) {
+    FILE* file = fopen(path.c_str(), "wb");
+    REQUIRE(file != nullptr);
+    fwrite(archive.data(), 1, archive.size(), file);
+    fclose(file);
+}
+
+TEST_CASE("app_install refuses a package without binaries for this platform") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    write_package(package_path, make_tar({
+        { "manifest.properties", MANIFEST },
+        { "bin/other-platform/main.so", "binary" },
+    }));
+
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
+    // The extracted package is removed again
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
+}
+
+TEST_CASE("app_install refuses a package with an empty directory for this platform") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    write_package(package_path, make_tar({
+        { "manifest.properties", MANIFEST },
+        { "bin/" TACTILITY_POSIX_PLATFORM "/", "" },
+        { "bin/other-platform/main.so", "binary" },
+    }));
+
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
 }

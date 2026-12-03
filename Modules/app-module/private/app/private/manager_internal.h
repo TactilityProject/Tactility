@@ -26,6 +26,9 @@ error_t app_manager_start_internal(const struct AppStartContext* context, AppIns
  */
 bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* package_id);
 
+/** Registers the AppManifestBinding::extensions of an app that was added with app_manager_add(). */
+void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding);
+
 #ifdef __cplusplus
 }
 #endif

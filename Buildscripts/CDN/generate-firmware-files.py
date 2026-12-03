@@ -4,7 +4,10 @@ import os
 import sys
 from dataclasses import dataclass, asdict
 import json
+import hashlib
 import shutil
+import tarfile
+import zipfile
 
 VERBOSE = False
 DEVICES_FOLDER = "Devices"
@@ -44,6 +47,17 @@ class OtaManifest:
     file: str
     size: int
     layoutId: str
+
+@dataclass
+class ArchiveManifest:
+    """A build for a computer: one zip, with no flashing"""
+    name: str
+    version: str
+    gitCommit: str
+    created: int
+    file: str
+    size: int
+    sha256: str
 
 @dataclass
 class DeviceIndex:
@@ -147,7 +161,6 @@ def process_device(in_path: str, out_path: str, device_directory: str, device_id
     with open(flasher_args_path) as json_data:
         flasher_args = json.load(json_data)
         flash_files = flasher_args["flash_files"]
-        app_file = flasher_args["app"]["file"]
         device_vendor = get_property_or_exit(device_properties, "general", "vendor")
         device_name = get_property_or_exit(device_properties, "general", "name")
         manifest = Manifest(
@@ -164,9 +177,8 @@ def process_device(in_path: str, out_path: str, device_directory: str, device_id
         )
         for offset in flash_files:
             flash_file_entry = flash_files[offset]
-            flash_file_entry_name = os.path.basename(flash_file_entry)
             in_flash_file_path = os.path.join(in_device_binaries_path, flash_file_entry)
-            out_flash_file_name = get_app_file_name(device_id, build_info, app_file) if flash_file_entry == app_file else f"{device_id}-{flash_file_entry_name}"
+            out_flash_file_name = get_build_file_name(device_id, build_info, flash_file_entry)
             out_flash_file_path = os.path.join(out_path, out_flash_file_name)
             if VERBOSE:
                 print(f"Copying {in_flash_file_path} -> {out_flash_file_path}")
@@ -203,10 +215,10 @@ def read_build_info(in_device_binaries_path: str) -> dict:
     with open(build_info_path) as build_info_file:
         return json.load(build_info_file)
 
-def get_app_file_name(device_id: str, build_info: dict, app_file: str) -> str:
-    """Every build has an app image name of its own, so a manifest that a device read before the next publish still refers to its own image"""
+def get_build_file_name(device_id: str, build_info: dict, file: str) -> str:
+    """Every build has file names of its own, so a manifest that was read before the next publish still refers to the files of its own build"""
     build_id = build_info["gitCommit"][:12] or str(build_info["created"])
-    return f"{device_id}-{build_id}-{os.path.basename(app_file)}"
+    return f"{device_id}-{build_id}-{os.path.basename(file)}"
 
 def write_ota_manifest(in_device_binaries_path: str, out_path: str, device_id: str, flasher_args: dict, build_info: dict, version: str):
     """The OTA manifest tells a device which app image of this build it can download to update itself"""
@@ -216,13 +228,85 @@ def write_ota_manifest(in_device_binaries_path: str, out_path: str, device_id: s
         version=version,
         gitCommit=build_info["gitCommit"],
         created=build_info["created"],
-        file=get_app_file_name(device_id, build_info, app_file),
+        file=get_build_file_name(device_id, build_info, app_file),
         size=os.path.getsize(app_file_path),
         layoutId=read_partition_table_md5(os.path.join(in_device_binaries_path, flasher_args["partition-table"]["file"]))
     )
     with open(os.path.join(out_path, f"{device_id}-ota.json"), 'w') as ota_manifest_file:
         json.dump(asdict(ota_manifest), ota_manifest_file, indent=2)
 
+
+# The builds for computers: artifact name prefix -> (device id prefix, display name)
+ARCHIVE_ARTIFACTS = {
+    "Simulator-": ("simulator-", "Tactility Simulator"),
+    "LinuxDesktop-": ("linux-desktop-", "Tactility for Linux"),
+}
+
+def is_executable(file_name: str) -> bool:
+    return file_name == "Tactility" or file_name.endswith(".sh")
+
+def write_zip_entry(archive: zipfile.ZipFile, name: str, data: bytes, executable: bool):
+    """Artifacts of GitHub drop file permissions, so the executables are marked again"""
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = (0o755 if executable else 0o644) << 16
+    archive.writestr(info, data)
+
+def write_zip_directory(archive: zipfile.ZipFile, name: str):
+    info = zipfile.ZipInfo(f"{name}/", date_time=(1980, 1, 1, 0, 0, 0))
+    info.external_attr = (0o40755 << 16) | 0x10
+    archive.writestr(info, b"")
+
+def create_archive(in_artifact_path: str, archive_path: str, root_name: str):
+    """Zips an artifact folder, or the tarball inside it, into a single folder named root_name"""
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        tarballs = [name for name in os.listdir(in_artifact_path) if name.endswith(".tar.gz")]
+        if tarballs:
+            with tarfile.open(os.path.join(in_artifact_path, tarballs[0])) as tarball:
+                members = [member for member in tarball.getmembers() if "/" in member.name]
+                for member in sorted(members, key=lambda member: member.name):
+                    # The tarball has its own top folder
+                    relative = member.name.split("/", 1)[1]
+                    if member.isdir():
+                        write_zip_directory(archive, f"{root_name}/{relative}")
+                    elif member.isfile():
+                        write_zip_entry(archive, f"{root_name}/{relative}", tarball.extractfile(member).read(), member.mode & 0o100 != 0)
+            return
+        for directory, directory_names, file_names in os.walk(in_artifact_path):
+            directory_names.sort()
+            for file_name in sorted(file_names):
+                file_path = os.path.join(directory, file_name)
+                with open(file_path, "rb") as file:
+                    relative = os.path.relpath(file_path, in_artifact_path)
+                    write_zip_entry(archive, f"{root_name}/{relative}", file.read(), is_executable(file_name))
+            # An empty folder (e.g. data/) is kept
+            for directory_name in directory_names:
+                if not os.listdir(os.path.join(directory, directory_name)):
+                    relative = os.path.relpath(os.path.join(directory, directory_name), in_artifact_path)
+                    write_zip_directory(archive, f"{root_name}/{relative}")
+
+def process_archive(in_path: str, out_path: str, artifact_directory: str, artifact_prefix: str, version: str, git_commit: str):
+    """The manifest <device id>.json of a build for a computer, with the zip that it refers to, e.g. simulator-linux-x86_64"""
+    device_prefix, display_name = ARCHIVE_ARTIFACTS[artifact_prefix]
+    platform = artifact_directory.removeprefix(artifact_prefix)
+    device_id = f"{device_prefix}{platform}"
+    # Named like the firmware files, so that the uploader keeps the files of older builds apart and cleans them up
+    file_name = f"{device_id}-{git_commit[:12]}-Tactility.zip"
+    archive_path = os.path.join(out_path, file_name)
+    create_archive(os.path.join(in_path, artifact_directory), archive_path, f"Tactility-{device_id}")
+    with open(archive_path, "rb") as archive:
+        sha256 = hashlib.sha256(archive.read()).hexdigest()
+    manifest = ArchiveManifest(
+        name=f"{display_name} ({platform.replace('-', ' ')})",
+        version=version,
+        gitCommit=git_commit,
+        created=int(datetime.now(UTC).timestamp()),
+        file=file_name,
+        size=os.path.getsize(archive_path),
+        sha256=sha256
+    )
+    with open(os.path.join(out_path, f"{device_id}.json"), "w") as manifest_file:
+        json.dump(asdict(manifest), manifest_file, indent=2)
 
 def get_git_commit_hash():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode('ascii').strip()
@@ -240,7 +324,12 @@ def main(in_path: str, out_path: str, version: str):
         gitCommit=get_git_commit_hash(),
         devices=[]
     )
+    git_commit = get_git_commit_hash()
     for artifact_directory in artifact_directories:
+        archive_prefix = next((prefix for prefix in ARCHIVE_ARTIFACTS if artifact_directory.startswith(prefix)), None)
+        if archive_prefix is not None:
+            process_archive(in_path, out_path, artifact_directory, archive_prefix, version, git_commit)
+            continue
         # Only Tactility-<device> artifacts are firmwares: SDK, tools and tt artifacts are published elsewhere
         if artifact_directory.endswith("-symbols") or artifact_directory.endswith(".bin") or not artifact_directory.startswith("Tactility-"):
             continue

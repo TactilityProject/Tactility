@@ -1,5 +1,5 @@
 #include "SimulatorProfile.h"
-#include "drivers/sdl_display.h"
+#include <sdl/sdl_display.h>
 
 #include <app/manager.h>
 
@@ -18,25 +18,6 @@
 #include <cstring>
 
 constexpr auto* TAG = "Simulator";
-
-extern "C" {
-
-extern Driver sdl_display_driver;
-extern Driver sdl_backlight_driver;
-extern Driver sdl_audio_driver;
-extern Driver sdl_touch_driver;
-extern Driver sdl_keyboard_driver;
-
-static Driver* const simulator_drivers[] = {
-    &sdl_display_driver,
-    &sdl_backlight_driver,
-    &sdl_audio_driver,
-    &sdl_touch_driver,
-    &sdl_keyboard_driver,
-    nullptr
-};
-
-}
 
 // These devices have no real bus to attach to (SDL has no notion of one), but every non-root
 // device is still expected to have a parent (see Device::parent) - they're parented to root once
@@ -149,7 +130,7 @@ Module simulator_module = {
     .name = "simulator",
     .start = start,
     .stop = stop,
-    .drivers = simulator_drivers,
+    .drivers = nullptr,
     .symbols = nullptr,
     .internal = nullptr
 };

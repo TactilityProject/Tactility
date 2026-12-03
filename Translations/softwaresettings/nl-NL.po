@@ -21,9 +21,6 @@ msgstr "{} repositories"
 msgid "{} from {}"
 msgstr "{} van {}"
 
-msgid "Install this update with the web flasher."
-msgstr "Installeer deze update met de webflasher."
-
 msgid "Couldn't check for updates."
 msgstr "Controleren op updates is mislukt."
 

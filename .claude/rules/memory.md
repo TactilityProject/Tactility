@@ -1,6 +1,6 @@
 # Memory: Keep State Out of Internal RAM
 
-Internal RAM is scarce, especially without PSRAM. Allocate state with external RAM as the desired capability. Without PSRAM it falls back to internal RAM automatically.
+See ADR 0003 and ADR 0017 for the decisions. Allocate state with external RAM as the desired capability. Without PSRAM it falls back to internal RAM automatically.
 
 - Don't use file-scope or function-local `static` variables for state of more than ~64 bytes, or that hold buffers or containers.
 - Bundle the state in a `struct` and allocate it with `memory_alloc_with_policy()` and `MEMORY_CAPABILITY_EXTERNAL`.
@@ -18,6 +18,8 @@ Internal RAM is scarce, especially without PSRAM. Allocate state with external R
   They prefer external RAM. For other types use `tt::OptExternalAllocator<T>` (`<TactilityCpp/Allocator.h>`).
 - Large buffers in functions with small stacks go on the heap. Don't share a static buffer between callers that can run at the same time.
 
-Stays in internal RAM: `const` data (flash), DMA buffers, interrupt handler data, code that runs with the flash cache off, task stacks, and the mutex that guards lazy allocation.
+Stays in internal RAM: `const` data (flash), DMA buffers, interrupt handler data, code that runs with the flash cache off, and the mutex that guards lazy allocation.
+
+Task stacks prefer external RAM. File operations run on the `file_ops` task (`<tactility/file_ops.h>`), or on a temporary task with a stack in internal RAM that only exists while the file operations run (ADR 0017).
 
 Find large globals with `nm -S --size-sort -C -l <elf>`. Only `.data` and `.bss` count, `const` tables are in flash.

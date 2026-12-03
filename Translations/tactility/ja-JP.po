@@ -168,6 +168,9 @@ msgstr "Tactilityのアップデートがあります"
 msgid "Version {} is ready to install"
 msgstr "バージョン {} をインストールできます"
 
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "バージョン {} は install.tactilityproject.org からインストールしてください"
+
 msgid "Emoji"
 msgstr "絵文字"
 

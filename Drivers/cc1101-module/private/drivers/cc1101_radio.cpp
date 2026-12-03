@@ -631,6 +631,14 @@ void Cc1101Radio::doTransmit() {
     auto tx = popNextQueuedTx();
     auto& radio = parts->radio;
 
+    // The sync word was found, so a packet is coming in. Transmitting would discard it, so the sender decides when to try again.
+    if ((radio.getPacketStatus() & CC1101_PKTSTATUS_SFD) != 0) {
+        LOG_I(TAG, "TX id=%d: receiving a packet", (int)tx.id);
+        resumeReceive = true;
+        radio_tx_event_emit(settings.device, tx.id, RADIO_TRANSMISSION_STATE_CHANNEL_BUSY);
+        return;
+    }
+
     // The chip is still in RX from doListen(), so the channel can be sampled before transmitting
     if (!waitForClearChannel()) {
         if (isThreadInterrupted()) {
@@ -689,7 +697,9 @@ void Cc1101Radio::doTransmit() {
 bool Cc1101Radio::doListen() {
     auto& radio = parts->radio;
 
-    const int16_t rc = radio.startReceive();
+    // A packet that held back a transmission is still coming in
+    const int16_t rc = resumeReceive ? RADIOLIB_ERR_NONE : radio.startReceive();
+    resumeReceive = false;
     if (rc != RADIOLIB_ERR_NONE) {
         LOG_E(TAG, "Error starting RX, RadioLib returned %hi", rc);
         // Still wait, so a queued TX or a stop request is serviced instead of spinning

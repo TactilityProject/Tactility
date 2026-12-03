@@ -67,6 +67,8 @@ struct Context {
     ViewMode mode = ViewMode::Channels;
     /** The tab that Inspect returns to */
     ViewMode lastTab = ViewMode::Channels;
+    /** A tab was selected with keys or a trackball, so the focus stays on the tabs when the widgets are rebuilt */
+    ::std::atomic<bool> focusTabs { false };
     /** Written by the LVGL thread before it signals openBit */
     ::std::atomic<int32_t> openIndex = 0;
     /** Signaled after a selection dialog stores its result and originating kind. */
@@ -204,6 +206,8 @@ void onSettingsPressed(lv_event_t* event) { signalBit(event, &Context::settingsB
 void onTabChanged(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     ctx->selectedTab = lvgl_tabs_get_selected(lv_event_get_current_target_obj(event));
+    lv_indev_t* indev = lv_indev_active();
+    ctx->focusTabs = indev != nullptr && lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER;
     task_event_group_signal(ctx->eventGroup, ctx->tabBit);
 }
 
@@ -265,13 +269,22 @@ void createTabsHeader(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(close, LV_FLEX_FLOW_ROW);
     auto* closeButton = createHeaderButton(close, LVGL_ICON_SHARED_CLOSE, onBackPressed, ctx);
     lvgl_grid_navigation_add(close);
-    lvgl_grid_navigation_focus_without_touch(close, closeButton);
 
     ctx->tabs = lvgl_tabs_create(header);
     lvgl_tabs_set_mode(ctx->tabs, LVGL_TABS_MODE_WRAP);
-    lvgl_tabs_add_tab(ctx->tabs, tr("Channels"));
-    lvgl_tabs_add_tab(ctx->tabs, tr("Contacts"));
+    lv_obj_t* tabButtons[] = {
+        lvgl_tabs_add_tab(ctx->tabs, tr("Channels")),
+        lvgl_tabs_add_tab(ctx->tabs, tr("Contacts")),
+    };
     lvgl_tabs_set_selected(ctx->tabs, static_cast<uint32_t>(ctx->mode));
+    if (ctx->focusTabs && ctx->mode != ViewMode::Inspect) {
+        // Also with a touchscreen, as the keys were used
+        lv_obj_update_layout(ctx->tabs);
+        lv_group_focus_obj(ctx->tabs);
+        lv_gridnav_set_focused(ctx->tabs, tabButtons[static_cast<size_t>(ctx->mode)], LV_ANIM_OFF);
+    } else {
+        lvgl_grid_navigation_focus_without_touch(close, closeButton);
+    }
     updateTabBadges(ctx);
     lv_obj_add_event_cb(ctx->tabs, onTabChanged, LV_EVENT_VALUE_CHANGED, ctx);
 
@@ -930,6 +943,7 @@ int32_t appMain(int argc, char* argv[]) {
             const auto tab = static_cast<ViewMode>(ctx.selectedTab.load());
             if (tab != ctx.mode) {
                 setMode(&ctx, tab);
+                ctx.focusTabs = false;
             }
         }
         if (flags & ctx.addBit) {

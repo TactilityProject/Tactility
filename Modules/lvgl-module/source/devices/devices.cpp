@@ -31,6 +31,9 @@
 // Lines per draw buffer from lvgl.drawBufferLines in device.properties, 0 for a tenth of the vertical resolution
 #ifdef CONFIG_TT_LVGL_DRAW_BUFFER_LINES
 constexpr uint16_t DRAW_BUFFER_LINES = CONFIG_TT_LVGL_DRAW_BUFFER_LINES;
+#elif !defined(ESP_PLATFORM)
+// Memory is plentiful on POSIX, and a full height buffer draws a frame in one flush
+constexpr uint16_t DRAW_BUFFER_LINES = UINT16_MAX;
 #else
 constexpr uint16_t DRAW_BUFFER_LINES = 0;
 #endif
