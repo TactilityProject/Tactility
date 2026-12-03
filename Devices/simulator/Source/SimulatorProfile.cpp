@@ -37,8 +37,10 @@ static const Profile PROFILES[PROFILE_COUNT] = {
     { "LilyGO T-Deck", 320, 240, 143, false, 14, 40, 60, 1.0f, 1.0f, false, true, true },
     { "LilyGO T-Lora Pager", 480, 222, 227, false, 16, 40, 0, 1.0f, 0.0f, false, true, false },
     { "M5Stack Cardputer", 240, 135, 139, false, 14, 20, 0, 1.0f, 1.0f, false, true, false },
+    { "M5Stack PaperS3", 540, 960, 235, true, 24, 100, 100, 1.0f, 1.0f, true, false, true },
     { "M5Stack Tab5",  1280, 720, 294, true, 29, 100, 100, 1.0f, 1.0f, false, true, true },
     { "Sixrig myPuter", 928, 272, 250, false, 24, 40, 60, 1.0f, 1.0f, false, true, true },
+    { "Waveshare ESP32-S3-ePaper-3.97", 800, 480, 235, false, 24, 100, 100, 1.0f, 1.0f, true, false, false },
 };
 
 static size_t activeProfileIndex = 0;
