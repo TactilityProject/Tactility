@@ -6,8 +6,6 @@
 ## Higher Priority
 
 - Notification sounds and vibration
-- Add a "Use Cases" and/or "For Professionals" to main website
-  Target groups: Technicians, Tinkerers, Gamers
 
 ## Medium Priority
 
