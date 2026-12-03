@@ -156,6 +156,23 @@ struct AppStreamBinding {
  */
 error_t app_manager_stop(AppInstanceId app_instance_id);
 
+/**
+ * Resolves an instance id to the manifest id of the app it was started from.
+ *
+ * Use this instead of app_manager_get_topmost_app_id() when a component needs its own app's
+ * identity: the topmost app can change while a dialog or another instance is started, while the
+ * instance id is stable for the lifetime of the task.
+ *
+ * @param[in] app_instance_id the instance id (see app_scheduler_current_app_id())
+ * @param[out] buffer always NULL-terminated on return, even on failure (empty string if
+ * @a buffer_size == 0 - nothing is written in that case; otherwise at least "" is written)
+ * @retval ERROR_NOT_FOUND the instance is unknown, or it has no manifest (a location-only start)
+ * @retval ERROR_BUFFER_OVERFLOW @a buffer_size is too small to hold the id (including the NULL
+ * terminator)
+ * @retval ERROR_NONE on success
+ */
+error_t app_manager_get_app_id(AppInstanceId app_instance_id, char* buffer, size_t buffer_size);
+
 /** @return the instance's current state, or APP_INSTANCE_STATE_STOPPED if the id is unknown. */
 AppInstanceState app_manager_get_state(AppInstanceId app_instance_id);
 
