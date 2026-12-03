@@ -23,6 +23,7 @@
 #include <tactility/memory.h>
 
 #include <Tactility/app/TileGrid.h>
+#include <Tactility/i18n/AppNames.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 #include <Tactility/app/setup/Setup.h>
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
@@ -75,8 +76,9 @@ struct Context {
 
 void collectItems(lv_obj_t* grid, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
-    // The theme changed since the icons were rasterized: the file operations task rasterizes them again, then the grid is rebuilt
-    const bool appIconsOutdated = !areAppIconsCurrent();
+    // The theme changed since the icons were rasterized, or the locale since the app names were read: the file operations
+    // task loads them again, then the grid is rebuilt
+    const bool appIconsOutdated = !areAppIconsCurrent() || !i18n::areAppNamesCurrent();
     const bool settingsIconsOutdated = areSettingsIconsLoaded() && !areSettingsIconsCurrent();
     if (appIconsOutdated || settingsIconsOutdated) {
         // Only set, never cleared: a package change from the listener can arrive at the same time

@@ -67,8 +67,8 @@ constexpr AppTranslation APP_TRANSLATIONS[] = {
     { "tactility.wifimanage", { "wifimanage" } },
 };
 
-/** The standby screen is shown by a service */
-constexpr const char* PERMANENT_DOMAINS[] = { "standbysettings" };
+/** The standby screen is shown by a service, the names of the built-in apps by notifications */
+constexpr const char* PERMANENT_DOMAINS[] = { "standbysettings", "apps" };
 
 /**
  * A domain is never closed, so a pointer that getAppDomain() returned stays valid while other tasks use it. Without users it

@@ -244,3 +244,57 @@ error_t app_package_manifest_parse_module_binaries(const char* path, std::vector
     }
     return ERROR_NONE;
 }
+
+error_t package_manifest_find_localised_name(const std::map<std::string, std::string>& properties, const std::string& app_id, const std::string& locale, std::string& out_name) {
+    // Only V3 has the "app.<index>." blocks
+    const auto version = properties.find("manifest.version");
+    if (version == properties.end() || version->second != "0.3" || locale.empty()) {
+        return ERROR_NOT_FOUND;
+    }
+
+    // The block of the app: "app.<index>.id=<app id>"
+    std::string prefix;
+    for (const auto& [key, value] : properties) {
+        if (value != app_id || key.size() <= 7 || !key.starts_with("app.") || !key.ends_with(".id")) {
+            continue;
+        }
+        const auto index = key.substr(4, key.size() - 7);
+        if (app_package_manifest_validate_string(index, [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
+            prefix = key.substr(0, key.size() - 2);
+            break;
+        }
+    }
+    if (prefix.empty()) {
+        return ERROR_NOT_FOUND;
+    }
+
+    // The exact locale ("de-DE"), then the language ("de")
+    auto iterator = properties.find(prefix + "name." + locale);
+    const auto separator = locale.find('-');
+    if (iterator == properties.end() && separator != std::string::npos) {
+        iterator = properties.find(prefix + "name." + locale.substr(0, separator));
+    }
+    if (iterator == properties.end()) {
+        return ERROR_NOT_FOUND;
+    }
+
+    if (!app_manifest_localised_name_is_valid(iterator->second.c_str())) {
+        LOG_W(TAG, "Invalid %s", iterator->first.c_str());
+        return ERROR_INVALID_ARGUMENT;
+    }
+    out_name = iterator->second;
+    return ERROR_NONE;
+}
+
+error_t app_package_manifest_get_localised_name(const char* path, const char* app_id, const char* locale, char* out_name, size_t out_name_size) {
+    std::map<std::string, std::string> properties;
+    if (!load_properties(path, properties)) {
+        return ERROR_NOT_FOUND;
+    }
+    std::string name;
+    const error_t result = package_manifest_find_localised_name(properties, app_id, locale, name);
+    if (result != ERROR_NONE) {
+        return result;
+    }
+    return app_package_manifest_copy_bounded(out_name, out_name_size, name) ? ERROR_NONE : ERROR_BUFFER_OVERFLOW;
+}

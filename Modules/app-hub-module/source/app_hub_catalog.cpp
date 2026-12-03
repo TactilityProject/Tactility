@@ -46,8 +46,26 @@ const char* app_hub_catalog_get_official_url() {
     return BASE_URL;
 }
 
-std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page) {
+std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page, const std::string& locale) {
+    if (!locale.empty()) {
+        return tt::string::format("%s/%s/list-%s-%s-%ld.json", base_url.c_str(), get_version_without_postfix().c_str(), app_hub_catalog_get_platform(), locale.c_str(), static_cast<long>(page));
+    }
     return tt::string::format("%s/%s/list-%s-%ld.json", base_url.c_str(), get_version_without_postfix().c_str(), app_hub_catalog_get_platform(), static_cast<long>(page));
+}
+
+std::string app_hub_catalog_pick_locale(const std::vector<std::string>& locales, const char* locale) {
+    if (locale == nullptr || locale[0] == '\0') {
+        return "";
+    }
+    const std::string_view tag(locale);
+    if (std::ranges::find(locales, tag) != locales.end()) {
+        return std::string(tag);
+    }
+    const auto language = tag.substr(0, tag.find('-'));
+    if (std::ranges::find(locales, language) != locales.end()) {
+        return std::string(language);
+    }
+    return "";
 }
 
 std::string app_hub_catalog_get_download_url(const std::string& base_url, const std::string& file) {
@@ -116,7 +134,36 @@ static bool parse_entry(const cJSON* object, AppHubCatalogEntry& entry) {
         read_string(object, "description", entry.short_description);
 }
 
-static bool parse_details(const cJSON* object, AppHubCatalogDetails& details) {
+/**
+ * Replace a value with its translation in an optional object of locale to translation
+ * @return false when the translations aren't an object of strings
+ */
+static bool translate(const cJSON* object, const char* key, const char* locale, std::string& value) {
+    const cJSON* translations = cJSON_GetObjectItemCaseSensitive(object, key);
+    if (translations == nullptr) {
+        return true;
+    }
+    if (!cJSON_IsObject(translations)) {
+        LOG_E(TAG, "%s is not an object", key);
+        return false;
+    }
+    std::vector<std::string> locales;
+    const cJSON* item;
+    cJSON_ArrayForEach(item, translations) {
+        if (!cJSON_IsString(item)) {
+            LOG_E(TAG, "%s has an item that is not a string", key);
+            return false;
+        }
+        locales.emplace_back(item->string);
+    }
+    const std::string picked = app_hub_catalog_pick_locale(locales, locale);
+    if (!picked.empty()) {
+        value = cJSON_GetObjectItemCaseSensitive(translations, picked.c_str())->valuestring;
+    }
+    return true;
+}
+
+static bool parse_details(const cJSON* object, AppHubCatalogDetails& details, const char* locale) {
     // Optional: absent when the app has no such requirement
     if (cJSON_HasObjectItem(object, "requiresDeviceId") && !read_string_array(object, "requiresDeviceId", details.requires_device_id)) {
         return false;
@@ -128,7 +175,8 @@ static bool parse_details(const cJSON* object, AppHubCatalogDetails& details) {
         read_string(object, "appVersionName", details.version_name) &&
         read_string(object, "targetSdk", details.target_sdk) &&
         read_string(object, "file", details.file) &&
-        read_string_array(object, "targetPlatforms", details.target_platforms);
+        read_string_array(object, "targetPlatforms", details.target_platforms) &&
+        translate(object, "appDescriptionTranslations", locale, details.description);
 }
 
 static std::unique_ptr<char[]> read_file(const char* path) {
@@ -290,12 +338,24 @@ bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path
     return (fclose(file) == 0) && success;
 }
 
-bool app_hub_catalog_read_details(const char* json_path, AppHubCatalogDetails& details) {
+bool app_hub_catalog_read_locales(const char* json_path, std::vector<std::string>& locales) {
+    locales.clear();
     cJSON* json = parse_file(json_path);
     if (json == nullptr) {
         return false;
     }
-    const bool success = parse_details(json, details);
+    // Optional: only present when the repository has translated lists
+    const bool success = !cJSON_HasObjectItem(json, "locales") || read_string_array(json, "locales", locales);
+    cJSON_Delete(json);
+    return success;
+}
+
+bool app_hub_catalog_read_details(const char* json_path, AppHubCatalogDetails& details, const char* locale) {
+    cJSON* json = parse_file(json_path);
+    if (json == nullptr) {
+        return false;
+    }
+    const bool success = parse_details(json, details, locale);
     cJSON_Delete(json);
     return success;
 }

@@ -244,3 +244,66 @@ TEST_CASE("package manifest v3: invalid extensions reject the manifest") {
         CHECK_EQ(parse(properties, package), ERROR_INVALID_ARGUMENT);
     }
 }
+
+TEST_CASE("package manifest: a translated name is found for the locale, then for the language") {
+    auto properties = minimal_v3_properties();
+    properties["app.0.name.de-DE"] = "Uhr";
+    properties["app.0.name.ja"] = "時計";
+    std::string name;
+    REQUIRE_EQ(package_manifest_find_localised_name(properties, "test.package.app", "de-DE", name), ERROR_NONE);
+    CHECK_EQ(name, "Uhr");
+    REQUIRE_EQ(package_manifest_find_localised_name(properties, "test.package.app", "ja-JP", name), ERROR_NONE);
+    CHECK_EQ(name, "時計");
+    CHECK_EQ(package_manifest_find_localised_name(properties, "test.package.app", "fr-FR", name), ERROR_NOT_FOUND);
+    CHECK_EQ(package_manifest_find_localised_name(properties, "other.app", "de-DE", name), ERROR_NOT_FOUND);
+}
+
+TEST_CASE("package manifest: a translated name belongs to its own app") {
+    auto properties = minimal_v3_properties();
+    properties["app.1.id"] = "test.package.second";
+    properties["app.1.name"] = "Second";
+    properties["app.1.binary"] = "second";
+    properties["app.1.name.de-DE"] = "Zweite";
+    std::string name;
+    CHECK_EQ(package_manifest_find_localised_name(properties, "test.package.app", "de-DE", name), ERROR_NOT_FOUND);
+    REQUIRE_EQ(package_manifest_find_localised_name(properties, "test.package.second", "de-DE", name), ERROR_NONE);
+    CHECK_EQ(name, "Zweite");
+}
+
+TEST_CASE("package manifest: translated names don't change how the manifest parses") {
+    auto properties = minimal_v3_properties();
+    properties["app.0.name.de-DE"] = "Uhr";
+    properties["name.de-DE"] = "Uhr";
+    PackageManifest package {};
+    AppManifestBinding bindings[1] {};
+    REQUIRE_EQ(package_manifest_parse_v3(properties, package, bindings, 1), ERROR_NONE);
+    CHECK_EQ(package.app_manifest_count, 1);
+    CHECK_EQ(std::string(bindings[0].manifest.name), "App");
+}
+
+TEST_CASE("package manifest: an invalid translated name is rejected") {
+    auto properties = minimal_v3_properties();
+    std::string name;
+    for (const char* value : { "", "Tab\tName", "\xC3", "\xC0\xAF", "\xED\xA0\x80", "123456789012345678901234567890123" }) {
+        CAPTURE(value);
+        properties["app.0.name.de-DE"] = value;
+        CHECK_EQ(package_manifest_find_localised_name(properties, "test.package.app", "de-DE", name), ERROR_INVALID_ARGUMENT);
+    }
+}
+
+TEST_CASE("app manifest: translated names may have any printable character") {
+    CHECK(app_manifest_localised_name_is_valid("Réveil"));
+    CHECK(app_manifest_localised_name_is_valid("시계"));
+    CHECK(app_manifest_localised_name_is_valid("Rechner (Pro)"));
+    CHECK(app_manifest_localised_name_is_valid("😀"));
+    // 11 characters of 3 bytes: 33 bytes
+    CHECK_FALSE(app_manifest_localised_name_is_valid("時時時時時時時時時時時"));
+}
+
+TEST_CASE("package manifest: translated names are only read from V3 manifests") {
+    auto properties = minimal_v3_properties();
+    properties["manifest.version"] = "0.2";
+    properties["app.0.name.de-DE"] = "Uhr";
+    std::string name;
+    CHECK_EQ(package_manifest_find_localised_name(properties, "test.package.app", "de-DE", name), ERROR_NOT_FOUND);
+}

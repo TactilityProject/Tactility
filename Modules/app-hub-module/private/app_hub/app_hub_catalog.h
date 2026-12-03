@@ -52,10 +52,26 @@ using AppHubCatalogAccept = bool (*)(const AppHubCatalogEntry& entry, void* cont
 bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count, int32_t repository = 0, AppHubCatalogAccept accept = nullptr, void* context = nullptr);
 
 /**
- * Read the details file of an app
+ * Read which translated lists a repository has, from a page of its untranslated list
+ * @param[out] locales the locales of the translated lists, empty when there are none
  * @return false when the JSON is invalid
  */
-bool app_hub_catalog_read_details(const char* json_path, AppHubCatalogDetails& details);
+bool app_hub_catalog_read_locales(const char* json_path, std::vector<std::string>& locales);
+
+/**
+ * Pick the translated list for a locale
+ * @param[in] locales the locales of the translated lists
+ * @param[in] locale the locale of the device, e.g. "de-DE"
+ * @return the locale ("de-DE"), else its language ("de"), else an empty string for the untranslated list
+ */
+std::string app_hub_catalog_pick_locale(const std::vector<std::string>& locales, const char* locale);
+
+/**
+ * Read the details file of an app
+ * @param[in] locale the locale to translate the description to, when the details have a translation for it or its language, or NULL
+ * @return false when the JSON is invalid
+ */
+bool app_hub_catalog_read_details(const char* json_path, AppHubCatalogDetails& details, const char* locale = nullptr);
 
 /** @return true to continue, false to stop */
 using AppHubCatalogVisitor = bool (*)(const AppHubCatalogEntry& entry, void* context);
@@ -86,9 +102,10 @@ const char* app_hub_catalog_get_official_url();
 
 /**
  * @param[in] base_url the base URL of a repository, without a trailing slash
+ * @param[in] locale a locale from app_hub_catalog_pick_locale() for the translated list, or an empty string
  * @return the URL of a page of the catalog list with the apps for this device's platform, numbered from 1
  */
-std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page);
+std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page, const std::string& locale = "");
 
 /** @return the URL of a file that the catalog links to, e.g. a list page, details file, icon or package */
 std::string app_hub_catalog_get_download_url(const std::string& base_url, const std::string& file);

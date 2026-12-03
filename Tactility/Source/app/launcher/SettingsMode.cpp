@@ -1,4 +1,5 @@
 #include <Tactility/app/launcher/LauncherMode.h>
+#include <Tactility/i18n/AppNames.h>
 
 #include <app/manager.h>
 #include <app/manifest.h>
@@ -117,7 +118,7 @@ std::vector<TileGridItem> collectItems() {
             // The glyph is shown until the icons are loaded
             bool recolor = false;
             const lv_image_dsc_t* image = settingsIcon(manifest.id, &recolor);
-            items.push_back({ manifest.id, getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, false, image, recolor });
+            items.push_back({ manifest.id, i18n::getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, false, image, recolor });
         }
     }
     // Sorted by the translated names

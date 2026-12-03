@@ -28,7 +28,10 @@ struct LauncherMode {
 /** Reads the favourites from their file into memory. File operation, see <tactility/file_ops.h>. */
 void loadFavourites(void* context);
 
-/** Rasterizes the icon.svg of every installed package into memory. File operation, see <tactility/file_ops.h>. */
+/**
+ * Rasterizes the icon.svg of every installed package into memory, and reads the translated names of their apps (see
+ * <Tactility/i18n/AppNames.h>). File operation, see <tactility/file_ops.h>.
+ */
 void loadPackageIcons(void* context);
 
 /** Rasterizes the icons of the settings apps into memory, once. File operation, see <tactility/file_ops.h>. */
@@ -55,9 +58,6 @@ bool areSettingsIconsCurrent();
  * @param[out] recolor true when the icon is single colour and should be painted in the theme's icon colour
  */
 const lv_image_dsc_t* defaultAppIcon(bool* recolor);
-
-/** @return the name of the app, which is translated for the built-in apps. Doesn't read files. */
-const char* getAppName(const ::AppManifest& manifest);
 
 extern const LauncherMode APPS_MODE;
 extern const LauncherMode SETTINGS_MODE;
