@@ -11,6 +11,7 @@ add_executable(LvglModuleTests EXCLUDE_FROM_ALL
     ${PROJECT_SOURCE_DIR}/../source/widgets/badge.cpp
     ${PROJECT_SOURCE_DIR}/../source/widgets/statusline.cpp
     ${PROJECT_SOURCE_DIR}/../source/grid_navigation.cpp
+    ${PROJECT_SOURCE_DIR}/../source/devices/pointer.cpp
     ${PROJECT_SOURCE_DIR}/../source/fonts.c
     ${PROJECT_SOURCE_DIR}/../source/svg.c
     # LVGL allocates through the kernel

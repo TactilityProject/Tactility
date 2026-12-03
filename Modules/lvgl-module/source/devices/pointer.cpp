@@ -367,6 +367,23 @@ int8_t lvgl_pointer_get_slot_index(lv_indev_t* indev) {
     return -1;
 }
 
+uint8_t lvgl_pointer_get_touches(lv_indev_t* indev, struct LvglPointerTouch* out_touches, uint8_t max_count) {
+    struct LvglPointerPool* pool = lvgl_pointer_pool_from_indev(indev);
+    if (pool == NULL || out_touches == NULL) {
+        return 0;
+    }
+    // LVGL's processed state and point per slot, not the pool's own tracking: the pool can be a round ahead of LVGL
+    uint8_t count = 0;
+    for (uint8_t slot = 0; slot < pool->slot_count && count < max_count; slot++) {
+        lv_indev_t* slot_indev = pool->slot_indev[slot];
+        if (lv_indev_get_state(slot_indev) != LV_INDEV_STATE_PRESSED) continue;
+        out_touches[count].slot = slot;
+        lv_indev_get_point(slot_indev, &out_touches[count].point);
+        count++;
+    }
+    return count;
+}
+
 // Removes every slot indev belonging to the same pool as `indev` (a partial pool removal isn't a
 // case that comes up: apps ask for "the pointer device" and get every slot back from
 // lvgl_pointer_add(), so they hold either all of a pool's indevs or none).
