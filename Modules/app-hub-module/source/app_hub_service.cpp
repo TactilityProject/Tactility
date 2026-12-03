@@ -537,6 +537,13 @@ error_t refreshRepository(const Repository& repository, int32_t index, tt::std::
         const std::string url = app_hub_catalog_get_page_url(repository.url.c_str(), page, listLocale);
         const error_t error = download(url.c_str(), getCertificate(repository.official), downloadPath, &state->workerEvents, state->stopBit);
         if (error != ERROR_NONE) {
+            // A translated list that fails before any of its apps were added falls back to the untranslated list
+            if (error == ERROR_RESOURCE && page == 1 && !listLocale.empty()) {
+                LOG_W(TAG, "Falling back to the untranslated list of %s", repository.url.c_str());
+                listLocale.clear();
+                page = 0;
+                continue;
+            }
             return error;
         }
         if (checkLocales) {

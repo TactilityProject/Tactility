@@ -16,6 +16,12 @@ static error_t start(Device* device) {
         LOG_E(TAG, "Invalid ocv-capacity-points");
         return ERROR_INVALID_ARGUMENT;
     }
+    if (config->ocv_capacity_points_length == 0 &&
+        (config->ocv_capacity_curve == nullptr ||
+         !battery_curve_is_valid(config->ocv_capacity_curve->points, config->ocv_capacity_curve->points_length))) {
+        LOG_E(TAG, "Invalid ocv-capacity-curve");
+        return ERROR_INVALID_ARGUMENT;
+    }
     return ERROR_NONE;
 }
 
