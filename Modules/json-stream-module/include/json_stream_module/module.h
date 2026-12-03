@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-extern struct Module cjson_module;
+extern struct Module json_stream_module;
 
 #ifdef __cplusplus
 }

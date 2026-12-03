@@ -39,7 +39,6 @@ list(APPEND REQUIRES_LIST
     binfont-module
     lodepng-module
     c-symbols-module
-    cjson-module
     cpp-symbols-module
     crypt-module
     development-module
@@ -47,6 +46,7 @@ list(APPEND REQUIRES_LIST
     gps-module
     graphics-module
     http-module
+    json-stream-module
     localisation-module
     location-module
     mbedtls-module
@@ -106,7 +106,6 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         esp_http_client
         esp-tls
         esp_wifi
-        espressif__cjson
         nvs_flash
         spiffs
         vfs
@@ -125,7 +124,6 @@ else ()
         platform-posix
         app-posix-module
         freertos_kernel
-        cJSON
         lvgl
     )
 

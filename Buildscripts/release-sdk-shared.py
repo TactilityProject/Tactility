@@ -65,6 +65,10 @@ def map_copy(mappings, target_base):
 
 # Headers and licenses of libraries that a module exposes from outside its own directory
 MODULE_EXTRA_MAPPINGS = {
+    'json-stream-module': [
+        {'src': 'Libraries/json-stream/include/json/*.h', 'dst': 'Modules/json-stream-module/include/json/'},
+        {'src': 'Libraries/json-stream/LICENSE', 'dst': 'Modules/json-stream-module/LICENSE-json-stream.txt'},
+    ],
     'nanopb-module': [
         {'src': 'Libraries/nanopb/pb*.h', 'dst': 'Modules/nanopb-module/include/'},
         {'src': 'Libraries/nanopb/LICENSE.txt', 'dst': 'Modules/nanopb-module/LICENSE-nanopb.txt'},

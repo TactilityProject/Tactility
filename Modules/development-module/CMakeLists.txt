@@ -9,7 +9,7 @@ list(APPEND REQUIRES_LIST
     app-module
     service-module
     crypt-module
-    cjson-module
+    json-stream-module
     mbedtls
 )
 

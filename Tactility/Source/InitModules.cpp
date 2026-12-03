@@ -25,7 +25,6 @@
 #endif
 #include <binfont/module.h>
 #include <c_symbols/module.h>
-#include <cjson_symbols/module.h>
 #include <coreutils/module.h>
 #include <cpp_symbols/module.h>
 #include <development/remote_access.h>
@@ -36,6 +35,7 @@
 #include <gps_meshtastic/module.h>
 #include <graphics/module.h>
 #include <http/module.h>
+#include <json_stream_module/module.h>
 #include <lodepng/module.h>
 #include <nanopb_module/module.h>
 #include <localisation/module.h>
@@ -56,7 +56,6 @@ void initModules() {
 
     // C/C++/Posix symbols
     check(module_ensure_started(&c_symbols_module) == ERROR_NONE);
-    check(module_ensure_started(&cjson_module) == ERROR_NONE);
 #if TT_IS_POSIX or defined(ESP_PLATFORM) // esp-idf supports certain posix symbols
     check(module_ensure_started(&posix_symbols_module) == ERROR_NONE);
 #endif
@@ -66,6 +65,7 @@ void initModules() {
     check(module_ensure_started(&pthread_module) == ERROR_NONE);
     // Other libraries
     check(module_ensure_started(&http_module) == ERROR_NONE);
+    check(module_ensure_started(&json_stream_module) == ERROR_NONE);
     check(module_ensure_started(&localisation_module) == ERROR_NONE);
     check(module_ensure_started(&graphics_module) == ERROR_NONE);
     check(module_ensure_started(&lodepng_module) == ERROR_NONE);
