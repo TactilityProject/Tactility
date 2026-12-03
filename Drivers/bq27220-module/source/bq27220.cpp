@@ -32,13 +32,14 @@ extern "C" {
 
 // region PowerSupplyApi (power-supply child device)
 
-static bool supports_property(Device*, PowerSupplyProperty property) {
+static bool supports_property(Device* device, PowerSupplyProperty property) {
     switch (property) {
         case POWER_SUPPLY_PROP_CURRENT:
         case POWER_SUPPLY_PROP_VOLTAGE:
         case POWER_SUPPLY_PROP_CAPACITY:
-        case POWER_SUPPLY_PROP_IS_CHARGING:
             return true;
+        case POWER_SUPPLY_PROP_IS_CHARGING:
+            return !GET_PARENT_CONFIG(device)->disable_charging_status;
         default:
             return false;
     }
@@ -74,6 +75,9 @@ static error_t get_property(Device* device, PowerSupplyProperty property, PowerS
             return ERROR_NONE;
         }
         case POWER_SUPPLY_PROP_IS_CHARGING: {
+            if (config->disable_charging_status) {
+                return ERROR_NOT_SUPPORTED;
+            }
             uint16_t status = 0;
             if (i2c_controller_register16le_get(i2c, config->address, BQ27220_REG_BATTERY_STATUS, &status, I2C_TIMEOUT) != ERROR_NONE) {
                 return ERROR_NOT_FOUND;

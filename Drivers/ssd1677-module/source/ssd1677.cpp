@@ -119,6 +119,26 @@ static constexpr uint32_t COALESCE_MS = 30;
 static constexpr uint32_t IDLE_POWER_DOWN_MS = 3000;
 static constexpr uint32_t RETRY_DELAY_MS = 1000;
 
+// SSD2677: same 800x480 panel, but a 2 bpp data format and OTP waveforms selected by temperature.
+static constexpr uint32_t SSD2677_BUSY_TIMEOUT_MS = 30000;
+static constexpr uint16_t SSD2677_RESET_LOW_MS = 20;
+static constexpr uint16_t SSD2677_RESET_HIGH_MS = 10;
+static constexpr size_t MONO_ROW_BYTES = PANEL_WIDTH / 8;
+static constexpr size_t MONO_SIZE = MONO_ROW_BYTES * PANEL_HEIGHT;
+static constexpr size_t SSD2677_STREAM_IN_BYTES = 512;
+static constexpr size_t SSD2677_STREAM_OUT_BYTES = SSD2677_STREAM_IN_BYTES * 2;
+
+enum class PanelModel : uint8_t {
+    SSD1677,
+    SSD2677,
+};
+
+enum class Ssd2677RefreshMode : uint8_t {
+    FULL,
+    PARTIAL,
+    GRAY4,
+};
+
 // Pixels that rested for minutes keep faint traces of what they showed, which only a flash removes. Tactility calls
 // refresh() after the user stopped using the device. Content that changes without input gets a refresh from the
 // driver once it was quiet for AUTO_REFRESH_QUIET_MS, at most every MINIMAL_AUTO_REFRESH_INTERVAL_MS.
@@ -173,6 +193,10 @@ struct Ssd1677Internal {
     int pin_busy;
     int pin_cs;
     uint8_t rotation;
+    PanelModel model;
+    uint8_t busy_level;
+    uint32_t busy_timeout_ms;
+    bool three_wire;
     TaskHandle_t task;
     SemaphoreHandle_t request_mutex;
     SemaphoreHandle_t request_done;
@@ -180,6 +204,10 @@ struct Ssd1677Internal {
     volatile bool exited;
     // Luminance of each pixel in native panel orientation
     uint8_t* luminance;
+    // 1 bpp frame that the SSD2677 last showed, for partial comparison frames
+    uint8_t* mono_prev;
+    bool mono_prev_valid;
+    bool force_full;
     // Area with changes not yet picked up by the task, guarded by lock
     Region dirty;
     // The remaining members are only used by the task
@@ -262,17 +290,43 @@ static void write_command(Ssd1677Internal* internal, uint8_t command, std::initi
 }
 
 static void wait_busy(Ssd1677Internal* internal) {
-    // The busy line rises shortly after a command
+    // The busy line asserts shortly after a command
     vTaskDelay(pdMS_TO_TICKS(2));
     const TickType_t start = xTaskGetTickCount();
-    while (gpio_get_level(static_cast<gpio_num_t>(internal->pin_busy))) {
-        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(BUSY_TIMEOUT_MS)) {
+    while (gpio_get_level(static_cast<gpio_num_t>(internal->pin_busy)) == internal->busy_level) {
+        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(internal->busy_timeout_ms)) {
             LOG_W(TAG, "Timeout waiting for panel");
             internal->update_failed = true;
             return;
         }
         vTaskDelay(pdMS_TO_TICKS(1));
     }
+}
+
+// Reads one byte over the shared data line. Requires SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_3WIRE.
+static bool read_data(Ssd1677Internal* internal, uint8_t* data) {
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_cs), 0);
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_dc), 1);
+
+    spi_transaction_t transaction = {};
+    transaction.flags = SPI_TRANS_USE_RXDATA;
+    transaction.rxlength = 8;
+    const bool ok = spi_device_polling_transmit(internal->spi, &transaction) == ESP_OK;
+    *data = transaction.rx_data[0];
+
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_cs), 1);
+    return ok;
+}
+
+static void begin_data_stream(Ssd1677Internal* internal, uint8_t command) {
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_cs), 0);
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_dc), 0);
+    write_bytes(internal, &command, 1);
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_dc), 1);
+}
+
+static void end_data_stream(Ssd1677Internal* internal) {
+    gpio_set_level(static_cast<gpio_num_t>(internal->pin_cs), 1);
 }
 
 // endregion
@@ -294,13 +348,17 @@ static void set_window(Ssd1677Internal* internal, int y0, int y1) {
     write_command(internal, 0x4F, { first_low, first_high });
 }
 
-static void hardware_init(Ssd1677Internal* internal) {
-    // A reset turns the analog part off
+static void reset_panel(Ssd1677Internal* internal, uint32_t low_ms, uint32_t high_ms) {
     internal->powered = false;
     gpio_set_level(static_cast<gpio_num_t>(internal->pin_reset), 0);
-    vTaskDelay(pdMS_TO_TICKS(2));
+    vTaskDelay(pdMS_TO_TICKS(low_ms));
     gpio_set_level(static_cast<gpio_num_t>(internal->pin_reset), 1);
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(high_ms));
+}
+
+static void hardware_init(Ssd1677Internal* internal) {
+    // A reset turns the analog part off
+    reset_panel(internal, 2, 50);
     wait_busy(internal);
 
     write_command(internal, 0x12);
@@ -386,8 +444,12 @@ static bool run_pass(Ssd1677Internal* internal, int pass, int y0, int y1, const 
 static void power_down(Ssd1677Internal* internal) {
     if (!internal->powered) return;
     spi_controller_lock(internal->spi_controller);
-    write_command(internal, 0x22, { SEQUENCE_POWER_DOWN });
-    write_command(internal, 0x20);
+    if (internal->model == PanelModel::SSD2677) {
+        write_command(internal, 0x02, { 0x00 });
+    } else {
+        write_command(internal, 0x22, { SEQUENCE_POWER_DOWN });
+        write_command(internal, 0x20);
+    }
     spi_controller_unlock(internal->spi_controller);
     wait_busy(internal);
     internal->powered = false;
@@ -529,8 +591,336 @@ static Planned plan_changes(Ssd1677Internal* internal, const Region& region) {
     return planned;
 }
 
+// region SSD2677
+
+static uint8_t ssd2677_full_waveform_for_temperature(uint8_t temp) {
+    if (temp <= 10) return 0xE8;
+    if (temp <= 20) return 0xEB;
+    if (temp <= 30) return 0xEE;
+    if (temp <= 127) return 0xF1;
+    return 0xE8;
+}
+
+static uint8_t ssd2677_gray4_waveform_for_temperature(uint8_t temp) {
+    if (temp <= 15) return 0xF1;
+    if (temp <= 127) return 0xFA;
+    return 0xF1;
+}
+
+static uint8_t ssd2677_partial_waveform_for_temperature(uint8_t temp) {
+    if (temp <= 10) return 0x08;
+    if (temp <= 20) return 0x0F;
+    if (temp <= 30) return 0x19;
+    if (temp <= 127) return 0x23;
+    return 0x08;
+}
+
+static uint8_t ssd2677_read_temperature(Ssd1677Internal* internal) {
+    write_command(internal, 0x40);
+    wait_busy(internal);
+    uint8_t temperature = 25;
+    if (!internal->update_failed && read_data(internal, &temperature)) {
+        return temperature;
+    }
+    // The waveform only needs an approximate temperature; don't fail the refresh over it.
+    internal->update_failed = false;
+    return 25;
+}
+
+static void ssd2677_init(Ssd1677Internal* internal) {
+    static const uint8_t psr[] = { 0x2F, 0x0E };
+    static const uint8_t booster[] = { 0x0F, 0x8B, 0x93, 0xC1 };
+    static const uint8_t timing[] = { 0x76, 0x76, 0x76, 0x5A, 0x9D, 0x8A, 0x76, 0x62 };
+    static const uint8_t resolution[] = { 0x03, 0x20, 0x02, 0xA8 };
+    static const uint8_t gsst[] = { 0x00, 0x00, 0x00, 0x00 };
+
+    reset_panel(internal, SSD2677_RESET_LOW_MS, SSD2677_RESET_HIGH_MS);
+    wait_busy(internal);
+    if (internal->update_failed) return;
+
+    write_command(internal, 0x00, psr, sizeof(psr));
+    wait_busy(internal);
+    write_command(internal, 0x06, booster, sizeof(booster));
+    write_command(internal, 0xE7, { 0xC1 });
+    write_command(internal, 0x30, { 0x08 });
+    write_command(internal, 0x50, { 0x77 });
+    write_command(internal, 0x62, timing, sizeof(timing));
+    write_command(internal, 0x61, resolution, sizeof(resolution));
+    write_command(internal, 0xE0, { 0x10 });
+    write_command(internal, 0x65, gsst, sizeof(gsst));
+    write_command(internal, 0xE9, { 0x01 });
+    wait_busy(internal);
+}
+
+static bool ssd2677_ensure_init(Ssd1677Internal* internal) {
+    if (!internal->needs_redraw && internal->mono_prev_valid) {
+        return true;
+    }
+    internal->update_failed = false;
+    ssd2677_init(internal);
+    if (internal->update_failed) {
+        return false;
+    }
+    internal->needs_redraw = false;
+    memset(internal->mono_prev, 0xFF, MONO_SIZE);
+    internal->mono_prev_valid = true;
+    internal->force_full = true;
+    internal->powered = false;
+    return true;
+}
+
+static bool ssd2677_latch(Ssd1677Internal* internal, Ssd2677RefreshMode mode) {
+    const uint8_t temperature = ssd2677_read_temperature(internal);
+    uint8_t waveform;
+    switch (mode) {
+        case Ssd2677RefreshMode::PARTIAL:
+            waveform = ssd2677_partial_waveform_for_temperature(temperature);
+            break;
+        case Ssd2677RefreshMode::GRAY4:
+            waveform = ssd2677_gray4_waveform_for_temperature(temperature);
+            break;
+        case Ssd2677RefreshMode::FULL:
+        default:
+            waveform = ssd2677_full_waveform_for_temperature(temperature);
+            break;
+    }
+    write_command(internal, 0xE0, { 0x12 });
+    write_command(internal, 0xE6, { waveform });
+    write_command(internal, 0xA5);
+    wait_busy(internal);
+    if (internal->update_failed) {
+        return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return true;
+}
+
+static void ssd2677_pack_mono_byte_to_2bpp(uint8_t mono, uint8_t* out) {
+    out[0] = 0;
+    out[1] = 0;
+    for (uint8_t i = 0; i < 8; i++) {
+        const uint8_t bit = (mono >> (7 - i)) & 0x01;
+        const uint8_t pair = bit != 0 ? 0x03 : 0x00;
+        if (i < 4) {
+            out[0] |= pair << (6 - i * 2);
+        } else {
+            out[1] |= pair << (14 - i * 2);
+        }
+    }
+}
+
+static void ssd2677_pack_interleave(uint8_t high_plane, uint8_t low_plane, uint8_t* out) {
+    out[0] = 0;
+    out[1] = 0;
+    for (uint8_t i = 0; i < 8; i++) {
+        const uint8_t pair = (((high_plane >> (7 - i)) & 0x01) << 1) |
+                             ((low_plane >> (7 - i)) & 0x01);
+        if (i < 4) {
+            out[0] |= pair << (6 - i * 2);
+        } else {
+            out[1] |= pair << (14 - i * 2);
+        }
+    }
+}
+
+static uint8_t ssd2677_mono_byte(const uint8_t* luminance) {
+    uint8_t out = 0;
+    for (int i = 0; i < 8; i++) {
+        if (luminance[i] >= 128) {
+            out |= 0x80 >> i;
+        }
+    }
+    return out;
+}
+
+static uint8_t ssd2677_gray4_byte(const uint8_t* luminance) {
+    uint8_t out = 0;
+    for (int i = 0; i < 4; i++) {
+        const uint8_t value = luminance[i];
+        const uint8_t level = value < 64 ? 0 : value < 128 ? 1 : value < 192 ? 2 : 3;
+        out |= level << (6 - i * 2);
+    }
+    return out;
+}
+
+static bool ssd2677_write_full_mono(Ssd1677Internal* internal) {
+    uint8_t out[SSD2677_STREAM_OUT_BYTES];
+    internal->update_failed = false;
+    begin_data_stream(internal, 0x10);
+
+    for (size_t offset = 0; offset < MONO_SIZE && !internal->update_failed; offset += SSD2677_STREAM_IN_BYTES) {
+        const size_t count = std::min(SSD2677_STREAM_IN_BYTES, MONO_SIZE - offset);
+        for (size_t i = 0; i < count; i++) {
+            const size_t pixel = offset + i;
+            const size_t y = pixel / MONO_ROW_BYTES;
+            const size_t byte_x = pixel % MONO_ROW_BYTES;
+            const uint8_t mono = ssd2677_mono_byte(internal->luminance + y * PANEL_WIDTH + byte_x * 8);
+            ssd2677_pack_mono_byte_to_2bpp(mono, out + i * 2);
+        }
+        write_bytes(internal, out, count * 2);
+    }
+    end_data_stream(internal);
+    return !internal->update_failed;
+}
+
+static bool ssd2677_write_diff_mono(Ssd1677Internal* internal) {
+    uint8_t out[SSD2677_STREAM_OUT_BYTES];
+    internal->update_failed = false;
+    begin_data_stream(internal, 0x10);
+
+    for (size_t offset = 0; offset < MONO_SIZE && !internal->update_failed; offset += SSD2677_STREAM_IN_BYTES) {
+        const size_t count = std::min(SSD2677_STREAM_IN_BYTES, MONO_SIZE - offset);
+        for (size_t i = 0; i < count; i++) {
+            const size_t pixel = offset + i;
+            const size_t y = pixel / MONO_ROW_BYTES;
+            const size_t byte_x = pixel % MONO_ROW_BYTES;
+            const uint8_t mono = ssd2677_mono_byte(internal->luminance + y * PANEL_WIDTH + byte_x * 8);
+            ssd2677_pack_interleave(internal->mono_prev[pixel], mono, out + i * 2);
+        }
+        write_bytes(internal, out, count * 2);
+    }
+    end_data_stream(internal);
+    return !internal->update_failed;
+}
+
+static bool ssd2677_write_gray4(Ssd1677Internal* internal) {
+    constexpr size_t GRAY4_SIZE = PIXEL_COUNT / 4;
+    uint8_t out[SSD2677_STREAM_IN_BYTES];
+    internal->update_failed = false;
+    begin_data_stream(internal, 0x10);
+
+    for (size_t offset = 0; offset < GRAY4_SIZE && !internal->update_failed; offset += SSD2677_STREAM_IN_BYTES) {
+        const size_t count = std::min(SSD2677_STREAM_IN_BYTES, GRAY4_SIZE - offset);
+        for (size_t i = 0; i < count; i++) {
+            const size_t pixel = (offset + i) * 4;
+            const size_t y = pixel / PANEL_WIDTH;
+            const size_t x = pixel % PANEL_WIDTH;
+            out[i] = ssd2677_gray4_byte(internal->luminance + y * PANEL_WIDTH + x);
+        }
+        write_bytes(internal, out, count);
+    }
+    end_data_stream(internal);
+    return !internal->update_failed;
+}
+
+static bool ssd2677_power_refresh(Ssd1677Internal* internal, Ssd2677RefreshMode mode) {
+    if (!internal->powered) {
+        write_command(internal, 0x04);
+        wait_busy(internal);
+        if (internal->update_failed) return false;
+        internal->powered = true;
+    }
+    write_command(internal, 0x12, { 0x00 });
+    wait_busy(internal);
+    if (internal->update_failed) return false;
+
+    // Gray4 powers the analog part down after the refresh; mono full/partial keep it on for fast updates.
+    if (mode == Ssd2677RefreshMode::GRAY4) {
+        write_command(internal, 0x02, { 0x00 });
+        wait_busy(internal);
+        if (internal->update_failed) return false;
+        internal->powered = false;
+    }
+    return true;
+}
+
+static void ssd2677_store_previous(Ssd1677Internal* internal) {
+    for (size_t y = 0; y < PANEL_HEIGHT; y++) {
+        for (size_t byte_x = 0; byte_x < MONO_ROW_BYTES; byte_x++) {
+            internal->mono_prev[y * MONO_ROW_BYTES + byte_x] =
+                ssd2677_mono_byte(internal->luminance + y * PANEL_WIDTH + byte_x * 8);
+        }
+    }
+    internal->mono_prev_valid = true;
+}
+
+static bool ssd2677_refresh(Ssd1677Internal* internal, Ssd2677RefreshMode mode) {
+    spi_controller_lock(internal->spi_controller);
+    bool ok = false;
+    if (!ssd2677_ensure_init(internal)) {
+        goto done;
+    }
+    if (internal->force_full && mode != Ssd2677RefreshMode::GRAY4) {
+        mode = Ssd2677RefreshMode::FULL;
+    }
+    if (mode == Ssd2677RefreshMode::PARTIAL && !internal->mono_prev_valid) {
+        mode = Ssd2677RefreshMode::FULL;
+    }
+    if (!ssd2677_latch(internal, mode)) {
+        goto done;
+    }
+
+    switch (mode) {
+        case Ssd2677RefreshMode::PARTIAL:
+            ok = ssd2677_write_diff_mono(internal);
+            break;
+        case Ssd2677RefreshMode::GRAY4:
+            ok = ssd2677_write_gray4(internal);
+            break;
+        case Ssd2677RefreshMode::FULL:
+        default:
+            ok = ssd2677_write_full_mono(internal);
+            break;
+    }
+    if (!ok || !ssd2677_power_refresh(internal, mode)) {
+        internal->needs_redraw = true;
+        ok = false;
+        goto done;
+    }
+
+    ssd2677_store_previous(internal);
+    internal->changed_since_refresh = true;
+    internal->last_change_us = esp_timer_get_time();
+    internal->force_full = false;
+    ok = true;
+
+done:
+    spi_controller_unlock(internal->spi_controller);
+    return ok;
+}
+
+static bool ssd2677_has_gray(const Ssd1677Internal* internal) {
+    for (size_t i = 0; i < PIXEL_COUNT; i++) {
+        const uint8_t value = internal->luminance[i];
+        if (value > 8 && value < 247) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool ssd2677_update(Ssd1677Internal* internal, const Region& region) {
+    (void)region;
+    const Ssd2677RefreshMode mode = ssd2677_has_gray(internal)
+        ? Ssd2677RefreshMode::GRAY4
+        : Ssd2677RefreshMode::PARTIAL;
+    return ssd2677_refresh(internal, mode);
+}
+
+static bool ssd2677_full_refresh(Ssd1677Internal* internal) {
+    const Ssd2677RefreshMode mode = ssd2677_has_gray(internal)
+        ? Ssd2677RefreshMode::GRAY4
+        : Ssd2677RefreshMode::FULL;
+    return ssd2677_refresh(internal, mode);
+}
+
+static void ssd2677_sleep(Ssd1677Internal* internal) {
+    if (internal->powered) {
+        write_command(internal, 0x02, { 0x00 });
+        wait_busy(internal);
+        internal->powered = false;
+    }
+    write_command(internal, 0x07, { 0xA5 });
+    internal->needs_redraw = true;
+}
+
+// endregion
+
 // Draws the shades of the region whose target changed
 static bool draw_changes(Ssd1677Internal* internal, const Region& region) {
+    if (internal->model == PanelModel::SSD2677) {
+        return ssd2677_update(internal, region);
+    }
     const int64_t start_us = esp_timer_get_time();
     const int y0 = region.y0;
     const int y1 = region.y1;
@@ -579,6 +969,11 @@ static bool draw_changes(Ssd1677Internal* internal, const Region& region) {
 
 // Drives the whole panel dark and then light, which leaves it white without ghosting
 static bool flash(Ssd1677Internal* internal) {
+    if (internal->model == PanelModel::SSD2677) {
+        internal->changed_since_refresh = false;
+        internal->last_refresh_us = esp_timer_get_time();
+        return ssd2677_full_refresh(internal);
+    }
     const int64_t start_us = esp_timer_get_time();
     const Phase phases[] = {
         { FLASH_DARK_FRAMES, { DARK, DARK, DARK, DARK } },
@@ -595,6 +990,15 @@ static bool flash(Ssd1677Internal* internal) {
 
 // Flashes the panel and draws the content again
 static bool refresh(Ssd1677Internal* internal) {
+    if (internal->model == PanelModel::SSD2677) {
+        Region ignored;
+        take_dirty(internal, &ignored);
+        const bool ok = ssd2677_full_refresh(internal);
+        internal->changed_since_refresh = false;
+        internal->needs_redraw = !ok;
+        internal->last_refresh_us = esp_timer_get_time();
+        return ok;
+    }
     if (!flash(internal)) {
         return false;
     }
@@ -608,6 +1012,13 @@ static bool refresh(Ssd1677Internal* internal) {
 
 static void enter_sleep(Ssd1677Internal* internal) {
     if (internal->asleep) return;
+    if (internal->model == PanelModel::SSD2677) {
+        spi_controller_lock(internal->spi_controller);
+        ssd2677_sleep(internal);
+        spi_controller_unlock(internal->spi_controller);
+        internal->asleep = true;
+        return;
+    }
     power_down(internal);
     spi_controller_lock(internal->spi_controller);
     write_command(internal, 0x10, { 0x01 });
@@ -894,6 +1305,7 @@ static void destroy(Ssd1677Internal* internal) {
     if (internal->request_mutex != nullptr) vSemaphoreDelete(internal->request_mutex);
     if (internal->request_done != nullptr) vSemaphoreDelete(internal->request_done);
     memory_free(internal->luminance);
+    memory_free(internal->mono_prev);
     memory_free(internal->shown);
     memory_free(internal->target);
     for (int pass = 0; pass < PASSES; pass++) {
@@ -903,6 +1315,40 @@ static void destroy(Ssd1677Internal* internal) {
     memory_free(internal->tones);
     heap_caps_free(internal->transfer);
     memory_free(internal);
+}
+
+static PanelModel resolve_model(Ssd1677Internal* internal, const char* model) {
+    if (model == nullptr || strcmp(model, "ssd1677") == 0) {
+        return PanelModel::SSD1677;
+    }
+    if (strcmp(model, "ssd2677") == 0) {
+        return PanelModel::SSD2677;
+    }
+    if (strcmp(model, "auto") != 0) {
+        LOG_W(TAG, "Unknown model '%s', using SSD1677", model);
+        return PanelModel::SSD1677;
+    }
+
+    // Probe with the SSD2677 reset timing and active-low BUSY. Do not wait for BUSY here: an
+    // SSD1677 idles with BUSY low, which would look like "busy" under the SSD2677 polarity.
+    // The vendor probe also resets and reads 0x70 immediately.
+    internal->busy_level = 0;
+    internal->busy_timeout_ms = SSD2677_BUSY_TIMEOUT_MS;
+    internal->update_failed = false;
+    reset_panel(internal, SSD2677_RESET_LOW_MS, SSD2677_RESET_HIGH_MS);
+
+    write_command(internal, 0x70);
+    uint8_t chip_id = 0;
+    if (!read_data(internal, &chip_id)) {
+        LOG_W(TAG, "Panel probe read failed, assuming SSD1677");
+        return PanelModel::SSD1677;
+    }
+    if (chip_id == 0x07) {
+        LOG_I(TAG, "Detected SSD2677 controller");
+        return PanelModel::SSD2677;
+    }
+    LOG_I(TAG, "Detected SSD1677 controller (probe ID 0x%02X)", chip_id);
+    return PanelModel::SSD1677;
 }
 
 static error_t start(Device* device) {
@@ -930,11 +1376,17 @@ static error_t start(Device* device) {
     internal->pin_busy = config->pin_busy.pin;
     internal->pin_cs = config->pin_cs.pin;
     internal->rotation = config->rotation;
+    internal->model = PanelModel::SSD1677;
+    internal->busy_level = 1;
+    internal->busy_timeout_ms = BUSY_TIMEOUT_MS;
+    const char* model_name = config->model != nullptr ? config->model : "ssd1677";
+    internal->three_wire = config->three_wire || strcmp(model_name, "auto") == 0;
     internal->lock = portMUX_INITIALIZER_UNLOCKED;
     internal->dirty = NO_REGION;
     internal->request_mutex = xSemaphoreCreateMutex();
     internal->request_done = xSemaphoreCreateBinary();
     internal->luminance = static_cast<uint8_t*>(memory_alloc_with_policy(PIXEL_COUNT, &external_policy));
+    internal->mono_prev = static_cast<uint8_t*>(memory_alloc_with_policy(MONO_SIZE, &external_policy));
     internal->shown = static_cast<uint8_t*>(memory_alloc_with_policy(PIXEL_COUNT, &external_policy));
     internal->target = static_cast<uint8_t*>(memory_alloc_with_policy(PIXEL_COUNT, &external_policy));
     bool planes_allocated = true;
@@ -946,7 +1398,7 @@ static error_t start(Device* device) {
     // Read for every pixel
     internal->tones = static_cast<Tone*>(memory_alloc_with_policy(256 * sizeof(Tone), &internal_policy));
     internal->transfer = static_cast<uint8_t*>(heap_caps_malloc(SPI_CHUNK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (!internal->request_mutex || !internal->request_done || !internal->luminance || !internal->shown || !internal->target ||
+    if (!internal->request_mutex || !internal->request_done || !internal->luminance || !internal->mono_prev || !internal->shown || !internal->target ||
         !planes_allocated || !internal->tones || !internal->transfer) {
         destroy(internal);
         return ERROR_OUT_OF_MEMORY;
@@ -965,6 +1417,9 @@ static error_t start(Device* device) {
     device_config.mode = 0;
     device_config.spics_io_num = -1;
     device_config.queue_size = 1;
+    if (internal->three_wire) {
+        device_config.flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_3WIRE;
+    }
     if (spi_bus_add_device(spi_config->host, &device_config, &internal->spi) != ESP_OK) {
         LOG_E(TAG, "Failed to add SPI device");
         internal->spi = nullptr;
@@ -973,7 +1428,21 @@ static error_t start(Device* device) {
     }
 
     spi_controller_lock(parent);
-    hardware_init(internal);
+    internal->model = resolve_model(internal, model_name);
+    internal->busy_level = internal->model == PanelModel::SSD2677 ? 0 : 1;
+    internal->busy_timeout_ms = internal->model == PanelModel::SSD2677 ? SSD2677_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS;
+    internal->update_failed = false;
+    if (internal->model == PanelModel::SSD2677) {
+        internal->needs_redraw = true;
+        if (!ssd2677_ensure_init(internal)) {
+            LOG_E(TAG, "SSD2677 initialization failed");
+            spi_controller_unlock(parent);
+            destroy(internal);
+            return ERROR_RESOURCE;
+        }
+    } else {
+        hardware_init(internal);
+    }
     spi_controller_unlock(parent);
     if (internal->update_failed) {
         LOG_E(TAG, "Panel does not respond");

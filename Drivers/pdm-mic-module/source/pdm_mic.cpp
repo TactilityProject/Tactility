@@ -4,11 +4,15 @@
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_codec_adapters.h>
+#include <tactility/drivers/gpio_controller.h>
 #include <tactility/drivers/i2s_controller.h>
 #include <tactility/log.h>
 
 #include <dummy_codec.h>
 #include <esp_codec_dev.h>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #define TAG "PdmMic"
 
@@ -27,12 +31,20 @@ struct PdmMicData {
     float input_gain = 1.0f;
     bool is_open = false;
     esp_codec_dev_sample_info_t open_sample_info = {};
+    GpioDescriptor* enable_descriptor = nullptr;
 };
 
 #define GET_CONFIG(device) (static_cast<const PdmMicConfig*>((device)->config))
 #define GET_DATA(device) (static_cast<PdmMicData*>(device_get_driver_data(device)))
 
 // region AudioCodecApi
+
+static error_t set_enabled(PdmMicData* data, bool enabled) {
+    if (data->enable_descriptor == nullptr) {
+        return ERROR_NONE;
+    }
+    return gpio_descriptor_set_level(data->enable_descriptor, enabled);
+}
 
 error_t open(Device* device, const struct AudioCodecStreamConfig* config) {
     auto* data = GET_DATA(device);
@@ -61,8 +73,16 @@ error_t open(Device* device, const struct AudioCodecStreamConfig* config) {
         return same_config ? ERROR_NONE : ERROR_RESOURCE;
     }
 
+    // Power the mic before the PDM clock starts and give it a moment to settle.
+    if (set_enabled(data, true) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to enable microphone");
+        return ERROR_RESOURCE;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+
     if (esp_codec_dev_open(data->codec_device, &sample_info) != ESP_CODEC_DEV_OK) {
         LOG_E(TAG, "Failed to open codec device");
+        set_enabled(data, false);
         return ERROR_RESOURCE;
     }
 
@@ -81,6 +101,8 @@ error_t close(Device* device) {
         esp_codec_dev_close(data->codec_device);
         data->is_open = false;
     }
+
+    set_enabled(data, false);
 
     return ERROR_NONE;
 }
@@ -234,6 +256,20 @@ error_t start_device(Device* device) {
     data->native_channels = config->channels;
     data->input_gain = (float) config->input_gain_percent / 100.0f;
 
+    if (config->enable_pin.gpio_controller != nullptr) {
+        data->enable_descriptor = gpio_descriptor_acquire(
+            config->enable_pin.gpio_controller,
+            config->enable_pin.pin,
+            config->enable_pin.flags | GPIO_FLAG_DIRECTION_OUTPUT,
+            GPIO_OWNER_GPIO
+        );
+        if (data->enable_descriptor == nullptr) {
+            LOG_E(TAG, "Failed to acquire microphone enable pin");
+            goto cleanup;
+        }
+        gpio_descriptor_set_level(data->enable_descriptor, false);
+    }
+
     data->data_if = audio_codec_adapter_new_i2s_pdm_data(i2s_controller);
     if (data->data_if == nullptr) {
         LOG_E(TAG, "Failed to create I2S PDM data adapter");
@@ -288,6 +324,9 @@ cleanup:
     if (data->data_if != nullptr) {
         audio_codec_delete_data_if(data->data_if);
     }
+    if (data->enable_descriptor != nullptr) {
+        gpio_descriptor_release(data->enable_descriptor);
+    }
     delete data;
     return ERROR_RESOURCE;
 }
@@ -310,6 +349,10 @@ error_t stop_device(Device* device) {
     }
     if (data->data_if != nullptr) {
         audio_codec_delete_data_if(data->data_if);
+    }
+    if (data->enable_descriptor != nullptr) {
+        gpio_descriptor_set_level(data->enable_descriptor, false);
+        gpio_descriptor_release(data->enable_descriptor);
     }
 
     device_set_driver_data(device, nullptr);

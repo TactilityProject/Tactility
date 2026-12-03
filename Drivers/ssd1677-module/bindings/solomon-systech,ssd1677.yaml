@@ -37,3 +37,16 @@ properties:
     description: >
       Fixed display rotation applied at start. 0 = 0 degrees, 1 = 90 degrees,
       2 = 180 degrees, 3 = 270 degrees counter-clockwise (matching LV_DISPLAY_ROTATION_*).
+  model:
+    type: text
+    default: "ssd1677"
+    description: >-
+      Panel controller model: "ssd1677", "ssd2677" or "auto". "auto" probes command 0x70 and
+      selects SSD2677 when the chip ID is 0x07, otherwise SSD1677. The SSD2677 path uses the
+      controller's OTP waveform tables, 2 bpp Gray4 data and active-low BUSY.
+  three-wire:
+    type: boolean
+    default: false
+    description: >-
+      Use SPI half-duplex 3-wire mode, where the panel's data-out shares the MOSI line. This is
+      required for the "auto" probe on boards like the reTerminal Sticky; "auto" forces it on.

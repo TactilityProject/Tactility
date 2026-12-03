@@ -72,6 +72,64 @@ static bool is_expander_pin(const GpioPinSpec& pin) {
     return pin.gpio_controller != nullptr && !driver_is_compatible(device_get_driver(pin.gpio_controller), "espressif,esp32-gpio");
 }
 
+// Vendor-style reset for panels that need INT held low through the reset and for 60 ms after
+// releasing RST. The esp_lcd_touch component's own reset is bypassed when this is used.
+static error_t reset_with_interrupt_low(const GpioPinSpec& reset_pin, const GpioPinSpec& interrupt_pin, uint8_t pulses) {
+    if (pulses == 0 || reset_pin.gpio_controller == nullptr) {
+        return ERROR_NONE;
+    }
+
+    auto* reset = gpio_descriptor_acquire(
+        reset_pin.gpio_controller, reset_pin.pin, reset_pin.flags | GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO
+    );
+    if (reset == nullptr) {
+        LOG_E(TAG, "Failed to acquire reset pin");
+        return ERROR_RESOURCE;
+    }
+
+    GpioDescriptor* interrupt = nullptr;
+    if (interrupt_pin.gpio_controller != nullptr) {
+        interrupt = gpio_descriptor_acquire(
+            interrupt_pin.gpio_controller, interrupt_pin.pin, GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO
+        );
+    }
+
+    error_t error = ERROR_NONE;
+    for (uint8_t i = 0; i < pulses && error == ERROR_NONE; i++) {
+        error = gpio_descriptor_set_level(reset, true);
+        if (interrupt != nullptr && error == ERROR_NONE) {
+            error = gpio_descriptor_set_level(interrupt, false);
+        }
+        if (error != ERROR_NONE) break;
+        vTaskDelay(pdMS_TO_TICKS(20));
+
+        error = gpio_descriptor_set_level(reset, false);
+        if (error != ERROR_NONE) break;
+        vTaskDelay(pdMS_TO_TICKS(10));
+
+        if (interrupt != nullptr) {
+            error = gpio_descriptor_set_level(interrupt, false);
+            if (error != ERROR_NONE) break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+    }
+
+    if (interrupt != nullptr) {
+        if (error == ERROR_NONE) {
+            error = gpio_descriptor_set_flags(
+                interrupt, GPIO_FLAG_DIRECTION_INPUT | GPIO_FLAG_PULL_UP
+            );
+        }
+        gpio_descriptor_release(interrupt);
+    }
+    gpio_descriptor_release(reset);
+
+    if (error == ERROR_NONE) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return error;
+}
+
 // esp_lcd_touch only accepts native pins, so the reset is done here with the reset polarity from
 // the pin flags. INT is held physically low while reset is released, which selects address 0x5D.
 static error_t reset_with_expander_pins(const GpioPinSpec& reset_pin, const GpioPinSpec& interrupt_pin, uint8_t pulses) {
@@ -216,9 +274,13 @@ static error_t start(Device* device) {
     }
 
     bool expander_pins = is_expander_pin(config->pin_reset) || is_expander_pin(config->pin_interrupt);
-    error_t error = expander_pins
-        ? reset_with_expander_pins(config->pin_reset, config->pin_interrupt, config->reset_pulses)
-        : reset_controller_pin(config->pin_reset, config->reset_pulses);
+    const bool vendor_reset = config->reset_int_low && !expander_pins &&
+        config->pin_reset.gpio_controller != nullptr && config->pin_interrupt.gpio_controller != nullptr;
+    error_t error = vendor_reset
+        ? reset_with_interrupt_low(config->pin_reset, config->pin_interrupt, config->reset_pulses)
+        : expander_pins
+            ? reset_with_expander_pins(config->pin_reset, config->pin_interrupt, config->reset_pulses)
+            : reset_controller_pin(config->pin_reset, config->reset_pulses);
     if (error != ERROR_NONE) {
         free(internal);
         return error;
@@ -233,8 +295,8 @@ static error_t start(Device* device) {
     esp_lcd_touch_config_t touch_config = {
         .x_max = config->x_max,
         .y_max = config->y_max,
-        .rst_gpio_num = expander_pins ? GPIO_NUM_NC : pin_or_nc(config->pin_reset),
-        .int_gpio_num = expander_pins ? GPIO_NUM_NC : pin_or_nc(config->pin_interrupt),
+        .rst_gpio_num = (expander_pins || vendor_reset) ? GPIO_NUM_NC : pin_or_nc(config->pin_reset),
+        .int_gpio_num = (expander_pins || vendor_reset) ? GPIO_NUM_NC : pin_or_nc(config->pin_interrupt),
         // Reset polarity comes from the pin_reset descriptor's ACTIVE_HIGH/ACTIVE_LOW flag; the
         // interrupt line is fixed active-low in hardware.
         .levels = {

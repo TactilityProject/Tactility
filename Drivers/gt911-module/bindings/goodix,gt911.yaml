@@ -67,3 +67,10 @@ properties:
     default: 1000
     description: |
       Y coordinate scale as per-mille (1000 = 1.0), applied after y-offset.
+  reset-int-low:
+    type: boolean
+    default: false
+    description: |
+      Use the vendor-style GT911 reset: hold INT low through the reset and for 60 ms after
+      releasing RST, then leave INT as a pulled-up input. The esp_lcd_touch component is told
+      not to touch the reset/interrupt pins. Some panels do not start scanning without this.

@@ -27,6 +27,7 @@ struct Gt911Config {
     int16_t y_offset;
     uint16_t x_scale;
     uint16_t y_scale;
+    bool reset_int_low;
 };
 
 #ifdef __cplusplus

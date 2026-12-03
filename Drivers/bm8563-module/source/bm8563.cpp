@@ -107,7 +107,7 @@ RtcApi bm8563_rtc_api = {
 
 Driver bm8563_driver = {
     .name = "bm8563",
-    .compatible = (const char*[]) { "belling,bm8563", nullptr },
+    .compatible = (const char*[]) { "belling,bm8563", "nxp,pcf8563", nullptr },
     .start_device = start,
     .stop_device = stop,
     .probe = nullptr,

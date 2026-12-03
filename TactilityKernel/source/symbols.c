@@ -19,6 +19,7 @@
 #include <tactility/drivers/camera.h>
 #include <tactility/drivers/compass.h>
 #include <tactility/drivers/button.h>
+#include <tactility/drivers/buzzer.h>
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/gpio_controller.h>
 #include <tactility/drivers/grove.h>
@@ -308,6 +309,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(vibration_set_strength),
     DEFINE_MODULE_SYMBOL(vibration_pulse),
     DEFINE_MODULE_SYMBOL(VIBRATION_TYPE),
+    // drivers/buzzer
+    DEFINE_MODULE_SYMBOL(buzzer_play),
+    DEFINE_MODULE_SYMBOL(BUZZER_TYPE),
     // drivers/imu
     DEFINE_MODULE_SYMBOL(imu_read_accel),
     DEFINE_MODULE_SYMBOL(imu_read_gyro),
