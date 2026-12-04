@@ -228,12 +228,25 @@ const Operation* findPendingOperation(const char* id) {
     return nullptr;
 }
 
-/** Requires the global lock */
-AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages) {
+struct CollectContext {
+    AppList* apps;
+    const char* onlyId;
+};
+
+/**
+ * Requires the global lock
+ * @param onlyId the id of the only app to collect, or null for all apps
+ */
+AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages, const char* onlyId = nullptr) {
     AppList apps;
     char catalogPath[FILE_MAX_PATH_STRING_LENGTH];
     if (getCatalogFile(catalogPath, sizeof(catalogPath))) {
+        CollectContext collectContext { &apps, onlyId };
         app_hub_catalog_for_each(catalogPath, [](const AppHubCatalogEntry& entry, void* context) {
+            auto* collect = static_cast<CollectContext*>(context);
+            if (collect->onlyId != nullptr && entry.id != collect->onlyId) {
+                return true;
+            }
             AppHubApp app {};
             copyString(app.id, sizeof(app.id), entry.id.c_str());
             copyString(app.name, sizeof(app.name), entry.name.c_str());
@@ -241,12 +254,15 @@ AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages) 
             app.version_code = static_cast<uint64_t>(entry.version_code);
             app.has_icon = entry.has_icon;
             app.in_catalog = true;
-            static_cast<AppList*>(context)->push_back(app);
-            return true;
-        }, &apps);
+            collect->apps->push_back(app);
+            return collect->onlyId == nullptr;
+        }, &collectContext);
     }
 
     for (const auto& installed : installedPackages) {
+        if (onlyId != nullptr && strcmp(installed.package.id, onlyId) != 0) {
+            continue;
+        }
         auto existing = std::ranges::find_if(apps, [&installed](const AppHubApp& app) {
             return strcmp(app.id, installed.package.id) == 0;
         });
@@ -997,15 +1013,12 @@ error_t app_hub_get_app(const char* id, AppHubApp* app) {
     if (!lockState()) {
         return ERROR_INVALID_STATE;
     }
-    const AppList apps = collectApps(installed);
+    const AppList apps = collectApps(installed, id);
     unlock();
-    const auto found = std::ranges::find_if(apps, [id](const AppHubApp& candidate) {
-        return strcmp(candidate.id, id) == 0;
-    });
-    if (found == apps.end()) {
+    if (apps.empty()) {
         return ERROR_NOT_FOUND;
     }
-    *app = *found;
+    *app = apps.front();
     return ERROR_NONE;
 }
 
