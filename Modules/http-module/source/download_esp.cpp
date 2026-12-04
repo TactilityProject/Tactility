@@ -79,9 +79,9 @@ HttpDownloadEvent http_download_run(const std::string& url, const std::string& c
 
     // Total free can look fine while a fragmented heap still can't satisfy one large-enough
     // allocation. Logging both makes a future ALLOC_FAILED here diagnosable from the log alone.
-    LOG_I(TAG, "Free internal heap before connecting: %u bytes (largest block: %u bytes)",
-        static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-        static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+    LOG_I(TAG, "Free internal 8-bit heap before connecting: %u bytes (largest block: %u bytes)",
+        static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+        static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
 
     EspDownloadClient client;
     if (!client.init(config)) {

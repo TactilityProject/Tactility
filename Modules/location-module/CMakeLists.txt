@@ -9,7 +9,7 @@ list(APPEND REQUIRES_LIST
     service-module
     gps-module
     http-module
-    cjson-module
+    json-stream-module
     minmea
 )
 

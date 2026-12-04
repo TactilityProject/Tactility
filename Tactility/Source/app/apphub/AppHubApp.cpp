@@ -4,7 +4,6 @@
 #include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/app/apphub/AppHubIcon.h>
-#include <Tactility/app/apphub/AppHubOnline.h>
 #include <Tactility/app/apphubdetails/AppHubDetailsApp.h>
 
 #include <app/event.h>
@@ -19,6 +18,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
@@ -240,16 +240,35 @@ bool loadNextIcon(Context* ctx) {
     return true;
 }
 
+/** With little RAM, the window below can't be rebuilt while this app's memory is in use */
+bool isLowMemory() {
+    constexpr size_t LOW_MEMORY_TOTAL = 2 * 1024 * 1024;
+    return memory_heap_total() + memory_external_total() < LOW_MEMORY_TOTAL;
+}
+
+/** Frees the images of all icons. Their widgets must be deleted. */
+void destroyIcons(Context* ctx) {
+    if (ctx->defaultIcon != nullptr) {
+        lv_draw_buf_destroy(ctx->defaultIcon);
+        ctx->defaultIcon = nullptr;
+    }
+    for (auto* image : ctx->retiredIcons) {
+        lv_draw_buf_destroy(image);
+    }
+    for (auto& icon : ctx->icons) {
+        if (icon.image != nullptr) {
+            lv_draw_buf_destroy(icon.image);
+        }
+    }
+    tt::std::vector<lv_draw_buf_t*>().swap(ctx->retiredIcons);
+    tt::std::vector<AppIcon>().swap(ctx->icons);
+}
+
 /** Forgets the apps that have no icon, so a refresh tries them again */
 void forgetMissingIcons(Context* ctx) {
     ctx->mutex.lock();
     ::std::erase_if(ctx->icons, [](const AppIcon& icon) { return icon.image == nullptr; });
     ctx->mutex.unlock();
-}
-
-/** Without the online features, only the installed apps are listed */
-bool isShownOffline(const AppHubApp& app) {
-    return isOnlineEnabled() || app.installed;
 }
 
 /** Reads the apps from App Hub for showApps(). Doesn't touch widgets, so it runs without the LVGL lock. */
@@ -258,21 +277,13 @@ void loadApps(Context* ctx) {
     // while the old one is still alive, which aborts when the heap is fragmented, e.g. during a download.
     size_t count = 0;
     app_hub_search(nullptr, [](const AppHubApp* app, void* context) {
-        (*static_cast<size_t*>(context)) += isShownOffline(*app) ? 1 : 0;
+        (*static_cast<size_t*>(context))++;
         return true;
     }, &count);
     tt::std::vector<AppHubApp> apps;
     apps.reserve(count);
     app_hub_search(nullptr, [](const AppHubApp* app, void* context) {
-        if (isShownOffline(*app)) {
-            auto local = *app;
-            if (!isOnlineEnabled()) {
-                // The catalog isn't used, so the app is only known by what is installed
-                local.in_catalog = false;
-                local.update_available = false;
-            }
-            static_cast<tt::std::vector<AppHubApp>*>(context)->push_back(local);
-        }
+        static_cast<tt::std::vector<AppHubApp>*>(context)->push_back(*app);
         return true;
     }, &apps);
     ctx->mutex.lock();
@@ -440,11 +451,6 @@ void createFilterTabs(lv_obj_t* parent, Context* ctx) {
     const bool hasUpdates = ::std::ranges::any_of(ctx->apps, [](const AppHubApp& app) { return app.update_available; });
     ctx->mutex.unlock();
     lvgl_tabs_set_tab_hidden(ctx->tabs, static_cast<uint32_t>(Filter::Updates), !hasUpdates);
-    if (!isOnlineEnabled()) {
-        // Every app that is listed is installed, so the tab would repeat the Installed tab
-        lvgl_tabs_set_tab_hidden(ctx->tabs, static_cast<uint32_t>(Filter::All), true);
-        ctx->filter = Filter::Installed;
-    }
     lvgl_tabs_set_selected(ctx->tabs, static_cast<uint32_t>(ctx->filter));
     lv_obj_add_event_cb(ctx->tabs, onFilterChanged, LV_EVENT_VALUE_CHANGED, ctx);
 }
@@ -573,7 +579,7 @@ void showApps(Context* ctx) {
     const auto updateCount = ::std::ranges::count_if(allApps, [](const AppHubApp& app) { return app.update_available; });
     // The updates tab only shows while there are updates. Hiding it while it's selected selects the first tab.
     if (updateCount == 0 && ctx->filter == Filter::Updates) {
-        ctx->filter = isOnlineEnabled() ? Filter::All : Filter::Installed;
+        ctx->filter = Filter::All;
     }
     lvgl_tabs_set_tab_hidden(ctx->tabs, static_cast<uint32_t>(Filter::Updates), updateCount == 0);
     updateToolbarActions(ctx, updateCount > 0);
@@ -674,8 +680,6 @@ void showApps(Context* ctx) {
         }
     } else if (hasApps) {
         showStatusLabel(ctx, ctx->query.empty() ? getEmptyFilterText(ctx->filter) : tr("No apps found"));
-    } else if (!isOnlineEnabled()) {
-        showStatusLabel(ctx, getEmptyFilterText(Filter::Installed));
     } else if (ctx->refreshOperationId == 0) {
         // A more specific error stays
         if (ctx->errorMessage.empty()) {
@@ -703,16 +707,6 @@ void refresh(Context* ctx) {
     }
     setError(ctx, nullptr);
     lvgl_unlock();
-
-    if (!isOnlineEnabled()) {
-        loadApps(ctx);
-        lvgl_lock();
-        if (ctx->contentWrapper != nullptr) {
-            showApps(ctx);
-        }
-        lvgl_unlock();
-        return;
-    }
 
 #ifdef ESP_PLATFORM
     WifiStationState station_state = WIFI_STATION_STATE_DISCONNECTED;
@@ -966,17 +960,26 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
-    if (ctx.defaultIcon != nullptr) {
-        lv_draw_buf_destroy(ctx.defaultIcon);
-    }
-    for (auto* image : ctx.retiredIcons) {
-        lv_draw_buf_destroy(image);
-    }
-    for (auto& icon : ctx.icons) {
-        if (icon.image != nullptr) {
-            lv_draw_buf_destroy(icon.image);
+    // With little RAM, there's no room to rebuild the window below while this app's memory is in use. Removing the
+    // window rebuilds it on this thread, so the rows, icons and catalog are freed first.
+    const bool freeBeforeRemove = isLowMemory();
+    if (freeBeforeRemove) {
+        lvgl_lock();
+        ctx.mutex.lock();
+        // The rows are deleted before the icons they show
+        if (ctx.contentWrapper != nullptr) {
+            lv_obj_clean(ctx.contentWrapper);
+            ctx.list = nullptr;
         }
+        destroyIcons(&ctx);
+        tt::std::vector<AppHubApp>().swap(ctx.apps);
+        tt::std::vector<tt::std::string>().swap(ctx.appIds);
+        ctx.mutex.unlock();
+        lvgl_unlock();
+    }
+    window_manager_remove(window);
+    if (!freeBeforeRemove) {
+        destroyIcons(&ctx);
     }
     check(app_hub_event_unsubscribe(&ctx.appHubSub) == ERROR_NONE);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

@@ -3,11 +3,10 @@
 #include <Tactility/CdnFile.h>
 #include <Tactility/file/File.h>
 
-#include <cJSON.h>
+#include <json/Reader.hpp>
 
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -125,18 +124,25 @@ uint32_t parseLanguagePackFormat(const std::string& text) {
 }
 
 bool parseLanguagePackDownload(const std::string& json, LanguagePackDownload& download) {
-    cJSON* root = cJSON_ParseWithLength(json.c_str(), json.size());
-    const cJSON* size = root != nullptr ? cJSON_GetObjectItemCaseSensitive(root, "size") : nullptr;
-    const cJSON* crc = root != nullptr ? cJSON_GetObjectItemCaseSensitive(root, "crc32") : nullptr;
-    // A whole number of bytes that fits in a size_t on every target
-    const bool validSize = cJSON_IsNumber(size) && std::isfinite(size->valuedouble) && size->valuedouble >= 1 &&
-        size->valuedouble <= static_cast<double>(UINT32_MAX) && std::floor(size->valuedouble) == size->valuedouble;
-    const bool valid = validSize && cJSON_IsString(crc) && parseHex(crc->valuestring, download.crc32);
-    if (valid) {
-        download.size = static_cast<size_t>(size->valuedouble);
+    json::Reader reader(json);
+    uint32_t size = 0;
+    char crc[16] = "";
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        if (key == "size") {
+            reader.read(size);
+        } else if (key == "crc32") {
+            reader.read(crc);
+        }
     }
-    cJSON_Delete(root);
-    return valid;
+    uint32_t crc32 = 0;
+    if (!reader.finish() || size < 1 || !parseHex(crc, crc32)) {
+        return false;
+    }
+    download.size = size;
+    download.crc32 = crc32;
+    return true;
 }
 
 bool isLanguagePackFor(const std::string& properties, const char* locale, uint32_t packId) {

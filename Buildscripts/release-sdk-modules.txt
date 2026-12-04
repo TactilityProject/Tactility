@@ -1,7 +1,7 @@
 app-module
 app-hub-module
 audio-decoder-module
-cjson-module
+json-stream-module
 crypt-module
 gps-module
 http-module

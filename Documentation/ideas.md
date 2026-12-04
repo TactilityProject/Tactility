@@ -6,11 +6,10 @@
 ## Higher Priority
 
 - Notification sounds and vibration
-- Add a "Use Cases" and/or "For Professionals" to main website
-  Target groups: Technicians, Tinkerers, Gamers
 
 ## Medium Priority
 
+- HTTP client should have setting to hint for TLS v1.2 or v1.3 (e.g. force 1.3 with App Hub and OTA for safety)
 - Track application and kernel module alloc via wrapping
 - Support Polish and Portuguese languages
 - web installer should offer manual download links (to zip distribution package and to merged bin package)

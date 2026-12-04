@@ -22,6 +22,17 @@ TEST_CASE("ip_lookup_parse_response accepts a lookup without a time zone") {
     CHECK(parsed.time_zone[0] == '\0');
 }
 
+TEST_CASE("ip_lookup_parse_response accepts a lookup with a time zone that isn't a string") {
+    IpLookupResponse parsed;
+    for (const char* timeZone : { "null", "42", "true", "{}", "[]" }) {
+        const std::string response = std::string(R"({"success":true,"latitude":52.37,"longitude":4.89,"timezone_name":)") + timeZone + "}";
+        REQUIRE(ip_lookup_parse_response(response.c_str(), &parsed));
+        CHECK(parsed.success);
+        CHECK(parsed.latitude == doctest::Approx(52.37));
+        CHECK(parsed.time_zone[0] == '\0');
+    }
+}
+
 TEST_CASE("ip_lookup_parse_response rejects an invalid time zone") {
     IpLookupResponse parsed;
     CHECK_FALSE(ip_lookup_parse_response(R"({"latitude":52.37,"longitude":4.89,"timezone_name":"../etc/passwd x","success":true})", &parsed));

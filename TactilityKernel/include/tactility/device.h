@@ -409,6 +409,7 @@ error_t device_get_first_by_compatible(const char* compatible, struct Device** o
  * DEVICE_FLAG_HOTPLUG on @a device if its driver has a `probe`. A device never registered here
  * is never touched by the poller. No-op if already registered. Safe to call concurrently with
  * device_hotplug_poll_once() and with device_hotplug_unregister().
+ * Only devices that were added (device_add()) are polled.
  */
 void device_hotplug_register(struct Device* device);
 
