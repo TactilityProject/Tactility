@@ -381,7 +381,8 @@ bool ip_lookup_parse_response(const char* response, IpLookupResponse* out) {
             reader.read(latitude);
         } else if (key == "longitude") {
             reader.read(longitude);
-        } else if (key == "timezone_name" && !reader.readNull()) {
+        } else if (key == "timezone_name" && reader.peek() == json::Type::String) {
+            // Other types are skipped, so the coordinates are still used without a time zone
             reader.read(time_zone);
         }
     }
