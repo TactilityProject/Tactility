@@ -46,6 +46,7 @@ def print_help():
     print("  build                          Build the app. Optionally specify a platform.")
     print("    Supported platforms are lower case. Example: esp32s3")
     print("    Supported platforms are read from manifest.properties (target.platforms=all for every installed SDK platform)")
+    print("    Without a platform, the platforms that this computer can't build are skipped with a warning")
     print("    Parameters:")
     print("      (optional) --architecture [input], -a [input]")
     print("")
@@ -556,14 +557,27 @@ def ensure_container_image(engine, sdk_dir, version, platform):
     print_status_success(f"Creating the {platform} build container")
     return image
 
+def get_container_project_path():
+    """The folder that a containerized build mounts: the git repository of the project, as an app can use sources
+    outside its own folder (e.g. a library of the repository at ../../Libraries), else the project folder"""
+    project_path = os.path.abspath(project_root or os.getcwd())
+    try:
+        result = subprocess.run(["git", "-C", project_path, "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return project_path
+    repository_path = result.stdout.strip()
+    if result.returncode != 0 or not repository_path:
+        return project_path
+    return os.path.abspath(repository_path)
+
 def wrap_in_container(engine, image, sdk_dir, command):
     # The folders keep their paths in the container, so the paths in the CMake cache stay valid
-    # SELinux: the project is private to this build, the SDK is shared by all builds
+    # SELinux: shared labels, as the repository and the SDK are also used by other builds
     selinux = os.path.isdir("/sys/fs/selinux")
-    project_path = os.path.abspath(project_root or os.getcwd())
+    project_path = get_container_project_path()
     sdk_path = os.path.abspath(sdk_root_path)
-    mounts = ["-v", f"{project_path}:{project_path}{':Z' if selinux else ''}"]
-    if sdk_path != project_path:
+    mounts = ["-v", f"{project_path}:{project_path}{':z' if selinux else ''}"]
+    if sdk_path != project_path and not sdk_path.startswith(project_path + os.sep):
         mounts += ["-v", f"{sdk_path}:{sdk_path}{':z' if selinux else ''}"]
     # The build runs as the user, so the files that it writes stay theirs
     user = ["--user", f"{os.getuid()}:{os.getgid()}"]
@@ -571,6 +585,35 @@ def wrap_in_container(engine, image, sdk_dir, command):
         user.append("--userns=keep-id")
     environment = ["-e", f"TACTILITY_SDK_PATH={sdk_dir}", "-e", "HOME=/tmp"]
     return [engine, "run", "--rm", *mounts, "-w", os.getcwd(), *user, *environment, image, *command]
+
+def get_unbuildable_reason(version, platform):
+    """@return why this computer can't build the platform, e.g. "requires podman or docker", or None when it can"""
+    if not is_host_platform(platform):
+        return "requires ESP-IDF: activate it with $IDF_PATH/export.sh" if os.environ.get("IDF_PATH") is None else None
+    sdk_dir = get_sdk_dir(version, platform)
+    # Without a container recipe, the compiler of this computer builds the app, which only works for its own platform:
+    # macos-arm64 built on Linux would be a Linux binary in a macOS folder
+    if platform != get_host_posix_platform() and not needs_container(sdk_dir, platform):
+        return f"requires a {platform} computer"
+    if needs_container(sdk_dir, platform) and get_container_engine() is None:
+        return "requires podman or docker on this computer"
+    return None
+
+def select_buildable_platforms(version, platforms):
+    """The platforms that this computer can build. The others are skipped with a warning.
+    @return the buildable platforms and the skipped ones"""
+    buildable = []
+    skipped = []
+    for platform in platforms:
+        reason = get_unbuildable_reason(version, platform)
+        if reason is None:
+            buildable.append(platform)
+        else:
+            print_warning(f"Skipping {platform}: building it {reason}")
+            skipped.append(platform)
+    if not buildable:
+        exit_with_error(f"This computer can't build any of the platforms {', '.join(platforms)}")
+    return buildable, skipped
 
 def build_posix(version, platform, skip_build):
     sdk_dir = get_sdk_dir(version, platform)
@@ -583,11 +626,12 @@ def build_posix(version, platform, skip_build):
     print_status_busy(f"Building {platform}")
     configure_command = ["cmake", "-S", ".", "-B", cmake_path, "-G", "Ninja"]
     build_command = ["cmake", "--build", cmake_path]
+    reason = get_unbuildable_reason(version, platform)
+    if reason is not None:
+        print_status_error(f"Building {platform} {reason}")
+        return False
     if needs_container(sdk_dir, platform):
         engine = get_container_engine()
-        if engine is None:
-            print_status_error(f"Building {platform} on this computer requires podman or docker")
-            return False
         image = ensure_container_image(engine, sdk_dir, version, platform)
         if image is None:
             return False
@@ -833,11 +877,17 @@ def build_action(manifest, arguments):
     platform_arg = arguments.get("platform")
     skip_build = arguments.has("skip-build")
     platforms_to_build = get_manifest_target_platforms(manifest, platform_arg)
-    # Environment validation
-    validate_environment(platforms_to_build)
+    # Environment validation. Without a platform argument, a platform that needs ESP-IDF is skipped instead.
+    validate_environment(platforms_to_build if platform_arg else [])
 
     sdk_version = manifest["target.sdk"]
     validate_sdks(platforms_to_build, sdk_version)
+
+    # A requested platform must be built (an error otherwise), the platforms of the manifest when this computer can.
+    # The package then has the binaries of the platforms that were built.
+    skipped_platforms = []
+    if not platform_arg:
+        platforms_to_build, skipped_platforms = select_buildable_platforms(sdk_version, platforms_to_build)
 
     # A multi-binary app builds each of its binaries in its own subdirectory as an independent
     # CMake project; a single-binary app has exactly one binary, built at the app root
@@ -857,6 +907,8 @@ def build_action(manifest, arguments):
     if not skip_build:
         if not package_all(manifest, platforms_to_build):
             return False
+    if skipped_platforms:
+        print_warning(f"The package has no binaries for {', '.join(skipped_platforms)}, which this computer can't build")
     return True
 
 def translations_action():
