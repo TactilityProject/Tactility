@@ -29,7 +29,7 @@ dependencies:
     version: "2.0.0"
     rules:
       - if: "target in [esp32, esp32s3]"
-  espressif/elf_loader: "2.0.0"
+  espressif/elf_loader: "2.1.0"
   espressif/esp_lcd_touch:
     version: "1.2.1"
   espressif/esp_lcd_co5300:
