@@ -1,0 +1,110 @@
+name: Publish Firmware Develop
+# Publishes the firmware of a pull request to the develop channel. Started by ticking the checkbox of the comment that
+# publish-develop-comment.yml posts on the pull request, or by hand from the Actions tab.
+on:
+  issue_comment:
+    types: [ edited ]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Pull request number
+        required: true
+        type: number
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  PublishFirmwareDevelop:
+    runs-on: ubuntu-latest
+    # Only the checkbox of the bot's own comment, when it changes from unticked to ticked
+    if: |
+      github.event_name == 'workflow_dispatch' || (
+        github.event.issue.pull_request &&
+        github.event.comment.user.login == 'github-actions[bot]' &&
+        startsWith(github.event.comment.body, '<!-- publish-develop -->') &&
+        contains(github.event.comment.body, '- [x] Publish to develop') &&
+        contains(github.event.changes.body.from, '- [ ] Publish to develop')
+      )
+    # One upload at a time, so the files of two pull requests don't mix
+    concurrency:
+      group: publish-firmware-develop
+      cancel-in-progress: false
+    steps:
+      # GitHub only lets users with write access edit the comment. This also holds when that changes.
+      - name: "Check permission"
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          permission=$(gh api "repos/$REPOSITORY/collaborators/$SENDER/permission" --jq .permission)
+          case "$permission" in
+            admin|maintain|write) ;;
+            *)
+              echo "::error::$SENDER has $permission access, publishing needs write access"
+              exit 1
+              ;;
+          esac
+      - name: "Find build"
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PULL_REQUEST: ${{ github.event_name == 'workflow_dispatch' && inputs.pull_request || github.event.issue.number }}
+        run: |
+          head_repository=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.repo.full_name')
+          head_sha=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.sha')
+          # The publish scripts of the pull request run with the CDN secrets
+          if [ "$head_repository" != "$REPOSITORY" ]; then
+            echo "::error::Pull requests from forks are not published"
+            exit 1
+          fi
+          run_id=$(gh run list --repo "$REPOSITORY" --workflow build.yml --event pull_request --commit "$head_sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$run_id" ]; then
+            echo "::error::No successful Build Firmware run for $head_sha, the latest commit of pull request #$PULL_REQUEST"
+            exit 1
+          fi
+          echo "Publishing run $run_id of $head_sha"
+          echo "sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.build.outputs.sha }}
+      - name: "Publish Firmware Develop"
+        env:
+          CDN_ID: ${{ secrets.CDN_ID }}
+          CDN_TOKEN_NAME: ${{ secrets.CDN_TOKEN_NAME }}
+          CDN_TOKEN_VALUE: ${{ secrets.CDN_TOKEN_VALUE }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_PURGE_CACHE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_CACHE_TOKEN }}
+        uses: ./.github/actions/publish-firmware
+        with:
+          cdn_version: develop
+          run_id: ${{ steps.build.outputs.run_id }}
+          github_token: ${{ github.token }}
+      # The checkbox is unticked again, so it can publish once more
+      - name: "Update comment"
+        if: always() && github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          SENDER: ${{ github.event.sender.login }}
+          SHA: ${{ steps.build.outputs.sha }}
+          STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body=$(gh api "repos/$REPOSITORY/issues/comments/$COMMENT_ID" --jq .body)
+          body="${body/- \[x\] Publish to develop/- [ ] Publish to develop}"
+          if [ "$STATUS" = "success" ]; then
+            result="Published ${SHA:-the build} to develop, by $SENDER ([run]($RUN_URL))."
+          else
+            result="Publishing by $SENDER failed ([run]($RUN_URL))."
+          fi
+          body=$(printf '%s\n\n%s' "$body" "$result")
+          gh api -X PATCH "repos/$REPOSITORY/issues/comments/$COMMENT_ID" -f body="$body" > /dev/null

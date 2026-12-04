@@ -4,15 +4,32 @@ inputs:
   cdn_version:
     description: The version that determines the path on the CDN
     required: true
+  run_id:
+    description: The workflow run that made the artifacts. Empty for the current run.
+    required: false
+    default: ''
+  github_token:
+    description: A token that can read the artifacts of another run. Needed with run_id.
+    required: false
+    default: ''
 
 runs:
   using: 'composite'
   steps:
     - name: 'Download all-artifacts'
+      if: inputs.run_id == ''
       uses: actions/download-artifact@v4
       with:
         name: 'all-artifacts'
         path: artifacts
+    - name: 'Download all-artifacts of another run'
+      if: inputs.run_id != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: 'all-artifacts'
+        path: artifacts
+        run-id: ${{ inputs.run_id }}
+        github-token: ${{ inputs.github_token }}
     - name: 'Install boto3 and fonttools'
       shell: bash
       # fonttools makes the language packs, see Buildscripts/language-pack.py

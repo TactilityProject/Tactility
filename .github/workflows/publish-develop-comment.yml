@@ -1,0 +1,46 @@
+name: Publish Firmware Develop Comment
+# After a successful build of a pull request, a comment on the pull request offers to publish it to the develop channel.
+# Ticking its checkbox starts publish-develop.yml.
+on:
+  workflow_run:
+    workflows: [ Build Firmware ]
+    types: [ completed ]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  Comment:
+    runs-on: ubuntu-latest
+    # Pull requests from forks are not published, see publish-develop.yml
+    if: |
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    steps:
+      - name: "Post or update comment"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          pull_request=$(gh api "repos/$REPOSITORY/pulls?state=open&head=${REPOSITORY%%/*}:$HEAD_BRANCH" --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
+          if [ -z "$pull_request" ]; then
+            echo "::notice::No open pull request for $HEAD_SHA"
+            exit 0
+          fi
+          body=$(printf '%s\n' \
+            '<!-- publish-develop -->' \
+            "The firmware of $HEAD_SHA is built." \
+            '' \
+            '- [ ] Publish to develop' \
+            '' \
+            'Only members with write access can publish.')
+          comment_id=$(gh api --paginate "repos/$REPOSITORY/issues/$pull_request/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- publish-develop -->"))) | .id' | head -n 1)
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/$REPOSITORY/issues/comments/$comment_id" -f body="$body" > /dev/null
+          else
+            gh api -X POST "repos/$REPOSITORY/issues/$pull_request/comments" -f body="$body" > /dev/null
+          fi
