@@ -200,6 +200,7 @@ struct Ssd1677Internal {
     TaskHandle_t task;
     SemaphoreHandle_t request_mutex;
     SemaphoreHandle_t request_done;
+    SemaphoreHandle_t frame_mutex;
     portMUX_TYPE lock;
     volatile bool exited;
     // Luminance of each pixel in native panel orientation
@@ -230,6 +231,8 @@ struct Ssd1677Internal {
     uint8_t dark_source;
     // Bounce buffer for SPI transfers in internal DMA capable memory
     uint8_t* transfer;
+    // Reusable frame-stream scratch for the SSD2677 mono/Gray4 writers
+    uint8_t* ssd2677_stream;
     // Set when an SPI transfer failed or the panel stayed busy, cleared at the start of each pass
     bool update_failed;
     // The shown shades are unknown or the registers lost their values, so the next update flashes and draws everything
@@ -743,8 +746,8 @@ static uint8_t ssd2677_gray4_byte(const uint8_t* luminance) {
     return out;
 }
 
-static bool ssd2677_write_full_mono(Ssd1677Internal* internal) {
-    uint8_t out[SSD2677_STREAM_OUT_BYTES];
+static bool ssd2677_write_full_mono(Ssd1677Internal* internal, const uint8_t* frame) {
+    uint8_t* out = internal->ssd2677_stream;
     internal->update_failed = false;
     begin_data_stream(internal, 0x10);
 
@@ -754,7 +757,7 @@ static bool ssd2677_write_full_mono(Ssd1677Internal* internal) {
             const size_t pixel = offset + i;
             const size_t y = pixel / MONO_ROW_BYTES;
             const size_t byte_x = pixel % MONO_ROW_BYTES;
-            const uint8_t mono = ssd2677_mono_byte(internal->luminance + y * PANEL_WIDTH + byte_x * 8);
+            const uint8_t mono = ssd2677_mono_byte(frame + y * PANEL_WIDTH + byte_x * 8);
             ssd2677_pack_mono_byte_to_2bpp(mono, out + i * 2);
         }
         write_bytes(internal, out, count * 2);
@@ -763,8 +766,8 @@ static bool ssd2677_write_full_mono(Ssd1677Internal* internal) {
     return !internal->update_failed;
 }
 
-static bool ssd2677_write_diff_mono(Ssd1677Internal* internal) {
-    uint8_t out[SSD2677_STREAM_OUT_BYTES];
+static bool ssd2677_write_diff_mono(Ssd1677Internal* internal, const uint8_t* frame) {
+    uint8_t* out = internal->ssd2677_stream;
     internal->update_failed = false;
     begin_data_stream(internal, 0x10);
 
@@ -774,7 +777,7 @@ static bool ssd2677_write_diff_mono(Ssd1677Internal* internal) {
             const size_t pixel = offset + i;
             const size_t y = pixel / MONO_ROW_BYTES;
             const size_t byte_x = pixel % MONO_ROW_BYTES;
-            const uint8_t mono = ssd2677_mono_byte(internal->luminance + y * PANEL_WIDTH + byte_x * 8);
+            const uint8_t mono = ssd2677_mono_byte(frame + y * PANEL_WIDTH + byte_x * 8);
             ssd2677_pack_interleave(internal->mono_prev[pixel], mono, out + i * 2);
         }
         write_bytes(internal, out, count * 2);
@@ -783,9 +786,9 @@ static bool ssd2677_write_diff_mono(Ssd1677Internal* internal) {
     return !internal->update_failed;
 }
 
-static bool ssd2677_write_gray4(Ssd1677Internal* internal) {
+static bool ssd2677_write_gray4(Ssd1677Internal* internal, const uint8_t* frame) {
     constexpr size_t GRAY4_SIZE = PIXEL_COUNT / 4;
-    uint8_t out[SSD2677_STREAM_IN_BYTES];
+    uint8_t* out = internal->ssd2677_stream;
     internal->update_failed = false;
     begin_data_stream(internal, 0x10);
 
@@ -795,7 +798,7 @@ static bool ssd2677_write_gray4(Ssd1677Internal* internal) {
             const size_t pixel = (offset + i) * 4;
             const size_t y = pixel / PANEL_WIDTH;
             const size_t x = pixel % PANEL_WIDTH;
-            out[i] = ssd2677_gray4_byte(internal->luminance + y * PANEL_WIDTH + x);
+            out[i] = ssd2677_gray4_byte(frame + y * PANEL_WIDTH + x);
         }
         write_bytes(internal, out, count);
     }
@@ -824,11 +827,13 @@ static bool ssd2677_power_refresh(Ssd1677Internal* internal, Ssd2677RefreshMode 
     return true;
 }
 
-static void ssd2677_store_previous(Ssd1677Internal* internal) {
+static bool ssd2677_has_gray(const uint8_t* frame);
+
+static void ssd2677_store_previous(Ssd1677Internal* internal, const uint8_t* frame) {
     for (size_t y = 0; y < PANEL_HEIGHT; y++) {
         for (size_t byte_x = 0; byte_x < MONO_ROW_BYTES; byte_x++) {
             internal->mono_prev[y * MONO_ROW_BYTES + byte_x] =
-                ssd2677_mono_byte(internal->luminance + y * PANEL_WIDTH + byte_x * 8);
+                ssd2677_mono_byte(frame + y * PANEL_WIDTH + byte_x * 8);
         }
     }
     internal->mono_prev_valid = true;
@@ -837,6 +842,14 @@ static void ssd2677_store_previous(Ssd1677Internal* internal) {
 static bool ssd2677_refresh(Ssd1677Internal* internal, Ssd2677RefreshMode mode) {
     spi_controller_lock(internal->spi_controller);
     bool ok = false;
+
+    // Take one stable luminance frame for mode selection, transmission, and the history
+    // update. A draw on another task must not change the frame while the panel is updating.
+    xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
+    memcpy(internal->target, internal->luminance, PIXEL_COUNT);
+    xSemaphoreGive(internal->frame_mutex);
+    const uint8_t* frame = internal->target;
+
     if (!ssd2677_ensure_init(internal)) {
         goto done;
     }
@@ -846,42 +859,45 @@ static bool ssd2677_refresh(Ssd1677Internal* internal, Ssd2677RefreshMode mode) 
     if (mode == Ssd2677RefreshMode::PARTIAL && !internal->mono_prev_valid) {
         mode = Ssd2677RefreshMode::FULL;
     }
+    if (mode != Ssd2677RefreshMode::GRAY4 && ssd2677_has_gray(frame)) {
+        mode = Ssd2677RefreshMode::GRAY4;
+    }
     if (!ssd2677_latch(internal, mode)) {
         goto done;
     }
 
     switch (mode) {
         case Ssd2677RefreshMode::PARTIAL:
-            ok = ssd2677_write_diff_mono(internal);
+            ok = ssd2677_write_diff_mono(internal, frame);
             break;
         case Ssd2677RefreshMode::GRAY4:
-            ok = ssd2677_write_gray4(internal);
+            ok = ssd2677_write_gray4(internal, frame);
             break;
         case Ssd2677RefreshMode::FULL:
         default:
-            ok = ssd2677_write_full_mono(internal);
+            ok = ssd2677_write_full_mono(internal, frame);
             break;
     }
     if (!ok || !ssd2677_power_refresh(internal, mode)) {
-        internal->needs_redraw = true;
         ok = false;
         goto done;
     }
 
-    ssd2677_store_previous(internal);
+    ssd2677_store_previous(internal, frame);
     internal->changed_since_refresh = true;
     internal->last_change_us = esp_timer_get_time();
     internal->force_full = false;
     ok = true;
 
 done:
+    internal->needs_redraw = !ok;
     spi_controller_unlock(internal->spi_controller);
     return ok;
 }
 
-static bool ssd2677_has_gray(const Ssd1677Internal* internal) {
+static bool ssd2677_has_gray(const uint8_t* frame) {
     for (size_t i = 0; i < PIXEL_COUNT; i++) {
-        const uint8_t value = internal->luminance[i];
+        const uint8_t value = frame[i];
         if (value > 8 && value < 247) {
             return true;
         }
@@ -891,17 +907,11 @@ static bool ssd2677_has_gray(const Ssd1677Internal* internal) {
 
 static bool ssd2677_update(Ssd1677Internal* internal, const Region& region) {
     (void)region;
-    const Ssd2677RefreshMode mode = ssd2677_has_gray(internal)
-        ? Ssd2677RefreshMode::GRAY4
-        : Ssd2677RefreshMode::PARTIAL;
-    return ssd2677_refresh(internal, mode);
+    return ssd2677_refresh(internal, Ssd2677RefreshMode::PARTIAL);
 }
 
 static bool ssd2677_full_refresh(Ssd1677Internal* internal) {
-    const Ssd2677RefreshMode mode = ssd2677_has_gray(internal)
-        ? Ssd2677RefreshMode::GRAY4
-        : Ssd2677RefreshMode::FULL;
-    return ssd2677_refresh(internal, mode);
+    return ssd2677_refresh(internal, Ssd2677RefreshMode::FULL);
 }
 
 static void ssd2677_sleep(Ssd1677Internal* internal) {
@@ -1182,6 +1192,7 @@ static error_t ssd1677_draw_bitmap(Device* device, int32_t x_start, int32_t y_st
     const int32_t width = x_end - x_start;
     const auto* source = static_cast<const uint8_t*>(color_data);
 
+    xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
     if (internal->rotation == 0) {
         for (int32_t v = y_start; v < y_end; v++) {
             memcpy(internal->luminance + v * PANEL_WIDTH + x_start, source + (v - y_start) * width, width);
@@ -1196,6 +1207,7 @@ static error_t ssd1677_draw_bitmap(Device* device, int32_t x_start, int32_t y_st
             }
         }
     }
+    xSemaphoreGive(internal->frame_mutex);
 
     int x0, ya, x1, yb;
     to_native(internal->rotation, x_start, y_start, &x0, &ya);
@@ -1214,7 +1226,9 @@ static error_t ssd1677_draw_bitmap(Device* device, int32_t x_start, int32_t y_st
 /** Flashes the panel to white */
 static error_t ssd1677_clear(Device* device) {
     auto* internal = static_cast<Ssd1677Internal*>(device_get_driver_data(device));
+    xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
     memset(internal->luminance, 0xFF, PIXEL_COUNT);
+    xSemaphoreGive(internal->frame_mutex);
     return clear_blocking(internal);
 }
 
@@ -1304,6 +1318,7 @@ static void destroy(Ssd1677Internal* internal) {
     if (internal->spi != nullptr) spi_bus_remove_device(internal->spi);
     if (internal->request_mutex != nullptr) vSemaphoreDelete(internal->request_mutex);
     if (internal->request_done != nullptr) vSemaphoreDelete(internal->request_done);
+    if (internal->frame_mutex != nullptr) vSemaphoreDelete(internal->frame_mutex);
     memory_free(internal->luminance);
     memory_free(internal->mono_prev);
     memory_free(internal->shown);
@@ -1314,6 +1329,7 @@ static void destroy(Ssd1677Internal* internal) {
     }
     memory_free(internal->tones);
     heap_caps_free(internal->transfer);
+    heap_caps_free(internal->ssd2677_stream);
     memory_free(internal);
 }
 
@@ -1385,6 +1401,7 @@ static error_t start(Device* device) {
     internal->dirty = NO_REGION;
     internal->request_mutex = xSemaphoreCreateMutex();
     internal->request_done = xSemaphoreCreateBinary();
+    internal->frame_mutex = xSemaphoreCreateMutex();
     internal->luminance = static_cast<uint8_t*>(memory_alloc_with_policy(PIXEL_COUNT, &external_policy));
     internal->mono_prev = static_cast<uint8_t*>(memory_alloc_with_policy(MONO_SIZE, &external_policy));
     internal->shown = static_cast<uint8_t*>(memory_alloc_with_policy(PIXEL_COUNT, &external_policy));
@@ -1398,8 +1415,12 @@ static error_t start(Device* device) {
     // Read for every pixel
     internal->tones = static_cast<Tone*>(memory_alloc_with_policy(256 * sizeof(Tone), &internal_policy));
     internal->transfer = static_cast<uint8_t*>(heap_caps_malloc(SPI_CHUNK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (!internal->request_mutex || !internal->request_done || !internal->luminance || !internal->mono_prev || !internal->shown || !internal->target ||
-        !planes_allocated || !internal->tones || !internal->transfer) {
+    internal->ssd2677_stream = static_cast<uint8_t*>(
+        heap_caps_malloc(SSD2677_STREAM_OUT_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+    );
+    if (!internal->request_mutex || !internal->request_done || !internal->frame_mutex || !internal->luminance || !internal->mono_prev ||
+        !internal->shown || !internal->target || !planes_allocated || !internal->tones || !internal->transfer ||
+        !internal->ssd2677_stream) {
         destroy(internal);
         return ERROR_OUT_OF_MEMORY;
     }

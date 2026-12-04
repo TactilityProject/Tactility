@@ -7,6 +7,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <cstdlib>
+
 #define TAG "LSM6DS3"
 
 // Register map
@@ -18,7 +20,8 @@ static constexpr uint8_t REG_OUT_TEMP_L = 0x20;
 static constexpr uint8_t REG_OUTX_L_G  = 0x22;
 static constexpr uint8_t REG_OUTX_L_XL = 0x28;
 
-static constexpr uint8_t WHO_AM_I_VALUE = 0x6A;
+static constexpr uint8_t WHO_AM_I_LSM6DS3 = 0x69;
+static constexpr uint8_t WHO_AM_I_LSM6DS3TR_C = 0x6A;
 static constexpr uint8_t WHO_AM_I_ATTEMPTS = 5;
 
 // 104 Hz output data rate, ±8 g full scale (CTRL1_XL: ODR_XL = 0100, FS_XL = 11)
@@ -35,6 +38,10 @@ static constexpr float GYRO_SCALE = 0.070f;     // °/s per LSB (±2000 °/s)
 static constexpr TickType_t I2C_TIMEOUT_TICKS = pdMS_TO_TICKS(10);
 
 #define GET_CONFIG(device) (static_cast<const Lsm6ds3Config*>((device)->config))
+
+struct Lsm6ds3Internal {
+    bool is_tr_c;
+};
 
 // Applies the devicetree mount matrix (sensor frame -> device frame) to a 3-axis reading.
 // Flat row-major [9]: x' = m0*x + m1*y + m2*z, y' = m3*x + m4*y + m5*z, z' = m6*x + m7*y + m8*z.
@@ -84,6 +91,11 @@ static error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
+    auto* internal = static_cast<Lsm6ds3Internal*>(malloc(sizeof(Lsm6ds3Internal)));
+    if (internal == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+
     const auto address = GET_CONFIG(device)->address;
 
     // The sensor can take a moment to answer after power-up.
@@ -95,20 +107,37 @@ static error_t start(Device* device) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    if (who_am_i != WHO_AM_I_VALUE) {
-        LOG_E(TAG, "WHO_AM_I mismatch: got 0x%02X, expected 0x%02X", who_am_i, WHO_AM_I_VALUE);
+    if (who_am_i != WHO_AM_I_LSM6DS3 && who_am_i != WHO_AM_I_LSM6DS3TR_C) {
+        LOG_E(TAG, "WHO_AM_I mismatch: got 0x%02X, expected 0x%02X (LSM6DS3) or 0x%02X (LSM6DS3TR-C)",
+            who_am_i, WHO_AM_I_LSM6DS3, WHO_AM_I_LSM6DS3TR_C);
+        free(internal);
         return ERROR_RESOURCE;
     }
 
     // Software reset, then wait for the sensor to reboot.
     if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL3_C, 0x01, I2C_TIMEOUT_TICKS) != ERROR_NONE) {
+        free(internal);
         return ERROR_RESOURCE;
     }
     vTaskDelay(pdMS_TO_TICKS(20));
 
-    if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL3_C, CTRL3_C_VALUE, I2C_TIMEOUT_TICKS) != ERROR_NONE) return ERROR_RESOURCE;
-    if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL1_XL, CTRL1_XL_VALUE, I2C_TIMEOUT_TICKS) != ERROR_NONE) return ERROR_RESOURCE;
-    if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL2_G, CTRL2_G_VALUE, I2C_TIMEOUT_TICKS) != ERROR_NONE) return ERROR_RESOURCE;
+    if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL3_C, CTRL3_C_VALUE, I2C_TIMEOUT_TICKS) != ERROR_NONE) {
+        free(internal);
+        return ERROR_RESOURCE;
+    }
+    if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL1_XL, CTRL1_XL_VALUE, I2C_TIMEOUT_TICKS) != ERROR_NONE) {
+        free(internal);
+        return ERROR_RESOURCE;
+    }
+    if (i2c_controller_register8_set(i2c_controller, address, REG_CTRL2_G, CTRL2_G_VALUE, I2C_TIMEOUT_TICKS) != ERROR_NONE) {
+        // The accelerometer was already enabled; put it back to sleep before reporting failure.
+        (void)i2c_controller_register8_set(i2c_controller, address, REG_CTRL1_XL, 0x00, I2C_TIMEOUT_TICKS);
+        free(internal);
+        return ERROR_RESOURCE;
+    }
+
+    internal->is_tr_c = who_am_i == WHO_AM_I_LSM6DS3TR_C;
+    device_set_driver_data(device, internal);
 
     vTaskDelay(pdMS_TO_TICKS(10));
     return ERROR_NONE;
@@ -121,10 +150,16 @@ static error_t stop(Device* device) {
         return ERROR_RESOURCE;
     }
 
+    auto* internal = static_cast<Lsm6ds3Internal*>(device_get_driver_data(device));
     const auto address = GET_CONFIG(device)->address;
-    i2c_controller_register8_set(i2c_controller, address, REG_CTRL1_XL, 0x00, I2C_TIMEOUT_TICKS);
-    i2c_controller_register8_set(i2c_controller, address, REG_CTRL2_G, 0x00, I2C_TIMEOUT_TICKS);
-    return ERROR_NONE;
+    // Attempt both writes; a partial stop must fail so the framework can retry it.
+    const error_t accel_error = i2c_controller_register8_set(i2c_controller, address, REG_CTRL1_XL, 0x00, I2C_TIMEOUT_TICKS);
+    const error_t gyro_error = i2c_controller_register8_set(i2c_controller, address, REG_CTRL2_G, 0x00, I2C_TIMEOUT_TICKS);
+
+    device_set_driver_data(device, nullptr);
+    free(internal);
+
+    return accel_error != ERROR_NONE ? accel_error : gyro_error;
 }
 
 extern "C" {
@@ -175,8 +210,10 @@ error_t lsm6ds3_read_temperature(Device* device, float* temperature_c) {
     }
 
     const int16_t raw = to_i16_le(buffer);
-    // Datasheet: 256 LSB/°C with a 25 °C offset
-    *temperature_c = static_cast<float>(raw) / 256.0f + 25.0f;
+    // LSM6DS3 uses 16 LSB/°C; LSM6DS3TR-C uses 256 LSB/°C. Both have a 25 °C offset.
+    auto* internal = static_cast<Lsm6ds3Internal*>(device_get_driver_data(device));
+    const float counts_per_degree = (internal != nullptr && !internal->is_tr_c) ? 16.0f : 256.0f;
+    *temperature_c = static_cast<float>(raw) / counts_per_degree + 25.0f;
     return ERROR_NONE;
 }
 

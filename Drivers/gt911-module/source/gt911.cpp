@@ -92,6 +92,11 @@ static error_t reset_with_interrupt_low(const GpioPinSpec& reset_pin, const Gpio
         interrupt = gpio_descriptor_acquire(
             interrupt_pin.gpio_controller, interrupt_pin.pin, GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO
         );
+        if (interrupt == nullptr) {
+            LOG_E(TAG, "Failed to acquire interrupt pin");
+            gpio_descriptor_release(reset);
+            return ERROR_RESOURCE;
+        }
     }
 
     error_t error = ERROR_NONE;
@@ -274,6 +279,11 @@ static error_t start(Device* device) {
     }
 
     bool expander_pins = is_expander_pin(config->pin_reset) || is_expander_pin(config->pin_interrupt);
+    if (config->reset_int_low && expander_pins) {
+        LOG_E(TAG, "reset-int-low is only supported with native reset/interrupt pins");
+        free(internal);
+        return ERROR_NOT_SUPPORTED;
+    }
     const bool vendor_reset = config->reset_int_low && !expander_pins &&
         config->pin_reset.gpio_controller != nullptr && config->pin_interrupt.gpio_controller != nullptr;
     error_t error = vendor_reset

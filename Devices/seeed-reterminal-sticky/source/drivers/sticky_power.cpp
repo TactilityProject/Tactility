@@ -273,6 +273,14 @@ error_t sticky_power_power_off(Device* device) {
     const auto* config = GET_CONFIG(device);
     auto* internal = static_cast<StickyPowerInternal*>(device_get_driver_data(device));
 
+    // Remember the rail levels so a failed power-off can put the board back exactly as it was.
+    const int touch_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_touch_enable.pin));
+    const int touch_reset_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_touch_reset.pin));
+    const int mic_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_mic_enable.pin));
+    const int sd_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_sd_enable.pin));
+    const int epd_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_epd_enable.pin));
+    const int buzzer_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_buzzer.pin));
+
     // The shutdown app has already refreshed the e-paper and shown its message.
     drive_output(config->pin_touch_enable, 0);
     drive_output(config->pin_touch_reset, 0);
@@ -304,9 +312,15 @@ error_t sticky_power_power_off(Device* device) {
     }
 
     // Main power should have dropped here. If it did, this line is never reached.
-    LOG_E(TAG, "Main power did not turn off; restoring the latch");
+    LOG_E(TAG, "Main power did not turn off; restoring the latch and rails");
     gpio_set_level(PIN_POWER_HOLD, 1);
     gpio_set_level(PIN_POWER_LOCK, 1);
+    drive_output(config->pin_touch_enable, touch_enable_level);
+    drive_output(config->pin_touch_reset, touch_reset_level);
+    drive_output(config->pin_mic_enable, mic_enable_level);
+    drive_output(config->pin_sd_enable, sd_enable_level);
+    drive_output(config->pin_epd_enable, epd_enable_level);
+    drive_output(config->pin_buzzer, buzzer_level);
     return ERROR_RESOURCE;
 }
 

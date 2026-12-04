@@ -102,9 +102,7 @@ error_t close(Device* device) {
         data->is_open = false;
     }
 
-    set_enabled(data, false);
-
-    return ERROR_NONE;
+    return set_enabled(data, false);
 }
 
 error_t read(Device* device, void* buffer, size_t size, size_t* bytes_read, TickType_t timeout) {

@@ -47,7 +47,9 @@ error_t play(Device* device, const BuzzerNote* notes, size_t count) {
             MAX_FREQUENCY_HZ
         );
         const uint32_t period_ns = 1000000000U / frequency;
-        const uint32_t duty_ns = (period_ns * duty_percent) / 100U;
+        const uint32_t duty_ns = static_cast<uint32_t>(
+            (static_cast<uint64_t>(period_ns) * duty_percent) / 100U
+        );
 
         // Keep the channel enabled for the whole sequence. Disabling it after every note
         // releases the GPIO and makes the next ledc_channel_config() fail with
