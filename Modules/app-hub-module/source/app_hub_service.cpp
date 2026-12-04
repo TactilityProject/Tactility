@@ -244,6 +244,10 @@ AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages, 
         CollectContext collectContext { &apps, onlyId };
         app_hub_catalog_for_each(catalogPath, [](const AppHubCatalogEntry& entry, void* context) {
             auto* collect = static_cast<CollectContext*>(context);
+            // An ID that doesn't fit a PackageId would be listed truncated, which can't be looked up or installed
+            if (entry.id.size() >= sizeof(PackageId)) {
+                return true;
+            }
             if (collect->onlyId != nullptr && entry.id != collect->onlyId) {
                 return true;
             }
