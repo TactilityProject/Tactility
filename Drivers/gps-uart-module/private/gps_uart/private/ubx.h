@@ -16,6 +16,7 @@ constexpr uint8_t UBX_ID_ACK_NAK = 0x00;
 constexpr uint8_t UBX_ID_ACK_ACK = 0x01;
 
 constexpr uint8_t UBX_CLASS_CFG = 0x06;
+constexpr uint8_t UBX_ID_CFG_PRT = 0x00;
 constexpr uint8_t UBX_ID_CFG_MSG = 0x01;
 constexpr uint8_t UBX_ID_CFG_INF = 0x02;
 constexpr uint8_t UBX_ID_CFG_CFG = 0x09;

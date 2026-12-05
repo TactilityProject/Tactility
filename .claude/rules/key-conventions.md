@@ -10,4 +10,4 @@
 - The binfont files of the default font size are generated at build time into `generated_fonts.h` (see `Buildscripts/generate-fonts.py`).
 - Translations are gettext style: `tr("English text")` from `<localisation/tr.h>`, with PO files in `Translations/` that devices install as language packs (see `Translations/README.md`). Apps need no codegen (ADR 0012).
 - HTTP(S) goes through the http module (`<http/client.h>`, `<http/download.h>`, `<http/server.h>`). Don't use or export platform HTTP/TLS APIs such as `esp_http_client`. Connection options are fields of `HttpClientConfig` (ADR 0019).
-- ESP32 trusts only the root certificates in `Data/system_sources/certificates/cacert.pem`, curl's Mozilla extract. Update it with `Buildscripts/update-ca-bundle.py`, don't edit it by hand (ADR 0020).
+- By default ESP32 trusts only the root certificates in `Data/system_sources/certificates/cacert.pem`, curl's Mozilla extract. A connection with `HttpClientConfig.certificate_pem` trusts only that certificate instead. Update the bundle with `Buildscripts/update-ca-bundle.py`, don't edit it by hand (ADR 0020).

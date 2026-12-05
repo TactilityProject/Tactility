@@ -2,7 +2,7 @@
 //
 // u-blox receiver identification and configuration, following:
 // - u-blox 8 / u-blox M8 Receiver description including protocol specification (UBX-13003221)
-//   for UBX framing, UBX-ACK, UBX-MON-VER, UBX-CFG-MSG, UBX-CFG-INF and UBX-CFG-CFG (u-blox 6, 7 and 8)
+//   for UBX framing, UBX-ACK, UBX-MON-VER, UBX-CFG-PRT, UBX-CFG-MSG, UBX-CFG-INF and UBX-CFG-CFG (u-blox 6, 7 and 8)
 // - u-blox M10 SPG 5.10 Interface description (UBX-21035062)
 //   for UBX-CFG-VALGET, UBX-CFG-VALSET and the configuration keys (u-blox 9 and 10)
 #include <gps_uart/private/receiver.h>
@@ -19,13 +19,17 @@ constexpr auto* TAG = "gps_ublox";
 constexpr uint32_t REPLY_TIMEOUT_MS = 1100;
 constexpr uint32_t READ_SLICE_MS = 50;
 
-// UBX-CFG-MSG and UBX-CFG-INF keep a setting per I/O port. Receivers are connected with UART1.
+// UBX-CFG-PRT, UBX-CFG-MSG and UBX-CFG-INF keep a setting per I/O port. Receivers are connected with UART1.
 constexpr size_t UART1_PORT = 1;
+constexpr size_t PRT_SIZE = 20;
+constexpr size_t PRT_OUT_PROTO_MASK_OFFSET = 14;
+constexpr uint8_t PRT_OUT_NMEA = 0x02;
 constexpr uint8_t NMEA_CLASS = 0xF0;
 constexpr uint8_t INF_PROTOCOL_NMEA = 1;
 constexpr size_t INF_MASK_OFFSET = 4;
 constexpr size_t INF_BLOCK_SIZE = 10;
-// UBX-CFG-CFG saveMask bits of the message (MSG) and information (INF) configuration sections
+// UBX-CFG-CFG saveMask bits of the port (PRT), message (MSG) and information (INF) configuration sections
+constexpr uint8_t SAVE_MASK_PRT = 0x01;
 constexpr uint8_t SAVE_MASK_MSG_INF = 0x06;
 
 constexpr uint8_t VALSET_LAYERS_RAM_BBR = 0x03;
@@ -53,6 +57,7 @@ struct ConfigurationValue {
 };
 
 constexpr ConfigurationValue CONFIGURATION_VALUES[] = {
+    { 0x10740002, 1 }, // CFG-UART1OUTPROT-NMEA
     { 0x209100bb, 1 }, // CFG-MSGOUT-NMEA_ID_GGA_UART1
     { 0x209100ac, 1 }, // CFG-MSGOUT-NMEA_ID_RMC_UART1
     { 0x209100c0, 1 }, // CFG-MSGOUT-NMEA_ID_GSA_UART1
@@ -199,15 +204,30 @@ static Reply poll_nmea_information(SerialPort& port, UbxParser& parser) {
     return reply;
 }
 
+static Reply poll_uart1_port(SerialPort& port, UbxParser& parser) {
+    const uint8_t payload[] = { static_cast<uint8_t>(UART1_PORT) };
+    const Reply reply = poll(port, parser, UBX_CLASS_CFG, UBX_ID_CFG_PRT, payload, sizeof(payload));
+    if (reply == Reply::Ok && (parser.packet().length < PRT_SIZE || parser.packet().payload[0] != UART1_PORT)) {
+        return Reply::Nak;
+    }
+    return reply;
+}
+
+static bool has_nmea_output(const UbxPacket& port_configuration) {
+    return (port_configuration.payload[PRT_OUT_PROTO_MASK_OFFSET] & PRT_OUT_NMEA) != 0;
+}
+
 static CheckResult check_messages(SerialPort& port, UbxParser& parser) {
-    bool answered = false;
+    const Reply port_reply = poll_uart1_port(port, parser);
+    if (port_reply == Reply::Timeout) {
+        return CheckResult::NoResponse;
+    }
+    if (port_reply != Reply::Ok || !has_nmea_output(parser.packet())) {
+        return CheckResult::NotConfigured;
+    }
     for (const auto& message : MESSAGE_RATES) {
         const uint8_t payload[] = { NMEA_CLASS, message.nmea_id };
         const Reply reply = poll(port, parser, UBX_CLASS_CFG, UBX_ID_CFG_MSG, payload, sizeof(payload));
-        if (reply == Reply::Timeout && !answered) {
-            return CheckResult::NoResponse;
-        }
-        answered = true;
         const auto& packet = parser.packet();
         if (reply != Reply::Ok || packet.length < 2 + UART1_PORT + 1 || packet.payload[2 + UART1_PORT] != message.rate) {
             return CheckResult::NotConfigured;
@@ -219,7 +239,33 @@ static CheckResult check_messages(SerialPort& port, UbxParser& parser) {
     return CheckResult::Configured;
 }
 
+/** Adds NMEA to the output protocols of UART1. @return false when that failed, enabled tells whether it changed */
+static bool enable_nmea_output(SerialPort& port, UbxParser& parser, bool& enabled) {
+    enabled = false;
+    if (poll_uart1_port(port, parser) != Reply::Ok) {
+        return false;
+    }
+    if (has_nmea_output(parser.packet())) {
+        return true;
+    }
+    // The other fields are written as polled, so the baud rate, mode and other protocols stay the same
+    uint8_t configuration[PRT_SIZE];
+    memcpy(configuration, parser.packet().payload, PRT_SIZE);
+    configuration[PRT_OUT_PROTO_MASK_OFFSET] |= PRT_OUT_NMEA;
+    enabled = true;
+    if (command(port, parser, UBX_CLASS_CFG, UBX_ID_CFG_PRT, configuration, sizeof(configuration))) {
+        return true;
+    }
+    // Writing the port configuration resets the port, which can corrupt the acknowledgement
+    return poll_uart1_port(port, parser) == Reply::Ok && has_nmea_output(parser.packet());
+}
+
 static bool configure_messages(SerialPort& port, UbxParser& parser) {
+    bool port_changed;
+    if (!enable_nmea_output(port, parser, port_changed)) {
+        return false;
+    }
+
     for (const auto& message : MESSAGE_RATES) {
         // Without a port list, the rate applies to the port that receives the message
         const uint8_t payload[] = { NMEA_CLASS, message.nmea_id, message.rate };
@@ -239,7 +285,8 @@ static bool configure_messages(SerialPort& port, UbxParser& parser) {
     }
 
     // Without a device mask, it's saved to all non-volatile memories that are available
-    const uint8_t save[12] = { 0, 0, 0, 0, SAVE_MASK_MSG_INF, 0, 0, 0, 0, 0, 0, 0 };
+    const uint8_t save_mask = port_changed ? SAVE_MASK_MSG_INF | SAVE_MASK_PRT : SAVE_MASK_MSG_INF;
+    const uint8_t save[12] = { 0, 0, 0, 0, save_mask, 0, 0, 0, 0, 0, 0, 0 };
     return command(port, parser, UBX_CLASS_CFG, UBX_ID_CFG_CFG, save, sizeof(save));
 }
 

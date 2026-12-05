@@ -49,11 +49,22 @@ public:
             remove(tempPath.c_str());
             return false;
         }
-        // FAT doesn't replace an existing file on rename
-        if (rename(tempPath.c_str(), targetPath.c_str()) != 0 && (remove(targetPath.c_str()) != 0 || rename(tempPath.c_str(), targetPath.c_str()) != 0)) {
+        if (rename(tempPath.c_str(), targetPath.c_str()) == 0) {
+            return true;
+        }
+        // FAT doesn't replace an existing file on rename. The current file is moved aside, so a failure can put it back.
+        const std::string backupPath = targetPath + ".old";
+        remove(backupPath.c_str());
+        if (rename(targetPath.c_str(), backupPath.c_str()) != 0) {
             remove(tempPath.c_str());
             return false;
         }
+        if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+            rename(backupPath.c_str(), targetPath.c_str());
+            remove(tempPath.c_str());
+            return false;
+        }
+        remove(backupPath.c_str());
         return true;
     }
 };

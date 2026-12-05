@@ -24,13 +24,13 @@ public:
     Kind kind = Kind::Absent;
     GpsModel generation = GPS_MODEL_UNKNOWN;
     bool reject_configuration = false;
-    bool outputs_nmea = true;
+    bool drop_port_acknowledgement = false;
     uint32_t cancel_at_ms = UINT32_MAX;
 
     // Configuration database of u-blox 9 and 10
     std::map<uint32_t, uint8_t> values = {
         { 0x209100bb, 1 }, { 0x209100ac, 1 }, { 0x209100c0, 1 }, { 0x209100c5, 1 },
-        { 0x209100ca, 1 }, { 0x209100b1, 1 }, { 0x20920007, 0x07 },
+        { 0x209100ca, 1 }, { 0x209100b1, 1 }, { 0x20920007, 0x07 }, { 0x10740002, 1 },
     };
     uint8_t valset_layers = 0;
     // NMEA rates per message and port, and NMEA information masks per port, of u-blox 6, 7 and 8
@@ -39,7 +39,10 @@ public:
         { 0x03, { 1, 1, 1, 1, 1, 0 } }, { 0x04, { 1, 1, 1, 1, 1, 0 } }, { 0x05, { 1, 1, 1, 1, 1, 0 } },
     };
     std::array<uint8_t, 6> information_masks = { 0x07, 0x07, 0x07, 0x07, 0x07, 0 };
+    // UBX-CFG-PRT of UART1: 38400 baud, 8N1, UBX and NMEA in, UBX and NMEA out
+    std::array<uint8_t, 20> uart1 = { 1, 0, 0, 0, 0xC0, 0x08, 0, 0, 0x00, 0x96, 0, 0, 0x03, 0, 0x03, 0, 0, 0, 0, 0 };
     int saves = 0;
+    uint8_t save_mask = 0;
 
     std::vector<std::pair<uint8_t, uint8_t>> received;
     size_t bytes_written = 0;
@@ -71,7 +74,7 @@ public:
     bool read_byte(uint8_t& out, uint32_t timeout_ms) override {
         if (output.empty()) {
             time_ms += timeout_ms;
-            if (kind != Kind::Absent && outputs_nmea && time_ms - last_nmea_ms >= NMEA_INTERVAL_MS) {
+            if (kind != Kind::Absent && outputs_nmea() && time_ms - last_nmea_ms >= NMEA_INTERVAL_MS) {
                 last_nmea_ms = time_ms;
                 output.insert(output.end(), NMEA_SENTENCE, NMEA_SENTENCE + strlen(NMEA_SENTENCE));
             }
@@ -87,6 +90,25 @@ public:
     uint32_t millis() override { return time_ms; }
 
     bool is_cancelled() override { return time_ms >= cancel_at_ms; }
+
+    bool outputs_nmea() const {
+        if (kind != Kind::Ublox) {
+            return true;
+        }
+        return ubx_has_configuration_database(generation) ? values.at(0x10740002) != 0 : (uart1[14] & 0x02) != 0;
+    }
+
+    /** Matches the driver's message configuration, but without NMEA output */
+    void configure_messages_without_nmea_output() {
+        for (auto key : { 0x209100ca, 0x209100b1, 0x20920007 }) {
+            values[key] = 0;
+        }
+        values[0x10740002] = 0;
+        rates.at(0x01)[1] = 0;
+        rates.at(0x05)[1] = 0;
+        information_masks[1] = 0;
+        uart1[14] = 0x01;
+    }
 
     int count(uint8_t msg_class, uint8_t msg_id) const {
         int result = 0;
@@ -165,8 +187,17 @@ private:
         } else if (!database && packet.msg_id == UBX_ID_CFG_INF && packet.length == 10) {
             memcpy(information_masks.data(), &packet.payload[4], 6);
             acknowledge(packet, true);
+        } else if (!database && packet.msg_id == UBX_ID_CFG_PRT && packet.length == 1 && packet.payload[0] == 1) {
+            reply(UBX_CLASS_CFG, UBX_ID_CFG_PRT, std::vector<uint8_t>(uart1.begin(), uart1.end()));
+            acknowledge(packet, true);
+        } else if (!database && packet.msg_id == UBX_ID_CFG_PRT && packet.length == 20 && packet.payload[0] == 1) {
+            memcpy(uart1.data(), packet.payload, uart1.size());
+            if (!drop_port_acknowledgement) {
+                acknowledge(packet, true);
+            }
         } else if (!database && packet.msg_id == UBX_ID_CFG_CFG) {
             saves++;
+            save_mask = packet.payload[4];
             acknowledge(packet, true);
         } else {
             acknowledge(packet, false);
@@ -357,9 +388,56 @@ TEST_CASE("receiver_prepare detects and configures an auto-detected receiver tha
 
 TEST_CASE("receiver_prepare identifies a u-blox receiver that doesn't output NMEA") {
     auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX10);
-    receiver.outputs_nmea = false;
+    receiver.values[0x10740002] = 0;
     ReceiverState state { GPS_MODEL_UNKNOWN, false };
     CHECK_EQ(prepare(receiver, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
     CHECK_EQ(state.model, GPS_MODEL_UBLOX10);
     CHECK(state.configured);
+}
+
+TEST_CASE("receiver_prepare enables NMEA output of a u-blox 10 whose messages are configured") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX10);
+    receiver.configure_messages_without_nmea_output();
+    ReceiverState state { GPS_MODEL_UNKNOWN, false };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UBLOX10);
+    CHECK(state.configured);
+    CHECK_EQ(receiver.count(UBX_CLASS_CFG, UBX_ID_CFG_VALSET), 1);
+    CHECK_EQ(receiver.values.at(0x10740002), 1);
+    CHECK(receiver.outputs_nmea());
+}
+
+TEST_CASE("receiver_prepare enables NMEA output of a u-blox 8 whose messages are configured") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX8);
+    receiver.configure_messages_without_nmea_output();
+    const auto before = receiver.uart1;
+    ReceiverState state { GPS_MODEL_UNKNOWN, false };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UBLOX8, state), PrepareResult::Ready);
+    CHECK(state.configured);
+    CHECK(receiver.outputs_nmea());
+    // Only the NMEA output bit changed, so the baud rate and the rest of the port stay the same
+    auto expected = before;
+    expected[14] |= 0x02;
+    CHECK_EQ(receiver.uart1, expected);
+    CHECK_EQ(receiver.saves, 1);
+    CHECK_EQ(receiver.save_mask, 0x07);
+}
+
+TEST_CASE("receiver_prepare verifies the port configuration when its acknowledgement is lost") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX8);
+    receiver.configure_messages_without_nmea_output();
+    receiver.drop_port_acknowledgement = true;
+    ReceiverState state { GPS_MODEL_UNKNOWN, false };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UBLOX8, state), PrepareResult::Ready);
+    CHECK(state.configured);
+    CHECK(receiver.outputs_nmea());
+    CHECK_EQ(receiver.count(UBX_CLASS_MON, UBX_ID_MON_VER), 0);
+}
+
+TEST_CASE("receiver_prepare doesn't save the port configuration of a u-blox 8 that outputs NMEA") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX8);
+    ReceiverState state { GPS_MODEL_UNKNOWN, false };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UBLOX8, state), PrepareResult::Ready);
+    CHECK_EQ(receiver.save_mask, 0x06);
+    CHECK_EQ(receiver.count(UBX_CLASS_CFG, UBX_ID_CFG_PRT), 2);
 }
