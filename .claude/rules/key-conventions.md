@@ -11,3 +11,4 @@
 - Translations are gettext style: `tr("English text")` from `<localisation/tr.h>`, with PO files in `Translations/` that devices install as language packs (see `Translations/README.md`). Apps need no codegen (ADR 0012).
 - HTTP(S) goes through the http module (`<http/client.h>`, `<http/download.h>`, `<http/server.h>`). Don't use or export platform HTTP/TLS APIs such as `esp_http_client`. Connection options are fields of `HttpClientConfig` (ADR 0019).
 - By default ESP32 trusts only the root certificates in `Data/system_sources/certificates/cacert.pem`, curl's Mozilla extract. A connection with `HttpClientConfig.certificate_pem` trusts only that certificate instead. Update the bundle with `Buildscripts/update-ca-bundle.py`, don't edit it by hand (ADR 0020).
+- Terminal cells (`vterm_cell_t`) are 4 bytes: a BMP codepoint and fg/bg indices of the 256 colour palette. Characters outside the BMP, such as emoji, are stored as U+FFFD (ADR 0022).

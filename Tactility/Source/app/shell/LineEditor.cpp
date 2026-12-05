@@ -234,6 +234,16 @@ void LineEditor::backspace() {
     refresh();
 }
 
+void LineEditor::deleteForward() {
+    if (cursor == length) {
+        return;
+    }
+    memmove(&buffer[cursor], &buffer[cursor + 1], length - cursor - 1);
+    length--;
+    buffer[length] = '\0';
+    refresh();
+}
+
 void LineEditor::replaceBuffer(const char* text) {
     snprintf(buffer, sizeof(buffer), "%s", text);
     length = strlen(buffer);
@@ -279,15 +289,35 @@ void LineEditor::historyNext() {
 }
 
 bool LineEditor::feed(char c, const char** outLine) {
-    // Arrow keys arrive as ESC [ A..D, fed one byte at a time.
+    // Keys without a character arrive as escape sequences, fed one byte at a time.
     switch (escapeState) {
         case EscapeState::Escape:
             escapeState = (c == '[') ? EscapeState::Bracket : EscapeState::None;
+            escapeNumber = 0;
             return false;
 
         case EscapeState::Bracket:
+            if (c >= '0' && c <= '9') {
+                if (escapeNumber < 1000) {
+                    escapeNumber = escapeNumber * 10 + (c - '0');
+                }
+                return false;
+            }
             escapeState = EscapeState::None;
             switch (c) {
+                case '~':
+                    if (escapeNumber == 3) {
+                        deleteForward();
+                    }
+                    break;
+                case 'H':
+                    cursor = 0;
+                    refresh();
+                    break;
+                case 'F':
+                    cursor = length;
+                    refresh();
+                    break;
                 case 'A': historyPrevious(); break;
                 case 'B': historyNext(); break;
                 case 'C':

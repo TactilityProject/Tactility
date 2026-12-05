@@ -13,14 +13,42 @@ void write(const char* text) {
     vterm_write(0, text, strlen(text));
 }
 
-char cell(int row, int col) {
+uint32_t cell(int row, int col) {
     return vterm_get_direct_buffer()[row * VTERM_COLS + col].ch;
 }
+
+uint16_t attr(int row, int col) {
+    return vterm_get_direct_buffer()[row * VTERM_COLS + col].attr;
+}
+
+std::string row(int index, int columns) {
+    std::string result;
+    for (int col = 0; col < columns; col++) {
+        result += static_cast<char>(cell(index, col));
+    }
+    return result;
+}
+
+void cursor(int& col, int& row) {
+    int visible = 0;
+    vterm_get_cursor(0, &col, &row, &visible);
+}
+
+struct Session {
+    Session() {
+        REQUIRE_EQ(vterm_init(), ERROR_NONE);
+        vterm_set_size_override(5, 10);
+    }
+    ~Session() {
+        vterm_clear_size_override();
+        vterm_deinit();
+    }
+};
 
 std::string column0(int rows) {
     std::string result;
     for (int row = 0; row < rows; row++) {
-        result += cell(row, 0);
+        result += static_cast<char>(cell(row, 0));
     }
     return result;
 }
@@ -83,4 +111,220 @@ TEST_CASE("vterm: CHA moves the cursor to a column on the current row") {
 
     vterm_clear_size_override();
     vterm_deinit();
+}
+
+TEST_CASE("vterm: UTF-8 is decoded into codepoints, also when split across writes") {
+    // Characters outside the Basic Multilingual Plane are stored as U+FFFD
+    Session session;
+    write("\xC3\xA9\xE2\x94");
+    write("\x80\xF0\x9F\x98\x80");
+    CHECK_EQ(cell(0, 0), 0xE9u);
+    CHECK_EQ(cell(0, 1), 0x2500u);
+    CHECK_EQ(cell(0, 2), 0xFFFDu);
+    int col = -1, row = -1;
+    cursor(col, row);
+    CHECK_EQ(col, 3);
+}
+
+TEST_CASE("vterm: invalid UTF-8 shows the replacement character") {
+    Session session;
+    // A lone continuation byte, an overlong encoding and a sequence cut short by ASCII
+    write("\x80\xC0\xAF\xE2\x94x");
+    CHECK_EQ(cell(0, 0), 0xFFFDu);
+    CHECK_EQ(cell(0, 1), 0xFFFDu);
+    CHECK_EQ(cell(0, 2), 0xFFFDu);
+    CHECK_EQ(cell(0, 3), 0xFFFDu);
+    CHECK_EQ(cell(0, 4), static_cast<uint32_t>('x'));
+}
+
+TEST_CASE("vterm: a non-ASCII character in the last column wraps like ASCII") {
+    Session session;
+    write("123456789\xC3\xA9\xC3\xA9");
+    CHECK_EQ(cell(0, 9), 0xE9u);
+    CHECK_EQ(cell(1, 0), 0xE9u);
+}
+
+TEST_CASE("vterm: OSC and DCS strings are not printed") {
+    Session session;
+    write("a\x1B]0;title\x07" "b\x1B]2;other\x1B\\c\x1BPq#0\x1B\\d");
+    CHECK_EQ(row(0, 5), "abcd ");
+}
+
+TEST_CASE("vterm: charset designations and keypad modes are not printed") {
+    Session session;
+    write("\x1B(Ba\x1B)0b\x1B=c\x1B>d");
+    CHECK_EQ(row(0, 5), "abcd ");
+}
+
+TEST_CASE("vterm: a control sequence ends at any final byte") {
+    Session session;
+    write("abc\x1B[H\x1B[@x\x1B[2~y");
+    // ICH inserted a blank, then x replaced it. CSI 2 ~ is unknown and is consumed, so y replaces a.
+    CHECK_EQ(row(0, 6), "xybc  ");
+}
+
+TEST_CASE("vterm: unsupported sequences with private prefixes or colons don't hang or print") {
+    Session session;
+    write("\x1B[>4;1m\x1B[38:2::1:2:3ma\x1B[2 qb");
+    CHECK_EQ(row(0, 3), "ab ");
+}
+
+TEST_CASE("vterm: reverse video swaps the colours of printed characters") {
+    Session session;
+    write("\x1B[31;44m\x1B[7ma\x1B[27mb");
+    CHECK_EQ(attr(0, 0), VTERM_ATTR(VTERM_BLUE, VTERM_RED));
+    CHECK_EQ(attr(0, 1), VTERM_ATTR(VTERM_RED, VTERM_BLUE));
+}
+
+TEST_CASE("vterm: bold set by an earlier sequence brightens a colour") {
+    Session session;
+    write("\x1B[1m\x1B[31ma");
+    CHECK_EQ(attr(0, 0), VTERM_ATTR(VTERM_RED | VTERM_BRIGHT, VTERM_BLACK));
+}
+
+TEST_CASE("vterm: ICH and DCH shift the rest of the row") {
+    Session session;
+    write("abcdefghij\x1B[1;3H\x1B[2@");
+    CHECK_EQ(row(0, 10), "ab  cdefgh");
+    write("\x1B[1;2H\x1B[3P");
+    CHECK_EQ(row(0, 10), "acdefgh   ");
+}
+
+TEST_CASE("vterm: VPA moves to a row and REP repeats the last character") {
+    Session session;
+    write("\x1B[1;3H\x1B[4d=\x1B[3b");
+    CHECK_EQ(row(3, 6), "  ====");
+}
+
+TEST_CASE("vterm: SU and SD scroll without moving the cursor") {
+    Session session;
+    write("1\r\n2\r\n3\r\n4\r\n5\x1B[3;2H\x1B[2S");
+    CHECK_EQ(column0(5), "345  ");
+    int col = -1, row = -1;
+    cursor(col, row);
+    CHECK_EQ(row, 2);
+    CHECK_EQ(col, 1);
+    write("\x1B[T");
+    CHECK_EQ(column0(5), " 345 ");
+}
+
+TEST_CASE("vterm: DECSC and DECRC save and restore the cursor and colours") {
+    Session session;
+    write("\x1B[2;3H\x1B[32m\x1B" "7\x1B[5;5H\x1B[0m\x1B" "8a");
+    CHECK_EQ(cell(1, 2), static_cast<uint32_t>('a'));
+    CHECK_EQ(attr(1, 2), VTERM_ATTR(VTERM_GREEN, VTERM_BLACK));
+    write("\x1B[4;4H\x1B[s\x1B[H\x1B[ub");
+    CHECK_EQ(cell(3, 3), static_cast<uint32_t>('b'));
+}
+
+TEST_CASE("vterm: the alternate screen keeps the normal screen and cursor") {
+    Session session;
+    write("normal\x1B[2;2H\x1B[?1049h");
+    CHECK_EQ(row(0, 6), "      ");
+    write("\x1B[Halt");
+    CHECK_EQ(row(0, 6), "alt   ");
+    write("\x1B[?1049lx");
+    CHECK_EQ(row(0, 6), "normal");
+    CHECK_EQ(cell(1, 1), static_cast<uint32_t>('x'));
+}
+
+TEST_CASE("vterm: without autowrap, the last column is overwritten") {
+    Session session;
+    write("\x1B[?7l1234567890ab");
+    CHECK_EQ(row(0, 10), "123456789b");
+    CHECK_EQ(cell(1, 0), static_cast<uint32_t>(' '));
+}
+
+TEST_CASE("vterm: ED 2 clears the screen without moving the cursor") {
+    Session session;
+    write("abc\x1B[2J");
+    CHECK_EQ(row(0, 3), "   ");
+    int col = -1, row = -1;
+    cursor(col, row);
+    CHECK_EQ(col, 3);
+}
+
+TEST_CASE("vterm: backspace moves left without erasing") {
+    Session session;
+    write("abc\b\bX");
+    CHECK_EQ(row(0, 3), "aXc");
+}
+
+TEST_CASE("vterm: 256 colour indices are kept") {
+    Session session;
+    write("\x1B[38;5;208;48;5;17ma\x1B[38:5:240mb");
+    CHECK_EQ(attr(0, 0), VTERM_ATTR(208, 17));
+    CHECK_EQ(attr(0, 1), VTERM_ATTR(240, 17));
+}
+
+TEST_CASE("vterm: truecolor is mapped to the closest of the 256 colours") {
+    Session session;
+    // Pure red is cube index 196, a mid grey is on the grey ramp
+    write("\x1B[38;2;255;0;0;48;2;128;128;128ma");
+    CHECK_EQ(attr(0, 0), VTERM_ATTR(196, 244));
+    // The colon forms, with and without a colour space
+    write("\x1B[38:2::0:0:255mb\x1B[38:2:0:255:0mc");
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 1)), 21);
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 2)), 46);
+}
+
+TEST_CASE("vterm: bold doesn't change a 256 colour foreground") {
+    Session session;
+    write("\x1B[38;5;100m\x1B[1ma");
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 0)), 100);
+}
+
+TEST_CASE("vterm: the palette has the xterm cube and greys") {
+    CHECK_EQ(vterm_palette_colour(196), 0xF800);
+    CHECK_EQ(vterm_palette_colour(231), 0xFFFF);
+    CHECK_EQ(vterm_palette_colour(232), 0x0841);
+    CHECK_EQ(vterm_palette_colour(VTERM_RED), vterm_get_palette()[VTERM_RED]);
+}
+
+namespace {
+
+std::string input() {
+    std::string result;
+    int c;
+    while ((c = vterm_getchar(0, 0)) >= 0) {
+        result += static_cast<char>(c);
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("vterm: the DEC line drawing set draws box characters") {
+    Session session;
+    write("\x1B(0lqk\x1B(Bq");
+    CHECK_EQ(cell(0, 0), 0x250Cu);
+    CHECK_EQ(cell(0, 1), 0x2500u);
+    CHECK_EQ(cell(0, 2), 0x2510u);
+    CHECK_EQ(cell(0, 3), static_cast<uint32_t>('q'));
+}
+
+TEST_CASE("vterm: SO and SI switch to and from a G1 line drawing set") {
+    Session session;
+    write("\x1B)0x\x0Ex\x0Fx");
+    CHECK_EQ(cell(0, 0), static_cast<uint32_t>('x'));
+    CHECK_EQ(cell(0, 1), 0x2502u);
+    CHECK_EQ(cell(0, 2), static_cast<uint32_t>('x'));
+}
+
+TEST_CASE("vterm: device attributes are reported") {
+    Session session;
+    input();
+    write("\x1B[c");
+    CHECK_EQ(input(), "\x1B[?62;22c");
+    write("\x1B[>c");
+    CHECK_EQ(input(), "\x1B[>1;10;0c");
+}
+
+TEST_CASE("vterm: DECCKM selects application cursor keys") {
+    Session session;
+    CHECK_FALSE(vterm_get_application_cursor_keys(0));
+    write("\x1B[?1h");
+    CHECK(vterm_get_application_cursor_keys(0));
+    write("\x1B[?1l");
+    CHECK_FALSE(vterm_get_application_cursor_keys(0));
 }

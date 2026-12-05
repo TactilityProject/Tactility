@@ -2,7 +2,7 @@
 """
 Generates the font resources:
 - Data/system_resources/fonts/AdwaitaSans.ttf: text font TTF subset with the supported characters
-- Data/system_resources/fonts/AdwaitaMono.ttf: monospace font TTF subset for the terminal (ASCII)
+- Data/system_resources/fonts/AdwaitaMono.ttf: monospace font TTF subset for the terminal
 - Data/system_resources/fonts/NotoEmoji.ttf: monochrome emoji TTF subset with the emojis of Modules/lvgl-module/source/emoji.c
 - Tactility/Private/Tactility/lvgl/FontVersions.h: versions of the subsets, for font cache invalidation
 
@@ -33,6 +33,10 @@ TEXT_CODEPOINT_RANGES = [
 
 MONO_CODEPOINT_RANGES = [
     (0x0020, 0x007E), # ASCII
+    (0x00A0, 0x00FF), # Latin-1 Supplement
+    (0x2500, 0x257F), # Box drawing
+    (0x2580, 0x259F), # Block elements
+    (0xFFFD, 0xFFFD), # Replacement character, shown for invalid UTF-8
 ]
 
 # Variation selector 16 and zero width joiner, which follow emojis in received text
