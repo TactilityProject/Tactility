@@ -1,0 +1,5 @@
+description: Sensirion SHT41 temperature and humidity sensor
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "sensirion,sht41"

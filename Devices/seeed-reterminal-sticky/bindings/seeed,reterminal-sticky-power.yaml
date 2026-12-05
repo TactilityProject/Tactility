@@ -1,0 +1,49 @@
+description: >
+  Seeed reTerminal Sticky board power management. Keeps the hardware power latch alive,
+  reports charger status, cuts power on request, and freezes the peripheral rails across
+  deep sleep. Rails are still declared as gpio-hogs so they are up before the display,
+  touch and SD drivers start; this driver only re-drives them for power-off/sleep.
+
+compatible: "seeed,reterminal-sticky-power"
+
+properties:
+  pin-power-hold:
+    type: phandles
+    required: true
+    description: POWER_HOLD latch pin (high keeps the board powered)
+  pin-power-lock:
+    type: phandles
+    required: true
+    description: POWER_LOCK latch pin (high keeps the board powered)
+  pin-charge-status:
+    type: phandles
+    required: true
+    description: BQ25616 STAT input (open-drain, active low while charging)
+  pin-external-power:
+    type: phandles
+    required: true
+    description: USB/external power detect input (high when present)
+  pin-epd-enable:
+    type: phandles
+    required: true
+    description: E-paper rail switch (active high)
+  pin-touch-enable:
+    type: phandles
+    required: true
+    description: Touch panel rail switch (active high)
+  pin-touch-reset:
+    type: phandles
+    required: true
+    description: GT911 reset pin, driven low across deep sleep
+  pin-mic-enable:
+    type: phandles
+    required: true
+    description: Microphone power switch (active high)
+  pin-sd-enable:
+    type: phandles
+    required: true
+    description: MicroSD rail switch (active high)
+  pin-buzzer:
+    type: phandles
+    required: true
+    description: Buzzer PWM output, driven low across deep sleep

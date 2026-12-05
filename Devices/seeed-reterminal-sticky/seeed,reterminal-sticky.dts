@@ -1,0 +1,240 @@
+/dts-v1/;
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/esp32_ble.h>
+#include <tactility/bindings/esp32_gpio.h>
+#include <tactility/bindings/esp32_i2c_master.h>
+#include <tactility/bindings/esp32_i2s.h>
+#include <tactility/bindings/esp32_pwm_ledc.h>
+#include <tactility/bindings/esp32_sdspi.h>
+#include <tactility/bindings/esp32_sleep.h>
+#include <tactility/bindings/esp32_spi.h>
+#include <tactility/bindings/esp32_wifi_pinned.h>
+#include <tactility/bindings/gpio_hog.h>
+#include <bindings/bm8563.h>
+#include <bindings/bq27220.h>
+#include <bindings/gt911.h>
+#include <bindings/lsm6ds3.h>
+#include <bindings/pdm_mic.h>
+#include <bindings/pwm_buzzer.h>
+#include <bindings/rotary_button.h>
+#include <bindings/sht4x.h>
+#include <bindings/ssd1677.h>
+#include <bindings/sticky_power.h>
+
+// Reference: https://github.com/Seeed-Projects/OSHW-reTerminal-Sticky
+// Pin map: examples/esp-idf/peripherals/main/pin_config.h
+#define BUTTON_FLAGS (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)
+
+/ {
+	compatible = "root";
+	model = "Seeed Studio reTerminal Sticky";
+
+	gpio0 {
+		compatible = "espressif,esp32-gpio";
+		gpio-count = <49>;
+	};
+
+	// Keep the board powered and its rails enabled before any bus/peripheral starts.
+	// POWER_HOLD/POWER_LOCK must be high for as long as the board is on.
+	power_hold {
+		compatible = "gpio-hog";
+		pin = <&gpio0 45 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
+	};
+
+	power_lock {
+		compatible = "gpio-hog";
+		pin = <&gpio0 46 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
+	};
+
+	// E-paper and MicroSD power switches (TPS22916, active high)
+	epd_power {
+		compatible = "gpio-hog";
+		pin = <&gpio0 47 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
+	};
+
+	touch_power {
+		compatible = "gpio-hog";
+		pin = <&gpio0 42 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
+	};
+
+	sd_power {
+		compatible = "gpio-hog";
+		pin = <&gpio0 10 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
+	};
+
+	// BQ25616 EN_BAT_CHGn, active low: drive low to enable charging.
+	charger_enable {
+		compatible = "gpio-hog";
+		pin = <&gpio0 39 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_LOW>;
+	};
+
+	// Charger status, power-off and deep-sleep rail handling. The rails themselves stay
+	// gpio-hogs so they are already on when the display, touch and SD drivers start.
+	power {
+		compatible = "seeed,reterminal-sticky-power";
+		pin-power-hold = <&gpio0 45 GPIO_FLAG_NONE>;
+		pin-power-lock = <&gpio0 46 GPIO_FLAG_NONE>;
+		pin-charge-status = <&gpio0 40 GPIO_FLAG_PULL_UP>;
+		pin-external-power = <&gpio0 9 GPIO_FLAG_PULL_DOWN>;
+		pin-epd-enable = <&gpio0 47 GPIO_FLAG_NONE>;
+		pin-touch-enable = <&gpio0 42 GPIO_FLAG_NONE>;
+		pin-touch-reset = <&gpio0 41 GPIO_FLAG_NONE>;
+		pin-mic-enable = <&gpio0 38 GPIO_FLAG_NONE>;
+		pin-sd-enable = <&gpio0 10 GPIO_FLAG_NONE>;
+		pin-buzzer = <&gpio0 48 GPIO_FLAG_NONE>;
+	};
+
+	wifi0 {
+		compatible = "espressif,esp32-wifi-pinned";
+	};
+
+	ble0 {
+		compatible = "espressif,esp32-ble";
+	};
+
+	// Touch panel has its own I2C bus.
+	i2c0 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_0>;
+		clock-frequency = <400000>;
+		pin-sda = <&gpio0 3 GPIO_FLAG_PULL_UP>;
+		pin-scl = <&gpio0 2 GPIO_FLAG_PULL_UP>;
+
+		touch {
+			compatible = "goodix,gt911";
+			reg = <0x5D>;
+			// Raw GT911 range is 480x800. X is direct, Y is inverted.
+			x-max = <479>;
+			y-max = <799>;
+			mirror-y;
+			pin-reset = <&gpio0 41 GPIO_FLAG_ACTIVE_LOW>;
+			pin-interrupt = <&gpio0 21 GPIO_FLAG_NONE>;
+			reset-int-low;
+		};
+	};
+
+	// Sensor bus: RTC, fuel gauge, environment sensor and IMU.
+	i2c1 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_1>;
+		clock-frequency = <400000>;
+		pin-sda = <&gpio0 1 GPIO_FLAG_PULL_UP>;
+		pin-scl = <&gpio0 0 GPIO_FLAG_PULL_UP>;
+
+		rtc {
+			compatible = "nxp,pcf8563";
+			reg = <0x51>;
+		};
+
+		bq27220 {
+			compatible = "ti,bq27220";
+			reg = <0x55>;
+			// The board power driver owns IS_CHARGING via the BQ25616 STAT input.
+			disable-charging-status;
+		};
+
+		sht40 {
+			compatible = "sensirion,sht40";
+			reg = <0x44>;
+		};
+
+		lsm6ds3 {
+			compatible = "st,lsm6ds3tr-c";
+			reg = <0x6A>;
+			// The IMU's X/Y axes are inverted relative to the device frame (portrait
+			// with the USB port at the bottom); Z points out of the screen.
+			mount-matrix = <-1 0 0
+							0 -1 0
+							0 0 1>;
+		};
+	};
+
+	// PDM microphone on I2S0: WS is the PDM clock, there is no BCLK.
+	i2s0 {
+		compatible = "espressif,esp32-i2s";
+		port = <I2S_NUM_0>;
+		pin-ws = <&gpio0 19 GPIO_FLAG_NONE>;
+		pin-data-in = <&gpio0 20 GPIO_FLAG_NONE>;
+	};
+
+	mic0 {
+		compatible = "generic,spm1423";
+		i2s = <&i2s0>;
+		channels = <1>;
+		// The mic rail is only enabled while a capture stream is open.
+		pin-enable = <&gpio0 38 GPIO_FLAG_NONE>;
+		// The MSM261DDB020 is quieter than the M5Stack mics; use 8x digital gain.
+		input-gain-percent = <800>;
+	};
+
+	// Three physical buttons: UP, DOWN and POWER/OK/AI. All are active low.
+	buttons {
+		compatible = "tactility,rotary-button";
+		pin-up = <&gpio0 5 BUTTON_FLAGS>;
+		pin-down = <&gpio0 6 BUTTON_FLAGS>;
+		pin-press = <&gpio0 4 BUTTON_FLAGS>;
+	};
+
+	// E-paper and MicroSD share SPI2 and each has its own CS:
+	// - the display driver owns GPIO15 through its pin-cs property
+	// - the SD driver gets GPIO8 from this bus list via sdcard@0's address
+	// Only the SD entry belongs here; adding the display CS too would make the SPI
+	// controller and the display driver both drive GPIO15.
+	spi0 {
+		compatible = "espressif,esp32-spi";
+		host = <SPI2_HOST>;
+		cs-gpios = <&gpio0 8 GPIO_FLAG_NONE>;
+		pin-sclk = <&gpio0 13 GPIO_FLAG_NONE>;
+		pin-mosi = <&gpio0 14 GPIO_FLAG_NONE>;
+		pin-miso = <&gpio0 12 GPIO_FLAG_NONE>;
+		// The display streams full 800x480 frames; keep the bus limit above the driver's 4 KB chunks.
+		max-transfer-size = <8192>;
+
+		display {
+			compatible = "solomon-systech,ssd1677";
+			pin-dc = <&gpio0 16 GPIO_FLAG_NONE>;
+			pin-reset = <&gpio0 17 GPIO_FLAG_NONE>;
+			pin-busy = <&gpio0 18 GPIO_FLAG_NONE>;
+			pin-cs = <&gpio0 15 GPIO_FLAG_NONE>;
+			clock-speed-hz = <10000000>;
+			rotation = <1>;
+			// Probe both controllers
+			model = "auto";
+			// The panel's data-out shares the MOSI line.
+			three-wire;
+		};
+
+		sdcard@0 {
+			compatible = "espressif,esp32-sdspi";
+			frequency-khz = <20000>;
+			pin-cd = <&gpio0 11 GPIO_FLAG_PULL_UP>;
+		};
+	};
+
+	buzzer_pwm {
+		compatible = "espressif,esp32-pwm-ledc";
+		pin = <&gpio0 48 GPIO_FLAG_NONE>;
+		period-ns = <416667>; // ~2400 Hz
+		ledc-timer = <0>;
+		ledc-channel = <0>;
+	};
+
+	buzzer {
+		compatible = "pwm-buzzer";
+		pwm = <&buzzer_pwm>;
+	};
+
+	sleep0 {
+		compatible = "espressif,esp32-sleep";
+		wakeup-gpios = <&gpio0 4 BUTTON_FLAGS>,
+		               <&gpio0 5 BUTTON_FLAGS>,
+		               <&gpio0 6 BUTTON_FLAGS>;
+	};
+};

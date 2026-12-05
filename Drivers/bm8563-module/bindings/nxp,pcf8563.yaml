@@ -1,0 +1,5 @@
+description: NXP PCF8563 RTC (register-compatible with the BM8563)
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "nxp,pcf8563"

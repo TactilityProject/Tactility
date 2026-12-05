@@ -1,0 +1,15 @@
+dependencies:
+  - Platforms/platform-esp32
+  - Drivers/ssd1677-module
+  - Drivers/gt911-module
+  - Drivers/bm8563-module
+  - Drivers/bq27220-module
+  - Drivers/rotary-button-module
+  - Drivers/pdm-mic-module
+  - Drivers/dummy-i2s-amp-module
+  - Drivers/audio-stream-module
+  - Drivers/pwm-buzzer-module
+  - Drivers/lsm6ds3-module
+  - Drivers/sht4x-module
+bindings: bindings
+dts: seeed,reterminal-sticky.dts
