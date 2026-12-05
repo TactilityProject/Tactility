@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <tactility/error.h>
 #include <tactility/drivers/audio_codec.h>
+#include <tactility/drivers/gpio.h>
 
 struct Device;
 
@@ -34,6 +35,12 @@ struct PdmMicConfig {
      * software multiplier of 4 (i.e. 400 here).
      */
     uint16_t input_gain_percent;
+    /**
+     * Optional microphone power/enable pin. The driver enables it while a capture stream is
+     * open and disables it again on close, so a board can power the mic only during capture.
+     * GPIO_PIN_SPEC_NONE when the mic is permanently powered.
+     */
+    struct GpioPinSpec enable_pin;
 };
 
 #ifdef __cplusplus

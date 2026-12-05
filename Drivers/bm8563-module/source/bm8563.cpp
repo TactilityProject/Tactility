@@ -74,6 +74,13 @@ error_t bm8563_get_datetime(Device* device, RtcDateTime* dt) {
     bool century = (buf[5] & 0x80u) != 0;
     dt->year   = static_cast<uint16_t>(2000 + bcd_to_dec(buf[6]) + (century ? 100 : 0));
 
+    // The PCF8563 treats every year ending in 00 as a leap year, but 2100 is not one.
+    // Present the invalid 2100-02-29 as 2100-03-01 instead.
+    if (dt->year == 2100 && dt->month == 2 && dt->day == 29) {
+        dt->month = 3;
+        dt->day = 1;
+    }
+
     return ERROR_NONE;
 }
 
@@ -107,7 +114,7 @@ RtcApi bm8563_rtc_api = {
 
 Driver bm8563_driver = {
     .name = "bm8563",
-    .compatible = (const char*[]) { "belling,bm8563", nullptr },
+    .compatible = (const char*[]) { "belling,bm8563", "nxp,pcf8563", nullptr },
     .start_device = start,
     .stop_device = stop,
     .probe = nullptr,

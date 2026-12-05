@@ -15,3 +15,7 @@ properties:
     type: int
     default: 400
     description: "Digital gain multiplier applied by audio_stream, as an integer percentage (100 = 1.0x, 400 = 4.0x). PDM mics have no hardware gain; default 400 matches M5Stack's own SPM1423 reference firmware (magnification=4)."
+  pin-enable:
+    type: phandles
+    default: GPIO_PIN_SPEC_NONE
+    description: "Optional microphone power/enable pin. The driver drives it active while a capture stream is open and inactive after close. Omit if the mic is permanently powered."

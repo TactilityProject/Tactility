@@ -10,3 +10,12 @@ include: ["i2c-device.yaml"]
 compatible: "ti,bq27220"
 
 bus: i2c
+
+properties:
+  disable-charging-status:
+    type: bool
+    default: false
+    description: >
+      Do not report IS_CHARGING from the BQ27220's DSG/discharge flag. Use this when a
+      separate charger driver (for example a board-level charger-status input) already
+      reports the real charging state, to avoid two conflicting indicators in the UI.
