@@ -19,6 +19,24 @@ error_t buzzer_play(Device* device, const BuzzerNote* notes, size_t count) {
     return api->play(device, notes, count);
 }
 
+error_t buzzer_stop(Device* device) {
+    const auto* driver = device_get_driver(device);
+    auto* api = BUZZER_DRIVER_API(driver);
+    if (api->stop == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return api->stop(device);
+}
+
+bool buzzer_is_playing(Device* device) {
+    const auto* driver = device_get_driver(device);
+    auto* api = BUZZER_DRIVER_API(driver);
+    if (api->is_playing == nullptr) {
+        return false;
+    }
+    return api->is_playing(device);
+}
+
 const DeviceType BUZZER_TYPE {
     .name = "buzzer"
 };

@@ -156,10 +156,15 @@ static error_t stop(Device* device) {
     const error_t accel_error = i2c_controller_register8_set(i2c_controller, address, REG_CTRL1_XL, 0x00, I2C_TIMEOUT_TICKS);
     const error_t gyro_error = i2c_controller_register8_set(i2c_controller, address, REG_CTRL2_G, 0x00, I2C_TIMEOUT_TICKS);
 
+    if (accel_error != ERROR_NONE || gyro_error != ERROR_NONE) {
+        // Keep the variant state: the framework retries stop(), and a temperature read must
+        // still use the correct sensitivity in the meantime.
+        return accel_error != ERROR_NONE ? accel_error : gyro_error;
+    }
+
     device_set_driver_data(device, nullptr);
     free(internal);
-
-    return accel_error != ERROR_NONE ? accel_error : gyro_error;
+    return ERROR_NONE;
 }
 
 extern "C" {

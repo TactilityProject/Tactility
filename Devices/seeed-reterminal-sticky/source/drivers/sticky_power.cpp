@@ -59,6 +59,17 @@ void drive_output(const GpioPinSpec& spec, int level) {
     gpio_set_level(pin, level);
 }
 
+// gpio_get_level() returns 0 for an output pin unless input is enabled. Read the pad level with
+// input temporarily enabled so a failed power-off can restore the actual rail state.
+int read_output_level(const GpioPinSpec& spec) {
+    const auto pin = static_cast<gpio_num_t>(spec.pin);
+    gpio_hold_dis(pin);
+    gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT);
+    const int level = gpio_get_level(pin);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+    return level;
+}
+
 void hold_output(const GpioPinSpec& spec) {
     const auto pin = static_cast<gpio_num_t>(spec.pin);
     const esp_err_t error = gpio_hold_en(pin);
@@ -274,12 +285,11 @@ error_t sticky_power_power_off(Device* device) {
     auto* internal = static_cast<StickyPowerInternal*>(device_get_driver_data(device));
 
     // Remember the rail levels so a failed power-off can put the board back exactly as it was.
-    const int touch_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_touch_enable.pin));
-    const int touch_reset_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_touch_reset.pin));
-    const int mic_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_mic_enable.pin));
-    const int sd_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_sd_enable.pin));
-    const int epd_enable_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_epd_enable.pin));
-    const int buzzer_level = gpio_get_level(static_cast<gpio_num_t>(config->pin_buzzer.pin));
+    const int touch_enable_level = read_output_level(config->pin_touch_enable);
+    const int touch_reset_level = read_output_level(config->pin_touch_reset);
+    const int mic_enable_level = read_output_level(config->pin_mic_enable);
+    const int sd_enable_level = read_output_level(config->pin_sd_enable);
+    const int epd_enable_level = read_output_level(config->pin_epd_enable);
 
     // The shutdown app has already refreshed the e-paper and shown its message.
     drive_output(config->pin_touch_enable, 0);
@@ -320,7 +330,7 @@ error_t sticky_power_power_off(Device* device) {
     drive_output(config->pin_mic_enable, mic_enable_level);
     drive_output(config->pin_sd_enable, sd_enable_level);
     drive_output(config->pin_epd_enable, epd_enable_level);
-    drive_output(config->pin_buzzer, buzzer_level);
+    drive_output(config->pin_buzzer, 0);
     return ERROR_RESOURCE;
 }
 

@@ -311,6 +311,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(VIBRATION_TYPE),
     // drivers/buzzer
     DEFINE_MODULE_SYMBOL(buzzer_play),
+    DEFINE_MODULE_SYMBOL(buzzer_stop),
+    DEFINE_MODULE_SYMBOL(buzzer_is_playing),
     DEFINE_MODULE_SYMBOL(BUZZER_TYPE),
     // drivers/imu
     DEFINE_MODULE_SYMBOL(imu_read_accel),
