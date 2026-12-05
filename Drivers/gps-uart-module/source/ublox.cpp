@@ -18,7 +18,6 @@ constexpr auto* TAG = "gps_ublox";
 // The receivers answer within one second
 constexpr uint32_t REPLY_TIMEOUT_MS = 1100;
 constexpr uint32_t READ_SLICE_MS = 50;
-constexpr int IDENTIFY_ATTEMPTS = 2;
 
 // UBX-CFG-MSG and UBX-CFG-INF keep a setting per I/O port. Receivers are connected with UART1.
 constexpr size_t UART1_PORT = 1;
@@ -244,8 +243,8 @@ static bool configure_messages(SerialPort& port, UbxParser& parser) {
     return command(port, parser, UBX_CLASS_CFG, UBX_ID_CFG_CFG, save, sizeof(save));
 }
 
-GpsModel ublox_identify(SerialPort& port, UbxParser& parser) {
-    for (int attempt = 0; attempt < IDENTIFY_ATTEMPTS && !port.is_cancelled(); attempt++) {
+GpsModel ublox_identify(SerialPort& port, UbxParser& parser, int attempts) {
+    for (int attempt = 0; attempt < attempts && !port.is_cancelled(); attempt++) {
         if (poll(port, parser, UBX_CLASS_MON, UBX_ID_MON_VER, nullptr, 0) == Reply::Ok) {
             const auto& packet = parser.packet();
             return ubx_model_from_mon_ver(packet.payload, packet.length);

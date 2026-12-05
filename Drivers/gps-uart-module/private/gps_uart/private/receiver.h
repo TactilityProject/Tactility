@@ -38,7 +38,7 @@ enum class CheckResult { Configured, NotConfigured, NoResponse };
 bool nmea_wait_for_sentence(SerialPort& port, uint32_t timeout_ms);
 
 /** Identifies a u-blox receiver with UBX-MON-VER. @return GPS_MODEL_UNKNOWN when it doesn't answer */
-GpsModel ublox_identify(SerialPort& port, UbxParser& parser);
+GpsModel ublox_identify(SerialPort& port, UbxParser& parser, int attempts);
 
 /** Reads back whether the receiver already has the configuration of ublox_configure() */
 CheckResult ublox_check(SerialPort& port, UbxParser& parser, GpsModel model);
@@ -50,6 +50,7 @@ enum class PrepareResult { Ready, Cancelled };
 
 /**
  * Makes the receiver ready to stream NMEA: it checks, configures or detects the receiver when needed.
+ * Without a configured model, the receiver can have been swapped, so a configured receiver is identified again.
  * @param[in] configured_model the model from the device configuration
  * @param[in,out] state the knowledge about the receiver, updated with the outcome
  */

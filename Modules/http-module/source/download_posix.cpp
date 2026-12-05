@@ -45,7 +45,12 @@ public:
     bool commit(const std::string& targetPath) {
         const bool closed = fclose(file) == 0;
         file = nullptr;
-        if (!closed || rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+        if (!closed) {
+            remove(tempPath.c_str());
+            return false;
+        }
+        // FAT doesn't replace an existing file on rename
+        if (rename(tempPath.c_str(), targetPath.c_str()) != 0 && (remove(targetPath.c_str()) != 0 || rename(tempPath.c_str(), targetPath.c_str()) != 0)) {
             remove(tempPath.c_str());
             return false;
         }
@@ -82,7 +87,7 @@ HttpDownloadEvent http_download_run(const std::string& url, const HttpClientConf
 
     const std::string request =
         "GET " + parsedUrl.path + " HTTP/1.1\r\n"
-        "Host: " + parsedUrl.host + "\r\n"
+        "Host: " + http_host_header(parsedUrl) + "\r\n"
         "User-Agent: Tactility\r\n"
         "Accept-Encoding: identity\r\n"
         "Connection: close\r\n"

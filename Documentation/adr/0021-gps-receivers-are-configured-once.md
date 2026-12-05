@@ -18,6 +18,7 @@ The previous driver was ported from Meshtastic under GPL v3.0. Its replacement h
 - Commands wait for the receiver's acknowledgement with a timeout. Fixed waits are only allowed where the protocol requires them.
 - When a known or remembered model doesn't respond, the driver falls back to detection: it waits for valid NMEA, then identifies the receiver (UBX-MON-VER for u-blox). Receivers that it can't configure are used as plain NMEA.
 - The configuration is cleared when the receiver goes silent, and code that switches off a receiver's power calls `gps_uart_mark_unconfigured()`.
+- A receiver without a model in its configuration (`GPS_MODEL_UNKNOWN`, e.g. added by the user) can be swapped while the device is stopped. The driver identifies it again on every start and only reuses the remembered configuration when the same model answers. Receivers with a model in their configuration keep the fast start.
 - GPS driver code is written from vendor documentation. Code from GPL projects (e.g. Meshtastic, gpsd, Linux) isn't used.
 
 ## Consequences

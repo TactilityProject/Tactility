@@ -19,6 +19,16 @@ TEST_CASE("http_parse_url accepts http and https") {
     CHECK_EQ(url.port, "443");
 }
 
+TEST_CASE("http_host_header adds the port when it isn't the default") {
+    HttpUrl url;
+    REQUIRE(http_parse_url("https://repo.example:8443/catalog.json", url));
+    CHECK_EQ(http_host_header(url), "repo.example:8443");
+    REQUIRE(http_parse_url("https://repo.example/catalog.json", url));
+    CHECK_EQ(http_host_header(url), "repo.example");
+    REQUIRE(http_parse_url("http://[::1]:8080/", url));
+    CHECK_EQ(http_host_header(url), "[::1]:8080");
+}
+
 TEST_CASE("http_parse_url rejects characters that would split the request") {
     HttpUrl url;
     CHECK_FALSE(http_parse_url("http://example.org/a b", url));

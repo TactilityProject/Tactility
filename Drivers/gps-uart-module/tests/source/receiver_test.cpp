@@ -24,6 +24,7 @@ public:
     Kind kind = Kind::Absent;
     GpsModel generation = GPS_MODEL_UNKNOWN;
     bool reject_configuration = false;
+    bool outputs_nmea = true;
     uint32_t cancel_at_ms = UINT32_MAX;
 
     // Configuration database of u-blox 9 and 10
@@ -70,7 +71,7 @@ public:
     bool read_byte(uint8_t& out, uint32_t timeout_ms) override {
         if (output.empty()) {
             time_ms += timeout_ms;
-            if (kind != Kind::Absent && time_ms - last_nmea_ms >= NMEA_INTERVAL_MS) {
+            if (kind != Kind::Absent && outputs_nmea && time_ms - last_nmea_ms >= NMEA_INTERVAL_MS) {
                 last_nmea_ms = time_ms;
                 output.insert(output.end(), NMEA_SENTENCE, NMEA_SENTENCE + strlen(NMEA_SENTENCE));
             }
@@ -311,4 +312,54 @@ TEST_CASE("receiver_prepare stops checking when it's cancelled") {
     ReceiverState state { GPS_MODEL_UNKNOWN, false };
     CHECK_EQ(prepare(receiver, GPS_MODEL_UBLOX10, state), PrepareResult::Cancelled);
     CHECK_LE(receiver.time_ms, 400);
+}
+
+TEST_CASE("receiver_prepare reuses the configuration of an auto-detected receiver that answers as the same model") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX8);
+    ReceiverState state { GPS_MODEL_UBLOX8, true };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UBLOX8);
+    CHECK(state.configured);
+    CHECK_EQ(receiver.count(UBX_CLASS_MON, UBX_ID_MON_VER), 1);
+    CHECK_EQ(receiver.received.size(), 1);
+}
+
+TEST_CASE("receiver_prepare reuses the configuration of an auto-detected plain NMEA receiver") {
+    auto receiver = FakeReceiver::nmea();
+    ReceiverState state { GPS_MODEL_UNKNOWN, true };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UNKNOWN);
+    CHECK(state.configured);
+}
+
+TEST_CASE("receiver_prepare detects and configures an auto-detected receiver that was swapped") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX10);
+    ReceiverState state { GPS_MODEL_UBLOX8, true };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UBLOX10);
+    CHECK(state.configured);
+    CHECK_EQ(receiver.count(UBX_CLASS_CFG, UBX_ID_CFG_VALSET), 1);
+    CHECK_EQ(receiver.values.at(0x209100ca), 0);
+
+    // A plain NMEA receiver that replaced a u-blox one
+    auto nmea = FakeReceiver::nmea();
+    CHECK_EQ(prepare(nmea, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UNKNOWN);
+    CHECK(state.configured);
+
+    // A u-blox receiver that replaced a plain NMEA one
+    auto ublox = FakeReceiver::ublox(GPS_MODEL_UBLOX8);
+    CHECK_EQ(prepare(ublox, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UBLOX8);
+    CHECK(state.configured);
+    CHECK_EQ(ublox.saves, 1);
+}
+
+TEST_CASE("receiver_prepare identifies a u-blox receiver that doesn't output NMEA") {
+    auto receiver = FakeReceiver::ublox(GPS_MODEL_UBLOX10);
+    receiver.outputs_nmea = false;
+    ReceiverState state { GPS_MODEL_UNKNOWN, false };
+    CHECK_EQ(prepare(receiver, GPS_MODEL_UNKNOWN, state), PrepareResult::Ready);
+    CHECK_EQ(state.model, GPS_MODEL_UBLOX10);
+    CHECK(state.configured);
 }

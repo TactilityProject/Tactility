@@ -78,7 +78,8 @@ bool UbxParser::feed(uint8_t byte) {
             current.length = static_cast<uint16_t>(current.length | (byte << 8));
             received = 0;
             if (current.length > UBX_MAX_PAYLOAD) {
-                state = State::Sync1;
+                skip_remaining = current.length + 2;
+                state = State::Skip;
             } else {
                 state = current.length == 0 ? State::ChecksumA : State::Payload;
             }
@@ -97,6 +98,11 @@ bool UbxParser::feed(uint8_t byte) {
         case State::ChecksumB:
             state = State::Sync1;
             return expected_ck_a == ck_a && byte == ck_b;
+        case State::Skip:
+            if (--skip_remaining == 0) {
+                state = State::Sync1;
+            }
+            return false;
     }
     return false;
 }

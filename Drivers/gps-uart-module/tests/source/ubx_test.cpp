@@ -3,6 +3,7 @@
 
 #include <gps_uart/private/ubx.h>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -94,6 +95,18 @@ TEST_CASE("UbxParser skips packets that are larger than its buffer") {
     const std::vector<uint8_t> payload(UBX_MAX_PAYLOAD + 1, 0x55);
     CHECK_EQ(feed_all(parser, encode(UBX_CLASS_MON, UBX_ID_MON_VER, payload)), 0);
     CHECK_EQ(feed_all(parser, encode(UBX_CLASS_ACK, UBX_ID_ACK_NAK, { 1, 2 })), 1);
+}
+
+TEST_CASE("UbxParser ignores a packet inside the payload of an oversized packet") {
+    UbxParser parser;
+    std::vector<uint8_t> payload(UBX_MAX_PAYLOAD + 1, 0x55);
+    const auto embedded = encode(UBX_CLASS_ACK, UBX_ID_ACK_ACK, { UBX_CLASS_CFG, UBX_ID_CFG_VALSET });
+    std::copy(embedded.begin(), embedded.end(), payload.begin() + 10);
+    CHECK_EQ(feed_all(parser, encode(UBX_CLASS_MON, UBX_ID_MON_VER, payload)), 0);
+
+    // The checksum of the oversized packet doesn't start a new packet
+    CHECK_EQ(feed_all(parser, encode(UBX_CLASS_ACK, UBX_ID_ACK_NAK, { 1, 2 })), 1);
+    CHECK_EQ(parser.packet().msg_id, UBX_ID_ACK_NAK);
 }
 
 TEST_CASE("ubx_parse_ack recognizes ACK and NAK for a message") {

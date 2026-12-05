@@ -12,7 +12,6 @@
 - Track application and kernel module alloc via wrapping
 - Support Polish and Portuguese languages
 - web installer should offer manual download links (to zip distribution package and to merged bin package)
-- GPS init takes a while: Do this at boot? Or does that cost more power? And once it's done, can we avoid init again? It'll make GPS apps start quicker. Double-check how linux does this across device restarts.
 - Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog.

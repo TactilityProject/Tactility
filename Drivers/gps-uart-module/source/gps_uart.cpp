@@ -36,12 +36,14 @@ namespace {
 
 struct Runtime;
 
-/** Kept from the first start until the device is removed */
+/** Kept from the first start until the device is removed. Guarded by data_mutex. */
 struct DeviceData {
-    std::atomic<GpsModel> model { GPS_MODEL_UNKNOWN };
-    std::atomic<bool> configured { false };
-    std::atomic<GpsState> state { GPS_STATE_OFF };
-    /** Set while the device is started. Guarded by subscriptions_mutex. */
+    GpsModel model = GPS_MODEL_UNKNOWN;
+    bool configured = false;
+    /** Changes when the configured flag is cleared, so a preparation that started earlier doesn't set it again */
+    uint32_t generation = 0;
+    GpsState state = GPS_STATE_OFF;
+    /** Set while the device is started */
     Runtime* runtime = nullptr;
 };
 
@@ -52,7 +54,7 @@ struct Runtime final : SerialPort {
     DeviceData* data;
     Thread* thread = nullptr;
     std::atomic<bool> stopping { false };
-    /** Guarded by subscriptions_mutex */
+    /** Guarded by data_mutex */
     GpsSubscription* subscriptions = nullptr;
     UbxParser parser;
     NmeaLineReader lines;
@@ -100,18 +102,31 @@ struct GlobalMutex {
     ~GlobalMutex() { mutex_destruct(&handle); }
 };
 
-// Guards the subscriptions of all devices. A subscription outlives its device's runtime.
-GlobalMutex subscriptions_mutex;
+// Guards the DeviceData and the subscriptions of all devices.
+// A subscription outlives its device's runtime, and the DeviceData is freed when its device is removed.
+GlobalMutex data_mutex;
 
 DeviceData* get_data(Device* device) {
     return static_cast<DeviceData*>(device_get_driver_data(device));
+}
+
+/** Must be called with data_mutex held */
+void invalidate_configuration(DeviceData& data) {
+    data.configured = false;
+    data.generation++;
+}
+
+void set_state(DeviceData& data, GpsState state) {
+    mutex_lock(&data_mutex.handle);
+    data.state = state;
+    mutex_unlock(&data_mutex.handle);
 }
 
 const GpsUartConfig* get_config(Device* device) {
     return static_cast<const GpsUartConfig*>(device->config);
 }
 
-/** Must be called with subscriptions_mutex held */
+/** Must be called with data_mutex held */
 void queue_event(GpsSubscription* sub, const GpsEvent& event) {
     if (sub->sequence - sub->consumed_sequence < GPS_SUBSCRIPTION_QUEUE_LENGTH) {
         sub->queue[sub->sequence % GPS_SUBSCRIPTION_QUEUE_LENGTH] = event;
@@ -124,26 +139,31 @@ void queue_event(GpsSubscription* sub, const GpsEvent& event) {
 }
 
 void publish(Runtime& runtime, const GpsEvent& event) {
-    mutex_lock(&subscriptions_mutex.handle);
+    mutex_lock(&data_mutex.handle);
     for (auto* sub = runtime.subscriptions; sub != nullptr; sub = sub->next) {
         queue_event(sub, event);
     }
-    mutex_unlock(&subscriptions_mutex.handle);
+    mutex_unlock(&data_mutex.handle);
 }
 
 void stream(Runtime& runtime) {
     uint32_t last_sentence = runtime.millis();
+    bool silent = false;
     while (!runtime.is_cancelled()) {
         uint8_t byte;
         if (runtime.read_byte(byte, READ_TIMEOUT_MS) && runtime.lines.feed(byte)) {
             last_sentence = runtime.millis();
+            silent = false;
             GpsEvent event;
             if (nmea_parse_event(runtime.lines.line(), event)) {
                 publish(runtime, event);
             }
-        } else if (runtime.data->configured && runtime.millis() - last_sentence > SILENCE_TIMEOUT_MS) {
+        } else if (!silent && runtime.millis() - last_sentence > SILENCE_TIMEOUT_MS) {
             LOG_W(TAG, "%s: receiver is silent", runtime.device->name);
-            runtime.data->configured = false;
+            silent = true;
+            mutex_lock(&data_mutex.handle);
+            invalidate_configuration(*runtime.data);
+            mutex_unlock(&data_mutex.handle);
         }
     }
 }
@@ -152,13 +172,23 @@ int32_t thread_main(void* context) {
     auto& runtime = *static_cast<Runtime*>(context);
     auto& data = *runtime.data;
 
-    ReceiverState state { data.model.load(), data.configured.load() };
+    mutex_lock(&data_mutex.handle);
+    ReceiverState state { data.model, data.configured };
+    const uint32_t generation = data.generation;
+    mutex_unlock(&data_mutex.handle);
+
     if (receiver_prepare(runtime, runtime.parser, get_config(runtime.device)->model, state) == PrepareResult::Cancelled) {
         return 0;
     }
+
+    mutex_lock(&data_mutex.handle);
     data.model = state.model;
-    data.configured = state.configured;
+    // Skipped when the configuration was invalidated while preparing, e.g. because the receiver lost power
+    if (data.generation == generation) {
+        data.configured = state.configured;
+    }
     data.state = GPS_STATE_ON;
+    mutex_unlock(&data_mutex.handle);
 
     stream(runtime);
     return 0;
@@ -171,13 +201,17 @@ error_t start_device(Device* device) {
         return ERROR_RESOURCE;
     }
 
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
     if (data == nullptr) {
         data = tt::newObject<DeviceData>();
-        if (data == nullptr) {
-            return ERROR_OUT_OF_MEMORY;
+        if (data != nullptr) {
+            device_set_driver_data(device, data);
         }
-        device_set_driver_data(device, data);
+    }
+    mutex_unlock(&data_mutex.handle);
+    if (data == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
     }
 
     auto* runtime = tt::newObject<Runtime>(device, uart, data);
@@ -194,7 +228,7 @@ error_t start_device(Device* device) {
     if (uart_controller_set_config(uart, &uart_config) != ERROR_NONE || uart_controller_open(uart) != ERROR_NONE) {
         LOG_E(TAG, "%s: failed to open %s", device->name, uart->name);
         tt::deleteObject(runtime);
-        data->state = GPS_STATE_ERROR;
+        set_state(*data, GPS_STATE_ERROR);
         return ERROR_RESOURCE;
     }
 
@@ -207,16 +241,16 @@ error_t start_device(Device* device) {
     // The thread only does UART work
     thread_set_stack_external(runtime->thread, true);
 
-    mutex_lock(&subscriptions_mutex.handle);
+    mutex_lock(&data_mutex.handle);
     data->runtime = runtime;
-    mutex_unlock(&subscriptions_mutex.handle);
     data->state = GPS_STATE_PENDING_ON;
+    mutex_unlock(&data_mutex.handle);
 
     if (thread_start(runtime->thread) != ERROR_NONE) {
-        mutex_lock(&subscriptions_mutex.handle);
+        mutex_lock(&data_mutex.handle);
         data->runtime = nullptr;
-        mutex_unlock(&subscriptions_mutex.handle);
         data->state = GPS_STATE_ERROR;
+        mutex_unlock(&data_mutex.handle);
         thread_free(runtime->thread);
         uart_controller_close(uart);
         tt::deleteObject(runtime);
@@ -226,9 +260,11 @@ error_t start_device(Device* device) {
 }
 
 error_t stop_device(Device* device) {
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
     auto* runtime = data->runtime;
     data->state = GPS_STATE_PENDING_OFF;
+    mutex_unlock(&data_mutex.handle);
 
     runtime->stopping = true;
     if (thread_join(runtime->thread, millis_to_ticks(STOP_TIMEOUT_MS), millis_to_ticks(10)) != ERROR_NONE) {
@@ -239,22 +275,22 @@ error_t stop_device(Device* device) {
 
     GpsEvent unsubscribed {};
     unsubscribed.type = GPS_EVENT_UNSUBSCRIBED;
-    mutex_lock(&subscriptions_mutex.handle);
+    mutex_lock(&data_mutex.handle);
     for (auto* sub = runtime->subscriptions; sub != nullptr; sub = sub->next) {
         queue_event(sub, unsubscribed);
     }
     data->runtime = nullptr;
-    mutex_unlock(&subscriptions_mutex.handle);
+    data->state = GPS_STATE_OFF;
+    mutex_unlock(&data_mutex.handle);
 
     uart_controller_close(runtime->uart);
     tt::deleteObject(runtime);
-    data->state = GPS_STATE_OFF;
     return ERROR_NONE;
 }
 
 error_t event_subscribe(Device* device, GpsSubscription* sub) {
     error_t result = ERROR_INVALID_STATE;
-    mutex_lock(&subscriptions_mutex.handle);
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
     if (data != nullptr && data->runtime != nullptr && !device_is_stopping(device)) {
         auto& subscriptions = data->runtime->subscriptions;
@@ -271,12 +307,12 @@ error_t event_subscribe(Device* device, GpsSubscription* sub) {
             result = ERROR_NONE;
         }
     }
-    mutex_unlock(&subscriptions_mutex.handle);
+    mutex_unlock(&data_mutex.handle);
     return result;
 }
 
 error_t event_unsubscribe(Device* device, GpsSubscription* sub) {
-    mutex_lock(&subscriptions_mutex.handle);
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
     if (data != nullptr && data->runtime != nullptr) {
         for (auto** link = &data->runtime->subscriptions; *link != nullptr; link = &(*link)->next) {
@@ -286,21 +322,21 @@ error_t event_unsubscribe(Device* device, GpsSubscription* sub) {
             }
         }
     }
-    mutex_unlock(&subscriptions_mutex.handle);
+    mutex_unlock(&data_mutex.handle);
     return ERROR_NONE;
 }
 
 error_t event_await(Device*, GpsSubscription* sub, TickType_t timeout) {
     const TickType_t start = xTaskGetTickCount();
     while (true) {
-        mutex_lock(&subscriptions_mutex.handle);
+        mutex_lock(&data_mutex.handle);
         if (sub->sequence != sub->consumed_sequence) {
             sub->event = sub->queue[sub->consumed_sequence % GPS_SUBSCRIPTION_QUEUE_LENGTH];
             sub->consumed_sequence++;
-            mutex_unlock(&subscriptions_mutex.handle);
+            mutex_unlock(&data_mutex.handle);
             return ERROR_NONE;
         }
-        mutex_unlock(&subscriptions_mutex.handle);
+        mutex_unlock(&data_mutex.handle);
 
         const TickType_t elapsed = xTaskGetTickCount() - start;
         if (elapsed >= timeout) {
@@ -311,20 +347,27 @@ error_t event_await(Device*, GpsSubscription* sub, TickType_t timeout) {
 }
 
 GpsState get_state(Device* device) {
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
-    return data != nullptr ? data->state.load() : GPS_STATE_OFF;
+    const GpsState state = data != nullptr ? data->state : GPS_STATE_OFF;
+    mutex_unlock(&data_mutex.handle);
+    return state;
 }
 
 error_t get_model_name(Device* device, char* model_name, size_t buffer_size) {
     if (buffer_size == 0) {
         return ERROR_INVALID_ARGUMENT;
     }
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
-    const GpsModel detected = data != nullptr ? data->model.load() : GPS_MODEL_UNKNOWN;
+    const GpsModel detected = data != nullptr ? data->model : GPS_MODEL_UNKNOWN;
+    const bool configured = data != nullptr && data->configured;
+    mutex_unlock(&data_mutex.handle);
+
     const char* name;
     if (detected != GPS_MODEL_UNKNOWN) {
         name = gps_model_to_string(detected);
-    } else if (data != nullptr && data->configured) {
+    } else if (configured) {
         // A receiver that streams NMEA, but isn't one of the known models
         name = "NMEA";
     } else {
@@ -347,9 +390,12 @@ const GpsApi gps_uart_api = {
 extern "C" {
 
 void gps_uart_free_device_data(Device* device) {
+    // Readers only use the DeviceData while they hold data_mutex
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
+    device_set_driver_data(device, nullptr);
+    mutex_unlock(&data_mutex.handle);
     if (data != nullptr) {
-        device_set_driver_data(device, nullptr);
         tt::deleteObject(data);
     }
 }
@@ -358,10 +404,12 @@ void gps_uart_mark_unconfigured(Device* device) {
     if (device_get_driver(device) != &gps_uart_driver) {
         return;
     }
+    mutex_lock(&data_mutex.handle);
     auto* data = get_data(device);
     if (data != nullptr) {
-        data->configured = false;
+        invalidate_configuration(*data);
     }
+    mutex_unlock(&data_mutex.handle);
 }
 
 Driver gps_uart_driver = {

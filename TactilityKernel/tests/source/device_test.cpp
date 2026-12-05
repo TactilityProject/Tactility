@@ -224,7 +224,7 @@ TEST_CASE("device_remove should notify the listeners with DEVICE_EVENT_REMOVED")
     CHECK_EQ(device_add(&device), ERROR_NONE);
     CHECK(removed_devices.empty());
     CHECK_EQ(device_remove(&device), ERROR_NONE);
-    CHECK_EQ(removed_devices.size(), 1);
+    REQUIRE_EQ(removed_devices.size(), 1);
     CHECK_EQ(removed_devices[0], &device);
     CHECK_NE(device_remove(&device), ERROR_NONE);
     CHECK_EQ(removed_devices.size(), 1);

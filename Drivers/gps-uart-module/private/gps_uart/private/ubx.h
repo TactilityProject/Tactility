@@ -28,7 +28,7 @@ constexpr uint8_t UBX_ID_MON_VER = 0x04;
 /** Sync characters, class, ID, length and checksum */
 constexpr size_t UBX_FRAME_OVERHEAD = 8;
 
-/** Largest payload the parser keeps. Larger packets are skipped. */
+/** Largest payload the parser keeps. Larger packets are discarded as a whole. */
 constexpr size_t UBX_MAX_PAYLOAD = 512;
 
 struct UbxPacket {
@@ -58,10 +58,12 @@ public:
     const UbxPacket& packet() const { return current; }
 
 private:
-    enum class State { Sync1, Sync2, Class, Id, Length1, Length2, Payload, ChecksumA, ChecksumB };
+    enum class State { Sync1, Sync2, Class, Id, Length1, Length2, Payload, ChecksumA, ChecksumB, Skip };
 
     State state = State::Sync1;
     size_t received = 0;
+    /** Payload and checksum bytes of an oversized packet that are still to be discarded */
+    size_t skip_remaining = 0;
     uint8_t ck_a = 0;
     uint8_t ck_b = 0;
     uint8_t expected_ck_a = 0;
