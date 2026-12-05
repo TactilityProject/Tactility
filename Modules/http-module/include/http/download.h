@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <http/client.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/error.h>
 
@@ -124,6 +125,23 @@ error_t http_download_start(
     const char* url,
     const char* cert_pem,
     const char* target_path,
+    struct HttpDownloadSubscription* sub
+);
+
+/**
+ * Starts a download like http_download_start(), with a client that connects as @a config says.
+ * @param[in] url the URL to download
+ * @param[in] target_path path to write the downloaded file to
+ * @param[in] config how to connect, see http_client_config_init(). Copied before this returns, including the certificate text.
+ * @param[in] sub subscription to notify on completion, see http_download_start()
+ * @retval ERROR_NONE the download task was started
+ * @retval ERROR_INVALID_ARGUMENT @a sub is not currently subscribed
+ * @retval ERROR_OUT_OF_MEMORY failed to allocate the download task
+ */
+error_t http_download_start_with_config(
+    const char* url,
+    const char* target_path,
+    const struct HttpClientConfig* config,
     struct HttpDownloadSubscription* sub
 );
 

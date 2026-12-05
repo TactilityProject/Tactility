@@ -309,11 +309,12 @@ const char* getChannelSetting(Channel channel) {
 HttpClient* openUrl(const ::std::string& url, int* statusCode = nullptr) {
     lock();
     if (state->client == nullptr) {
-        state->client = http_client_alloc();
-        if (state->client != nullptr) {
-            // The trusted roots of the platform don't verify the CDN
-            http_client_set_certificate(state->client, reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
-        }
+        HttpClientConfig config;
+        http_client_config_init(&config);
+        // The trusted roots of the platform don't verify the CDN
+        config.certificate_pem = reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem);
+        config.tls_version = HTTP_TLS_VERSION_1_3;
+        state->client = http_client_alloc_with_config(&config);
     }
     HttpClient* client = state->client;
     const bool stopping = state->stopping;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <http/client.h>
 #include <http/private/http_parsing.h>
 
 #include <mbedtls/ssl.h>
@@ -18,6 +19,8 @@ class HttpPosixConnection {
     bool secure = true;
     bool handshakeDone = false;
     bool certificateRejected = false;
+    /** Verifies the server with the certificate bundle of the firmware (ESP32 only) */
+    bool useCertificateBundle = false;
     mbedtls_x509_crt ca {};
     mbedtls_ssl_config config {};
     mbedtls_ssl_context ssl {};
@@ -33,12 +36,12 @@ public:
     HttpPosixConnection(const HttpPosixConnection&) = delete;
     HttpPosixConnection& operator=(const HttpPosixConnection&) = delete;
 
-    /** Trusts the PEM certificate, or the operating system's certificates when it is empty */
+    /** Trusts the PEM certificate, or the trusted roots of the platform when it is empty: the certificate bundle on ESP32, the system certificates elsewhere */
     bool loadCertificate(const std::string& certPem);
 
     bool connectSocket(const HttpUrl& url, uint32_t timeoutMs);
 
-    bool handshake(const HttpUrl& url, const std::function<bool()>& isCancelled);
+    bool handshake(const HttpUrl& url, HttpTlsVersion tlsVersion, const std::function<bool()>& isCancelled);
 
     /** True when the handshake failed because the server's certificate could not be verified */
     bool isCertificateRejected() const { return certificateRejected; }

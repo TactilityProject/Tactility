@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <http/client.h>
+#include <http/private/client.h>
 #include <http/private/http_parsing.h>
 #include <http/server.h>
 
@@ -23,6 +24,28 @@ TEST_CASE("http_parse_url rejects characters that would split the request") {
     CHECK_FALSE(http_parse_url("http://example.org/a b", url));
     CHECK_FALSE(http_parse_url("http://example.org/a\r\nHost: x", url));
     CHECK_FALSE(http_parse_url("ftp://example.org/", url));
+}
+
+TEST_CASE("http_client_config_init sets the defaults") {
+    HttpClientConfig config;
+    http_client_config_init(&config);
+    CHECK_EQ(config.timeout_ms, 10000);
+    CHECK_EQ(config.certificate_pem, nullptr);
+    CHECK_EQ(config.tls_version, HTTP_TLS_VERSION_ANY);
+}
+
+TEST_CASE("http_client_alloc_with_config uses the config") {
+    HttpClientConfig config;
+    http_client_config_init(&config);
+    config.timeout_ms = 1234;
+    config.certificate_pem = "certificate";
+    config.tls_version = HTTP_TLS_VERSION_1_3;
+    HttpClient* client = http_client_alloc_with_config(&config);
+    REQUIRE(client != nullptr);
+    CHECK_EQ(client->timeoutMs, 1234);
+    CHECK_EQ(client->certificatePem, config.certificate_pem);
+    CHECK_EQ(client->tlsVersion, HTTP_TLS_VERSION_1_3);
+    http_client_free(client);
 }
 
 TEST_CASE("http_client rejects bad headers and URLs") {

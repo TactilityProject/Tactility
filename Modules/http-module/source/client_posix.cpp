@@ -76,7 +76,7 @@ public:
         if (!connection.connectSocket(parsed, client.timeoutMs)) {
             return HTTP_CLIENT_FAILURE_CONNECT;
         }
-        if (!connection.handshake(parsed, [&client] { return client.cancelled.load(); })) {
+        if (!connection.handshake(parsed, client.tlsVersion, [&client] { return client.cancelled.load(); })) {
             return connection.isCertificateRejected() ? HTTP_CLIENT_FAILURE_CERTIFICATE : HTTP_CLIENT_FAILURE_CONNECT;
         }
 

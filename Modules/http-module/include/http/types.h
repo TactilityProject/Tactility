@@ -8,14 +8,7 @@
 extern "C" {
 #endif
 
-// esp_http_client.h defines the same unscoped HTTP_METHOD_GET/POST/PUT/DELETE names.
-// module.cpp avoids the clash by forward-declaring this enum instead of including this header.
-// The fixed underlying type (C++ only) is what makes that forward declaration legal.
-#ifdef __cplusplus
-enum HttpMethod : int {
-#else
 enum HttpMethod {
-#endif
     HTTP_METHOD_CONNECT,
     HTTP_METHOD_DELETE,
     HTTP_METHOD_GET,

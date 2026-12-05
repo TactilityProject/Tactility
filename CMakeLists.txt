@@ -185,6 +185,12 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/check-libstdcxx.py" "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map"
         VERBATIM
     )
+
+    # Warns when the trusted root certificates (CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH) are old
+    add_custom_command(TARGET ${TACTILITY_ELF} POST_BUILD
+        COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/update-ca-bundle.py" --check
+        VERBATIM
+    )
 endif ()
 
 # Defined as regular project for PC and component for ESP

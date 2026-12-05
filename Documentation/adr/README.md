@@ -31,3 +31,5 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0016](0016-spi-bus-locking-by-drivers.md) | SPI bus locking by drivers | Accepted |
 | [0017](0017-file-operations-on-a-temporary-task-with-internal-stack.md) | File operations on a temporary task with a stack in internal RAM | Accepted |
 | [0018](0018-mesh-backends-schedule-their-own-transmissions.md) | Mesh backends schedule their own transmissions | Accepted |
+| [0019](0019-http-module-hides-platform-http-apis.md) | The http module hides platform HTTP APIs | Accepted |
+| [0020](0020-trusted-root-certificates-in-the-repository.md) | Trusted root certificates in the repository | Accepted |
