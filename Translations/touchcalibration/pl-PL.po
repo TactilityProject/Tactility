@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Calibration Complete"
+msgstr "Kalibracja zakończona"
+
+msgid "Calibration Failed"
+msgstr "Kalibracja nie powiodła się"
+
+msgid "Range invalid. Tap to close."
+msgstr "Nieprawidłowy zakres. Dotknij, aby zamknąć."
+
+msgid "Tap target {}/4"
+msgstr "Dotknij celu {}/4"
+
+msgid "Touch anywhere to continue."
+msgstr "Dotknij w dowolnym miejscu, aby kontynuować."
+
+msgid "Touchscreen Calibration"
+msgstr "Kalibracja ekranu dotykowego"
+
+msgid "Unable to save settings. Tap to close."
+msgstr "Nie można zapisać ustawień. Dotknij, aby zamknąć."

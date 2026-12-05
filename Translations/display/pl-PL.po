@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Auto-rotate"
+msgstr "Autoobracanie"
+
+msgid "Display"
+msgstr "Ekran"
+
+msgid "Orientation"
+msgstr "Orientacja"

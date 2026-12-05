@@ -1,0 +1,148 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Amber"
+msgstr "Âmbar"
+
+msgid "Animations"
+msgstr "Animações"
+
+msgid "Appearance"
+msgstr "Aparência"
+
+msgid "Auto"
+msgstr "Automático"
+
+msgid "Blue"
+msgstr "Azul"
+
+msgid "Blue grey"
+msgstr "Azul acinzentado"
+
+msgid "Brown"
+msgstr "Marrom"
+
+msgid "Cyan"
+msgstr "Ciano"
+
+msgid "Dark"
+msgstr "Escuro"
+
+msgid "Deep orange"
+msgstr "Laranja escuro"
+
+msgid "Deep purple"
+msgstr "Roxo escuro"
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "Error color"
+msgstr "Cor de erro"
+
+msgid "Fonts"
+msgstr "Fontes"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Grey"
+msgstr "Cinza"
+
+msgid "High"
+msgstr "Alto"
+
+msgid "Indigo"
+msgstr "Índigo"
+
+msgid "Landscape"
+msgstr "Paisagem"
+
+msgid "Layout"
+msgstr "Layout"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Light blue"
+msgstr "Azul claro"
+
+msgid "Light green"
+msgstr "Verde claro"
+
+msgid "Lime"
+msgstr "Lima"
+
+msgid "Low"
+msgstr "Baixo"
+
+msgid "Medium"
+msgstr "Médio"
+
+msgid "Mono"
+msgstr "Mono"
+
+msgid "Orange"
+msgstr "Laranja"
+
+msgid "Pink"
+msgstr "Rosa"
+
+msgid "Portrait"
+msgstr "Retrato"
+
+msgid "Primary color"
+msgstr "Cor primária"
+
+msgid "Purple"
+msgstr "Roxo"
+
+msgid "Red"
+msgstr "Vermelho"
+
+msgid "Regular"
+msgstr "Normal"
+
+msgid "Secondary color"
+msgstr "Cor secundária"
+
+msgid "Side"
+msgstr "Lateral"
+
+msgid "Size (%)"
+msgstr "Tamanho (%)"
+
+msgid "Spacing (%)"
+msgstr "Espaçamento (%)"
+
+msgid "Split"
+msgstr "Dividido"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Surface color"
+msgstr "Cor de superfície"
+
+msgid "Surface tint"
+msgstr "Tonalidade de superfície"
+
+msgid "System Bars"
+msgstr "Barras do sistema"
+
+msgid "Teal"
+msgstr "Verde-azulado"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Theme Colors"
+msgstr "Cores do tema"
+
+msgid "Yellow"
+msgstr "Amarelo"
+
+msgid "Manage fonts"
+msgstr "Gerenciar fontes"

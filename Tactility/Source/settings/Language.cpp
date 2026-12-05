@@ -35,6 +35,8 @@ constexpr LanguageInfo LANGUAGES[] = {
     { Language::nl_NL, "nl-NL", "Nederlands", nullptr },
     { Language::es_ES, "es-ES", "Español", nullptr },
     { Language::de_DE, "de-DE", "Deutsch", nullptr },
+    { Language::pl_PL, "pl-PL", "Polski", nullptr },
+    { Language::pt_BR, "pt-BR", "Português (Brasil)", nullptr },
     { Language::zh_CN, "zh-CN", "简体中文", "Chinese (Simplified)" },
     { Language::zh_TW, "zh-TW", "繁體中文", "Chinese (Traditional)" },
     { Language::ja_JP, "ja-JP", "日本語", "Japanese" },
@@ -66,6 +68,8 @@ constexpr struct { const char* language; Language fallback; } LANGUAGE_DEFAULTS[
     { "nl", Language::nl_NL },
     { "es", Language::es_ES },
     { "de", Language::de_DE },
+    { "pl", Language::pl_PL },
+    { "pt", Language::pt_BR },
     { "ja", Language::ja_JP },
     { "ko", Language::ko_KR },
 };

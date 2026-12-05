@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Advanced settings"
+msgstr "Ustawienia zaawansowane"
+
+msgid "Bandwidth"
+msgstr "Szerokość pasma"
+
+msgid "Coding rate"
+msgstr "Współczynnik kodowania"
+
+msgid "Frequency (MHz)"
+msgstr "Częstotliwość (MHz)"
+
+msgid "Mesh network"
+msgstr "Sieć mesh"
+
+msgid "Modem preset"
+msgstr "Preset modemu"
+
+msgid "Name"
+msgstr "Nazwa"
+
+msgid "Path hash size"
+msgstr "Rozmiar hasha ścieżki"
+
+msgid "Preset"
+msgstr "Preset"
+
+msgid "Profile value"
+msgstr "Wartość profilu"
+
+msgid "Radio"
+msgstr "Radio"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Region scope"
+msgstr "Zakres regionu"
+
+msgid "Select a region to turn on the radio"
+msgstr "Wybierz region, aby włączyć radio"
+
+msgid "Selected preset"
+msgstr "Wybrany preset"
+
+msgid "Settings not allowed in {}"
+msgstr "Ustawienia niedozwolone w {}"
+
+msgid "Spreading factor"
+msgstr "Współczynnik rozpraszania"
+
+msgid "Status"
+msgstr "Stan"
+
+msgid "The name that other nodes see"
+msgstr "Nazwa widoczna dla innych węzłów"
+
+msgid "Transmit power"
+msgstr "Moc nadawania"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "np. 869.618, puste dla wartości presetu"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "np. nl, * dla braku, puste dla wartości presetu"
+
+msgid "{} byte"
+msgstr "{} bajt"
+
+msgid "{} bytes"
+msgstr "Bajty: {}"
+
+msgid "Legal warning"
+msgstr "Ostrzeżenie prawne"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "Zaawansowane ustawienia radia mogą sprawić, że radio będzie działać poza limitami obowiązującymi w Twoim kraju lub regionie. Odpowiadasz za przestrzeganie lokalnych przepisów. Nieprawidłowe ustawienia mogą powodować zakłócenia i mieć konsekwencje prawne."
+
+msgid "RX boosted gain"
+msgstr "Wzmocnione wzmocnienie RX"
+
+msgid "Continue"
+msgstr "Dalej"
+
+msgid "Requires reboot"
+msgstr "Wymaga ponownego uruchomienia"

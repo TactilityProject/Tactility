@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Connection failed"
+msgstr "Falha na conexão"
+
+msgid "Network"
+msgstr "Rede"
+
+msgid "Password"
+msgstr "Senha"
+
+msgid "Password too long"
+msgstr "Senha longa demais"
+
+msgid "Remember"
+msgstr "Lembrar"
+
+msgid "SSID too long"
+msgstr "SSID longo demais"
+
+msgid "Wi-Fi Connect"
+msgstr "Conectar ao Wi-Fi"

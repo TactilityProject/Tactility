@@ -1,0 +1,331 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Add by key"
+msgstr "Adicionar por chave"
+
+msgid "Add channel"
+msgstr "Adicionar canal"
+
+msgid "Add contact"
+msgstr "Adicionar contato"
+
+msgid "Add seen"
+msgstr "Adicionar ouvido"
+
+msgid "Cancelled"
+msgstr "Cancelado"
+
+msgid "Channel key"
+msgstr "Chave do canal"
+
+msgid "Channels"
+msgstr "Canais"
+
+msgid "Contacts"
+msgstr "Contatos"
+
+msgid "Couldn't add contact"
+msgstr "Não foi possível adicionar o contato"
+
+msgid "Couldn't create QR code"
+msgstr "Não foi possível criar o QR code"
+
+msgid "Couldn't create channel"
+msgstr "Não foi possível criar o canal"
+
+msgid "Couldn't join channel"
+msgstr "Não foi possível entrar no canal"
+
+msgid "Couldn't remove"
+msgstr "Não foi possível remover"
+
+msgid "Create private channel"
+msgstr "Criar canal privado"
+
+msgid "Delivered"
+msgstr "Entregue"
+
+msgid "Enter a name for the channel."
+msgstr "Digite um nome para o canal."
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "Digite a chave em caracteres hexadecimais, dois para cada byte."
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "Digite a chave pública em caracteres hexadecimais, dois para cada byte."
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "Nome do canal com hashtag, ex.: #test. Para entrar no Public, apague o # primeiro."
+
+msgid "Invalid key"
+msgstr "Chave inválida"
+
+msgid "Join channel"
+msgstr "Entrar no canal"
+
+msgid "Join private channel"
+msgstr "Entrar em canal privado"
+
+msgid "Join public channel"
+msgstr "Entrar em canal público"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "Chave do canal em hexadecimal"
+
+msgid "Leave channel"
+msgstr "Sair do canal"
+
+msgid "Load more"
+msgstr "Carregar mais"
+
+msgid "Mesh is off"
+msgstr "Mesh desativado"
+
+msgid "Mesh: {}"
+msgstr "Mesh: {}"
+
+msgid "Name of the channel"
+msgstr "Nome do canal"
+
+msgid "Name of the contact"
+msgstr "Nome do contato"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "Nenhum contato ainda. Adicione um nó que você ouviu ou aguarde uma mensagem direta."
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "Nenhum nó ouvido ainda. Os nós que você ouvir na mesh aparecem aqui."
+
+msgid "Not available"
+msgstr "Indisponível"
+
+msgid "Not delivered"
+msgstr "Não entregue"
+
+msgid "Public key"
+msgstr "Chave pública"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "Chave pública do contato em hexadecimal"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "Remove contact"
+msgstr "Remover contato"
+
+msgid "Send"
+msgstr "Enviar"
+
+msgid "Sending..."
+msgstr "Enviando..."
+
+msgid "Sent"
+msgstr "Enviada"
+
+msgid "The key isn't available."
+msgstr "A chave não está disponível."
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "As mensagens são mantidas, mas novas mensagens deste canal não serão mais recebidas."
+
+msgid "The messages are kept."
+msgstr "As mensagens são mantidas."
+
+msgid "There are too many contacts."
+msgstr "Há contatos demais."
+
+msgid "This channel can't be left."
+msgstr "Não é possível sair deste canal."
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "Esta rede mesh não pode compartilhar um contato como QR code."
+
+msgid "This mesh network expects a key of a different length."
+msgstr "Esta rede mesh espera uma chave de outro tamanho."
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "Esta rede mesh espera uma chave pública de outro tamanho."
+
+msgid "Turn mesh on to send messages"
+msgstr "Ative a mesh para enviar mensagens"
+
+msgid "Type a message..."
+msgstr "Digite uma mensagem..."
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "Use um nome de canal que comece com # ou Public. Esta rede mesh não pode entrar em um canal pelo nome."
+
+msgid "Waiting"
+msgstr "Aguardando"
+
+msgid "You"
+msgstr "Você"
+
+msgid "Heard 1 repeat"
+msgstr "1 repetição ouvida"
+
+msgid "Heard repeats"
+msgstr "Repetições ouvidas"
+
+msgid "Heard {} repeats"
+msgstr "{} repetições ouvidas"
+
+msgid "Inspect"
+msgstr "Inspecionar"
+
+msgid "Retrying {}/{}..."
+msgstr "Tentando novamente {}/{}..."
+
+msgid "Retrying..."
+msgstr "Tentando novamente..."
+
+msgid "Advert: Zero hop"
+msgstr "Anúncio: sem saltos"
+
+msgid "Advert: Flood routed"
+msgstr "Anúncio: por inundação"
+
+msgid "Turn mesh on to send an advert"
+msgstr "Ative a mesh para enviar um anúncio"
+
+msgid "This mesh network has no adverts."
+msgstr "Esta rede mesh não tem anúncios."
+
+msgid "Couldn't send advert"
+msgstr "Não foi possível enviar o anúncio"
+
+msgid "Show QR"
+msgstr "Mostrar QR"
+
+msgid "Info"
+msgstr "Informações"
+
+msgid "Status: {}"
+msgstr "Status: {}"
+
+msgid "Network: {}"
+msgstr "Rede: {}"
+
+msgid "Region: {}"
+msgstr "Região: {}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "Rádio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "Ciclo de trabalho: sem restrição"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "Ciclo de trabalho: {} s de {} s usados ({}% permitido)"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "A transmissão está pausada até que o limite seja liberado"
+
+msgid "Waiting to transmit: {}"
+msgstr "Aguardando para transmitir: {}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "Quadros: {} enviados, {} com falha, {} recebidos, {} ilegíveis"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "Mensagens: {} recebidas, {} enviadas, {} com falha"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "Nós ouvidos: {}, contatos: {}"
+
+msgid "Set path"
+msgstr "Definir caminho"
+
+msgid "Reset path"
+msgstr "Redefinir caminho"
+
+msgid "No contacts"
+msgstr "Nenhum contato"
+
+msgid "Add a contact first."
+msgstr "Adicione um contato primeiro."
+
+msgid "Couldn't change path"
+msgstr "Não foi possível alterar o caminho"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "Hashes dos repetidores em hexadecimal, ex.: a1,b2,c3"
+
+msgid "Invalid path"
+msgstr "Caminho inválido"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "Digite os hashes dos repetidores em caracteres hexadecimais, todos do mesmo tamanho, separados por vírgulas."
+
+msgid "The path is too long."
+msgstr "O caminho é longo demais."
+
+msgid "Delete message history"
+msgstr "Excluir histórico de mensagens"
+
+msgid "All messages of this conversation are deleted."
+msgstr "Todas as mensagens desta conversa serão excluídas."
+
+msgid "Delete"
+msgstr "Excluir"
+
+msgid "Couldn't delete"
+msgstr "Não foi possível excluir"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "Ative a mesh para excluir as mensagens."
+
+msgid "Details"
+msgstr "Detalhes"
+
+msgid "{} s ago"
+msgstr "há {} s"
+
+msgid "{} min ago"
+msgstr "há {} min"
+
+msgid "{} h ago"
+msgstr "há {} h"
+
+msgid "Name: {}"
+msgstr "Nome: {}"
+
+msgid "Public key: {}"
+msgstr "Chave pública: {}"
+
+msgid "Path (set by you): {}"
+msgstr "Caminho (definido por você): {}"
+
+msgid "Path (learned): {}"
+msgstr "Caminho (aprendido): {}"
+
+msgid "Path: none, messages are flooded"
+msgstr "Caminho: nenhum, as mensagens são inundadas"
+
+msgid "Last advert heard: {}"
+msgstr "Último anúncio ouvido: {}"
+
+msgid "Last advert heard: not since start"
+msgstr "Último anúncio ouvido: nenhum desde o início"
+
+msgid "Last heard: {}"
+msgstr "Ouvido por último: {}"
+
+msgid "Signal: {} dBm"
+msgstr "Sinal: {} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "Sinal: {} dBm, {} dB"
+
+msgid "All messages"
+msgstr "Todas as mensagens"
+
+msgid "current"
+msgstr "atual"
+
+msgid "Mark all as read"
+msgstr "Marcar tudo como lido"

@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "I2C interface not available"
+msgstr "Interface I2C indisponível"
+
+msgid "No devices found"
+msgstr "Nenhum dispositivo encontrado"
+
+msgid "{} device found"
+msgstr "{} dispositivo encontrado"
+
+msgid "{} devices found"
+msgstr "{} dispositivos encontrados"

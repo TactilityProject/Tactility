@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Cancel"
+msgstr "Anuluj"
+
+msgid "Software"
+msgstr "Oprogramowanie"
+
+msgid "App Hub Repositories"
+msgstr "Repozytoria App Hub"
+
+msgid "{} repository"
+msgstr "{} repozytorium"
+
+msgid "{} repositories"
+msgstr "Repozytoria: {}"
+
+msgid "{} from {}"
+msgstr "{} z {}"
+
+msgid "Couldn't check for updates."
+msgstr "Nie udało się sprawdzić aktualizacji."
+
+msgid "Installing: {}%"
+msgstr "Instalowanie: {}%"
+
+msgid "The update couldn't be installed."
+msgstr "Nie udało się zainstalować aktualizacji."
+
+msgid "Restart to use update"
+msgstr "Uruchom ponownie, aby użyć aktualizacji"
+
+msgid "Install"
+msgstr "Zainstaluj"
+
+msgid "Update channel"
+msgstr "Kanał aktualizacji"
+
+msgid "Main"
+msgstr "Main"
+
+msgid "Beta"
+msgstr "Beta"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "Pobrać i zainstalować wersję {}? Nie wyłączaj urządzenia, dopóki aktualizacja nie zostanie zainstalowana."
+
+msgid "Install update"
+msgstr "Zainstaluj aktualizację"
+
+msgid "Update installed"
+msgstr "Aktualizacja zainstalowana"
+
+msgid "Restart now to use the new version?"
+msgstr "Uruchomić ponownie teraz, aby użyć nowej wersji?"
+
+msgid "Later"
+msgstr "Później"
+
+msgid "Restart"
+msgstr "Uruchom ponownie"
+
+msgid "Develop"
+msgstr "Develop"
+
+msgid "Up to date"
+msgstr "Aktualne"
+
+msgid "Update available"
+msgstr "Dostępna aktualizacja"
+
+msgid "Check"
+msgstr "Sprawdź"
+
+msgid "Update"
+msgstr "Aktualizuj"
+
+msgid "Checking..."
+msgstr "Sprawdzanie..."
+
+msgid "Updating..."
+msgstr "Aktualizowanie..."
+
+msgid "Version {}, built on {}"
+msgstr "Wersja {}, zbudowana {}"
+
+msgid "Force update"
+msgstr "Wymuś aktualizację"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "Pobrać i zainstalować najnowszą kompilację kanału {}, także jeśli nie jest nowsza? Nie wyłączaj urządzenia, dopóki aktualizacja nie zostanie zainstalowana."
+
+msgid "Preparing update..."
+msgstr "Przygotowywanie aktualizacji..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "Ta aktualizacja wymaga pełnej instalacji przez instalator webowy."
+
+msgid "Develop channel"
+msgstr "Kanał Develop"
+
+msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
+msgstr "Kompilacje kanału Develop powstają z niedokończonych lub nieprzetestowanych pull requestów. Mogą być niestabilne lub spowodować utratę danych. Przełączyć na kanał Develop?"
+
+msgid "Switch"
+msgstr "Przełącz"
+
+msgid "Incompatible update"
+msgstr "Niezgodna aktualizacja"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "Zainstaluj tę aktualizację z install.tactilityproject.org"
+
+msgid "Not available yet"
+msgstr "Jeszcze niedostępne"
+
+msgid "Main builds arrive with the next official release. Use Beta until then."
+msgstr "Kompilacje Main pojawią się z następnym oficjalnym wydaniem. Do tego czasu używaj Beta."

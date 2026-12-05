@@ -1,0 +1,226 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Approximate"
+msgstr "Aproximada"
+
+msgid "Auto-connect"
+msgstr "Conectar automaticamente"
+
+msgid "Brightness"
+msgstr "Brilho"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Close"
+msgstr "Fechar"
+
+msgid "Confirmation"
+msgstr "Confirmação"
+
+msgid "Connect"
+msgstr "Conectar"
+
+msgid "Custom"
+msgstr "Personalizado"
+
+msgid "Disabled"
+msgstr "Desativado"
+
+msgid "Disconnect"
+msgstr "Desconectar"
+
+msgid "Enabled"
+msgstr "Ativado"
+
+msgid "Error"
+msgstr "Erro"
+
+msgid "File not found"
+msgstr "Arquivo não encontrado"
+
+msgid "Forget"
+msgstr "Esquecer"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Loading..."
+msgstr "Carregando..."
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Mode"
+msgstr "Modo"
+
+msgid "Never"
+msgstr "Nunca"
+
+msgid "No"
+msgstr "Não"
+
+msgid "No networks found."
+msgstr "Nenhuma rede encontrada."
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Precise"
+msgstr "Precisa"
+
+msgid "Retry"
+msgstr "Tentar novamente"
+
+msgid "Select"
+msgstr "Selecionar"
+
+msgid "Timeout"
+msgstr "Tempo limite"
+
+msgid "Yes"
+msgstr "Sim"
+
+msgid "Settings"
+msgstr "Configurações"
+
+msgid "Notifications"
+msgstr "Notificações"
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "No notifications"
+msgstr "Nenhuma notificação"
+
+msgid "now"
+msgstr "agora"
+
+msgid "{} new message"
+msgstr "{} nova mensagem"
+
+msgid "{} new messages"
+msgstr "{} novas mensagens"
+
+msgid "Standby"
+msgstr "Espera"
+
+msgid "Suspend"
+msgstr "Suspender"
+
+msgid "Reboot"
+msgstr "Reiniciar"
+
+msgid "Power off"
+msgstr "Desligar"
+
+msgid "Enter filename"
+msgstr "Digite o nome do arquivo"
+
+msgid "Can't select this"
+msgstr "Não é possível selecionar isto"
+
+msgid "Failed to open the folder"
+msgstr "Falha ao abrir a pasta"
+
+msgid "Add repository"
+msgstr "Adicionar repositório"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Os apps de repositórios de terceiros não são verificados pelo projeto Tactility. Eles podem conter software nocivo que rouba seus dados ou danifica seu dispositivo. Adicione apenas repositórios em que você confia."
+
+msgid "Continue"
+msgstr "Continuar"
+
+msgid "The address must start with https://"
+msgstr "O endereço deve começar com https://"
+
+msgid "The address of the repository, starting with https://"
+msgstr "O endereço do repositório, começando com https://"
+
+msgid "The change could not be saved."
+msgstr "Não foi possível salvar a alteração."
+
+msgid "There is no room for more repositories."
+msgstr "Não há espaço para mais repositórios."
+
+msgid "Third party apps"
+msgstr "Apps de terceiros"
+
+msgid "This repository is in the list already."
+msgstr "Este repositório já está na lista."
+
+msgid "App Hub Repositories"
+msgstr "Repositórios do App Hub"
+
+msgid "Tactility update available"
+msgstr "Atualização do Tactility disponível"
+
+msgid "Version {} is ready to install"
+msgstr "A versão {} está pronta para instalar"
+
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "Instale a versão {} em install.tactilityproject.org"
+
+msgid "Language pack"
+msgstr "Pacote de idioma"
+
+msgid "Download"
+msgstr "Baixar"
+
+msgid "Downloading..."
+msgstr "Baixando..."
+
+msgid "Preparing fonts..."
+msgstr "Preparando as fontes..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Não foi possível baixar o pacote de idioma."
+
+msgid "The downloaded language pack is damaged."
+msgstr "O pacote de idioma baixado está danificado."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Armazenamento insuficiente: são necessários {} MB e há {} MB livres."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "Não foi possível preparar as fontes do idioma."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} precisa de um pacote de idioma. Baixar?"
+
+msgid "{} language pack"
+msgstr "Pacote de idioma {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Conecte-se ao Wi-Fi para baixar o pacote de idioma."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Baixando o pacote de idioma: {}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "O pacote de idioma foi atualizado. Toque para reiniciar."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Não foi possível baixar o pacote de idioma. Toque para tentar novamente."
+
+msgid "The task could not be started. Try again."
+msgstr "Não foi possível iniciar a tarefa. Tente novamente."
+
+msgid "The language could not be saved."
+msgstr "Não foi possível salvar o idioma."
+
+msgid "The Fonts app could not be opened."
+msgstr "Não foi possível abrir o app Fontes."
+
+msgid "The settings could not be saved."
+msgstr "Não foi possível salvar as configurações."

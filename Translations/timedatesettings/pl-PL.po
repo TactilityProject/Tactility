@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "24-hour format"
+msgstr "Format 24-godzinny"
+
+msgid "Date format"
+msgstr "Format daty"
+
+msgid "Satellite sync at boot"
+msgstr "Synchronizacja z satelity przy uruchomieniu"
+
+msgid "Requires location services"
+msgstr "Wymaga usług lokalizacji"
+
+msgid "Sets the clock once after boot"
+msgstr "Ustawia zegar raz po uruchomieniu"
+
+msgid "Time & Date"
+msgstr "Data i godzina"
+
+msgid "Timezone"
+msgstr "Strefa czasowa"
+
+msgid "not set"
+msgstr "nie ustawiono"

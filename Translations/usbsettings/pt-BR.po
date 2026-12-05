@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Reboot"
+msgstr "Reiniciar"
+
+msgid "USB drive mode"
+msgstr "Modo de unidade USB"
+
+msgid "USB drive mode (SD card)"
+msgstr "Modo de unidade USB (cartão SD)"
+
+msgid "USB drive mode (internal)"
+msgstr "Modo de unidade USB (interna)"
+
+msgid "USB driver not supported"
+msgstr "Driver USB não suportado"
+
+msgid "USB host"
+msgstr "Host USB"
+
+msgid "USB host failed to start. Reboot the device to enable it."
+msgstr "Falha ao iniciar o host USB. Reinicie o dispositivo para ativá-lo."
+
+msgid "USB storage not available"
+msgstr "Armazenamento USB indisponível"

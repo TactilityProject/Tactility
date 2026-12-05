@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Auto-rotate"
+msgstr "Girar automaticamente"
+
+msgid "Display"
+msgstr "Tela"
+
+msgid "Orientation"
+msgstr "Orientação"

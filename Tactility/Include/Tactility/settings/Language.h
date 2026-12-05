@@ -15,6 +15,8 @@ enum class Language {
     zh_TW,
     ja_JP,
     ko_KR,
+    pl_PL,
+    pt_BR,
     count
 };
 

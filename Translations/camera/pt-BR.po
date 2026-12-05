@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Camera"
+msgstr "Câmera"
+
+msgid "Camera Started..."
+msgstr "Câmera iniciada..."
+
+msgid "Capture failed: cannot write file"
+msgstr "Falha na captura: não foi possível gravar o arquivo"
+
+msgid "Capture failed: driver unavailable"
+msgstr "Falha na captura: driver indisponível"
+
+msgid "Capture failed: encode error"
+msgstr "Falha na captura: erro de codificação"
+
+msgid "Capturing..."
+msgstr "Capturando..."
+
+msgid "Saved: {}"
+msgstr "Salvo: {}"

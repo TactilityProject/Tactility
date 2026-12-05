@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Camera"
+msgstr "Aparat"
+
+msgid "Camera Started..."
+msgstr "Aparat uruchomiony..."
+
+msgid "Capture failed: cannot write file"
+msgstr "Błąd zdjęcia: nie można zapisać pliku"
+
+msgid "Capture failed: driver unavailable"
+msgstr "Błąd zdjęcia: sterownik niedostępny"
+
+msgid "Capture failed: encode error"
+msgstr "Błąd zdjęcia: błąd kodowania"
+
+msgid "Capturing..."
+msgstr "Robienie zdjęcia..."
+
+msgid "Saved: {}"
+msgstr "Zapisano: {}"

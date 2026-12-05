@@ -1,0 +1,148 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Amber"
+msgstr "Bursztynowy"
+
+msgid "Animations"
+msgstr "Animacje"
+
+msgid "Appearance"
+msgstr "Wygląd"
+
+msgid "Auto"
+msgstr "Automatycznie"
+
+msgid "Blue"
+msgstr "Niebieski"
+
+msgid "Blue grey"
+msgstr "Niebieskoszary"
+
+msgid "Brown"
+msgstr "Brązowy"
+
+msgid "Cyan"
+msgstr "Cyjan"
+
+msgid "Dark"
+msgstr "Ciemny"
+
+msgid "Deep orange"
+msgstr "Ciemnopomarańczowy"
+
+msgid "Deep purple"
+msgstr "Ciemnofioletowy"
+
+msgid "Default"
+msgstr "Domyślny"
+
+msgid "Error color"
+msgstr "Kolor błędu"
+
+msgid "Fonts"
+msgstr "Czcionki"
+
+msgid "Green"
+msgstr "Zielony"
+
+msgid "Grey"
+msgstr "Szary"
+
+msgid "High"
+msgstr "Wysoki"
+
+msgid "Indigo"
+msgstr "Indygo"
+
+msgid "Landscape"
+msgstr "Poziomo"
+
+msgid "Layout"
+msgstr "Układ"
+
+msgid "Light"
+msgstr "Jasny"
+
+msgid "Light blue"
+msgstr "Jasnoniebieski"
+
+msgid "Light green"
+msgstr "Jasnozielony"
+
+msgid "Lime"
+msgstr "Limonkowy"
+
+msgid "Low"
+msgstr "Niski"
+
+msgid "Medium"
+msgstr "Średni"
+
+msgid "Mono"
+msgstr "Mono"
+
+msgid "Orange"
+msgstr "Pomarańczowy"
+
+msgid "Pink"
+msgstr "Różowy"
+
+msgid "Portrait"
+msgstr "Pionowo"
+
+msgid "Primary color"
+msgstr "Kolor główny"
+
+msgid "Purple"
+msgstr "Fioletowy"
+
+msgid "Red"
+msgstr "Czerwony"
+
+msgid "Regular"
+msgstr "Normalny"
+
+msgid "Secondary color"
+msgstr "Kolor dodatkowy"
+
+msgid "Side"
+msgstr "Z boku"
+
+msgid "Size (%)"
+msgstr "Rozmiar (%)"
+
+msgid "Spacing (%)"
+msgstr "Odstępy (%)"
+
+msgid "Split"
+msgstr "Podzielony"
+
+msgid "Style"
+msgstr "Styl"
+
+msgid "Surface color"
+msgstr "Kolor powierzchni"
+
+msgid "Surface tint"
+msgstr "Odcień powierzchni"
+
+msgid "System Bars"
+msgstr "Paski systemowe"
+
+msgid "Teal"
+msgstr "Morski"
+
+msgid "Theme"
+msgstr "Motyw"
+
+msgid "Theme Colors"
+msgstr "Kolory motywu"
+
+msgid "Yellow"
+msgstr "Żółty"
+
+msgid "Manage fonts"
+msgstr "Zarządzaj czcionkami"
