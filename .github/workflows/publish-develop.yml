@@ -64,7 +64,7 @@ jobs:
             echo "::error::Pull requests from forks are not published"
             exit 1
           fi
-          run_id=$(gh run list --repo "$REPOSITORY" --workflow build.yml --event pull_request --commit "$head_sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          run_id=$(gh run list --repo "$REPOSITORY" --workflow build.yml --event pull_request --commit "$head_sha" --limit 20 --json databaseId,conclusion --jq 'map(select(.conclusion == "success"))[0].databaseId // empty')
           if [ -z "$run_id" ]; then
             echo "::error::No successful Build Firmware run for $head_sha, the latest commit of pull request #$PULL_REQUEST"
             exit 1
