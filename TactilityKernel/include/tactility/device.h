@@ -97,6 +97,7 @@ error_t device_add(struct Device* device);
  * - the global ledger
  * - its parent (if any)
  * Afterwards, device_start() fails for this device, also when called with a reference that was taken before.
+ * Notifies the device listeners with DEVICE_EVENT_REMOVED on success.
  *
  * @param[in,out] device non-null device pointer
  * @retval ERROR_INVALID_STATE if the device is started, being started, or not added

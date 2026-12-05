@@ -31,8 +31,7 @@
 #include <crypt/module.h>
 #include <freertos/module.h>
 #include <gps/module.h>
-#include <gps_generic/module.h>
-#include <gps_meshtastic/module.h>
+#include <gps_uart/module.h>
 #include <graphics/module.h>
 #include <http/module.h>
 #include <json_stream_module/module.h>
@@ -80,8 +79,7 @@ void initModules() {
 #endif
     check(module_ensure_started(&mbedtls_module) == ERROR_NONE);
     check(module_ensure_started(&gps_module) == ERROR_NONE);
-    check(module_ensure_started(&gps_generic_module) == ERROR_NONE);
-    check(module_ensure_started(&gps_meshtastic_module) == ERROR_NONE);
+    check(module_ensure_started(&gps_uart_module) == ERROR_NONE);
 #ifdef ESP_PLATFORM
     check(module_ensure_started(&app_esp32_module) == ERROR_NONE);
 #elif TT_IS_POSIX

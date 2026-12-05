@@ -24,7 +24,7 @@
 #include <bindings/bq27220.h>
 #include <bindings/drv2605.h>
 #include <bindings/es8311.h>
-#include <gps_generic/bindings.h>
+#include <gps_uart/bindings.h>
 #include <tactility/bindings/esp32_flash_fatfs.h>
 
 // Reference: https://github.com/Xinyuan-LilyGO/T-Deck-MAX

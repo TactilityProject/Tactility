@@ -33,3 +33,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0018](0018-mesh-backends-schedule-their-own-transmissions.md) | Mesh backends schedule their own transmissions | Accepted |
 | [0019](0019-http-module-hides-platform-http-apis.md) | The http module hides platform HTTP APIs | Accepted |
 | [0020](0020-trusted-root-certificates-in-the-repository.md) | Trusted root certificates in the repository | Accepted |
+| [0021](0021-gps-receivers-are-configured-once.md) | GPS receivers are configured once | Accepted |

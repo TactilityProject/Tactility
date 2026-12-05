@@ -51,8 +51,7 @@ list(APPEND REQUIRES_LIST
     notification-module
     posix-symbols-module
     pthread-module
-    gps-generic-module
-    gps-meshtastic-module
+    gps-uart-module
     service-module
     sound-module
     bluetooth-module

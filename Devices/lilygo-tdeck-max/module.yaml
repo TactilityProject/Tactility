@@ -10,6 +10,6 @@ dependencies:
   - Drivers/drv2605-module
   - Drivers/es8311-module
   - Drivers/audio-stream-module
-  - Drivers/gps-generic-module
+  - Drivers/gps-uart-module
 dts: lilygo,tdeck-max.dts
 dts-only: true

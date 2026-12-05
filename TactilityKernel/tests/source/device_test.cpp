@@ -200,6 +200,39 @@ TEST_CASE("device_remove should clear the state 'added'") {
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
 }
 
+static std::vector<Device*> removed_devices;
+
+static void removed_listener(Device* device, DeviceEvent event, void*) {
+    if (event == DEVICE_EVENT_REMOVED) {
+        CHECK_FALSE(device_is_added(device));
+        removed_devices.push_back(device);
+    }
+}
+
+TEST_CASE("device_remove should notify the listeners with DEVICE_EVENT_REMOVED") {
+    Device device = {
+        .name = "device",
+        .config = nullptr,
+        .parent = nullptr,
+        .internal = nullptr
+    };
+    removed_devices.clear();
+
+    CHECK_EQ(device_construct(&device), ERROR_NONE);
+    device_listener_add(removed_listener, nullptr);
+
+    CHECK_EQ(device_add(&device), ERROR_NONE);
+    CHECK(removed_devices.empty());
+    CHECK_EQ(device_remove(&device), ERROR_NONE);
+    CHECK_EQ(removed_devices.size(), 1);
+    CHECK_EQ(removed_devices[0], &device);
+    CHECK_NE(device_remove(&device), ERROR_NONE);
+    CHECK_EQ(removed_devices.size(), 1);
+
+    device_listener_remove(removed_listener, nullptr);
+    CHECK_EQ(device_destruct(&device), ERROR_NONE);
+}
+
 TEST_CASE("device_is_ready should return true only when it is started") {
     const char* compatible[] = { "test_compatible", nullptr };
     Driver driver = {

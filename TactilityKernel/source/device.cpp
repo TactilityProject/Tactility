@@ -206,6 +206,8 @@ error_t device_remove(Device* device) {
     lock_internal(internal);
     internal->state.removing = false;
     unlock_internal(internal);
+
+    device_listener_notify(device, DEVICE_EVENT_REMOVED);
     return ERROR_NONE;
 
 failed_ledger_lookup:
