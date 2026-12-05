@@ -123,13 +123,13 @@ Website: https://github.com/kosma/minmea
 
 License: [WTFPL](https://github.com/kosma/minmea/blob/master/LICENSE.grants), [LGPL 3.0](https://github.com/kosma/minmea/blob/master/LICENSE.LGPL-3.0), [MIT](https://github.com/kosma/minmea/blob/master/LICENSE.MIT)
 
-### Meshtastic Firmware
+### Meshtastic Protobufs
 
-Parts of the Meshtastic firmware are used in `gps-meshtastic-module`. This module is included by the `Tactility/` and `Firmware/` projects.
+The Meshtastic protocol definitions (`Libraries/meshtastic-protobufs`) and the nanopb code generated from them are used in `Modules/mesh-meshtastic-module`, which is licensed under GPL v3.0.
 
-Website: https://github.com/meshtastic/firmware
+Website: https://github.com/meshtastic/protobufs
 
-License: [GPL v3.0](https://github.com/meshtastic/firmware/blob/master/LICENSE)
+License: [GPL v3.0](https://github.com/meshtastic/protobufs/blob/master/LICENSE)
 
 ### BQ27220 Driver
 

@@ -2,7 +2,7 @@
 * vterm.c - Virtual Terminal Manager (Zero Copy / Swap Architecture)
 * 
 * Memory Architecture:
-* - s_iram_buffer: 9.5KB buffer in fast Internal RAM. The Display reads this.
+* - s_iram_buffer: 19KB buffer in fast Internal RAM. The Display reads this.
 * - cells: Pointer in vterm_t. Points to s_iram_buffer (Active) or storage_cells (Inactive).
 * - storage_cells: PSRAM buffers for inactive VTs.
 * 
@@ -28,6 +28,16 @@
 // Must be 32-bit aligned for the optimized renderer
 static vterm_cell_t* s_iram_buffer = NULL;
 
+/* The cursor position and colours saved by DECSC, or when the alternate screen is shown */
+typedef struct {
+    int x;
+    int y;
+    uint16_t attr;
+    int bold;
+    int reverse;
+    int fg_standard;
+} vterm_saved_cursor_t;
+
 typedef struct {
     // If this VT is active, this points to s_iram_buffer.
     // If inactive, this points to storage_cells.
@@ -39,15 +49,40 @@ typedef struct {
     int cursor_x;
     int cursor_y;
     int cursor_visible;    // 1 = show, 0 = hidden (DECTCEM)
-    uint8_t current_attr;  // 4-bit fg + 4-bit bg
+    uint16_t current_attr;  // See VTERM_ATTR()
 
     QueueHandle_t input_queue;
     SemaphoreHandle_t mutex;
 
     // Escape parsing
     int escape_state;
-    char escape_buf[32];
+    char escape_buf[64];
     int escape_len;
+    // Set when a control sequence didn't fit escape_buf, so it is ignored rather than misread
+    int escape_overflow;
+
+    // UTF-8 decoding: the bits of the codepoint so far, the continuation bytes still expected, and
+    // the smallest codepoint that the length of the sequence may encode
+    uint32_t utf8_codepoint;
+    int utf8_remaining;
+    uint32_t utf8_minimum;
+
+    int bold;           // SGR 1: VTERM_BRIGHT when set, so colours 0-7 select their bright variant
+    int fg_standard;    // The foreground is a standard colour (SGR 30-37 or 39), which bold brightens
+    int reverse;        // SGR 7: printed characters have their foreground and background swapped
+    int autowrap;       // DECAWM: printing past the last column continues on the next row
+    int application_cursor_keys; // DECCKM: the arrow keys send ESC O instead of ESC [
+    char charsets[2];   // The final bytes of the G0 and G1 designations: '0' is DEC line drawing
+    int shift_out;      // SO selected G1, SI selects G0 again
+    uint32_t last_char; // Repeated by REP
+
+    // Saved by DECSC, restored by DECRC
+    vterm_saved_cursor_t saved;
+    // Saved when the alternate screen is shown with mode 1049, restored when it is hidden
+    vterm_saved_cursor_t alternate_saved;
+
+    // While the alternate screen is shown: the cells of the normal screen. Otherwise NULL.
+    vterm_cell_t *normal_screen;
 
     /*
      * Deferred wrap, as a real terminal does it.
@@ -67,6 +102,15 @@ typedef struct {
     int scroll_bottom;
 
 } vterm_t;
+
+enum {
+    ESCAPE_NONE = 0,
+    ESCAPE_ESC,          // After ESC
+    ESCAPE_CSI,          // After ESC [, until the final byte
+    ESCAPE_INTERMEDIATE, // After ESC and an intermediate byte (e.g. ESC ( B), until the final byte
+    ESCAPE_STRING,       // OSC, DCS, APC, PM or SOS: ignored until BEL or ST
+    ESCAPE_STRING_ESC,   // After ESC in a string, which may start ST (ESC \)
+};
 
 static vterm_t *s_vterms = NULL;
 volatile int s_active_vt = 0;
@@ -119,6 +163,7 @@ static int effective_cols(void) {
 
 // Forward declarations
 static void vterm_clear_internal(vterm_t *vt);
+static void vterm_save_cursor(vterm_t *vt, vterm_saved_cursor_t *saved);
 void vterm_send_input(int vt_id, char c);
 
 // ============ Internal Functions ============
@@ -129,7 +174,8 @@ static void vterm_scroll(vterm_t *vt)
     /* Tactility: hand the top line to the scrollback history before it is overwritten. This is the
      * only point at which a line is lost, so it is the only hook needed. The callback is optional -
      * vterm works exactly as before when none is installed. */
-    if (vt->cells == vterm_get_direct_buffer() && s_scroll_callback) {
+    // The alternate screen has no history
+    if (vt->cells == vterm_get_direct_buffer() && vt->normal_screen == NULL && s_scroll_callback) {
         s_scroll_callback();
     }
 
@@ -209,7 +255,44 @@ static void vterm_line_feed(vterm_t *vt)
     }
 }
 
-static void vterm_putchar_internal(vterm_t *vt, char c)
+#define REPLACEMENT_CHARACTER 0xFFFD
+// Parameters of a control sequence beyond this count are ignored
+#define MAX_PARAMS 16
+
+// The intensities of the 6 levels of each component of the 256 colour palette's colour cube
+static const uint8_t CUBE_LEVELS[6] = { 0, 95, 135, 175, 215, 255 };
+
+static void clear_cells(vterm_cell_t *cells, int count, uint16_t attr)
+{
+    for (int i = 0; i < count; i++) {
+        cells[i].ch = ' ';
+        cells[i].attr = attr;
+    }
+}
+
+/* The colours of printed characters: the current ones, swapped while reverse video is on. */
+static uint16_t print_attr(const vterm_t *vt)
+{
+    if (!vt->reverse) {
+        return vt->current_attr;
+    }
+    return VTERM_ATTR(VTERM_ATTR_BG(vt->current_attr), VTERM_ATTR_FG(vt->current_attr));
+}
+
+/* The characters of the DEC Special Graphics set for 0x5F to 0x7E */
+static const uint16_t LINE_DRAWING[32] = {
+    0x00A0, 0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0,
+    0x00B1, 0x2424, 0x240B, 0x2518, 0x2510, 0x250C, 0x2514, 0x253C,
+    0x23BA, 0x23BB, 0x2500, 0x23BC, 0x23BD, 0x251C, 0x2524, 0x2534,
+    0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7,
+};
+
+static int uses_line_drawing(const vterm_t *vt)
+{
+    return vt->charsets[vt->shift_out] == '0';
+}
+
+static void vterm_print(vterm_t *vt, uint32_t codepoint)
 {
     /*
      * Resolve a wrap left pending by the previous character.
@@ -218,15 +301,37 @@ static void vterm_putchar_internal(vterm_t *vt, char c)
      * sequence supersedes it, which is exactly why the wrap is deferred rather than done when the
      * last column was written.
      */
-    if (vt->pending_wrap && c >= 32 && c < 127) {
+    if (vt->pending_wrap) {
         vt->pending_wrap = 0;
         vt->cursor_x = 0;
         vterm_line_feed(vt);
     }
 
-    // Direct pointer access for speed
-    vterm_cell_t *cell = &vt->cells[vt->cursor_y * VTERM_COLS + vt->cursor_x];
+    if (codepoint >= 0x5F && codepoint <= 0x7E && uses_line_drawing(vt)) {
+        codepoint = LINE_DRAWING[codepoint - 0x5F];
+    }
 
+    // Cells hold the Basic Multilingual Plane only (ADR 0022)
+    if (codepoint > 0xFFFF) {
+        codepoint = REPLACEMENT_CHARACTER;
+    }
+
+    vterm_cell_t *cell = &vt->cells[vt->cursor_y * VTERM_COLS + vt->cursor_x];
+    cell->ch = (uint16_t)codepoint;
+    cell->attr = print_attr(vt);
+    vt->last_char = codepoint;
+
+    if (vt->cursor_x + 1 < effective_cols()) {
+        vt->cursor_x++;
+    } else if (vt->autowrap) {
+        // Last column written: stay here and wrap only if something else arrives.
+        vt->pending_wrap = 1;
+    }
+}
+
+/* Executes a C0 control character. Others than these are ignored. */
+static void vterm_control(vterm_t *vt, char c)
+{
     switch (c) {
     case '\n':
         vt->pending_wrap = 0;
@@ -241,423 +346,755 @@ static void vterm_putchar_internal(vterm_t *vt, char c)
         vt->pending_wrap = 0;
         if (vt->cursor_x > 0) {
             vt->cursor_x--;
-            // Backspace erases visually
-            cell--; // Move pointer back
-            cell->ch = ' ';
-            cell->attr = vt->current_attr;
         }
         break;
-    case '\t':
+    case '\t': {
         vt->pending_wrap = 0;
+        vterm_cell_t *cell = &vt->cells[vt->cursor_y * VTERM_COLS + vt->cursor_x];
         do {
             cell->ch = ' ';
-            cell->attr = vt->current_attr;
+            cell->attr = print_attr(vt);
             cell++;
             vt->cursor_x++;
         } while (vt->cursor_x < effective_cols() && (vt->cursor_x % 8) != 0);
         if (vt->cursor_x >= effective_cols()) {
             // Park at the last column with the wrap deferred, rather than moving off the row.
             vt->cursor_x = effective_cols() - 1;
-            vt->pending_wrap = 1;
+            vt->pending_wrap = vt->autowrap;
         }
         break;
+    }
+    case '\016':
+        // SO
+        vt->shift_out = 1;
+        break;
+    case '\017':
+        // SI
+        vt->shift_out = 0;
+        break;
     default:
-        if (c >= 32 && c < 127) {
-            cell->ch = c;
-            cell->attr = vt->current_attr;
-            if (vt->cursor_x + 1 >= effective_cols()) {
-                // Last column written: stay here and wrap only if something else arrives.
-                vt->pending_wrap = 1;
-            } else {
-                vt->cursor_x++;
-            }
-        }
         break;
     }
 }
 
 static void vterm_clear_internal(vterm_t *vt)
 {
-    vterm_cell_t *p = vt->cells;
-    vterm_cell_t *end = p + (VTERM_ROWS * VTERM_COLS);
-
-    // Fill optimization: Construct a 32-bit pattern of two cells
-    uint16_t fill = (VTERM_DEFAULT_ATTR << 8) | ' ';
-    uint32_t fill32 = (fill << 16) | fill;
-
-    // Align to 32-bit
-    while ((uintptr_t)p & 3 && p < end) {
-        p->ch = ' '; p->attr = VTERM_DEFAULT_ATTR; p++;
-    }
-    uint32_t *p32 = (uint32_t *)p;
-    while (p32 < (uint32_t *)end) {
-        *p32++ = fill32;
-    }
-    // Handle remaining
-    p = (vterm_cell_t *)p32;
-    while (p < end) {
-        p->ch = ' '; p->attr = VTERM_DEFAULT_ATTR; p++;
-    }
+    clear_cells(vt->cells, VTERM_ROWS * VTERM_COLS, VTERM_DEFAULT_ATTR);
 
     vt->cursor_x = 0;
     vt->cursor_y = 0;
     vt->cursor_visible = 1;  // Cursor visible by default
     vt->current_attr = VTERM_DEFAULT_ATTR;
     vt->pending_wrap = 0;
+    vt->bold = 0;
+    vt->reverse = 0;
+    vt->autowrap = 1;
+    vt->application_cursor_keys = 0;
+    vt->charsets[0] = 'B';
+    vt->charsets[1] = 'B';
+    vt->shift_out = 0;
+    vt->fg_standard = 1;
+    vterm_save_cursor(vt, &vt->saved);
+    vt->alternate_saved = vt->saved;
 }
 
-// Helper to parse a number from SGR params, advancing pointer
-static int sgr_parse_num(const char **pp)
+/* DECSC */
+static void vterm_save_cursor(vterm_t *vt, vterm_saved_cursor_t *saved)
 {
-    int num = 0;
-    while (**pp >= '0' && **pp <= '9') {
-        num = num * 10 + (**pp - '0');
-        (*pp)++;
+    saved->x = vt->cursor_x;
+    saved->y = vt->cursor_y;
+    saved->attr = vt->current_attr;
+    saved->bold = vt->bold;
+    saved->reverse = vt->reverse;
+    saved->fg_standard = vt->fg_standard;
+}
+
+/* DECRC */
+static void vterm_restore_cursor(vterm_t *vt, const vterm_saved_cursor_t *saved)
+{
+    vt->cursor_x = saved->x < effective_cols() ? saved->x : effective_cols() - 1;
+    vt->cursor_y = saved->y < effective_rows() ? saved->y : effective_rows() - 1;
+    vt->current_attr = saved->attr;
+    vt->bold = saved->bold;
+    vt->reverse = saved->reverse;
+    vt->fg_standard = saved->fg_standard;
+    vt->pending_wrap = 0;
+}
+
+/* Shows the alternate screen, which full screen programs draw on so the normal screen is intact
+ * when they exit. Showing it again, or hiding it while it is not shown, does nothing. */
+static void vterm_set_alternate_screen(vterm_t *vt, int show, int save_cursor)
+{
+    if (show == (vt->normal_screen != NULL)) {
+        return;
     }
-    if (**pp == ';') (*pp)++;
-    return num;
+    if (show) {
+        const struct MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+        vt->normal_screen = (vterm_cell_t *)memory_alloc_with_policy(BUFFER_SIZE_BYTES, &policy);
+        if (vt->normal_screen == NULL) {
+            return;
+        }
+        if (save_cursor) {
+            vterm_save_cursor(vt, &vt->alternate_saved);
+        }
+        memcpy(vt->normal_screen, vt->cells, BUFFER_SIZE_BYTES);
+        clear_cells(vt->cells, VTERM_ROWS * VTERM_COLS, vt->current_attr);
+    } else {
+        memcpy(vt->cells, vt->normal_screen, BUFFER_SIZE_BYTES);
+        memory_free(vt->normal_screen);
+        vt->normal_screen = NULL;
+        if (save_cursor) {
+            vterm_restore_cursor(vt, &vt->alternate_saved);
+        }
+    }
 }
 
-static void vterm_apply_sgr(vterm_t *vt, const char *params)
+/* RIS */
+static void vterm_reset(vterm_t *vt)
 {
-    const char *p = params;
-    int bright = 0;
+    vterm_set_alternate_screen(vt, 0, 0);
+    vterm_clear_internal(vt);
+    vt->scroll_top = 0;
+    vt->scroll_bottom = 0;
+}
 
-    // Handle empty or "0" reset
-    if (*p == '\0' || (*p == '0' && (p[1] == '\0' || p[1] == ';'))) {
+/* Parses the ';' or ':' separated numbers of a control sequence. An omitted number is 0.
+ * subparams, when not NULL, tells for each parameter whether it follows a ':', which makes it a
+ * subparameter of the one before (e.g. 38:5:208).
+ * @return the number of parameters, 0 when there are none */
+static int parse_params(const char *text, int *params, bool *subparams)
+{
+    if (*text == '\0') {
+        return 0;
+    }
+    int count = 0;
+    int value = 0;
+    bool subparam = false;
+    for (const char *p = text;; p++) {
+        if (*p >= '0' && *p <= '9') {
+            if (value < 100000) {
+                value = value * 10 + (*p - '0');
+            }
+        } else {
+            if (count < MAX_PARAMS) {
+                if (subparams != NULL) {
+                    subparams[count] = subparam;
+                }
+                params[count++] = value;
+            }
+            value = 0;
+            subparam = (*p == ':');
+            if (*p == '\0') {
+                break;
+            }
+        }
+    }
+    return count;
+}
+
+/* The parameter at index, or fallback when it is omitted or 0. */
+static int param_or(const int *params, int count, int index, int fallback)
+{
+    return (index < count && params[index] > 0) ? params[index] : fallback;
+}
+
+static int clamp_component(int value)
+{
+    return value < 0 ? 0 : (value > 255 ? 255 : value);
+}
+
+static int square_distance(int r1, int g1, int b1, int r2, int g2, int b2)
+{
+    return (r1 - r2) * (r1 - r2) + (g1 - g2) * (g1 - g2) + (b1 - b2) * (b1 - b2);
+}
+
+/* The index of the 256 colour palette's cube or grey ramp that is closest to a truecolor colour */
+static uint8_t rgb_to_index(int r, int g, int b)
+{
+    r = clamp_component(r);
+    g = clamp_component(g);
+    b = clamp_component(b);
+
+    // The cube level closest to each component
+    int levels[3];
+    const int components[3] = { r, g, b };
+    for (int i = 0; i < 3; i++) {
+        const int value = components[i];
+        levels[i] = value < 48 ? 0 : (value < 115 ? 1 : (value - 35) / 40);
+    }
+    const int cube_r = CUBE_LEVELS[levels[0]];
+    const int cube_g = CUBE_LEVELS[levels[1]];
+    const int cube_b = CUBE_LEVELS[levels[2]];
+
+    // The grey ramp is 8, 18, ... 238
+    const int average = (r + g + b) / 3;
+    int grey_index = average > 238 ? 23 : (average < 8 ? 0 : (average - 3) / 10);
+    if (grey_index > 23) grey_index = 23;
+    const int grey = 8 + 10 * grey_index;
+
+    if (square_distance(r, g, b, grey, grey, grey) < square_distance(r, g, b, cube_r, cube_g, cube_b)) {
+        return (uint8_t)(232 + grey_index);
+    }
+    return (uint8_t)(16 + 36 * levels[0] + 6 * levels[1] + levels[2]);
+}
+
+static void vterm_apply_sgr(vterm_t *vt, const int *params, const bool *subparams, int count)
+{
+    if (count == 0) {
         vt->current_attr = VTERM_DEFAULT_ATTR;
-        if (*p == '0') p++;
-        if (*p == ';') p++;
+        vt->bold = 0;
+        vt->reverse = 0;
+        vt->fg_standard = 1;
+        return;
     }
 
-    while (*p) {
-        int num = sgr_parse_num(&p);
+    for (int i = 0; i < count; i++) {
+        // Subparameters of attributes that aren't supported, such as the underline style of 4:3
+        if (subparams[i]) {
+            continue;
+        }
+        const int num = params[i];
+        const uint8_t fg = VTERM_ATTR_FG(vt->current_attr);
+        const uint8_t bg = VTERM_ATTR_BG(vt->current_attr);
 
-        // --- OPTIMIZATION: Check most common codes (Colors) first ---
-        
         if (num >= 90 && num <= 97) {
             // Bright foreground colors (8-15)
-            uint8_t fg = (num - 90) | VTERM_BRIGHT;
-            uint8_t bg = VTERM_ATTR_BG(vt->current_attr);
-            vt->current_attr = VTERM_ATTR(fg, bg);
-        } 
-        else if (num >= 30 && num <= 37) {
-            // Standard foreground colors (0-7)
-            uint8_t fg = (num - 30) | bright;
-            uint8_t bg = VTERM_ATTR_BG(vt->current_attr);
-            vt->current_attr = VTERM_ATTR(fg, bg);
-        }
-        else if (num == 0) {
+            vt->current_attr = VTERM_ATTR((num - 90) | VTERM_BRIGHT, bg);
+            vt->fg_standard = 0;
+        } else if (num >= 30 && num <= 37) {
+            // Standard foreground colors (0-7), bright while bold
+            vt->current_attr = VTERM_ATTR((num - 30) | vt->bold, bg);
+            vt->fg_standard = 1;
+        } else if (num == 0) {
             vt->current_attr = VTERM_DEFAULT_ATTR;
-            bright = 0;
-        } 
-        // --- End Optimization ---
-        
-        else if (num == 1) {
-            bright = VTERM_BRIGHT;
-            uint8_t fg = VTERM_ATTR_FG(vt->current_attr);
-            uint8_t bg = VTERM_ATTR_BG(vt->current_attr);
-            vt->current_attr = VTERM_ATTR(fg | VTERM_BRIGHT, bg);
+            vt->bold = 0;
+            vt->reverse = 0;
+            vt->fg_standard = 1;
+        } else if (num == 1) {
+            // Bold shows the standard colours as their bright variant
+            vt->bold = VTERM_BRIGHT;
+            if (vt->fg_standard) {
+                vt->current_attr = VTERM_ATTR(fg | VTERM_BRIGHT, bg);
+            }
         } else if (num == 22) {
-            bright = 0;
-            uint8_t fg = VTERM_ATTR_FG(vt->current_attr) & 0x07;
-            uint8_t bg = VTERM_ATTR_BG(vt->current_attr);
-            vt->current_attr = VTERM_ATTR(fg, bg);
-        } else if (num == 38) {
-            // Extended foreground: 38;5;N (256-color) or 38;2;R;G;B (truecolor)
-            // Gracefully skip - we only support 16-color mode
-            int mode = sgr_parse_num(&p);
-            if (mode == 5) {
-                sgr_parse_num(&p);  // Skip color index
-            } else if (mode == 2) {
-                sgr_parse_num(&p); sgr_parse_num(&p); sgr_parse_num(&p);  // Skip R, G, B
+            vt->bold = 0;
+            if (vt->fg_standard) {
+                vt->current_attr = VTERM_ATTR(fg & 0x07, bg);
+            }
+        } else if (num == 7) {
+            vt->reverse = 1;
+        } else if (num == 27) {
+            vt->reverse = 0;
+        } else if (num == 38 || num == 48) {
+            // Extended colours: 38;5;N (256 colours) or 38;2;R;G;B (truecolor, shown as the closest of
+            // the 256 colours). The colon forms are 38:5:N, 38:2:R:G:B and 38:2:<colour space>:R:G:B.
+            int colour = -1;
+            if (i + 1 < count && subparams[i + 1]) {
+                int last = i + 1;
+                while (last + 1 < count && subparams[last + 1]) {
+                    last++;
+                }
+                const int subparam_count = last - i;
+                if (params[i + 1] == 5 && subparam_count >= 2) {
+                    colour = params[i + 2];
+                } else if (params[i + 1] == 2 && subparam_count >= 4) {
+                    colour = rgb_to_index(params[last - 2], params[last - 1], params[last]);
+                }
+                i = last;
+            } else if (i + 2 < count && params[i + 1] == 5) {
+                colour = params[i + 2];
+                i += 2;
+            } else if (i + 4 < count && params[i + 1] == 2) {
+                colour = rgb_to_index(params[i + 2], params[i + 3], params[i + 4]);
+                i += 4;
+            }
+            if (colour >= 0 && colour <= 255) {
+                if (num == 38) {
+                    vt->current_attr = VTERM_ATTR(colour, bg);
+                    vt->fg_standard = 0;
+                } else {
+                    vt->current_attr = VTERM_ATTR(fg, colour);
+                }
             }
         } else if (num == 39) {
             // Default foreground
-            uint8_t bg = VTERM_ATTR_BG(vt->current_attr);
-            vt->current_attr = VTERM_ATTR(VTERM_WHITE, bg);
+            vt->current_attr = VTERM_ATTR(VTERM_WHITE | vt->bold, bg);
+            vt->fg_standard = 1;
         } else if (num >= 40 && num <= 47) {
             // Standard background colors (0-7)
-            uint8_t fg = VTERM_ATTR_FG(vt->current_attr);
-            uint8_t bg = num - 40;
-            vt->current_attr = VTERM_ATTR(fg, bg);
-        } else if (num == 48) {
-            // Extended background: 48;5;N (256-color) or 48;2;R;G;B (truecolor)
-            // Gracefully skip - we only support 16-color mode
-            int mode = sgr_parse_num(&p);
-            if (mode == 5) {
-                sgr_parse_num(&p);  // Skip color index
-            } else if (mode == 2) {
-                sgr_parse_num(&p); sgr_parse_num(&p); sgr_parse_num(&p);  // Skip R, G, B
-            }
+            vt->current_attr = VTERM_ATTR(fg, num - 40);
         } else if (num == 49) {
             // Default background
-            uint8_t fg = VTERM_ATTR_FG(vt->current_attr);
             vt->current_attr = VTERM_ATTR(fg, VTERM_BLACK);
         } else if (num >= 100 && num <= 107) {
             // Bright background colors (8-15)
-            uint8_t fg = VTERM_ATTR_FG(vt->current_attr);
-            uint8_t bg = (num - 100) | VTERM_BRIGHT;
-            vt->current_attr = VTERM_ATTR(fg, bg);
+            vt->current_attr = VTERM_ATTR(fg, (num - 100) | VTERM_BRIGHT);
         }
     }
 }
 
-static int vterm_handle_escape(vterm_t *vt, char c)
+/* Sends a response to a query to the program, through the input queue of the VT */
+static void vterm_reply(vterm_t *vt, const char *response)
 {
-    if (vt->escape_state == 0) {
-        if (c == '\033') {
-            vt->escape_state = 1;
-            vt->escape_len = 0;
-            return 1;
-        }
-        return 0;
+    // A reply that doesn't fit is dropped, as part of one would be misread as key presses
+    if (uxQueueSpacesAvailable(vt->input_queue) < strlen(response)) {
+        return;
     }
+    for (const char *c = response; *c != '\0'; c++) {
+        vterm_send_input((int)(vt - s_vterms), *c);
+    }
+}
 
-    if (vt->escape_state == 1) {
-        if (c == '[') {
-            vt->escape_state = 2;
-            return 1;
-        }
-        // Non-CSI escape sequences: ESC <letter>
-        if (c == 'D') {
-            // IND - Index: move cursor down, scroll the region if at its bottom
-            vterm_line_feed(vt);
-
-            vt->escape_state = 0;
-            return 1;
-        }
-        if (c == 'M') {
-            // RI - Reverse Index: move cursor up, scroll the region down if at its top
-            if (vt->cursor_y == vt->scroll_top) {
-                vterm_scroll_region_down(vt);
-            } else if (vt->cursor_y > 0) {
-                vt->cursor_y--;
+/* Sets (h) or resets (l) DEC private modes: ESC [ ? Pm h/l */
+static void vterm_set_private_modes(vterm_t *vt, const int *params, int count, int enable)
+{
+    for (int i = 0; i < count; i++) {
+        switch (params[i]) {
+        case 1:
+            // DECCKM
+            vt->application_cursor_keys = enable;
+            break;
+        case 7:
+            // DECAWM
+            vt->autowrap = enable;
+            if (!enable) {
+                vt->pending_wrap = 0;
             }
-
-            vt->escape_state = 0;
-            return 1;
+            break;
+        case 25:
+            // DECTCEM
+            vt->cursor_visible = enable;
+            break;
+        case 47:
+        case 1047:
+            vterm_set_alternate_screen(vt, enable, 0);
+            break;
+        case 1049:
+            // The alternate screen, with the cursor saved before showing it and restored after
+            vterm_set_alternate_screen(vt, enable, 1);
+            break;
+        default:
+            break;
         }
-        if (c == 'E') {
-            // NEL - Next Line: move to column 1 of next line, scroll if needed
-            vt->cursor_x = 0;
-            vterm_line_feed(vt);
+    }
+}
 
-            vt->escape_state = 0;
-            return 1;
+/* Executes a control sequence: ESC [ <escape_buf> <final> */
+static void vterm_dispatch_csi(vterm_t *vt, char final)
+{
+    const char *text = vt->escape_buf;
+    const char prefix = (*text >= '<' && *text <= '?') ? *text : '\0';
+    if (prefix != '\0') {
+        text++;
+    }
+    // Sequences with intermediate bytes (e.g. ESC [ 2 SP q) aren't supported
+    for (const char *p = text; *p != '\0'; p++) {
+        if (*p < '0' || *p > ';') {
+            return;
         }
-        vt->escape_state = 0;
-        return 0;
     }
 
-    if (vt->escape_len < (int)sizeof(vt->escape_buf) - 1) {
-        vt->escape_buf[vt->escape_len++] = c;
-        vt->escape_buf[vt->escape_len] = '\0';
+    int params[MAX_PARAMS];
+    bool subparams[MAX_PARAMS];
+    const int count = parse_params(text, params, subparams);
+
+    if (final == 'c' && (prefix == '\0' || prefix == '>') && param_or(params, count, 0, 0) == 0) {
+        // DA: a VT220 with ANSI colour, or for the secondary DA a VT220 with firmware version 10
+        vterm_reply(vt, prefix == '>' ? "\x1b[>1;10;0c" : "\x1b[?62;22c");
+        return;
+    }
+    if (prefix == '?') {
+        if (final == 'h' || final == 'l') {
+            vterm_set_private_modes(vt, params, count, final == 'h');
+        }
+        return;
+    }
+    if (prefix != '\0') {
+        return;
     }
 
-    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
-        vt->escape_buf[vt->escape_len - 1] = '\0';
-
-        // DEC private mode sequences (ESC [ ? ...)
-        if (vt->escape_buf[0] == '?') {
-            // Parse ?25h (show cursor) and ?25l (hide cursor)
-            if (c == 'h' && strcmp(vt->escape_buf, "?25") == 0) {
-                vt->cursor_visible = 1;
-            } else if (c == 'l' && strcmp(vt->escape_buf, "?25") == 0) {
-                vt->cursor_visible = 0;
-            }
-            // Other DEC private modes gracefully ignored
-            vt->escape_state = 0;
-            vt->escape_len = 0;
-            return 1;
-        }
-
-        /* An escape sequence supersedes a wrap left pending by the last character: the cursor is
-         * about to be moved or the screen changed, so wrapping afterwards would be wrong. */
+    /* Cursor movement and screen changes supersede a wrap left pending by the last character.
+     * SGR changes neither, and REP prints through vterm_print(), which resolves the wrap. */
+    if (final != 'm' && final != 'b') {
         vt->pending_wrap = 0;
-
-        switch (c) {
-        case 'm': vterm_apply_sgr(vt, vt->escape_buf); break;
-        case 'J': { // Erase in Display
-            int mode = 0;
-            if (vt->escape_buf[0]) mode = atoi(vt->escape_buf);
-            if (mode == 2) {
-                vterm_clear_internal(vt);
-                break;
-            }
-            int cursor = vt->cursor_y * VTERM_COLS + vt->cursor_x;
-            int start = 0, end = VTERM_ROWS * VTERM_COLS;
-            if (mode == 0) start = cursor; // Cursor to end of screen
-            else if (mode == 1) end = cursor + 1; // Start of screen to cursor
-            else break;
-            for (int i = start; i < end; i++) {
-                vt->cells[i].ch = ' ';
-                vt->cells[i].attr = vt->current_attr;
-            }
-            break;
-        }
-        case 'H':
-        case 'f':
-            if (vt->escape_buf[0] == '\0' || strcmp(vt->escape_buf, "1;1") == 0) {
-                vt->cursor_x = 0;
-                vt->cursor_y = 0;
-            } else {
-                int row = 1, col = 1;
-                sscanf(vt->escape_buf, "%d;%d", &row, &col);
-                vt->cursor_y = (row > 0 ? row - 1 : 0);
-                vt->cursor_x = (col > 0 ? col - 1 : 0);
-                if (vt->cursor_y >= effective_rows()) vt->cursor_y = effective_rows() - 1;
-                if (vt->cursor_x >= effective_cols()) vt->cursor_x = effective_cols() - 1;
-            }
-            break;
-        case 'A': { // Cursor Up
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            vt->cursor_y -= n;
-            if (vt->cursor_y < 0) vt->cursor_y = 0;
-            break;
-        }
-        case 'B': { // Cursor Down
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            vt->cursor_y += n;
-            if (vt->cursor_y >= VTERM_ROWS) vt->cursor_y = VTERM_ROWS - 1;
-            break;
-        }
-        case 'C': { // Cursor Right
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            vt->cursor_x += n;
-            if (vt->cursor_x >= VTERM_COLS) vt->cursor_x = VTERM_COLS - 1;
-            break;
-        }
-        case 'D': { // Cursor Left
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            vt->cursor_x -= n;
-            if (vt->cursor_x < 0) vt->cursor_x = 0;
-            break;
-        }
-        case 'K': { // Erase in Line
-            int mode = 0;
-            if (vt->escape_buf[0]) mode = atoi(vt->escape_buf);
-            int start = 0, end = VTERM_COLS;
-            if (mode == 0) start = vt->cursor_x; // Cursor to end
-            else if (mode == 1) end = vt->cursor_x + 1; // Start to cursor
-            
-            // Get pointer to current row
-            vterm_cell_t *row = &vt->cells[vt->cursor_y * VTERM_COLS];
-            for (int x = start; x < end; x++) {
-                row[x].ch = ' ';
-                row[x].attr = vt->current_attr;
-            }
-            break;
-        }
-        case 'X': { // Erase N Chars
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            int end = vt->cursor_x + n;
-            if (end > VTERM_COLS) end = VTERM_COLS;
-
-            vterm_cell_t *row = &vt->cells[vt->cursor_y * VTERM_COLS];
-            for (int x = vt->cursor_x; x < end; x++) {
-                row[x].ch = ' ';
-                row[x].attr = vt->current_attr;
-            }
-            break;
-        }
-        case 'L': {
-            // IL - Insert Lines: insert N blank lines at the cursor row, within the scroll region
-            const int bottom = region_bottom(vt);
-            if (vt->cursor_y < vt->scroll_top || vt->cursor_y >= bottom) break;
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            if (n > bottom - vt->cursor_y) n = bottom - vt->cursor_y;
-
-            int lines_to_move = bottom - vt->cursor_y - n;
-            if (lines_to_move > 0) {
-                memmove(&vt->cells[(vt->cursor_y + n) * VTERM_COLS],
-                        &vt->cells[vt->cursor_y * VTERM_COLS],
-                        lines_to_move * VTERM_COLS * sizeof(vterm_cell_t));
-            }
-            clear_rows(vt, vt->cursor_y, vt->cursor_y + n);
-            break;
-        }
-        case 'M': {
-            // DL - Delete Lines: delete N lines at the cursor row, within the scroll region
-            const int bottom = region_bottom(vt);
-            if (vt->cursor_y < vt->scroll_top || vt->cursor_y >= bottom) break;
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            if (n > bottom - vt->cursor_y) n = bottom - vt->cursor_y;
-
-            int lines_to_move = bottom - vt->cursor_y - n;
-            if (lines_to_move > 0) {
-                memmove(&vt->cells[vt->cursor_y * VTERM_COLS],
-                        &vt->cells[(vt->cursor_y + n) * VTERM_COLS],
-                        lines_to_move * VTERM_COLS * sizeof(vterm_cell_t));
-            }
-            clear_rows(vt, bottom - n, bottom);
-            break;
-        }
-        case 'r': {
-            // DECSTBM - Set Scroll Region: ESC[top;bottom r (1-based), no parameters is the whole screen
-            const int rows = effective_rows();
-            int top = 1, bottom = rows;
-            // Each parameter falls back to its own default when omitted, e.g. ESC[;4r
-            const char *separator = strchr(vt->escape_buf, ';');
-            if (vt->escape_buf[0] && vt->escape_buf[0] != ';') top = atoi(vt->escape_buf);
-            if (separator && separator[1]) bottom = atoi(separator + 1);
-            if (top < 1) top = 1;
-            if (bottom > rows || bottom < 1) bottom = rows;
-            if (top < bottom) {
-                vt->scroll_top = top - 1;
-                vt->scroll_bottom = (bottom == rows) ? 0 : bottom;
-            }
-            vt->cursor_x = 0;
-            vt->cursor_y = 0;
-            break;
-        }
-        case 'G': {
-            // CHA - Cursor Horizontal Absolute: move to column N (1-based) on the current row
-            int n = 1;
-            if (vt->escape_buf[0]) n = atoi(vt->escape_buf);
-            if (n < 1) n = 1;
-            vt->cursor_x = n - 1;
-            if (vt->cursor_x >= effective_cols()) vt->cursor_x = effective_cols() - 1;
-            break;
-        }
-        case 'n':
-            /*
-             * Device Status Report. ESC[6n asks where the cursor is, and the reply goes back
-             * through the input queue - the same one that carries key presses, since that is the
-             * only channel back to the program.
-             *
-             * This is how a program discovers the screen size: drive the cursor far past the edge
-             * with ESC[999;999H, which clamps, then ask where it ended up. The clamp in the 'H'
-             * handler above is against the real grid, so the answer is correct by construction.
-             */
-            if (vt->escape_buf[0] == '6' && vt->escape_buf[1] == '\0') {
-                char resp[32];
-                snprintf(resp, sizeof(resp), "\x1b[%d;%dR", vt->cursor_y + 1, vt->cursor_x + 1);
-                for (int i = 0; resp[i] != '\0'; i++) vterm_send_input(s_active_vt, resp[i]);
-            }
-            break;
-        }
-
-        vt->escape_state = 0;
-        vt->escape_len = 0;
-        return 1;
     }
 
-    return 1;
+    const int rows = effective_rows();
+    const int cols = effective_cols();
+    vterm_cell_t *row = &vt->cells[vt->cursor_y * VTERM_COLS];
+
+    switch (final) {
+    case 'm':
+        vterm_apply_sgr(vt, params, subparams, count);
+        break;
+    case 'J': {
+        // ED - Erase in Display. The cursor stays where it is.
+        const int mode = param_or(params, count, 0, 0);
+        const int cursor = vt->cursor_y * VTERM_COLS + vt->cursor_x;
+        if (mode == 0) {
+            clear_cells(&vt->cells[cursor], VTERM_ROWS * VTERM_COLS - cursor, vt->current_attr);
+        } else if (mode == 1) {
+            clear_cells(vt->cells, cursor + 1, vt->current_attr);
+        } else if (mode == 2) {
+            clear_cells(vt->cells, VTERM_ROWS * VTERM_COLS, vt->current_attr);
+        }
+        break;
+    }
+    case 'H':
+    case 'f': {
+        // CUP - Cursor Position (1-based)
+        const int y = param_or(params, count, 0, 1) - 1;
+        const int x = param_or(params, count, 1, 1) - 1;
+        vt->cursor_y = y < rows ? y : rows - 1;
+        vt->cursor_x = x < cols ? x : cols - 1;
+        break;
+    }
+    case 'A': {
+        // CUU - Cursor Up
+        vt->cursor_y -= param_or(params, count, 0, 1);
+        if (vt->cursor_y < 0) vt->cursor_y = 0;
+        break;
+    }
+    case 'B': {
+        // CUD - Cursor Down
+        vt->cursor_y += param_or(params, count, 0, 1);
+        if (vt->cursor_y >= rows) vt->cursor_y = rows - 1;
+        break;
+    }
+    case 'C': {
+        // CUF - Cursor Forward
+        vt->cursor_x += param_or(params, count, 0, 1);
+        if (vt->cursor_x >= cols) vt->cursor_x = cols - 1;
+        break;
+    }
+    case 'D': {
+        // CUB - Cursor Back
+        vt->cursor_x -= param_or(params, count, 0, 1);
+        if (vt->cursor_x < 0) vt->cursor_x = 0;
+        break;
+    }
+    case 'G':
+    case '`': {
+        // CHA/HPA - Cursor Horizontal Absolute: move to column N (1-based) on the current row
+        const int x = param_or(params, count, 0, 1) - 1;
+        vt->cursor_x = x < cols ? x : cols - 1;
+        break;
+    }
+    case 'd': {
+        // VPA - Vertical Position Absolute: move to row N (1-based) in the current column
+        const int y = param_or(params, count, 0, 1) - 1;
+        vt->cursor_y = y < rows ? y : rows - 1;
+        break;
+    }
+    case 'K': {
+        // EL - Erase in Line
+        const int mode = param_or(params, count, 0, 0);
+        if (mode == 0) {
+            clear_cells(&row[vt->cursor_x], VTERM_COLS - vt->cursor_x, vt->current_attr);
+        } else if (mode == 1) {
+            clear_cells(row, vt->cursor_x + 1, vt->current_attr);
+        } else if (mode == 2) {
+            clear_cells(row, VTERM_COLS, vt->current_attr);
+        }
+        break;
+    }
+    case 'X': {
+        // ECH - Erase N Characters
+        int n = param_or(params, count, 0, 1);
+        if (n > VTERM_COLS - vt->cursor_x) n = VTERM_COLS - vt->cursor_x;
+        clear_cells(&row[vt->cursor_x], n, vt->current_attr);
+        break;
+    }
+    case '@': {
+        // ICH - Insert N blank Characters at the cursor, shifting the rest of the row right
+        int n = param_or(params, count, 0, 1);
+        if (n > cols - vt->cursor_x) n = cols - vt->cursor_x;
+        memmove(&row[vt->cursor_x + n], &row[vt->cursor_x], (cols - vt->cursor_x - n) * sizeof(vterm_cell_t));
+        clear_cells(&row[vt->cursor_x], n, vt->current_attr);
+        break;
+    }
+    case 'P': {
+        // DCH - Delete N Characters at the cursor, shifting the rest of the row left
+        int n = param_or(params, count, 0, 1);
+        if (n > cols - vt->cursor_x) n = cols - vt->cursor_x;
+        memmove(&row[vt->cursor_x], &row[vt->cursor_x + n], (cols - vt->cursor_x - n) * sizeof(vterm_cell_t));
+        clear_cells(&row[cols - n], n, vt->current_attr);
+        break;
+    }
+    case 'b': {
+        // REP - Repeat the last printed character N times
+        if (vt->last_char != 0) {
+            int n = param_or(params, count, 0, 1);
+            if (n > rows * cols) n = rows * cols;
+            for (int i = 0; i < n; i++) {
+                vterm_print(vt, vt->last_char);
+            }
+        }
+        break;
+    }
+    case 'S':
+    case 'T': {
+        // SU/SD - Scroll the region Up or Down N lines. The cursor stays where it is.
+        int n = param_or(params, count, 0, 1);
+        if (n > rows) n = rows;
+        const int cursor_y = vt->cursor_y;
+        for (int i = 0; i < n; i++) {
+            if (final == 'S') {
+                vterm_scroll_region_up(vt);
+            } else {
+                vterm_scroll_region_down(vt);
+            }
+        }
+        vt->cursor_y = cursor_y;
+        break;
+    }
+    case 'L': {
+        // IL - Insert Lines: insert N blank lines at the cursor row, within the scroll region
+        const int bottom = region_bottom(vt);
+        if (vt->cursor_y < vt->scroll_top || vt->cursor_y >= bottom) break;
+        int n = param_or(params, count, 0, 1);
+        if (n > bottom - vt->cursor_y) n = bottom - vt->cursor_y;
+
+        int lines_to_move = bottom - vt->cursor_y - n;
+        if (lines_to_move > 0) {
+            memmove(&vt->cells[(vt->cursor_y + n) * VTERM_COLS],
+                    &vt->cells[vt->cursor_y * VTERM_COLS],
+                    lines_to_move * VTERM_COLS * sizeof(vterm_cell_t));
+        }
+        clear_rows(vt, vt->cursor_y, vt->cursor_y + n);
+        break;
+    }
+    case 'M': {
+        // DL - Delete Lines: delete N lines at the cursor row, within the scroll region
+        const int bottom = region_bottom(vt);
+        if (vt->cursor_y < vt->scroll_top || vt->cursor_y >= bottom) break;
+        int n = param_or(params, count, 0, 1);
+        if (n > bottom - vt->cursor_y) n = bottom - vt->cursor_y;
+
+        int lines_to_move = bottom - vt->cursor_y - n;
+        if (lines_to_move > 0) {
+            memmove(&vt->cells[vt->cursor_y * VTERM_COLS],
+                    &vt->cells[(vt->cursor_y + n) * VTERM_COLS],
+                    lines_to_move * VTERM_COLS * sizeof(vterm_cell_t));
+        }
+        clear_rows(vt, bottom - n, bottom);
+        break;
+    }
+    case 'r': {
+        // DECSTBM - Set Scroll Region: ESC[top;bottom r (1-based), no parameters is the whole screen
+        // Each parameter falls back to its own default when omitted, e.g. ESC[;4r
+        int top = param_or(params, count, 0, 1);
+        int bottom = param_or(params, count, 1, rows);
+        if (bottom > rows) bottom = rows;
+        if (top < bottom) {
+            vt->scroll_top = top - 1;
+            vt->scroll_bottom = (bottom == rows) ? 0 : bottom;
+        }
+        vt->cursor_x = 0;
+        vt->cursor_y = 0;
+        break;
+    }
+    case 's':
+        // SCOSC - Save Cursor
+        if (count == 0) {
+            vterm_save_cursor(vt, &vt->saved);
+        }
+        break;
+    case 'u':
+        // SCORC - Restore Cursor
+        if (count == 0) {
+            vterm_restore_cursor(vt, &vt->saved);
+        }
+        break;
+    case 'n':
+        /*
+         * Device Status Report. ESC[6n asks where the cursor is, and the reply goes back
+         * through the input queue - the same one that carries key presses, since that is the
+         * only channel back to the program.
+         *
+         * This is how a program discovers the screen size: drive the cursor far past the edge
+         * with ESC[999;999H, which clamps, then ask where it ended up. The clamp in the 'H'
+         * handler above is against the real grid, so the answer is correct by construction.
+         */
+        if (count == 1 && params[0] == 6) {
+            char resp[32];
+            snprintf(resp, sizeof(resp), "\x1b[%d;%dR", vt->cursor_y + 1, vt->cursor_x + 1);
+            vterm_reply(vt, resp);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* Executes the final byte of an escape sequence: ESC <c> */
+static void vterm_dispatch_esc(vterm_t *vt, char c)
+{
+    switch (c) {
+    case 'D':
+        // IND - Index: move cursor down, scroll the region if at its bottom
+        vterm_line_feed(vt);
+        break;
+    case 'M':
+        // RI - Reverse Index: move cursor up, scroll the region down if at its top
+        if (vt->cursor_y == vt->scroll_top) {
+            vterm_scroll_region_down(vt);
+        } else if (vt->cursor_y > 0) {
+            vt->cursor_y--;
+        }
+        break;
+    case 'E':
+        // NEL - Next Line: move to column 1 of next line, scroll if needed
+        vt->cursor_x = 0;
+        vterm_line_feed(vt);
+        break;
+    case '7':
+        vterm_save_cursor(vt, &vt->saved);
+        break;
+    case '8':
+        vterm_restore_cursor(vt, &vt->saved);
+        break;
+    case 'c':
+        vterm_reset(vt);
+        break;
+    default:
+        // Others, such as keypad modes (ESC = and ESC >), are ignored
+        break;
+    }
+}
+
+/*
+ * Handles a byte of an escape sequence, while one is being parsed.
+ * Sequences that aren't supported are consumed entirely, so their bytes don't show as text.
+ */
+static void vterm_handle_escape(vterm_t *vt, char c)
+{
+    if (vt->escape_state == ESCAPE_STRING) {
+        // Ends with BEL or ST (ESC \)
+        if (c == '\a') {
+            vt->escape_state = ESCAPE_NONE;
+        } else if (c == '\033') {
+            vt->escape_state = ESCAPE_STRING_ESC;
+        }
+        return;
+    }
+    if (vt->escape_state == ESCAPE_STRING_ESC) {
+        vt->escape_state = ESCAPE_NONE;
+        if (c == '\\') {
+            return;
+        }
+        // Not ST: the ESC started a new sequence
+        vt->escape_state = ESCAPE_ESC;
+    }
+
+    // Control characters are executed in the middle of a sequence. CAN and SUB cancel it, and ESC starts a new one.
+    if ((unsigned char)c < 0x20) {
+        if (c == '\030' || c == '\032') {
+            vt->escape_state = ESCAPE_NONE;
+        } else if (c == '\033') {
+            vt->escape_state = ESCAPE_ESC;
+        } else {
+            vterm_control(vt, c);
+        }
+        return;
+    }
+
+    switch (vt->escape_state) {
+    case ESCAPE_ESC:
+        if (c == '[') {
+            vt->escape_state = ESCAPE_CSI;
+            vt->escape_len = 0;
+            vt->escape_buf[0] = '\0';
+            vt->escape_overflow = 0;
+        } else if (c == ']' || c == 'P' || c == '_' || c == '^' || c == 'X') {
+            // OSC, DCS, APC, PM and SOS
+            vt->escape_state = ESCAPE_STRING;
+        } else if (c >= 0x20 && c <= 0x2F) {
+            // Intermediate byte, e.g. the charset designation ESC ( B
+            vt->escape_state = ESCAPE_INTERMEDIATE;
+            vt->escape_buf[0] = c;
+            vt->escape_len = 1;
+        } else {
+            vt->escape_state = ESCAPE_NONE;
+            vterm_dispatch_esc(vt, c);
+        }
+        break;
+    case ESCAPE_INTERMEDIATE:
+        if (c < 0x30) {
+            vt->escape_len++;
+        } else {
+            vt->escape_state = ESCAPE_NONE;
+            // G0 and G1 designations. Sets other than line drawing are shown as ASCII.
+            if (vt->escape_len == 1 && (vt->escape_buf[0] == '(' || vt->escape_buf[0] == ')')) {
+                vt->charsets[vt->escape_buf[0] == ')'] = (c == '0') ? '0' : 'B';
+            }
+        }
+        break;
+    case ESCAPE_CSI:
+        if (c >= 0x40 && c <= 0x7E) {
+            vt->escape_state = ESCAPE_NONE;
+            if (!vt->escape_overflow) {
+                vterm_dispatch_csi(vt, c);
+            }
+        } else if (vt->escape_len < (int)sizeof(vt->escape_buf) - 1) {
+            vt->escape_buf[vt->escape_len++] = c;
+            vt->escape_buf[vt->escape_len] = '\0';
+        } else {
+            vt->escape_overflow = 1;
+        }
+        break;
+    default:
+        vt->escape_state = ESCAPE_NONE;
+        break;
+    }
+}
+
+/* Handles a byte that isn't printable ASCII outside of an escape sequence, or any byte inside one */
+static void vterm_process_byte(vterm_t *vt, unsigned char c)
+{
+    if (vt->escape_state != ESCAPE_NONE) {
+        vterm_handle_escape(vt, (char)c);
+        return;
+    }
+
+    if (vt->utf8_remaining > 0) {
+        if ((c & 0xC0) == 0x80) {
+            vt->utf8_codepoint = (vt->utf8_codepoint << 6) | (c & 0x3F);
+            vt->utf8_remaining--;
+            if (vt->utf8_remaining == 0) {
+                const uint32_t codepoint = vt->utf8_codepoint;
+                // Overlong encodings and surrogates are invalid
+                const int valid = codepoint >= vt->utf8_minimum && codepoint <= 0x10FFFF && (codepoint < 0xD800 || codepoint > 0xDFFF);
+                vterm_print(vt, valid ? codepoint : REPLACEMENT_CHARACTER);
+            }
+            return;
+        }
+        // The sequence ended early
+        vt->utf8_remaining = 0;
+        vterm_print(vt, REPLACEMENT_CHARACTER);
+    }
+
+    if (c >= 0xC2 && c <= 0xDF) {
+        vt->utf8_codepoint = c & 0x1F;
+        vt->utf8_remaining = 1;
+        vt->utf8_minimum = 0x80;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+        vt->utf8_codepoint = c & 0x0F;
+        vt->utf8_remaining = 2;
+        vt->utf8_minimum = 0x800;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+        vt->utf8_codepoint = c & 0x07;
+        vt->utf8_remaining = 3;
+        vt->utf8_minimum = 0x10000;
+    } else if (c >= 0x80) {
+        vterm_print(vt, REPLACEMENT_CHARACTER);
+    } else if (c == '\033') {
+        vt->escape_state = ESCAPE_ESC;
+    } else if (c < 0x20) {
+        vterm_control(vt, (char)c);
+    } else if (c != 0x7F) {
+        vterm_print(vt, c);
+    }
 }
 
 // ============ Public API ============
@@ -744,6 +1181,9 @@ void vterm_deinit(void)
                 memory_free(vt->storage_cells);
             }
 #endif
+            if (vt->normal_screen != NULL) {
+                memory_free(vt->normal_screen);
+            }
         }
         memory_free(s_vterms);
         s_vterms = NULL;
@@ -817,8 +1257,7 @@ void vterm_write(int vt_id, const char *data, size_t len)
     // Cache state
     int cx = vt->cursor_x;
     int cy = vt->cursor_y;
-    uint8_t current_attr = vt->current_attr;
-    int escape_mode = vt->escape_state;
+    uint16_t attr = print_attr(vt);
     int pending_wrap = vt->pending_wrap;
 
     const int cols = effective_cols();
@@ -827,10 +1266,10 @@ void vterm_write(int vt_id, const char *data, size_t len)
     vterm_cell_t *row_end = &cells_base[cy * VTERM_COLS + cols];
 
     while (p < end) {
-        char c = *p++;
+        const unsigned char c = (unsigned char)*p++;
 
         // Fast path: printable ASCII characters (most common case)
-        if (escape_mode == 0 && c >= 32 && c < 127) {
+        if (vt->escape_state == ESCAPE_NONE && vt->utf8_remaining == 0 && c >= 32 && c < 127 && !(c >= 0x5F && uses_line_drawing(vt))) {
             /*
              * Resolve a wrap deferred by the previous character before writing this one.
              *
@@ -849,45 +1288,36 @@ void vterm_write(int vt_id, const char *data, size_t len)
             }
 
             cursor_ptr->ch = c;
-            cursor_ptr->attr = current_attr;
+            cursor_ptr->attr = attr;
+            vt->last_char = c;
 
-            if (cursor_ptr + 1 >= row_end) {
-                // Last column: stay here and wrap only if another printable character arrives.
-                pending_wrap = 1;
-            } else {
+            if (cursor_ptr + 1 < row_end) {
                 cursor_ptr++;
                 cx++;
+            } else if (vt->autowrap) {
+                // Last column: stay here and wrap only if another printable character arrives.
+                pending_wrap = 1;
             }
             continue;
         }
 
-        // Slow path: escape sequences and control characters
+        // Slow path: escape sequences, control characters and UTF-8
         vt->cursor_x = cx;
         vt->cursor_y = cy;
-        vt->current_attr = current_attr;
-        vt->escape_state = escape_mode;
         vt->pending_wrap = pending_wrap;
 
-        if (!vterm_handle_escape(vt, c)) {
-            vterm_putchar_internal(vt, c);
-        }
+        vterm_process_byte(vt, c);
 
-        escape_mode = vt->escape_state;
-        current_attr = vt->current_attr;
+        attr = print_attr(vt);
         pending_wrap = vt->pending_wrap;
-
-        if (vt->cursor_x != cx || vt->cursor_y != cy) {
-            cx = vt->cursor_x;
-            cy = vt->cursor_y;
-            cursor_ptr = &cells_base[cy * VTERM_COLS + cx];
-            row_end = &cells_base[cy * VTERM_COLS + cols];
-        }
+        cx = vt->cursor_x;
+        cy = vt->cursor_y;
+        cursor_ptr = &cells_base[cy * VTERM_COLS + cx];
+        row_end = &cells_base[cy * VTERM_COLS + cols];
     }
 
     vt->cursor_x = cx;
     vt->cursor_y = cy;
-    vt->current_attr = current_attr;
-    vt->escape_state = escape_mode;
     vt->pending_wrap = pending_wrap;
 
     // Set only after the cells are final, so a reader that consumes the flag sees complete content.
@@ -965,6 +1395,10 @@ void vterm_get_cursor(int vt_id, int *col, int *row, int *visible) {
         if (row) *row = vt->cursor_y;
         if (visible) *visible = vt->cursor_visible;
     }
+}
+
+bool vterm_get_application_cursor_keys(int vt_id) {
+    return vt_id >= 0 && vt_id < VTERM_COUNT && s_vterms[vt_id].application_cursor_keys;
 }
 
 bool vterm_take_dirty(void) {
@@ -1213,6 +1647,23 @@ void vterm_set_palette(const uint16_t palette[16])
 const uint16_t *vterm_get_palette(void)
 {
     return s_palette;
+}
+
+uint16_t vterm_palette_colour(uint8_t index)
+{
+    if (index < 16) {
+        return s_palette[index];
+    }
+    int r, g, b;
+    if (index < 232) {
+        const int cube = index - 16;
+        r = CUBE_LEVELS[cube / 36];
+        g = CUBE_LEVELS[(cube / 6) % 6];
+        b = CUBE_LEVELS[cube % 6];
+    } else {
+        r = g = b = 8 + 10 * (index - 232);
+    }
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
 // ============ Graphics Mode Integration ============

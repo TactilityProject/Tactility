@@ -60,12 +60,12 @@ The top-level project `Tactility/` is licensed under `GPL v3.0`.
 Most devices are licensed with `Apache License v2.0` while some are implemented as `GPL v3.0` until author consent is given to change the license.
 New device implementations should be licensed under `Apache License v2.0`.
 
-Most drivers have an `Apache License v2.0`, with exceptions such as `Drivers/gps-meshtastic-module/`.
+Most drivers have an `Apache License v2.0`.
 Licensing may also differ for subprojects intended for use in external applications.
 
 Driver subprojects aren't generally used directly in external app projects, but if they are, make sure to check their licenses.
 
-All projects under `Modules/` have an `Apache License v2.0`.
+All projects under `Modules/` have an `Apache License v2.0`, except `Modules/mesh-meshtastic-module/`, which is `GPL v3.0`.
 
 ## GPL v3.0 to Apache License v2.0
 

@@ -19,17 +19,12 @@ constexpr auto* TAG = "gps_ledger";
 constexpr uint32_t DESTROY_RETRY_INTERVAL_MS = 10;
 constexpr uint32_t DESTROY_TIMEOUT_MS = 10 * 1000;
 
-struct GpsConfig {
-    uint32_t baud_rate;
-    enum GpsModel model;
-};
-
 // A GPS_TYPE device the ledger constructed for a persisted GpsConfiguration. Device is the first
 // member so `reinterpret_cast<GpsLedgerEntry*>(device)` is safe when a Device* obtained from the
 // device tree needs to be freed.
 struct GpsLedgerEntry {
     Device device {};
-    GpsConfig config {};
+    GpsUartConfig config {};
     // device->name points into this buffer - must outlive the device (device->name only stores a
     // pointer, it doesn't copy).
     char name[16] {};
@@ -55,7 +50,7 @@ static bool device_matches_configuration(Device* device, const GpsConfiguration&
     if (parent == nullptr || strcmp(parent->name, configuration.uart_name) != 0) {
         return false;
     }
-    const auto* config = static_cast<const GpsConfig*>(device->config);
+    const auto* config = static_cast<const GpsUartConfig*>(device->config);
     return config->baud_rate == configuration.baud_rate && config->model == configuration.model;
 }
 
@@ -73,7 +68,7 @@ static bool create_device(const GpsConfiguration& configuration) {
         device_put(uart);
         return false;
     }
-    entry->config = GpsConfig { .baud_rate = configuration.baud_rate, .model = configuration.model };
+    entry->config = GpsUartConfig { .baud_rate = configuration.baud_rate, .model = configuration.model };
     snprintf(entry->name, sizeof(entry->name), "gps%u", (unsigned)next_device_index++);
 
     auto* device = &entry->device;

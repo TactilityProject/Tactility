@@ -40,6 +40,13 @@ bool http_parse_https_url(const std::string& url, HttpUrl& out) {
     return true;
 }
 
+std::string http_host_header(const HttpUrl& url) {
+    const bool defaultPort = url.port == (url.secure ? "443" : "80");
+    const bool ipv6 = url.host.find(':') != std::string::npos;
+    std::string host = ipv6 ? "[" + url.host + "]" : url.host;
+    return defaultPort ? host : host + ":" + url.port;
+}
+
 bool http_parse_url(const std::string& url, HttpUrl& out) {
     // Spaces and control characters would break the request line apart
     for (const char c : url) {

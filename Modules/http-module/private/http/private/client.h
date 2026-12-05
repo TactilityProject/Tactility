@@ -51,6 +51,7 @@ struct HttpClient {
     uint32_t timeoutMs = 10000;
     /** NULL for the trusted roots of the platform */
     const char* certificatePem = nullptr;
+    HttpTlsVersion tlsVersion = HTTP_TLS_VERSION_ANY;
     HttpClientFailure failure = HTTP_CLIENT_FAILURE_NONE;
     std::atomic<bool> cancelled = false;
 

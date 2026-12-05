@@ -45,7 +45,7 @@ struct DeviceInternal {
         // also checked by device_get() so no new ref can be acquired while a stop is in flight.
         bool starting : 1 = false;
         bool stopping : 1 = false;
-        // Set while device_remove() updates the parent and the ledger, with `mutex` released.
+        // Set while device_remove() updates the parent and the ledger and notifies the listeners, with `mutex` released.
         // Blocks device_destruct() and device_add() until the removal or its rollback finishes.
         bool removing : 1 = false;
     } state;
@@ -202,6 +202,8 @@ error_t device_remove(Device* device) {
     }
     ledger.devices.erase(iterator);
     ledger_unlock();
+
+    device_listener_notify(device, DEVICE_EVENT_REMOVED);
 
     lock_internal(internal);
     internal->state.removing = false;

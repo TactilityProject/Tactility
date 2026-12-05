@@ -1,6 +1,6 @@
 dependencies:
   - Platforms/platform-esp32
-  - Drivers/gps-generic-module
+  - Drivers/gps-uart-module
   - Drivers/st7789-module
   - Drivers/gt911-module
   - Drivers/lilygo-module

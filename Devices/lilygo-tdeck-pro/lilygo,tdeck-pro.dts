@@ -17,7 +17,7 @@
 #include <bindings/tca8418.h>
 #include <bindings/bq25896.h>
 #include <bindings/sx1262.h>
-#include <gps_generic/bindings.h>
+#include <gps_uart/bindings.h>
 
 // Reference for V1.0 (not V1.1!): https://github.com/Xinyuan-LilyGO/T-Deck-Pro/tree/HD-V1-250326
 // lib/TDeckMaxBoard/src/TDeckMaxBoard.h, docs/pinmap.md

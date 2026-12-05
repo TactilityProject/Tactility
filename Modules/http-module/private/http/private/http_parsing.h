@@ -16,6 +16,9 @@ struct HttpUrl {
 /** Parses an http:// or https:// URL. The port is 80 or 443 when the URL has none. */
 bool http_parse_url(const std::string& url, HttpUrl& out);
 
+/** @return the value of the Host header for @a url, with brackets around an IPv6 address and the port when it isn't the default */
+std::string http_host_header(const HttpUrl& url);
+
 /** True when the name can be sent as a request header name */
 bool http_is_valid_header_name(const char* name);
 

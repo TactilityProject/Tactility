@@ -17,6 +17,7 @@ constexpr size_t DOWNLOAD_TASK_STACK_DEPTH = 5120;
 struct DownloadContext {
     std::string url;
     std::string certPem;
+    HttpClientConfig config;
     std::string targetPath;
     HttpDownloadSubscription* subscription;
     HttpDownloadLink* link;
@@ -43,7 +44,7 @@ void download_task_main(void* raw_context) {
     auto* context = static_cast<DownloadContext*>(raw_context);
     LOG_I(TAG, "Downloading %s to %s", context->url.c_str(), context->targetPath.c_str());
 
-    auto event = http_download_run(context->url, context->certPem, context->targetPath, context->link);
+    auto event = http_download_run(context->url, context->config, context->targetPath, context->link);
     if (event.type == HTTP_DOWNLOAD_EVENT_ERROR) {
         LOG_E(TAG, "Download of %s failed: %s", context->url.c_str(), event.error.message);
     } else if (event.type == HTTP_DOWNLOAD_EVENT_CANCELLED) {
@@ -137,6 +138,18 @@ error_t http_download_start(
     const char* target_path,
     HttpDownloadSubscription* sub
 ) {
+    HttpClientConfig config;
+    http_client_config_init(&config);
+    config.certificate_pem = cert_pem[0] != '\0' ? cert_pem : nullptr;
+    return http_download_start_with_config(url, target_path, &config, sub);
+}
+
+error_t http_download_start_with_config(
+    const char* url,
+    const char* target_path,
+    const HttpClientConfig* config,
+    HttpDownloadSubscription* sub
+) {
     HttpDownloadLink* link = sub->internal.link;
     if (link == nullptr) {
         return ERROR_INVALID_ARGUMENT;
@@ -144,7 +157,8 @@ error_t http_download_start(
 
     auto* context = new(std::nothrow) DownloadContext {
         .url = url,
-        .certPem = cert_pem,
+        .certPem = config->certificate_pem != nullptr ? config->certificate_pem : "",
+        .config = *config,
         .targetPath = target_path,
         .subscription = sub,
         .link = link
@@ -152,6 +166,8 @@ error_t http_download_start(
     if (context == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
+    // Points to the copy, as the caller's text may be gone before the download task runs
+    context->config.certificate_pem = config->certificate_pem != nullptr ? context->certPem.c_str() : nullptr;
 
     mutex_lock(&link->mutex);
     link->owners++; // the task's own share, released by finish()

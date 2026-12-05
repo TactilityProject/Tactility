@@ -14,7 +14,7 @@
 #include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <tactility/bindings/pwm_backlight.h>
-#include <gps_generic/bindings.h>
+#include <gps_uart/bindings.h>
 #include <bindings/st7796.h>
 #include <bindings/bq27220.h>
 #include <bindings/tca8418.h>

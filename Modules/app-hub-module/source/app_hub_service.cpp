@@ -329,7 +329,11 @@ error_t download(const char* url, const char* certificate, const char* targetPat
     if (http_download_subscribe(&sub, events) != ERROR_NONE) {
         return ERROR_RESOURCE;
     }
-    if (http_download_start(url, certificate, targetPath, &sub) != ERROR_NONE) {
+    HttpClientConfig config;
+    http_client_config_init(&config);
+    config.certificate_pem = certificate[0] != '\0' ? certificate : nullptr;
+    config.tls_version = HTTP_TLS_VERSION_1_3;
+    if (http_download_start_with_config(url, targetPath, &config, &sub) != ERROR_NONE) {
         http_download_unsubscribe(&sub);
         return ERROR_RESOURCE;
     }

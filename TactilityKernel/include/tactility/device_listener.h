@@ -10,6 +10,8 @@ enum DeviceEvent {
     DEVICE_EVENT_STARTED,
     DEVICE_EVENT_STOPPING,
     DEVICE_EVENT_STOPPED,
+    /** When device_remove() succeeds. The device is still constructed, and device_add() and device_destruct() fail until the listeners return. */
+    DEVICE_EVENT_REMOVED,
 };
 
 typedef void (*DeviceListenerCallback)(

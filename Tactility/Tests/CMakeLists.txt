@@ -96,8 +96,7 @@ target_link_libraries(TactilityTests PRIVATE
     mesh-meshtastic-module
     posix-symbols-module
     pthread-module
-    gps-generic-module
-    gps-meshtastic-module
+    gps-uart-module
     service-module
     sound-module
     bluetooth-module

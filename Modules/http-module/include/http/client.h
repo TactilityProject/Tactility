@@ -33,10 +33,36 @@ enum HttpClientFailure {
     HTTP_CLIENT_FAILURE_REQUEST, // not a supported method, or a body without data
 };
 
+/** The TLS versions that HTTPS connections may use */
+enum HttpTlsVersion {
+    HTTP_TLS_VERSION_ANY = 0, // the newest version that both sides support
+    HTTP_TLS_VERSION_1_2, // TLS 1.2 only
+    HTTP_TLS_VERSION_1_3, // TLS 1.3 only
+};
+
+/** How an HttpClient connects. Fill it in with http_client_config_init() first, then change what is needed. */
+struct HttpClientConfig {
+    /** The time to wait for the server per step (connect, read, write) */
+    uint32_t timeout_ms;
+    /** PEM text of the one root certificate that verifies the servers, or NULL for the trusted roots of the platform */
+    const char* certificate_pem;
+    enum HttpTlsVersion tls_version;
+};
+
 struct HttpClient;
+
+/** Sets the defaults: a timeout of 10 seconds, the trusted roots of the platform and any TLS version */
+void http_client_config_init(struct HttpClientConfig* config);
 
 /** @return NULL when out of memory */
 struct HttpClient* http_client_alloc(void);
+
+/**
+ * Allocates a client that connects as @a config says. The config is copied.
+ * @param[in] config the certificate_pem in it must stay valid while the client is used
+ * @return NULL when out of memory
+ */
+struct HttpClient* http_client_alloc_with_config(const struct HttpClientConfig* config);
 
 /** Closes the connection and frees the client. NULL is ignored. */
 void http_client_free(struct HttpClient* client);

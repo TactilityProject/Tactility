@@ -3,6 +3,10 @@
 
 #include <psa/crypto.h>
 
+#ifdef ESP_PLATFORM
+#include <esp_crt_bundle.h>
+#endif
+
 #include <tactility/log.h>
 
 #include <algorithm>
@@ -17,11 +21,13 @@ namespace {
 
 constexpr auto* TAG = "http-connection";
 constexpr size_t BUFFER_SIZE = 512;
+#ifndef ESP_PLATFORM
 constexpr const char* SYSTEM_CERTIFICATE_FILES[] = {
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/ssl/cert.pem",
 };
+#endif
 
 // A write to a closed connection must fail instead of raising SIGPIPE. macOS has no MSG_NOSIGNAL, but SO_NOSIGPIPE on the socket.
 #ifdef MSG_NOSIGNAL
@@ -83,6 +89,10 @@ bool HttpPosixConnection::loadCertificate(const std::string& certPem) {
         // A PEM certificate is parsed as a NUL-terminated string
         return mbedtls_x509_crt_parse(&ca, reinterpret_cast<const unsigned char*>(certPem.c_str()), certPem.size() + 1) == 0;
     }
+#ifdef ESP_PLATFORM
+    useCertificateBundle = true;
+    return true;
+#else
     for (const char* path : SYSTEM_CERTIFICATE_FILES) {
         if (mbedtls_x509_crt_parse_file(&ca, path) >= 0) {
             return true;
@@ -90,6 +100,7 @@ bool HttpPosixConnection::loadCertificate(const std::string& certPem) {
     }
     LOG_E(TAG, "No system certificates found");
     return false;
+#endif
 }
 
 bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) {
@@ -132,7 +143,7 @@ bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) 
     return fd >= 0;
 }
 
-bool HttpPosixConnection::handshake(const HttpUrl& url, const std::function<bool()>& isCancelled) {
+bool HttpPosixConnection::handshake(const HttpUrl& url, HttpTlsVersion tlsVersion, const std::function<bool()>& isCancelled) {
     if (!secure) {
         return true;
     }
@@ -140,9 +151,24 @@ bool HttpPosixConnection::handshake(const HttpUrl& url, const std::function<bool
         return false;
     }
     mbedtls_ssl_conf_authmode(&config, MBEDTLS_SSL_VERIFY_REQUIRED);
+#ifdef ESP_PLATFORM
+    if (useCertificateBundle) {
+        if (esp_crt_bundle_attach(&config) != ESP_OK) {
+            return false;
+        }
+    } else {
+        mbedtls_ssl_conf_ca_chain(&config, &ca, nullptr);
+    }
+#else
     mbedtls_ssl_conf_ca_chain(&config, &ca, nullptr);
-    // Same as the ESP32 implementation
-    mbedtls_ssl_conf_max_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_2);
+#endif
+    if (tlsVersion == HTTP_TLS_VERSION_1_2) {
+        mbedtls_ssl_conf_min_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_max_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_2);
+    } else if (tlsVersion == HTTP_TLS_VERSION_1_3) {
+        mbedtls_ssl_conf_min_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_3);
+        mbedtls_ssl_conf_max_tls_version(&config, MBEDTLS_SSL_VERSION_TLS1_3);
+    }
     if (mbedtls_ssl_setup(&ssl, &config) != 0 || mbedtls_ssl_set_hostname(&ssl, url.host.c_str()) != 0) {
         return false;
     }
@@ -201,7 +227,8 @@ int HttpPosixConnection::receive(char* buffer, size_t size) {
         if (result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
             return 0;
         }
-        if (result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE) {
+        // A TLS 1.3 server can send session tickets at any time
+        if (result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE && result != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
             return -1;
         }
     }

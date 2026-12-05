@@ -51,8 +51,7 @@ list(APPEND REQUIRES_LIST
     notification-module
     posix-symbols-module
     pthread-module
-    gps-generic-module
-    gps-meshtastic-module
+    gps-uart-module
     service-module
     sound-module
     bluetooth-module
@@ -96,9 +95,6 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         platform-esp32
         driver
         QRCode
-        esp_http_server
-        esp_http_client
-        esp-tls
         esp_wifi
         nvs_flash
         spiffs

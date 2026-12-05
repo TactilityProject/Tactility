@@ -54,7 +54,7 @@ public:
     virtual bool isShown() const { return true; }
 
 protected:
-    void paintCell(int row, int col, char ch, uint8_t attr);
+    void paintCell(int row, int col, uint16_t ch, uint16_t attr);
     void paintCursor(int row, int col);
 
     /**
@@ -152,8 +152,8 @@ protected:
 
     // Copy of what has been painted, used to skip unchanged cells.
     struct Cell {
-        char ch;
-        uint8_t attr;
+        uint16_t ch;
+        uint16_t attr;
     };
     Cell* shadow = nullptr;
 
@@ -174,6 +174,26 @@ protected:
 
     /** Rasterizes the printable ASCII glyphs into glyphMasks */
     bool createGlyphMasks();
+
+    /**
+     * Draws a glyph of the font into a cellWidth x cellHeight mask that is all zeroes.
+     * @retval false the font has no such glyph, or it failed to draw
+     */
+    bool rasterizeGlyph(uint32_t codepoint, uint8_t* mask) const;
+
+    /** The mask of a character: from glyphMasks for printable ASCII, otherwise from the glyph cache */
+    const uint8_t* glyphMask(uint32_t codepoint);
+
+    // Characters outside printable ASCII are rasterized on first use and kept in this cache. The
+    // least recently used entry is replaced when it's full.
+    struct CachedGlyph {
+        uint32_t codepoint; // 0 when the entry is unused
+        uint32_t lastUse;
+    };
+    CachedGlyph* glyphCache = nullptr;
+    /** The masks of glyphCache's entries, cellWidth x cellHeight each */
+    uint8_t* glyphCacheMasks = nullptr;
+    uint32_t glyphCacheClock = 0;
 
     // Cell size on screen. Glyphs are drawn at native size, so this is derived from the font metrics.
     int cellWidth = 0;
