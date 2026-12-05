@@ -328,3 +328,28 @@ TEST_CASE("vterm: DECCKM selects application cursor keys") {
     write("\x1B[?1l");
     CHECK_FALSE(vterm_get_application_cursor_keys(0));
 }
+
+TEST_CASE("vterm: intensity doesn't change an explicit palette index") {
+    Session session;
+    write("\x1B[38;5;9m\x1B[22ma\x1B[38;5;1m\x1B[1mb\x1B[0;31m\x1B[1mc\x1B[22md");
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 0)), 9);
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 1)), 1);
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 2)), VTERM_RED | VTERM_BRIGHT);
+    CHECK_EQ(VTERM_ATTR_FG(attr(0, 3)), VTERM_RED);
+}
+
+TEST_CASE("vterm: DECSC on the alternate screen doesn't change where 1049 returns to") {
+    Session session;
+    write("\x1B[2;3H\x1B[?1049h\x1B[4;5H\x1B" "7\x1B[?1049lx");
+    CHECK_EQ(cell(1, 2), static_cast<uint32_t>('x'));
+}
+
+TEST_CASE("vterm: SGR and REP keep a pending wrap") {
+    Session session;
+    write("123456789A\x1B[31mB");
+    CHECK_EQ(cell(0, 9), static_cast<uint32_t>('A'));
+    CHECK_EQ(cell(1, 0), static_cast<uint32_t>('B'));
+    write("\x1B[3;1H123456789C\x1B[1b");
+    CHECK_EQ(cell(2, 9), static_cast<uint32_t>('C'));
+    CHECK_EQ(cell(3, 0), static_cast<uint32_t>('C'));
+}

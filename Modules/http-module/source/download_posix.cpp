@@ -13,6 +13,8 @@
 #include <new>
 #include <string>
 
+#include <sys/stat.h>
+
 namespace {
 
 constexpr size_t SMALL_BUFFER_SIZE = 512;
@@ -53,8 +55,20 @@ public:
             return true;
         }
         // FAT doesn't replace an existing file on rename. The current file is moved aside, so a failure can put it back.
-        const std::string backupPath = targetPath + ".old";
-        remove(backupPath.c_str());
+        // The backup gets a path that isn't in use, so no other file is replaced.
+        std::string backupPath;
+        struct stat backupStat;
+        for (int i = 0; i < 100; i++) {
+            const std::string candidate = targetPath + ".old" + (i == 0 ? "" : std::to_string(i));
+            if (stat(candidate.c_str(), &backupStat) != 0) {
+                backupPath = candidate;
+                break;
+            }
+        }
+        if (backupPath.empty()) {
+            remove(tempPath.c_str());
+            return false;
+        }
         if (rename(targetPath.c_str(), backupPath.c_str()) != 0) {
             remove(tempPath.c_str());
             return false;

@@ -28,6 +28,16 @@
 // Must be 32-bit aligned for the optimized renderer
 static vterm_cell_t* s_iram_buffer = NULL;
 
+/* The cursor position and colours saved by DECSC, or when the alternate screen is shown */
+typedef struct {
+    int x;
+    int y;
+    uint16_t attr;
+    int bold;
+    int reverse;
+    int fg_standard;
+} vterm_saved_cursor_t;
+
 typedef struct {
     // If this VT is active, this points to s_iram_buffer.
     // If inactive, this points to storage_cells.
@@ -58,6 +68,7 @@ typedef struct {
     uint32_t utf8_minimum;
 
     int bold;           // SGR 1: VTERM_BRIGHT when set, so colours 0-7 select their bright variant
+    int fg_standard;    // The foreground is a standard colour (SGR 30-37 or 39), which bold brightens
     int reverse;        // SGR 7: printed characters have their foreground and background swapped
     int autowrap;       // DECAWM: printing past the last column continues on the next row
     int application_cursor_keys; // DECCKM: the arrow keys send ESC O instead of ESC [
@@ -66,11 +77,9 @@ typedef struct {
     uint32_t last_char; // Repeated by REP
 
     // Saved by DECSC, restored by DECRC
-    int saved_x;
-    int saved_y;
-    uint16_t saved_attr;
-    int saved_bold;
-    int saved_reverse;
+    vterm_saved_cursor_t saved;
+    // Saved when the alternate screen is shown with mode 1049, restored when it is hidden
+    vterm_saved_cursor_t alternate_saved;
 
     // While the alternate screen is shown: the cells of the normal screen. Otherwise NULL.
     vterm_cell_t *normal_screen;
@@ -154,6 +163,7 @@ static int effective_cols(void) {
 
 // Forward declarations
 static void vterm_clear_internal(vterm_t *vt);
+static void vterm_save_cursor(vterm_t *vt, vterm_saved_cursor_t *saved);
 void vterm_send_input(int vt_id, char c);
 
 // ============ Internal Functions ============
@@ -383,31 +393,31 @@ static void vterm_clear_internal(vterm_t *vt)
     vt->charsets[0] = 'B';
     vt->charsets[1] = 'B';
     vt->shift_out = 0;
-    vt->saved_x = 0;
-    vt->saved_y = 0;
-    vt->saved_attr = VTERM_DEFAULT_ATTR;
-    vt->saved_bold = 0;
-    vt->saved_reverse = 0;
+    vt->fg_standard = 1;
+    vterm_save_cursor(vt, &vt->saved);
+    vt->alternate_saved = vt->saved;
 }
 
 /* DECSC */
-static void vterm_save_cursor(vterm_t *vt)
+static void vterm_save_cursor(vterm_t *vt, vterm_saved_cursor_t *saved)
 {
-    vt->saved_x = vt->cursor_x;
-    vt->saved_y = vt->cursor_y;
-    vt->saved_attr = vt->current_attr;
-    vt->saved_bold = vt->bold;
-    vt->saved_reverse = vt->reverse;
+    saved->x = vt->cursor_x;
+    saved->y = vt->cursor_y;
+    saved->attr = vt->current_attr;
+    saved->bold = vt->bold;
+    saved->reverse = vt->reverse;
+    saved->fg_standard = vt->fg_standard;
 }
 
 /* DECRC */
-static void vterm_restore_cursor(vterm_t *vt)
+static void vterm_restore_cursor(vterm_t *vt, const vterm_saved_cursor_t *saved)
 {
-    vt->cursor_x = vt->saved_x < effective_cols() ? vt->saved_x : effective_cols() - 1;
-    vt->cursor_y = vt->saved_y < effective_rows() ? vt->saved_y : effective_rows() - 1;
-    vt->current_attr = vt->saved_attr;
-    vt->bold = vt->saved_bold;
-    vt->reverse = vt->saved_reverse;
+    vt->cursor_x = saved->x < effective_cols() ? saved->x : effective_cols() - 1;
+    vt->cursor_y = saved->y < effective_rows() ? saved->y : effective_rows() - 1;
+    vt->current_attr = saved->attr;
+    vt->bold = saved->bold;
+    vt->reverse = saved->reverse;
+    vt->fg_standard = saved->fg_standard;
     vt->pending_wrap = 0;
 }
 
@@ -425,7 +435,7 @@ static void vterm_set_alternate_screen(vterm_t *vt, int show, int save_cursor)
             return;
         }
         if (save_cursor) {
-            vterm_save_cursor(vt);
+            vterm_save_cursor(vt, &vt->alternate_saved);
         }
         memcpy(vt->normal_screen, vt->cells, BUFFER_SIZE_BYTES);
         clear_cells(vt->cells, VTERM_ROWS * VTERM_COLS, vt->current_attr);
@@ -434,7 +444,7 @@ static void vterm_set_alternate_screen(vterm_t *vt, int show, int save_cursor)
         memory_free(vt->normal_screen);
         vt->normal_screen = NULL;
         if (save_cursor) {
-            vterm_restore_cursor(vt);
+            vterm_restore_cursor(vt, &vt->alternate_saved);
         }
     }
 }
@@ -534,6 +544,7 @@ static void vterm_apply_sgr(vterm_t *vt, const int *params, const bool *subparam
         vt->current_attr = VTERM_DEFAULT_ATTR;
         vt->bold = 0;
         vt->reverse = 0;
+        vt->fg_standard = 1;
         return;
     }
 
@@ -549,22 +560,25 @@ static void vterm_apply_sgr(vterm_t *vt, const int *params, const bool *subparam
         if (num >= 90 && num <= 97) {
             // Bright foreground colors (8-15)
             vt->current_attr = VTERM_ATTR((num - 90) | VTERM_BRIGHT, bg);
+            vt->fg_standard = 0;
         } else if (num >= 30 && num <= 37) {
             // Standard foreground colors (0-7), bright while bold
             vt->current_attr = VTERM_ATTR((num - 30) | vt->bold, bg);
+            vt->fg_standard = 1;
         } else if (num == 0) {
             vt->current_attr = VTERM_DEFAULT_ATTR;
             vt->bold = 0;
             vt->reverse = 0;
+            vt->fg_standard = 1;
         } else if (num == 1) {
             // Bold shows the standard colours as their bright variant
             vt->bold = VTERM_BRIGHT;
-            if (fg < 8) {
+            if (vt->fg_standard) {
                 vt->current_attr = VTERM_ATTR(fg | VTERM_BRIGHT, bg);
             }
         } else if (num == 22) {
             vt->bold = 0;
-            if (fg >= 8 && fg < 16) {
+            if (vt->fg_standard) {
                 vt->current_attr = VTERM_ATTR(fg & 0x07, bg);
             }
         } else if (num == 7) {
@@ -595,11 +609,17 @@ static void vterm_apply_sgr(vterm_t *vt, const int *params, const bool *subparam
                 i += 4;
             }
             if (colour >= 0 && colour <= 255) {
-                vt->current_attr = (num == 38) ? VTERM_ATTR(colour, bg) : VTERM_ATTR(fg, colour);
+                if (num == 38) {
+                    vt->current_attr = VTERM_ATTR(colour, bg);
+                    vt->fg_standard = 0;
+                } else {
+                    vt->current_attr = VTERM_ATTR(fg, colour);
+                }
             }
         } else if (num == 39) {
             // Default foreground
             vt->current_attr = VTERM_ATTR(VTERM_WHITE | vt->bold, bg);
+            vt->fg_standard = 1;
         } else if (num >= 40 && num <= 47) {
             // Standard background colors (0-7)
             vt->current_attr = VTERM_ATTR(fg, num - 40);
@@ -616,6 +636,10 @@ static void vterm_apply_sgr(vterm_t *vt, const int *params, const bool *subparam
 /* Sends a response to a query to the program, through the input queue of the VT */
 static void vterm_reply(vterm_t *vt, const char *response)
 {
+    // A reply that doesn't fit is dropped, as part of one would be misread as key presses
+    if (uxQueueSpacesAvailable(vt->input_queue) < strlen(response)) {
+        return;
+    }
     for (const char *c = response; *c != '\0'; c++) {
         vterm_send_input((int)(vt - s_vterms), *c);
     }
@@ -689,9 +713,11 @@ static void vterm_dispatch_csi(vterm_t *vt, char final)
         return;
     }
 
-    /* An escape sequence supersedes a wrap left pending by the last character: the cursor is
-     * about to be moved or the screen changed, so wrapping afterwards would be wrong. */
-    vt->pending_wrap = 0;
+    /* Cursor movement and screen changes supersede a wrap left pending by the last character.
+     * SGR changes neither, and REP prints through vterm_print(), which resolves the wrap. */
+    if (final != 'm' && final != 'b') {
+        vt->pending_wrap = 0;
+    }
 
     const int rows = effective_rows();
     const int cols = effective_cols();
@@ -871,13 +897,13 @@ static void vterm_dispatch_csi(vterm_t *vt, char final)
     case 's':
         // SCOSC - Save Cursor
         if (count == 0) {
-            vterm_save_cursor(vt);
+            vterm_save_cursor(vt, &vt->saved);
         }
         break;
     case 'u':
         // SCORC - Restore Cursor
         if (count == 0) {
-            vterm_restore_cursor(vt);
+            vterm_restore_cursor(vt, &vt->saved);
         }
         break;
     case 'n':
@@ -923,10 +949,10 @@ static void vterm_dispatch_esc(vterm_t *vt, char c)
         vterm_line_feed(vt);
         break;
     case '7':
-        vterm_save_cursor(vt);
+        vterm_save_cursor(vt, &vt->saved);
         break;
     case '8':
-        vterm_restore_cursor(vt);
+        vterm_restore_cursor(vt, &vt->saved);
         break;
     case 'c':
         vterm_reset(vt);

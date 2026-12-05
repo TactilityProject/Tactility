@@ -77,6 +77,8 @@ void LineEditor::begin(const char* newPrompt) {
     // refresh erase rows that belong to output above.
     drawnRows = 1;
     drawnCursorRow = 0;
+    // A program can exit with application cursor keys on, which makes the arrow keys send ESC O
+    write("\x1B[?1l");
     write(prompt);
 }
 
