@@ -13,7 +13,7 @@ namespace {
 
 constexpr size_t MAX_RESPONSE_HEADER_BYTES = 8192;
 constexpr size_t MAX_FRAMING_HEADER_BYTES = 256;
-constexpr std::string_view METHODS[] = { "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" };
+constexpr std::string_view METHODS[] = { "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "REPORT" };
 
 tt::std::string to_lower(std::string_view input) {
     tt::std::string text(input);
@@ -226,8 +226,10 @@ error_t complete_request(HttpClient* client, HttpClientFailure failure) {
             return ERROR_RESOURCE;
         }
         client->redirectsLeft--;
-        // 307 and 308 repeat the request, the others ask for the page with a GET
-        const bool repeat = client->statusCode == 307 || client->statusCode == 308;
+        // 307 and 308 repeat the request. After 301 and 302 only a POST becomes a GET, like browsers and curl do it, and
+        // 303 asks for the page with a GET whatever the method was.
+        const bool repeat = client->statusCode == 307 || client->statusCode == 308 ||
+            ((client->statusCode == 301 || client->statusCode == 302) && client->redirectMethod != "POST");
         if (!repeat && client->redirectMethod != "HEAD") {
             client->redirectMethod = "GET";
             client->redirectBody.clear();

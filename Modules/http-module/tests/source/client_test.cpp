@@ -426,6 +426,8 @@ TEST_CASE("http_client follows redirects when allowed") {
                 send_text(socketFd, "HTTP/1.1 307 Temporary Redirect\r\nLocation: /post-b\r\nContent-Length: 0\r\n\r\n");
             } else if (request.compare(0, 13, "POST /post303") == 0) {
                 send_text(socketFd, "HTTP/1.1 303 See Other\r\nLocation: /dir/b\r\nContent-Length: 0\r\n\r\n");
+            } else if (request.compare(0, 13, "REPORT /rep-a") == 0 || request.compare(0, 11, "POST /pos-a") == 0) {
+                send_text(socketFd, "HTTP/1.1 302 Found\r\nLocation: /rep-b\r\nContent-Length: 0\r\n\r\n");
             } else if (request.compare(0, 8, "GET /bad") == 0) {
                 send_text(socketFd, "HTTP/1.1 302 Found\r\nLocation: ftp://example.org/\r\nContent-Length: 0\r\n\r\n");
             } else if (request.compare(0, 9, "GET /loop") == 0) {
@@ -469,6 +471,22 @@ TEST_CASE("http_client follows redirects when allowed") {
     {
         std::lock_guard<std::mutex> guard(lock);
         CHECK_EQ(lastRequest.compare(0, 11, "GET /dir/b "), 0);
+        CHECK_EQ(lastRequest.find("Content-Length"), std::string::npos);
+    }
+
+    // 302 repeats a REPORT with its body, and turns a POST into a GET
+    REQUIRE_EQ(http_client_send(client, "REPORT", (server.url + "/rep-a").c_str(), "query", 5), ERROR_NONE);
+    CHECK_EQ(read_all(client), "final");
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        CHECK_EQ(lastRequest.compare(0, 15, "REPORT /rep-b H"), 0);
+        CHECK_EQ(lastRequest.substr(lastRequest.size() - 5), "query");
+    }
+    REQUIRE_EQ(http_client_send(client, "POST", (server.url + "/pos-a").c_str(), "data", 4), ERROR_NONE);
+    CHECK_EQ(read_all(client), "final");
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        CHECK_EQ(lastRequest.compare(0, 12, "GET /rep-b H"), 0);
         CHECK_EQ(lastRequest.find("Content-Length"), std::string::npos);
     }
 
