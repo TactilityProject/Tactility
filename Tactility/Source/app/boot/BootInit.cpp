@@ -454,12 +454,12 @@ bool bootInit(TickType_t startTime) {
             const auto logo_start_time = get_millis();
             auto& lvgl_logo = lvglLogo();
             const BootLogo custom_logo = loadCustomLogo(lvgl_logo.customData);
-            if (custom_logo.data != nullptr && screen.show(custom_logo, {})) {
+            if (custom_logo.data != nullptr && screen.startLogoRipple(custom_logo)) {
                 lvgl_logo.logo = custom_logo;
             } else {
                 lvgl_logo.customData.reset();
                 lvgl_logo.logo = getLogo(screen);
-                screen.show(lvgl_logo.logo, {});
+                screen.startLogoRipple(lvgl_logo.logo);
             }
             const auto logo_duration = get_millis() - logo_start_time;
             if (custom_logo.data != nullptr && logo_duration > 500) {

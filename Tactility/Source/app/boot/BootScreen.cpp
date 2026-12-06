@@ -8,6 +8,7 @@
 #include <graphics/pixel_buffer.h>
 #include <lodepng/lodepng.h>
 
+#include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
@@ -17,12 +18,20 @@
 #include <tactility/time.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <memory>
 
 namespace tt::app::boot {
 
 constexpr auto* TAG = "BootScreen";
 constexpr int BAND_HEIGHT = 16;
+constexpr uint32_t RIPPLE_DURATION_MS = 1000;
+/** How much the crest of the ripple blends the logo towards white, in percent */
+constexpr int RIPPLE_PEAK_PERCENT = 75;
+/** Colour saturation and brightness of the logo before the ripple reveals it, in percent */
+constexpr int MUTED_SATURATION_PERCENT = 30;
+constexpr int MUTED_BRIGHTNESS_PERCENT = 45;
 
 namespace {
 
@@ -33,6 +42,17 @@ struct Logo {
 
     ~Logo() { lodepng_free(rgba); }
 };
+
+/** Blends towards white, in percent */
+uint32_t brighten(uint32_t value, int percent) {
+    return value + (255 - value) * percent / 100;
+}
+
+/** Blends the muted and the regular value of a colour channel, with reveal in percent */
+uint32_t reveal(uint32_t value, uint32_t luma, int percent) {
+    const uint32_t muted = (luma * (100 - MUTED_SATURATION_PERCENT) + value * MUTED_SATURATION_PERCENT) / 100 * MUTED_BRIGHTNESS_PERCENT / 100;
+    return (muted * (100 - percent) + value * percent) / 100;
+}
 
 /** Splits text into lines of at most maxCharacters, breaking at spaces where possible */
 void wrapLine(const std::string& text, size_t maxCharacters, std::vector<std::string>& output) {
@@ -70,8 +90,109 @@ std::vector<Device*> getReadyKeyboards() {
 
 } // namespace
 
+struct BootScreen::Ripple {
+    Logo logo;
+    std::atomic<bool> cancel = false;
+};
+
 BootScreen::~BootScreen() {
     end();
+}
+
+bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
+    stopRipple(true);
+    if (target == nullptr || bootLogo.data == nullptr) {
+        return false;
+    }
+
+    auto* new_ripple = new Ripple();
+    const unsigned error = lodepng_decode32(&new_ripple->logo.rgba, &new_ripple->logo.width, &new_ripple->logo.height, bootLogo.data, bootLogo.size);
+    if (error != 0) {
+        LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
+        delete new_ripple;
+        return false;
+    }
+
+    ripple = new_ripple;
+    rippleThread = thread_alloc_full("boot_ripple", 6144, rippleMain, this, tskNO_AFFINITY);
+    if (rippleThread == nullptr || thread_start(rippleThread) != ERROR_NONE) {
+        if (rippleThread != nullptr) {
+            thread_free(rippleThread);
+            rippleThread = nullptr;
+        }
+        delete ripple;
+        ripple = nullptr;
+        // Without the thread the logo is shown without animation
+        return show(bootLogo, {});
+    }
+    return true;
+}
+
+int32_t BootScreen::rippleMain(void* context) {
+    auto* screen = static_cast<BootScreen*>(context);
+    auto& logo = screen->ripple->logo;
+    const int height = static_cast<int>(logo.height);
+    // Length of the sine wave in rows
+    const int wavelength = std::max(8, height / 2);
+    // From below the logo to above it, so the wave enters and leaves completely
+    const int travel = height + 2 * wavelength;
+    constexpr float PI = 3.14159265f;
+    std::vector<int> row_gain(height);
+    std::vector<int> row_reveal(height);
+    const auto start = get_millis();
+    bool first_frame = true;
+    bool last_frame = false;
+
+    while (!last_frame && !screen->ripple->cancel) {
+        const auto elapsed = std::min(static_cast<uint32_t>(get_millis() - start), RIPPLE_DURATION_MS);
+        last_frame = elapsed >= RIPPLE_DURATION_MS;
+        const float front = static_cast<float>(height + wavelength) - static_cast<float>(travel) * elapsed / RIPPLE_DURATION_MS;
+
+        for (int y = 0; y < height; y++) {
+            const float distance = (static_cast<float>(y) - front) / wavelength;
+            // The rows the wave has passed show their regular colours
+            row_reveal[y] = static_cast<int>(std::clamp(0.5f + distance, 0.0f, 1.0f) * 100.0f);
+            // One period of a sine, so the crest is a raised cosine
+            row_gain[y] = (distance <= -1.0f || distance >= 1.0f) ? 0 : static_cast<int>(0.5f * (1.0f + cosf(PI * distance)) * RIPPLE_PEAK_PERCENT);
+        }
+
+        screen->draw(static_cast<int>(logo.width), height, [&logo, &row_gain, &row_reveal](int x, int y, uint16_t& color) {
+            const unsigned char* pixel = logo.rgba + (static_cast<size_t>(y) * logo.width + x) * 4;
+            const uint32_t alpha = pixel[3];
+            if (alpha == 0) {
+                return false;
+            }
+            // Blended onto the black background
+            const uint32_t red = pixel[0] * alpha / 255;
+            const uint32_t green = pixel[1] * alpha / 255;
+            const uint32_t blue = pixel[2] * alpha / 255;
+            const uint32_t luma = (red * 77 + green * 150 + blue * 29) >> 8;
+            const int percent = row_reveal[y];
+            const int gain = row_gain[y];
+            color = toRgb565(
+                brighten(reveal(red, luma, percent), gain),
+                brighten(reveal(green, luma, percent), gain),
+                brighten(reveal(blue, luma, percent), gain)
+            );
+            return true;
+        }, {}, !first_frame, last_frame);
+        first_frame = false;
+    }
+    return 0;
+}
+
+void BootScreen::stopRipple(bool cancel) {
+    if (rippleThread == nullptr) {
+        return;
+    }
+    if (cancel) {
+        ripple->cancel = true;
+    }
+    thread_join(rippleThread, portMAX_DELAY, 10);
+    thread_free(rippleThread);
+    rippleThread = nullptr;
+    delete ripple;
+    ripple = nullptr;
 }
 
 bool BootScreen::begin() {
@@ -97,6 +218,7 @@ bool BootScreen::begin() {
         }
         if (frame_buffers[0] != nullptr) {
             target = pixel_buffer_wrap(frame_buffers[0], color_format, panelWidth, panelHeight, 0);
+            targetIsFrameBuffer = target != nullptr;
         }
         if (target != nullptr && frame_buffers[1] != nullptr) {
             secondFrameBuffer = pixel_buffer_wrap(frame_buffers[1], color_format, panelWidth, panelHeight, 0);
@@ -120,6 +242,7 @@ bool BootScreen::begin() {
 }
 
 void BootScreen::end() {
+    stopRipple(false);
     if (textFont != nullptr) {
         binfont_close(textFont);
         textFont = nullptr;
@@ -128,6 +251,7 @@ void BootScreen::end() {
     pixel_buffer_free(secondFrameBuffer);
     target = nullptr;
     secondFrameBuffer = nullptr;
+    targetIsFrameBuffer = false;
     if (display != nullptr) {
         device_put(display);
         display = nullptr;
@@ -141,6 +265,7 @@ int BootScreen::getSmallestDimension() const {
 }
 
 bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& lines) {
+    stopRipple(true);
     if (target == nullptr) {
         return true;
     }
@@ -173,6 +298,7 @@ bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& 
 }
 
 void BootScreen::showQrCode(int moduleCount, const std::function<bool(int x, int y)>& isModuleSet, const std::vector<std::string>& lines) {
+    stopRipple(true);
     if (target == nullptr || moduleCount <= 0) {
         return;
     }
@@ -189,7 +315,7 @@ void BootScreen::showQrCode(int moduleCount, const std::function<bool(int x, int
     }, lines);
 }
 
-void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePixel, const std::vector<std::string>& lines) {
+void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePixel, const std::vector<std::string>& lines, bool keepContent, bool syncSecondFrameBuffer) {
     if (target == nullptr) {
         return;
     }
@@ -227,7 +353,45 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
     std::vector<uint8_t> glyph_bitmap;
     for (int band_top = 0; band_top < panelHeight; band_top += bandHeight) {
         const int band_rows = std::min(bandHeight, panelHeight - band_top);
-        pixel_buffer_clear(target);
+        const int band_end = band_top + band_rows;
+
+        // The part of the image that lands in this band, in image coordinates
+        int rows_begin = 0;
+        int rows_end = imageHeight;
+        int columns_begin = 0;
+        int columns_end = imageWidth;
+        switch (rotation) {
+            case 1:
+                columns_begin = panelHeight - image_left - band_end;
+                columns_end = panelHeight - image_left - band_top;
+                break;
+            case 2:
+                rows_begin = panelHeight - content_top - band_end;
+                rows_end = panelHeight - content_top - band_top;
+                break;
+            case 3:
+                columns_begin = band_top - image_left;
+                columns_end = band_end - image_left;
+                break;
+            default:
+                rows_begin = band_top - content_top;
+                rows_end = band_end - content_top;
+                break;
+        }
+        rows_begin = std::max(rows_begin, 0);
+        rows_end = std::min(rows_end, imageHeight);
+        columns_begin = std::max(columns_begin, 0);
+        columns_end = std::min(columns_end, imageWidth);
+        const bool band_has_image = rows_begin < rows_end && columns_begin < columns_end;
+
+        // A band outside the image is the same black as in the previous frame
+        if (keepContent && !targetIsFrameBuffer && wrapped_lines.empty() && !band_has_image) {
+            continue;
+        }
+
+        if (!(keepContent && targetIsFrameBuffer)) {
+            pixel_buffer_clear(target);
+        }
 
         // Maps logical coordinates to the physical panel, like lv_display_rotate_area()
         auto plot = [&](int x, int y, uint16_t color, PixelBufferConversion conversion) {
@@ -244,8 +408,8 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
             }
         };
 
-        for (int y = 0; y < imageHeight; y++) {
-            for (int x = 0; x < imageWidth; x++) {
+        for (int y = rows_begin; y < rows_end; y++) {
+            for (int x = columns_begin; x < columns_end; x++) {
                 uint16_t color;
                 if (imagePixel(x, y, color)) {
                     plot(image_left + x, content_top + y, color, PIXEL_BUFFER_CONVERSION_LUMA_THRESHOLD);
@@ -284,7 +448,7 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
         display_draw_bitmap(display, 0, band_top, panelWidth, band_top + band_rows, pixel_buffer_get_data(target));
     }
 
-    if (secondFrameBuffer != nullptr) {
+    if (secondFrameBuffer != nullptr && syncSecondFrameBuffer) {
         pixel_buffer_blit(secondFrameBuffer, 0, 0, target, 0, 0, panelWidth, panelHeight, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
         pixel_buffer_msync(secondFrameBuffer, 0, 0, panelWidth, panelHeight);
     }

@@ -8,6 +8,7 @@
 struct BinFont;
 struct Device;
 struct PixelBuffer;
+struct Thread;
 
 namespace tt::app::boot {
 
@@ -29,6 +30,8 @@ class BootScreen {
     /** 0, 1, 2 or 3 for a rotation of 0, 90, 180 or 270 degrees */
     int rotation = 0;
     PixelBuffer* target = nullptr;
+    /** True when target is a hardware frame buffer, which can be on screen while drawing */
+    bool targetIsFrameBuffer = false;
     /** Second hardware frame buffer, kept in sync with target */
     PixelBuffer* secondFrameBuffer = nullptr;
     int bandHeight = 0;
@@ -37,6 +40,10 @@ class BootScreen {
     /** Where the content is placed in the free space: 0 is the left or top edge, 0.5 is centered, 1 is the right or bottom edge */
     float anchorX = 0.5f;
     float anchorY = 0.5f;
+    /** Decoded logo of the running ripple animation */
+    struct Ripple;
+    Ripple* ripple = nullptr;
+    Thread* rippleThread = nullptr;
 
     int logicalWidth() const { return (rotation % 2 == 0) ? panelWidth : panelHeight; }
     int logicalHeight() const { return (rotation % 2 == 0) ? panelHeight : panelWidth; }
@@ -44,8 +51,18 @@ class BootScreen {
     /** @return true when the image has a pixel at (x, y), with its colour as RGB565 */
     using ImagePixel = std::function<bool(int x, int y, uint16_t& color)>;
 
-    /** Draws an image with text lines below it, centered on a black background */
-    void draw(int imageWidth, int imageHeight, const ImagePixel& imagePixel, const std::vector<std::string>& lines);
+    static int32_t rippleMain(void* context);
+
+    /** Stops the ripple animation, and waits for the pass to finish unless cancel is true */
+    void stopRipple(bool cancel);
+
+    /**
+     * Draws an image with text lines below it, centered on a black background.
+     * @param[in] keepContent draw over what is on a hardware frame buffer instead of clearing it first, which avoids flicker
+     * when only pixels of the same image change. Content that was drawn earlier must be at the same position.
+     * @param[in] syncSecondFrameBuffer copy the result to the second hardware frame buffer
+     */
+    void draw(int imageWidth, int imageHeight, const ImagePixel& imagePixel, const std::vector<std::string>& lines, bool keepContent = false, bool syncSecondFrameBuffer = true);
 
 public:
 
@@ -68,6 +85,14 @@ public:
 
     /** @return the display height in the current orientation, or 0 when there is no display */
     int getLogicalHeight() const { return logicalHeight(); }
+
+    /**
+     * Shows a logo that lights up with a ripple moving upwards, on a background thread.
+     * The next show() or showQrCode() cancels it. end() waits for it to finish.
+     * @param[in] logo a PNG image
+     * @return false when the logo couldn't be decoded, which shows nothing
+     */
+    bool startLogoRipple(const BootLogo& logo);
 
     /**
      * Shows a logo with text lines below it, centered on a black background.

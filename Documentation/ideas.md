@@ -9,9 +9,6 @@
 
 ## Medium Priority
 
-- OTA update: after reboot, show an alert dialog about the firmware being succesfully installed or not
-- ripple animation on startup logo?
-- Maps should work on desktop and simulator targets too
 - Track application and kernel module alloc via wrapping
 - web installer should offer manual download links (to zip distribution package and to merged bin package)
 - Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
@@ -67,14 +64,9 @@
 - lvgl-module has a keyboard.cpp that creates a `keyboard_group`. This group is set as the default group, so it can also work with trackball(= LVGL "encoder").
   Make a separate group that is the default group. The keyboard can then use it (or use its own).
   The basic idea is to invert the ownership: now the keyboard group is made the default group, but it's probably more logical to have the default group used by the keyboard.
-- Explore LVGL9's FreeRTOS functionality
-- Fix system time to not be 1980 (use build year january 1st as a minimum).
 - Use std::span or string_view in StringUtils https://youtu.be/FRkJCvHWdwQ?t=2754 
 - Mutex: Implement give/take from ISR support (works only for non-recursive ones)
 - Show a warning screen if firmware encryption or secure boot are off when saving WiFi credentials.
-- Calculator app should show regular text input field on non-touch devices that have a keyboard (Cardputer, T-Lora Pager)
-- Make WiFi setup app that starts an access point and hosts a webpage to set up the device.
-  This will be useful for devices without a screen, a small screen or a non-touch screen.
 
 # App Ideas
 
