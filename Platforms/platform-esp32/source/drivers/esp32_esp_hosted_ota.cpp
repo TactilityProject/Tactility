@@ -244,6 +244,7 @@ const FirmwareOps firmwareOps = {
     .abort = abortUpdate,
     .activate = activate,
     .get_layout = nullptr,
+    .take_update_result = nullptr,
 };
 
 } // namespace

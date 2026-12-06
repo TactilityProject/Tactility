@@ -36,6 +36,7 @@
 #include <http/module.h>
 #include <json_stream_module/module.h>
 #include <lodepng/module.h>
+#include <miniz_module/module.h>
 #include <nanopb_module/module.h>
 #include <localisation/module.h>
 #include <mbedtls/module.h>
@@ -68,6 +69,7 @@ void initModules() {
     check(module_ensure_started(&localisation_module) == ERROR_NONE);
     check(module_ensure_started(&graphics_module) == ERROR_NONE);
     check(module_ensure_started(&lodepng_module) == ERROR_NONE);
+    check(module_ensure_started(&miniz_module) == ERROR_NONE);
     check(module_ensure_started(&nanopb_module) == ERROR_NONE);
     check(module_ensure_started(&binfont_module) == ERROR_NONE);
     check(module_ensure_started(&app_module) == ERROR_NONE);

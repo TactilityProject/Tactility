@@ -24,6 +24,7 @@
 
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/i18n/AppNames.h>
+#include <Tactility/app/launcher/FirmwareUpdateResult.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 #include <Tactility/app/setup/Setup.h>
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
@@ -319,10 +320,14 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.packagesChangedBit) == ERROR_NONE);
     check(app_manager_add_package_listener(onPackagesChanged, &ctx) == ERROR_NONE);
+    uint32_t bootCompletedBit = 0;
+    check(task_event_group_claim_bit(&event_group, &bootCompletedBit) == ERROR_NONE);
+    setBootCompletedListener(&event_group, bootCompletedBit);
 
     WindowId window = 0;
     bool windowCreated = false;
     bool iconsReloading = false;
+    bool updateResultShown = false;
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
     bool touchCalibrationFinished = false;
 #endif
@@ -340,6 +345,12 @@ int32_t appMain(int argc, char* argv[]) {
             windowCreated = true;
             // The file operations run in order: the favourites are available when auto-start runs
             queueAutoStart(appInstanceId, false);
+        }
+
+        // On top of the window, so it's not buried by it
+        if (windowCreated && !updateResultShown && isBootCompleted()) {
+            updateResultShown = true;
+            showFirmwareUpdateResult(appInstanceId);
         }
 
         if (windowCreated && iconsReloading && file_ops_poll(&file_ops_sub) == ERROR_NONE) {
@@ -379,8 +390,12 @@ int32_t appMain(int argc, char* argv[]) {
                 shouldClose = true;
                 break;
             }
+            if (event.type == APP_EVENT_RESULT && isFirmwareUpdateResultDialog(event.result.launch_id)) {
+                app_manager_stop(event.result.launch_id);
+                continue;
+            }
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
-            // The launcher only starts a child for the touch calibration. The auto start runs again to check the result
+            // The other child that the launcher starts is the touch calibration. The auto start runs again to check the result
             if (event.type == APP_EVENT_RESULT) {
                 app_manager_stop(event.result.launch_id);
                 // A cancelled or failed calibration starts again. The result is 0 when it was applied
@@ -399,6 +414,8 @@ int32_t appMain(int argc, char* argv[]) {
     releaseRetiredAppIcons();
     releaseRetiredSettingsIcons();
     app_manager_remove_package_listener(onPackagesChanged, &ctx);
+    setBootCompletedListener(nullptr, 0);
+    task_event_group_release_bit(&event_group, bootCompletedBit);
     task_event_group_release_bit(&event_group, ctx.packagesChangedBit);
     file_ops_unsubscribe(&file_ops_sub);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

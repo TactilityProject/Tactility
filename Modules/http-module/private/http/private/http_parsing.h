@@ -25,6 +25,14 @@ bool http_is_valid_header_name(const char* name);
 /** True when the value has no line breaks or other control characters */
 bool http_is_valid_header_value(const char* value);
 
+/**
+ * Resolves the value of a Location header against the URL of the request: an absolute URL, one without a scheme
+ * ("//host/path"), an absolute path ("/path") or a relative path ("path", "../path"). The fragment is dropped.
+ * @param[out] out the URL, which http_parse_url() accepts
+ * @return false when the result is not a valid http:// or https:// URL
+ */
+bool http_resolve_url(const HttpUrl& base, const std::string& location, std::string& out);
+
 /** Parses an https:// URL. The port is 443 when the URL has none. */
 bool http_parse_https_url(const std::string& url, HttpUrl& out);
 
