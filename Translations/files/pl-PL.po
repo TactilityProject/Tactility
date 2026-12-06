@@ -107,3 +107,9 @@ msgstr "Uruchomienie nie powiodło się"
 
 msgid "{} selected"
 msgstr "Zaznaczono: {}"
+
+msgid "Could not open \"{}\"."
+msgstr "Nie udało się otworzyć \"{}\"."
+
+msgid "Open failed"
+msgstr "Otwieranie nie powiodło się"

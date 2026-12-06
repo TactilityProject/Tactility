@@ -89,3 +89,9 @@ msgstr "Dalej"
 
 msgid "Requires reboot"
 msgstr "Wymaga ponownego uruchomienia"
+
+msgid "Share telemetry"
+msgstr "Udostępnianie telemetrii"
+
+msgid "With the contacts that you allow it"
+msgstr "Kontaktom, którym na to pozwolisz"

@@ -146,3 +146,15 @@ msgstr "Żółty"
 
 msgid "Manage fonts"
 msgstr "Zarządzaj czcionkami"
+
+msgid "Align"
+msgstr "Wyrównanie"
+
+msgid "Failed to save the system bars settings"
+msgstr "Nie udało się zapisać ustawień pasków systemowych"
+
+msgid "Left"
+msgstr "Lewo"
+
+msgid "Right"
+msgstr "Prawo"

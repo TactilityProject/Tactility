@@ -59,6 +59,13 @@ struct Context {
     bool canShowOnMap = false;
     int32_t latitude = 0;
     int32_t longitude = 0;
+    /** The location of the "Show on map" button that is shown, which stays valid until the widgets are made again */
+    int32_t shownLatitude = 0;
+    int32_t shownLongitude = 0;
+    /** The location of the last press of the button, taken by the app's task. Changed under the LVGL lock. */
+    bool mapPending = false;
+    int32_t pendingLatitude = 0;
+    int32_t pendingLongitude = 0;
     /** What this node shares with the contact, and whether sharing is enabled at all */
     uint32_t sharing = 0;
     bool sharingEnabled = false;
@@ -246,6 +253,9 @@ void onRequestPressed(lv_event_t* event) {
 
 void onShowOnMapPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->pendingLatitude = ctx->shownLatitude;
+    ctx->pendingLongitude = ctx->shownLongitude;
+    ctx->mapPending = true;
     task_event_group_signal(ctx->eventGroup, ctx->mapBit);
 }
 
@@ -307,6 +317,8 @@ void updateWidgets(Context* ctx) {
             lvgl_list_add_text(telemetry, line.c_str());
         }
         if (ctx->canShowOnMap) {
+            ctx->shownLatitude = ctx->latitude;
+            ctx->shownLongitude = ctx->longitude;
             auto* map = lvgl_list_add_button(telemetry, LV_SYMBOL_GPS, tr("Show on map"));
             lv_obj_add_event_cb(map, onShowOnMapPressed, LV_EVENT_SHORT_CLICKED, ctx);
         }
@@ -386,10 +398,14 @@ int32_t appMain(int argc, char* argv[]) {
         }
         if (flags & ctx.mapBit) {
             lvgl_lock();
-            const int32_t latitude = ctx.latitude;
-            const int32_t longitude = ctx.longitude;
+            const bool pending = ctx.mapPending;
+            const int32_t latitude = ctx.pendingLatitude;
+            const int32_t longitude = ctx.pendingLongitude;
+            ctx.mapPending = false;
             lvgl_unlock();
-            showOnMap(latitude / 1e7, longitude / 1e7);
+            if (pending) {
+                showOnMap(latitude / 1e7, longitude / 1e7);
+            }
         }
         if (flags & ctx.sharingBit) {
             if (mesh_set_contact_telemetry_sharing(&ctx.address, ctx.sharingRequest) != ERROR_NONE) {

@@ -107,3 +107,9 @@ msgstr "Falha ao executar"
 
 msgid "{} selected"
 msgstr "{} selecionados"
+
+msgid "Could not open \"{}\"."
+msgstr "Não foi possível abrir \"{}\"."
+
+msgid "Open failed"
+msgstr "Falha ao abrir"

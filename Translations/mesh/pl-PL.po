@@ -341,3 +341,63 @@ msgstr "Lokalizacja nie jest jeszcze znana."
 
 msgid "Couldn't send"
 msgstr "Nie udało się wysłać"
+
+msgid "Altitude: {} m"
+msgstr "Wysokość: {} m"
+
+msgid "Battery: {} V"
+msgstr "Bateria: {} V"
+
+msgid "Battery: {}%"
+msgstr "Bateria: {}%"
+
+msgid "Battery: {}%, {} V"
+msgstr "Bateria: {}%, {} V"
+
+msgid "Channel URL"
+msgstr "Adres URL kanału"
+
+msgid "Couldn't send the request"
+msgstr "Nie udało się wysłać żądania"
+
+msgid "Couldn't share channel"
+msgstr "Nie udało się udostępnić kanału"
+
+msgid "Humidity: {}%"
+msgstr "Wilgotność: {}%"
+
+msgid "Location: {}, {}"
+msgstr "Lokalizacja: {}, {}"
+
+msgid "No telemetry received yet"
+msgstr "Nie odebrano jeszcze telemetrii"
+
+msgid "Other apps only accept a channel name of up to 11 characters."
+msgstr "Inne aplikacje akceptują nazwę kanału do 11 znaków."
+
+msgid "Pressure: {} hPa"
+msgstr "Ciśnienie: {} hPa"
+
+msgid "Received: {}"
+msgstr "Odebrano: {}"
+
+msgid "Request telemetry"
+msgstr "Poproś o telemetrię"
+
+msgid "Requested, waiting for an answer"
+msgstr "Wysłano prośbę, oczekiwanie na odpowiedź"
+
+msgid "Share as QR code"
+msgstr "Udostępnij jako kod QR"
+
+msgid "Share my location"
+msgstr "Udostępniaj moją lokalizację"
+
+msgid "Share my telemetry"
+msgstr "Udostępniaj moją telemetrię"
+
+msgid "Sharing is turned off in the mesh settings"
+msgstr "Udostępnianie jest wyłączone w ustawieniach mesh"
+
+msgid "Temperature: {} °C"
+msgstr "Temperatura: {} °C"

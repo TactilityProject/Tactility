@@ -146,3 +146,15 @@ msgstr "Amarelo"
 
 msgid "Manage fonts"
 msgstr "Gerenciar fontes"
+
+msgid "Align"
+msgstr "Alinhamento"
+
+msgid "Failed to save the system bars settings"
+msgstr "Não foi possível salvar as configurações das barras do sistema"
+
+msgid "Left"
+msgstr "Esquerda"
+
+msgid "Right"
+msgstr "Direita"

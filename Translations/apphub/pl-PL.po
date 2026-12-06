@@ -38,3 +38,12 @@ msgstr "Nie udało się zaktualizować aplikacji ({}): {}"
 
 msgid "{} apps failed to update: {}"
 msgstr "Nie udało się zaktualizować aplikacji ({}): {}"
+
+msgid "No apps found"
+msgstr "Nie znaleziono aplikacji"
+
+msgid "Search apps"
+msgstr "Szukaj aplikacji"
+
+msgid "Update available"
+msgstr "Dostępna aktualizacja"

@@ -26,3 +26,21 @@ msgstr "Atualização disponível!"
 
 msgid "Version {}"
 msgstr "Versão {}"
+
+msgid "Failed to load the details"
+msgstr "Falha ao carregar os detalhes"
+
+msgid "Install"
+msgstr "Instalar"
+
+msgid "Installed"
+msgstr "Instalado"
+
+msgid "Not compatible with this device"
+msgstr "Não compatível com este dispositivo"
+
+msgid "Uninstall"
+msgstr "Desinstalar"
+
+msgid "Update"
+msgstr "Atualizar"

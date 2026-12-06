@@ -89,3 +89,9 @@ msgstr "Continuar"
 
 msgid "Requires reboot"
 msgstr "Requer reinicialização"
+
+msgid "Share telemetry"
+msgstr "Compartilhamento de telemetria"
+
+msgid "With the contacts that you allow it"
+msgstr "Com os contatos que você permitir"
