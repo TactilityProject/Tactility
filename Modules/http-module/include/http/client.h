@@ -8,8 +8,8 @@
  * HTTPS servers are verified against the trusted root certificates of the platform: the certificate bundle on ESP32,
  * the system certificates on the simulator. http_client_set_certificate() replaces them with one root certificate.
  * Redirects are not followed unless http_client_set_max_redirects() allows it. Otherwise read the "location" header and
- * send again. What is sent then is up to the caller: after 301, 302 or 303 a GET without a body is customary, while
- * 307 and 308 ask for the same method and body.
+ * send again. What is sent then is up to the caller: after 303 (and 301 or 302 after a POST) a GET without a body is
+ * customary, while 307 and 308 ask for the same method and body.
  * A connection stays open once its response was read to the end, and the next request to the same server uses it
  * again (no new TCP and TLS handshake). The server may close it in the meantime: the client then connects again.
  * A POST or PATCH is not sent twice: when the server closes the connection before it answers, the request fails
@@ -103,7 +103,8 @@ void http_client_set_read_timeout(struct HttpClient* client, uint32_t timeout_ms
 /**
  * Follows redirects (301, 302, 303, 307 and 308) up to this many times within http_client_send(). The default is 0:
  * the response with the redirect is returned as it is.
- * After 301, 302 and 303 the request is sent again as a GET without a body (HEAD stays HEAD); 307 and 308 repeat the method and the body.
+ * After 303 the request is sent again as a GET without a body (HEAD stays HEAD). After 301 and 302 a POST becomes a GET
+ * without a body and other methods are repeated, as 307 and 308 do for every method.
  * Headers that identify the user (Authorization, Cookie, Proxy-Authorization) are not sent to another server.
  * A redirect from https to http, one without a valid location, and one past the limit fail with HTTP_CLIENT_FAILURE_REDIRECT.
  */
@@ -121,7 +122,7 @@ void http_client_set_certificate(struct HttpClient* client, const char* certific
 /**
  * Sends a request and waits for the status and headers of the response. Closes any response that was open.
  * Any status code counts as success. A response to HEAD has no body: http_client_read() returns 0.
- * @param[in] method "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE" or "OPTIONS"
+ * @param[in] method "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" or "REPORT"
  * @param[in] body what to send along, or NULL. Only used during the call. Not for GET and HEAD.
  * @param[in] body_size the length of the body in bytes
  * @retval ERROR_NONE a response arrived
