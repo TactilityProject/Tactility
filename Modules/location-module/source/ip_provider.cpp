@@ -17,7 +17,7 @@
 #include <tactility/Memory.hpp>
 #include <tactility/std/string.hpp>
 
-#include <cJSON.h>
+#include <json/Reader.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -363,35 +363,45 @@ bool ip_lookup_parse_response(const char* response, IpLookupResponse* out) {
         .time_zone = {},
     };
 
-    cJSON* json = cJSON_Parse(response);
-    if (!cJSON_IsObject(json)) {
-        cJSON_Delete(json);
-        return false;
-    }
-    bool valid = false;
-    const cJSON* success = cJSON_GetObjectItemCaseSensitive(json, "success");
-    if (cJSON_IsFalse(success)) {
-        valid = true;
-    } else if (cJSON_IsTrue(success)) {
-        const cJSON* latitude = cJSON_GetObjectItemCaseSensitive(json, "latitude");
-        const cJSON* longitude = cJSON_GetObjectItemCaseSensitive(json, "longitude");
-        const cJSON* timeZone = cJSON_GetObjectItemCaseSensitive(json, "timezone_name");
-        if (cJSON_IsNumber(latitude) && cJSON_IsNumber(longitude) &&
-            std::isfinite(latitude->valuedouble) && std::isfinite(longitude->valuedouble) &&
-            std::fabs(latitude->valuedouble) <= 90.0 && std::fabs(longitude->valuedouble) <= 180.0) {
-            const std::string_view name = cJSON_IsString(timeZone) ? timeZone->valuestring : "";
-            if (name.size() <= LOCATION_TIME_ZONE_MAX_LENGTH && std::ranges::all_of(name, isTimeZoneCharacter)) {
-                out->latitude = latitude->valuedouble;
-                out->longitude = longitude->valuedouble;
-                memcpy(out->time_zone, name.data(), name.size());
-                out->time_zone[name.size()] = '\0';
-                out->success = true;
-                valid = true;
+    enum class Success { Missing, False, True };
+    Success success = Success::Missing;
+    double latitude = NAN;
+    double longitude = NAN;
+    char time_zone[LOCATION_TIME_ZONE_MAX_LENGTH + 1] = "";
+    json::Reader reader(response);
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        if (key == "success") {
+            bool value = false;
+            if (reader.read(value)) {
+                success = value ? Success::True : Success::False;
             }
+        } else if (key == "latitude") {
+            reader.read(latitude);
+        } else if (key == "longitude") {
+            reader.read(longitude);
+        } else if (key == "timezone_name" && reader.peek() == json::Type::String) {
+            // Other types are skipped, so the coordinates are still used without a time zone
+            reader.read(time_zone);
         }
     }
-    cJSON_Delete(json);
-    return valid;
+    if (!reader.finish() || success == Success::Missing) {
+        return false;
+    }
+    if (success == Success::False) {
+        return true;
+    }
+    const std::string_view name(time_zone);
+    if (!std::isfinite(latitude) || !std::isfinite(longitude) || std::fabs(latitude) > 90.0 || std::fabs(longitude) > 180.0 ||
+        !std::ranges::all_of(name, isTimeZoneCharacter)) {
+        return false;
+    }
+    out->latitude = latitude;
+    out->longitude = longitude;
+    memcpy(out->time_zone, time_zone, sizeof(time_zone));
+    out->success = true;
+    return true;
 }
 
 const LocationProviderApi ip_location_provider = {

@@ -73,7 +73,6 @@ char translateKey(const KeyboardKeyData& data) {
         case CODEPOINT_ENTER: return '\r';
         case CODEPOINT_BACKSPACE: return 0x7F; // DEL, which is what linenoise expects for backspace
         case CODEPOINT_ESCAPE: return 0x1B;
-        case CODEPOINT_DELETE: return 0x7F;
         default: break;
     }
 
@@ -89,21 +88,33 @@ char translateKey(const KeyboardKeyData& data) {
 }
 
 /**
- * Feeds arrow keys to the terminal as ANSI escape sequences,
- * which is how linenoise recognises history navigation and cursor movement.
+ * Feeds keys without a character to the terminal as the escape sequences of xterm.
+ * @return false if the key has no such sequence
  */
-void feedArrowKey(uint32_t key) {
+bool feedKeySequence(uint32_t key) {
     const char* sequence = nullptr;
+    char cursorKey = 0;
     switch (key) {
-        case CODEPOINT_ARROW_UP: sequence = "\x1B[A"; break;
-        case CODEPOINT_ARROW_DOWN: sequence = "\x1B[B"; break;
-        case CODEPOINT_ARROW_RIGHT: sequence = "\x1B[C"; break;
-        case CODEPOINT_ARROW_LEFT: sequence = "\x1B[D"; break;
-        default: return;
+        case CODEPOINT_ARROW_UP: cursorKey = 'A'; break;
+        case CODEPOINT_ARROW_DOWN: cursorKey = 'B'; break;
+        case CODEPOINT_ARROW_RIGHT: cursorKey = 'C'; break;
+        case CODEPOINT_ARROW_LEFT: cursorKey = 'D'; break;
+        case CODEPOINT_HOME: cursorKey = 'H'; break;
+        case CODEPOINT_END: cursorKey = 'F'; break;
+        case CODEPOINT_DELETE: sequence = "\x1B[3~"; break;
+        default: return false;
+    }
+    const int vt = vterm_get_active();
+    if (cursorKey != 0) {
+        vterm_send_input(vt, '\x1B');
+        vterm_send_input(vt, vterm_get_application_cursor_keys(vt) ? 'O' : '[');
+        vterm_send_input(vt, cursorKey);
+        return true;
     }
     for (const char* c = sequence; *c != '\0'; c++) {
-        vterm_send_input(vterm_get_active(), *c);
+        vterm_send_input(vt, *c);
     }
+    return true;
 }
 
 /**
@@ -111,8 +122,6 @@ void feedArrowKey(uint32_t key) {
  * @return true if the scrollback view moved
  */
 bool handleKey(unsigned int key, bool ctrl, bool alt) {
-    (void)alt;
-
     if (ctrl) {
         if (key == CODEPOINT_ARROW_UP) {
             return Scrollback::scroll(SCROLL_STEP_LINES);
@@ -126,10 +135,8 @@ bool handleKey(unsigned int key, bool ctrl, bool alt) {
     // typing at rather than whatever history was being reviewed.
     const bool viewChanged = Scrollback::reset();
 
-    // Plain arrows become escape sequences; everything else maps to a single byte.
-    if (!ctrl && (key == CODEPOINT_ARROW_UP || key == CODEPOINT_ARROW_DOWN ||
-                  key == CODEPOINT_ARROW_LEFT || key == CODEPOINT_ARROW_RIGHT)) {
-        feedArrowKey(key);
+    // Keys without a character become escape sequences, everything else maps to a single byte
+    if (!ctrl && feedKeySequence(key)) {
         return viewChanged;
     }
 
@@ -140,6 +147,10 @@ bool handleKey(unsigned int key, bool ctrl, bool alt) {
 
     const char c = translateKey(data);
     if (c != 0) {
+        // Alt sends ESC before the character
+        if (alt) {
+            vterm_send_input(vterm_get_active(), '\x1B');
+        }
         vterm_send_input(vterm_get_active(), c);
     }
     return viewChanged;

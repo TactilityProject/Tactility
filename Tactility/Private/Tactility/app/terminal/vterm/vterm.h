@@ -35,23 +35,24 @@
 #define VTERM_WHITE     7
 #define VTERM_BRIGHT    8
 
-// Attribute byte packing: (bg << 4) | fg
-#define VTERM_ATTR(fg, bg)    (((bg) << 4) | ((fg) & 0x0F))
-#define VTERM_ATTR_FG(attr)   ((attr) & 0x0F)
-#define VTERM_ATTR_BG(attr)   (((attr) >> 4) & 0x0F)
+// Attribute packing: (bg << 8) | fg, each a colour index of the 256 colour palette
+#define VTERM_ATTR(fg, bg)    ((uint16_t)((((bg) & 0xFF) << 8) | ((fg) & 0xFF)))
+#define VTERM_ATTR_FG(attr)   ((uint8_t)((attr) & 0xFF))
+#define VTERM_ATTR_BG(attr)   ((uint8_t)(((attr) >> 8) & 0xFF))
 #define VTERM_DEFAULT_ATTR    VTERM_ATTR(VTERM_WHITE, VTERM_BLACK)
 
-// 2-byte cell structure (optimized for 32-bit aligned access)
+// 4-byte cell. Characters outside the Basic Multilingual Plane are stored as U+FFFD (ADR 0022).
 typedef struct {
-    char ch;
-    uint8_t attr;  // 4-bit fg + 4-bit bg
-} __attribute__((packed)) vterm_cell_t;
+    uint16_t ch;    // Unicode codepoint
+    uint16_t attr;  // Foreground and background colour index, see VTERM_ATTR()
+} vterm_cell_t;
 
 error_t vterm_init(void);
 void vterm_deinit(void);
 void vterm_switch(int vt_id);
 int vterm_get_active(void);
 int vterm_input_feed(char c);
+// Writes UTF-8 text and escape sequences to a VT. A character or sequence may be split across calls.
 void vterm_write(int vt_id, const char *data, size_t len);
 int vterm_getchar(int vt_id, int timeout_ms);
 void vterm_send_input(int vt_id, char c);
@@ -59,6 +60,8 @@ void vterm_get_size(int *rows, int *cols);
 void vterm_set_size_override(int rows, int cols);
 void vterm_clear_size_override(void);
 void vterm_get_cursor(int vt_id, int *col, int *row, int *visible);
+// True while the program asked for application cursor keys (DECCKM): arrow, Home and End keys then send ESC O instead of ESC [.
+bool vterm_get_application_cursor_keys(int vt_id);
 
 // True if the active VT's cells or cursor changed since the last call to this function (any
 // vterm_write() into it, or a vterm_switch() that made it active) - consumes (clears) the flag.
@@ -83,6 +86,10 @@ vterm_cell_t *vterm_get_direct_buffer(void);
 // Palette API - configurable 16-color palette (RGB565)
 void vterm_set_palette(const uint16_t palette[16]);
 const uint16_t *vterm_get_palette(void);
+
+// The RGB565 colour of an index of the 256 colour palette: 0-15 from the configurable palette,
+// 16-231 the 6x6x6 colour cube and 232-255 the greys, as in xterm.
+uint16_t vterm_palette_colour(uint8_t index);
 
 // Flush all pending characters from a VT's input queue.
 // Call after exiting apps that used polling input (games, etc.)

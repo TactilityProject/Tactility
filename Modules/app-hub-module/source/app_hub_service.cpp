@@ -9,6 +9,8 @@
 
 #include <http/download.h>
 
+#include <localisation/localisation.h>
+
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
@@ -226,12 +228,29 @@ const Operation* findPendingOperation(const char* id) {
     return nullptr;
 }
 
-/** Requires the global lock */
-AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages) {
+struct CollectContext {
+    AppList* apps;
+    const char* onlyId;
+};
+
+/**
+ * Requires the global lock
+ * @param onlyId the id of the only app to collect, or null for all apps
+ */
+AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages, const char* onlyId = nullptr) {
     AppList apps;
     char catalogPath[FILE_MAX_PATH_STRING_LENGTH];
     if (getCatalogFile(catalogPath, sizeof(catalogPath))) {
+        CollectContext collectContext { &apps, onlyId };
         app_hub_catalog_for_each(catalogPath, [](const AppHubCatalogEntry& entry, void* context) {
+            auto* collect = static_cast<CollectContext*>(context);
+            // An ID that doesn't fit a PackageId would be listed truncated, which can't be looked up or installed
+            if (entry.id.size() >= sizeof(PackageId)) {
+                return true;
+            }
+            if (collect->onlyId != nullptr && entry.id != collect->onlyId) {
+                return true;
+            }
             AppHubApp app {};
             copyString(app.id, sizeof(app.id), entry.id.c_str());
             copyString(app.name, sizeof(app.name), entry.name.c_str());
@@ -239,12 +258,15 @@ AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages) 
             app.version_code = static_cast<uint64_t>(entry.version_code);
             app.has_icon = entry.has_icon;
             app.in_catalog = true;
-            static_cast<AppList*>(context)->push_back(app);
-            return true;
-        }, &apps);
+            collect->apps->push_back(app);
+            return collect->onlyId == nullptr;
+        }, &collectContext);
     }
 
     for (const auto& installed : installedPackages) {
+        if (onlyId != nullptr && strcmp(installed.package.id, onlyId) != 0) {
+            continue;
+        }
         auto existing = std::ranges::find_if(apps, [&installed](const AppHubApp& app) {
             return strcmp(app.id, installed.package.id) == 0;
         });
@@ -307,7 +329,11 @@ error_t download(const char* url, const char* certificate, const char* targetPat
     if (http_download_subscribe(&sub, events) != ERROR_NONE) {
         return ERROR_RESOURCE;
     }
-    if (http_download_start(url, certificate, targetPath, &sub) != ERROR_NONE) {
+    HttpClientConfig config;
+    http_client_config_init(&config);
+    config.certificate_pem = certificate[0] != '\0' ? certificate : nullptr;
+    config.tls_version = HTTP_TLS_VERSION_1_3;
+    if (http_download_start_with_config(url, targetPath, &config, &sub) != ERROR_NONE) {
         http_download_unsubscribe(&sub);
         return ERROR_RESOURCE;
     }
@@ -523,12 +549,40 @@ error_t refreshRepository(const Repository& repository, int32_t index, tt::std::
         const tt::std::vector<tt::std::string>& known;
         tt::std::vector<tt::std::string> added;
     } filter { knownIds, {} };
+    // The untranslated list says which translated lists there are: the one of the device's language replaces it
+    std::string listLocale;
+    bool checkLocales = true;
+    char deviceLocale[16];
+    if (localisation_get_locale(deviceLocale, sizeof(deviceLocale)) != ERROR_NONE) {
+        deviceLocale[0] = '\0';
+    }
     int32_t pageCount = 1;
     for (int32_t page = 1; page <= pageCount; page++) {
-        const std::string url = app_hub_catalog_get_page_url(repository.url.c_str(), page);
+        const std::string url = app_hub_catalog_get_page_url(repository.url.c_str(), page, listLocale);
         const error_t error = download(url.c_str(), getCertificate(repository.official), downloadPath, &state->workerEvents, state->stopBit);
         if (error != ERROR_NONE) {
+            // A translated list that fails before any of its apps were added falls back to the untranslated list
+            if (error == ERROR_RESOURCE && page == 1 && !listLocale.empty()) {
+                LOG_W(TAG, "Falling back to the untranslated list of %s", repository.url.c_str());
+                listLocale.clear();
+                page = 0;
+                continue;
+            }
             return error;
+        }
+        if (checkLocales) {
+            checkLocales = false;
+            std::vector<std::string> locales;
+            if (!app_hub_catalog_read_locales(downloadPath, locales)) {
+                file_remove(downloadPath);
+                return ERROR_INVALID_ARGUMENT;
+            }
+            listLocale = app_hub_catalog_pick_locale(locales, deviceLocale);
+            if (!listLocale.empty()) {
+                file_remove(downloadPath);
+                page = 0;
+                continue;
+            }
         }
         const bool appended = app_hub_catalog_append_page(downloadPath, tempCatalogPath, pageCount, index, [](const AppHubCatalogEntry& entry, void* context) {
             auto* filter = static_cast<Filter*>(context);
@@ -625,7 +679,11 @@ error_t fetchDetails(const char* id, const Source& source, AppHubCatalogDetails&
     const std::string fileName = app_hub_catalog_get_details_file(id);
     const std::string path = std::string(tempDirectory) + "/" + std::to_string(nextRequest++) + "-" + fileName;
     error = download(app_hub_catalog_get_download_url(source.url.c_str(), fileName).c_str(), getCertificate(source.official), path.c_str(), events, stopBits);
-    if (error == ERROR_NONE && !app_hub_catalog_read_details(path.c_str(), details)) {
+    char locale[16];
+    if (localisation_get_locale(locale, sizeof(locale)) != ERROR_NONE) {
+        locale[0] = '\0';
+    }
+    if (error == ERROR_NONE && !app_hub_catalog_read_details(path.c_str(), details, locale)) {
         error = ERROR_INVALID_ARGUMENT;
     }
     if (path_exists(path.c_str())) {
@@ -963,15 +1021,12 @@ error_t app_hub_get_app(const char* id, AppHubApp* app) {
     if (!lockState()) {
         return ERROR_INVALID_STATE;
     }
-    const AppList apps = collectApps(installed);
+    const AppList apps = collectApps(installed, id);
     unlock();
-    const auto found = std::ranges::find_if(apps, [id](const AppHubApp& candidate) {
-        return strcmp(candidate.id, id) == 0;
-    });
-    if (found == apps.end()) {
+    if (apps.empty()) {
         return ERROR_NOT_FOUND;
     }
-    *app = *found;
+    *app = apps.front();
     return ERROR_NONE;
 }
 

@@ -105,9 +105,7 @@ void registerAndStartServices() {
     app_hub_configure_certificate(reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
     check(module_ensure_started(&location_module) == ERROR_NONE);
     check(module_ensure_started(&app_hub_module) == ERROR_NONE);
-#if !defined(ESP_PLATFORM) || defined(CONFIG_TT_APP_HUB_ONLINE)
     check(service_manager_add(&service::firmwareupdate::manifest, true) == ERROR_NONE);
-#endif
 #ifdef TT_LANGUAGE_PACKS
     check(service_manager_add(&service::languagepack::manifest, true) == ERROR_NONE);
 #endif

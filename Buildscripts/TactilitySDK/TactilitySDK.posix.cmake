@@ -36,6 +36,9 @@ macro(tactility_project_post project_name)
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix/utils
     )
     target_compile_definitions(TactilitySDK INTERFACE LV_LVGL_H_INCLUDE_SIMPLE)
+    # The standard of the firmware. Without it, compilers use their own default: Apple Clang's
+    # is C++98, which lacks e.g. std::clamp.
+    target_compile_features(TactilitySDK INTERFACE cxx_std_23)
     # An app's references to its own functions must bind to its own definitions, not to a same-named
     # libc function already loaded in the Tactility process (e.g. an app shipping its own regcomp()).
     # ESP32 apps get the same through -fvisibility=hidden. Mach-O binds within the image by default.

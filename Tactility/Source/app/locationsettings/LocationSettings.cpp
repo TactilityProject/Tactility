@@ -11,7 +11,7 @@
 
 #include <gps/gps.h>
 #include <gps/gps_settings.h>
-#include <gps_generic/gps_generic.h>
+#include <gps_uart/gps_uart.h>
 
 #include <location/location.h>
 
@@ -243,7 +243,7 @@ std::string getConnectionDescription(Device* device) {
     auto* parent = device_get_parent(device);
     std::string result = parent != nullptr ? parent->name : "";
     if (device_is_compatible(device, "tactility,gps-generic")) {
-        const auto* config = static_cast<const GpsConfig*>(device->config);
+        const auto* config = static_cast<const GpsUartConfig*>(device->config);
         result += tt::string::format(" %lu bps", static_cast<unsigned long>(config->baud_rate)).c_str();
     }
     return result;

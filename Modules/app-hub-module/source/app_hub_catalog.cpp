@@ -7,9 +7,7 @@
 #include <tactility/log.h>
 #include <tactility/paths.h>
 
-#include <cJSON.h>
-
-#include <new>
+#include <json/Reader.hpp>
 
 #ifdef ESP_PLATFORM
 #include <sdkconfig.h>
@@ -20,7 +18,6 @@
 #include <cstring>
 #include <tactility/string/Format.hpp>
 #include <cstdlib>
-#include <memory>
 #include <string_view>
 
 constexpr auto* TAG = "app_hub_catalog";
@@ -46,8 +43,26 @@ const char* app_hub_catalog_get_official_url() {
     return BASE_URL;
 }
 
-std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page) {
+std::string app_hub_catalog_get_page_url(const std::string& base_url, int32_t page, const std::string& locale) {
+    if (!locale.empty()) {
+        return tt::string::format("%s/%s/list-%s-%s-%ld.json", base_url.c_str(), get_version_without_postfix().c_str(), app_hub_catalog_get_platform(), locale.c_str(), static_cast<long>(page));
+    }
     return tt::string::format("%s/%s/list-%s-%ld.json", base_url.c_str(), get_version_without_postfix().c_str(), app_hub_catalog_get_platform(), static_cast<long>(page));
+}
+
+std::string app_hub_catalog_pick_locale(const std::vector<std::string>& locales, const char* locale) {
+    if (locale == nullptr || locale[0] == '\0') {
+        return "";
+    }
+    const std::string_view tag(locale);
+    if (std::ranges::find(locales, tag) != locales.end()) {
+        return std::string(tag);
+    }
+    const auto language = tag.substr(0, tag.find('-'));
+    if (std::ranges::find(locales, language) != locales.end()) {
+        return std::string(language);
+    }
+    return "";
 }
 
 std::string app_hub_catalog_get_download_url(const std::string& base_url, const std::string& file) {
@@ -62,96 +77,137 @@ std::string app_hub_catalog_get_icon_file(const std::string& id, int32_t version
     return id + "-" + std::to_string(version_code) + (mono ? "-icon-mono.svg" : "-icon.svg");
 }
 
-static bool read_string(const cJSON* object, const char* key, std::string& value) {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, key);
-    if (!cJSON_IsString(item)) {
-        LOG_E(TAG, "%s is not a string", key);
-        return false;
-    }
-    value = item->valuestring;
-    return true;
-}
+namespace {
 
-static bool read_int32(const cJSON* object, const char* key, int32_t& value) {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, key);
-    if (!cJSON_IsNumber(item) || item->valuedouble != static_cast<double>(static_cast<int32_t>(item->valuedouble))) {
-        LOG_E(TAG, "%s is not an integer", key);
-        return false;
-    }
-    value = static_cast<int32_t>(item->valuedouble);
-    return true;
-}
+/** Limits for values of a downloaded list, so its size can't exhaust the memory */
+constexpr size_t MAX_TEXT_LENGTH = 4096;
+constexpr size_t MAX_LIST_ITEMS = 64;
+constexpr size_t READ_BUFFER_SIZE = 256;
 
-static bool read_string_array(const cJSON* object, const char* key, std::vector<std::string>& values) {
-    const cJSON* array = cJSON_GetObjectItemCaseSensitive(object, key);
-    if (!cJSON_IsArray(array)) {
-        LOG_E(TAG, "%s is not an array", key);
-        return false;
+/** Reads a JSON file in a buffer of READ_BUFFER_SIZE */
+class JsonFile {
+    FILE* file;
+    char buffer[READ_BUFFER_SIZE];
+    json::Reader reader_;
+    const char* path;
+
+public:
+    explicit JsonFile(const char* path) :
+        file(fopen(path, "rb")),
+        reader_(json::Source::file(file), buffer, sizeof(buffer)),
+        path(path) {}
+
+    ~JsonFile() {
+        if (file != nullptr) {
+            fclose(file);
+        }
     }
-    values.clear();
-    const cJSON* item;
-    cJSON_ArrayForEach(item, array) {
-        if (!cJSON_IsString(item)) {
-            LOG_E(TAG, "%s has an item that is not a string", key);
+
+    JsonFile(const JsonFile&) = delete;
+    JsonFile& operator=(const JsonFile&) = delete;
+
+    bool isOpen() const { return file != nullptr; }
+    json::Reader& reader() { return reader_; }
+
+    /** @return true when the whole file was valid and every read succeeded */
+    bool finish() {
+        if (!reader_.finish()) {
+            LOG_E(TAG, "Failed to parse %s: %s at %zu", path, reader_.errorMessage(), reader_.offset());
             return false;
         }
-        values.emplace_back(item->valuestring);
+        return true;
     }
-    return true;
+};
+
+bool parse_entry(json::Reader& reader, AppHubCatalogEntry& entry) {
+    enum : uint8_t { ID = 1, VERSION = 2, NAME = 4, DESCRIPTION = 8, ALL = 15 };
+    uint8_t found = 0;
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        if (key == "id") {
+            found |= reader.read(entry.id, MAX_TEXT_LENGTH) ? ID : 0;
+        } else if (key == "version") {
+            found |= reader.read(entry.version_code) ? VERSION : 0;
+        } else if (key == "name") {
+            found |= reader.read(entry.name, MAX_TEXT_LENGTH) ? NAME : 0;
+        } else if (key == "description") {
+            found |= reader.read(entry.short_description, MAX_TEXT_LENGTH) ? DESCRIPTION : 0;
+        } else if (key == "icon") {
+            // Optional: only present for apps without an icon
+            reader.read(entry.has_icon);
+        }
+    }
+    return !reader.hasError() && found == ALL;
 }
 
-static bool parse_entry(const cJSON* object, AppHubCatalogEntry& entry) {
-    // Optional: only present for apps without an icon
-    const cJSON* icon = cJSON_GetObjectItemCaseSensitive(object, "icon");
-    if (icon != nullptr) {
-        if (!cJSON_IsBool(icon)) {
-            LOG_E(TAG, "icon is not a boolean");
+struct Translation {
+    std::string locale;
+    std::string text;
+};
+
+/** Reads an object of locale to translation */
+bool read_translations(json::Reader& reader, std::vector<Translation>& translations) {
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        if (translations.size() >= MAX_LIST_ITEMS) {
             return false;
         }
-        entry.has_icon = cJSON_IsTrue(icon);
+        auto& translation = translations.emplace_back();
+        translation.locale = key;
+        reader.read(translation.text, MAX_TEXT_LENGTH);
     }
-    return read_string(object, "id", entry.id) &&
-        read_int32(object, "version", entry.version_code) &&
-        read_string(object, "name", entry.name) &&
-        read_string(object, "description", entry.short_description);
+    return !reader.hasError();
 }
 
-static bool parse_details(const cJSON* object, AppHubCatalogDetails& details) {
-    // Optional: absent when the app has no such requirement
-    if (cJSON_HasObjectItem(object, "requiresDeviceId") && !read_string_array(object, "requiresDeviceId", details.requires_device_id)) {
-        return false;
-    }
-    if (cJSON_HasObjectItem(object, "requiresRam") && !read_int32(object, "requiresRam", details.requires_ram)) {
-        return false;
-    }
-    return read_string(object, "appDescription", details.description) &&
-        read_string(object, "appVersionName", details.version_name) &&
-        read_string(object, "targetSdk", details.target_sdk) &&
-        read_string(object, "file", details.file) &&
-        read_string_array(object, "targetPlatforms", details.target_platforms);
-}
-
-static std::unique_ptr<char[]> read_file(const char* path) {
-    FILE* file = fopen(path, "rb");
-    if (file == nullptr) {
-        return nullptr;
-    }
-    std::unique_ptr<char[]> data;
-    if (fseek(file, 0, SEEK_END) == 0) {
-        const long size = ftell(file);
-        if (size >= 0 && fseek(file, 0, SEEK_SET) == 0) {
-            // Exceptions are disabled, so a failed allocation must not abort
-            data.reset(new (std::nothrow) char[size + 1]);
-            if (data != nullptr && fread(data.get(), 1, size, file) == static_cast<size_t>(size)) {
-                data[size] = '\0';
-            } else {
-                data = nullptr;
+bool parse_details(json::Reader& reader, AppHubCatalogDetails& details, const char* locale) {
+    enum : uint8_t { DESCRIPTION = 1, VERSION_NAME = 2, TARGET_SDK = 4, FILE_NAME = 8, PLATFORMS = 16, ALL = 31 };
+    uint8_t found = 0;
+    std::vector<Translation> translations;
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        if (key == "appDescription") {
+            found |= reader.read(details.description, MAX_TEXT_LENGTH) ? DESCRIPTION : 0;
+        } else if (key == "appVersionName") {
+            found |= reader.read(details.version_name, MAX_TEXT_LENGTH) ? VERSION_NAME : 0;
+        } else if (key == "targetSdk") {
+            found |= reader.read(details.target_sdk, MAX_TEXT_LENGTH) ? TARGET_SDK : 0;
+        } else if (key == "file") {
+            found |= reader.read(details.file, MAX_TEXT_LENGTH) ? FILE_NAME : 0;
+        } else if (key == "targetPlatforms") {
+            found |= reader.readArray(details.target_platforms, MAX_LIST_ITEMS, MAX_TEXT_LENGTH) ? PLATFORMS : 0;
+        } else if (key == "requiresDeviceId") {
+            // Optional: absent when the app has no such requirement
+            reader.readArray(details.requires_device_id, MAX_LIST_ITEMS, MAX_TEXT_LENGTH);
+        } else if (key == "requiresRam") {
+            reader.read(details.requires_ram);
+        } else if (key == "appDescriptionTranslations") {
+            if (!read_translations(reader, translations)) {
+                LOG_E(TAG, "appDescriptionTranslations is invalid");
+                return false;
             }
         }
     }
-    fclose(file);
-    return data;
+    if (reader.hasError() || found != ALL) {
+        return false;
+    }
+    std::vector<std::string> locales;
+    for (const auto& translation : translations) {
+        locales.push_back(translation.locale);
+    }
+    const std::string picked = app_hub_catalog_pick_locale(locales, locale);
+    for (const auto& translation : translations) {
+        if (!picked.empty() && translation.locale == picked) {
+            details.description = translation.text;
+            break;
+        }
+    }
+    return true;
 }
+
+} // namespace
 
 namespace {
 
@@ -223,81 +279,97 @@ bool parse_line(std::string_view line, AppHubCatalogEntry& entry) {
     return true;
 }
 
-cJSON* parse_file(const char* path) {
-    auto data = read_file(path);
-    if (data == nullptr) {
-        LOG_E(TAG, "Failed to read %s", path);
-        return nullptr;
-    }
-    cJSON* json = cJSON_Parse(data.get());
-    if (json == nullptr) {
-        LOG_E(TAG, "Failed to parse %s", path);
-    }
-    return json;
-}
-
 } // namespace
 
 bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count, int32_t repository, AppHubCatalogAccept accept, void* context) {
-    cJSON* json = parse_file(json_path);
-    if (json == nullptr) {
+    JsonFile json(json_path);
+    if (!json.isOpen()) {
+        LOG_E(TAG, "Failed to read %s", json_path);
         return false;
     }
-    const cJSON* apps = cJSON_GetObjectItemCaseSensitive(json, "apps");
-    if (!cJSON_IsArray(apps)) {
-        LOG_E(TAG, "apps is not an array");
-        cJSON_Delete(json);
-        return false;
-    }
-    if (!read_int32(json, "pageCount", page_count) || page_count < 1) {
-        LOG_E(TAG, "pageCount is invalid");
-        cJSON_Delete(json);
-        return false;
-    }
-
     FILE* file = fopen(catalog_path, "ab");
     if (file == nullptr) {
         LOG_E(TAG, "Failed to open %s", catalog_path);
-        cJSON_Delete(json);
         return false;
     }
+
+    // Entries are written while the list is read, so the list is never in memory as a whole
+    auto& reader = json.reader();
     bool success = true;
+    bool has_apps = false;
+    page_count = 0;
     std::string line;
-    const cJSON* item;
-    cJSON_ArrayForEach(item, apps) {
-        AppHubCatalogEntry entry;
-        if (!parse_entry(item, entry)) {
-            LOG_E(TAG, "Failed to read entry");
-            success = false;
-            break;
-        }
-        entry.repository = repository;
-        if (accept != nullptr && !accept(entry, context)) {
-            continue;
-        }
-        if (!format_entry(entry, line)) {
-            LOG_E(TAG, "%s can't be stored", entry.id.c_str());
-            success = false;
-            break;
-        }
-        if (fwrite(line.data(), 1, line.size(), file) != line.size()) {
-            LOG_E(TAG, "Failed to write %s", catalog_path);
-            success = false;
-            break;
+    std::string_view key;
+    reader.enterObject();
+    while (success && reader.nextKey(key)) {
+        if (key == "pageCount") {
+            reader.read(page_count);
+        } else if (key == "apps") {
+            has_apps = reader.enterArray();
+            while (success && reader.nextItem()) {
+                AppHubCatalogEntry entry;
+                if (!parse_entry(reader, entry)) {
+                    LOG_E(TAG, "Failed to read entry");
+                    success = false;
+                    break;
+                }
+                entry.repository = repository;
+                if (accept != nullptr && !accept(entry, context)) {
+                    continue;
+                }
+                if (!format_entry(entry, line)) {
+                    LOG_E(TAG, "%s can't be stored", entry.id.c_str());
+                    success = false;
+                } else if (fwrite(line.data(), 1, line.size(), file) != line.size()) {
+                    LOG_E(TAG, "Failed to write %s", catalog_path);
+                    success = false;
+                }
+            }
         }
     }
-    cJSON_Delete(json);
+    success = success && json.finish();
+    if (success && !has_apps) {
+        LOG_E(TAG, "apps is missing");
+        success = false;
+    }
+    if (success && page_count < 1) {
+        LOG_E(TAG, "pageCount is invalid");
+        success = false;
+    }
     return (fclose(file) == 0) && success;
 }
 
-bool app_hub_catalog_read_details(const char* json_path, AppHubCatalogDetails& details) {
-    cJSON* json = parse_file(json_path);
-    if (json == nullptr) {
+bool app_hub_catalog_read_locales(const char* json_path, std::vector<std::string>& locales) {
+    locales.clear();
+    JsonFile json(json_path);
+    if (!json.isOpen()) {
+        LOG_E(TAG, "Failed to read %s", json_path);
         return false;
     }
-    const bool success = parse_details(json, details);
-    cJSON_Delete(json);
-    return success;
+    auto& reader = json.reader();
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        // Optional: only present when the repository has translated lists
+        if (key == "locales") {
+            reader.readArray(locales, MAX_LIST_ITEMS, MAX_TEXT_LENGTH);
+        }
+    }
+    if (!json.finish()) {
+        locales.clear();
+        return false;
+    }
+    return true;
+}
+
+bool app_hub_catalog_read_details(const char* json_path, AppHubCatalogDetails& details, const char* locale) {
+    JsonFile json(json_path);
+    if (!json.isOpen()) {
+        LOG_E(TAG, "Failed to read %s", json_path);
+        return false;
+    }
+    const bool parsed = parse_details(json.reader(), details, locale);
+    return json.finish() && parsed;
 }
 
 bool app_hub_catalog_for_each(const char* catalog_path, AppHubCatalogVisitor visitor, void* context) {

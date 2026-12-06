@@ -76,6 +76,11 @@ struct AppManifest {
 
 bool app_manifest_id_is_valid(const char* id);
 bool app_manifest_name_is_valid(const char* name);
+/**
+ * Validates a translated name, see app_package_manifest_get_localised_name(). Unlike the untranslated name it may have
+ * any character: well-formed UTF-8 without control characters, 1 to APP_MANIFEST_NAME_LENGTH bytes.
+ */
+bool app_manifest_localised_name_is_valid(const char* name);
 bool app_manifest_stack_size_is_valid(const char* value);
 
 #ifdef __cplusplus

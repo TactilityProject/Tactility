@@ -13,9 +13,6 @@
 [submodule "Libraries/minitar/minitar"]
 	path = Libraries/minitar/minitar
 	url = https://github.com/ByteWelder/minitar.git
-[submodule "Libraries/cJSON/cJSON"]
-	path = Libraries/cJSON/cJSON
-	url = https://github.com/DaveGamble/cJSON.git
 [submodule "Modules/lvgl-module/lss"]
 	path = Modules/lvgl-module/lss
 	url = https://github.com/ByteWelder/LSS.git
@@ -28,3 +25,6 @@
 [submodule "Libraries/meshtastic-protobufs"]
 	path = Libraries/meshtastic-protobufs
 	url = https://github.com/meshtastic/protobufs.git
+[submodule "Libraries/json-stream"]
+	path = Libraries/json-stream
+	url = https://github.com/ByteWelder/json-stream.git

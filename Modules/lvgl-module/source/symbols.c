@@ -101,6 +101,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_pointer_get_default),
     DEFINE_MODULE_SYMBOL(lvgl_pointer_add),
     DEFINE_MODULE_SYMBOL(lvgl_pointer_get_slot_index),
+    DEFINE_MODULE_SYMBOL(lvgl_pointer_get_touches),
     DEFINE_MODULE_SYMBOL(lvgl_pointer_remove),
     // lvgl_ppa
     DEFINE_MODULE_SYMBOL(lvgl_ppa_is_supported),

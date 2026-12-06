@@ -1,0 +1,15 @@
+description: Passive buzzer driven by a PWM device
+
+compatible: "pwm-buzzer"
+
+properties:
+  pwm:
+    type: phandle
+    required: true
+    description: PWM device that drives the buzzer
+  duty-percent:
+    type: int
+    default: 50
+    min: 1
+    max: 99
+    description: Duty cycle used while a note is playing, as a percentage of the period

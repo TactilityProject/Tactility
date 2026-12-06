@@ -10,6 +10,6 @@ dependencies:
   - Drivers/gt911-module
   - Drivers/lp5814-module
   - Drivers/nv3031b-module
-  - Drivers/gps-generic-module
+  - Drivers/gps-uart-module
 dts: seeed,wio-tracker-l2-pro.dts
 dts-only: true

@@ -6,5 +6,5 @@ dependencies:
   - Drivers/sy6970-module
   - Drivers/bq25896-module
   - Drivers/sx126x-module
-  - Drivers/gps-generic-module
+  - Drivers/gps-uart-module
 dts: lilygo,tdeck-pro.dts

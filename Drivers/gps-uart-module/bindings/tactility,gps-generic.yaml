@@ -1,0 +1,13 @@
+description: GPS/GNSS receiver that outputs NMEA 0183 on a UART
+
+compatible: "tactility,gps-generic"
+
+properties:
+  baud-rate:
+    type: int
+    required: true
+    description: Baud rate of the receiver's UART
+  model:
+    type: int
+    default: 0
+    description: Receiver model, a GpsModel value from gps/gps.h. GPS_MODEL_UNKNOWN (0) detects the model.

@@ -23,7 +23,7 @@
 #include <bindings/lp5814.h>
 #include <bindings/nv3031b.h>
 #include <bindings/sx1262.h>
-#include <gps_generic/bindings.h>
+#include <gps_uart/bindings.h>
 
 // Reference: https://wiki.seeedstudio.com/meshtastic_wio_tracker_l2_intro/
 / {

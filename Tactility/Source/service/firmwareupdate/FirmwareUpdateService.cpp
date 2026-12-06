@@ -22,7 +22,7 @@
 #include <tactility/preferences.h>
 #include <tactility/system_event.h>
 
-#include <cJSON.h>
+#include <json/Reader.hpp>
 #include <generated_assets.h>
 
 #ifdef ESP_PLATFORM
@@ -309,11 +309,12 @@ const char* getChannelSetting(Channel channel) {
 HttpClient* openUrl(const ::std::string& url, int* statusCode = nullptr) {
     lock();
     if (state->client == nullptr) {
-        state->client = http_client_alloc();
-        if (state->client != nullptr) {
-            // The trusted roots of the platform don't verify the CDN
-            http_client_set_certificate(state->client, reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
-        }
+        HttpClientConfig config;
+        http_client_config_init(&config);
+        // The trusted roots of the platform don't verify the CDN
+        config.certificate_pem = reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem);
+        config.tls_version = HTTP_TLS_VERSION_1_3;
+        state->client = http_client_alloc_with_config(&config);
     }
     HttpClient* client = state->client;
     const bool stopping = state->stopping;
@@ -337,36 +338,37 @@ HttpClient* openUrl(const ::std::string& url, int* statusCode = nullptr) {
     return client;
 }
 
-void copyJsonString(const cJSON* json, const char* key, char* target, size_t targetSize) {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(json, key);
-    target[0] = '\0';
-    if (cJSON_IsString(item)) {
-        strncpy(target, item->valuestring, targetSize - 1);
-        target[targetSize - 1] = '\0';
-    }
-}
-
 /** @param[out] layoutId the partition layout that the release was built for, empty when the manifest doesn't say */
 bool parseManifest(const char* text, Release& release, char* file, size_t fileSize, char* layoutId, size_t layoutIdSize) {
-    cJSON* json = cJSON_Parse(text);
-    if (json == nullptr) {
-        return false;
-    }
     release = {};
-    copyJsonString(json, "version", release.version, sizeof(release.version));
-    copyJsonString(json, "gitCommit", release.gitCommit, sizeof(release.gitCommit));
-    copyJsonString(json, "layoutId", layoutId, layoutIdSize);
-    const cJSON* created = cJSON_GetObjectItemCaseSensitive(json, "created");
-    const cJSON* size = cJSON_GetObjectItemCaseSensitive(json, "size");
-    const cJSON* fileItem = cJSON_GetObjectItemCaseSensitive(json, "file");
-    const bool valid = cJSON_IsNumber(created) && cJSON_IsNumber(size) && size->valuedouble > 0 && cJSON_IsString(fileItem) &&
-        strlen(fileItem->valuestring) < fileSize && strchr(fileItem->valuestring, '/') == nullptr && release.gitCommit[0] != '\0';
-    if (valid) {
-        release.created = static_cast<int64_t>(created->valuedouble);
-        release.size = static_cast<uint32_t>(size->valuedouble);
-        strcpy(file, fileItem->valuestring);
+    file[0] = '\0';
+    layoutId[0] = '\0';
+    bool hasCreated = false;
+    bool hasSize = false;
+    bool hasFile = false;
+    json::Reader reader(text);
+    std::string_view key;
+    reader.enterObject();
+    while (reader.nextKey(key)) {
+        if (key == "version") {
+            reader.readTruncated(release.version);
+        } else if (key == "gitCommit") {
+            reader.readTruncated(release.gitCommit);
+        } else if (key == "layoutId") {
+            reader.readTruncated(layoutId, layoutIdSize);
+        } else if (key == "created") {
+            hasCreated = reader.read(release.created);
+        } else if (key == "size") {
+            hasSize = reader.read(release.size);
+        } else if (key == "file") {
+            hasFile = reader.read(file, fileSize);
+        }
     }
-    cJSON_Delete(json);
+    const bool valid = reader.finish() && hasCreated && hasSize && release.size > 0 && hasFile &&
+        strchr(file, '/') == nullptr && release.gitCommit[0] != '\0';
+    if (!valid) {
+        file[0] = '\0';
+    }
     return valid;
 }
 

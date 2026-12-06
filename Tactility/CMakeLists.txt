@@ -6,12 +6,6 @@ get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 file(GLOB_RECURSE SOURCE_FILES Source/*.c*)
 
-# The Software app and the firmware update service are online features, so they are left out of devices that disable CONFIG_TT_APP_HUB_ONLINE
-if (DEFINED ENV{ESP_IDF_VERSION} AND NOT CONFIG_TT_APP_HUB_ONLINE)
-    list(FILTER SOURCE_FILES EXCLUDE REGEX "/Source/app/softwaresettings/")
-    list(FILTER SOURCE_FILES EXCLUDE REGEX "/Source/service/firmwareupdate/")
-endif ()
-
 # Get the project and device id
 if (DEFINED ENV{ESP_IDF_VERSION})
     include("../Buildscripts/device.cmake")
@@ -39,7 +33,6 @@ list(APPEND REQUIRES_LIST
     binfont-module
     lodepng-module
     c-symbols-module
-    cjson-module
     cpp-symbols-module
     crypt-module
     development-module
@@ -47,6 +40,7 @@ list(APPEND REQUIRES_LIST
     gps-module
     graphics-module
     http-module
+    json-stream-module
     localisation-module
     location-module
     mbedtls-module
@@ -57,8 +51,7 @@ list(APPEND REQUIRES_LIST
     notification-module
     posix-symbols-module
     pthread-module
-    gps-generic-module
-    gps-meshtastic-module
+    gps-uart-module
     service-module
     sound-module
     bluetooth-module
@@ -102,11 +95,7 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         platform-esp32
         driver
         QRCode
-        esp_http_server
-        esp_http_client
-        esp-tls
         esp_wifi
-        espressif__cjson
         nvs_flash
         spiffs
         vfs
@@ -125,7 +114,6 @@ else ()
         platform-posix
         app-posix-module
         freertos_kernel
-        cJSON
         lvgl
     )
 

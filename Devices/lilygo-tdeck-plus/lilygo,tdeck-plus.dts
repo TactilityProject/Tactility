@@ -23,7 +23,7 @@
 #include <bindings/gpio_trackball.h>
 #include <bindings/sx1262.h>
 
-#include <gps_generic/bindings.h>
+#include <gps_uart/bindings.h>
 
 #include <lilygo/bindings/tdeck_keyboard.h>
 #include <lilygo/bindings/tdeck_keyboard_backlight.h>

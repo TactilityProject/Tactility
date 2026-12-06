@@ -79,7 +79,6 @@ target_link_libraries(TactilityTests PRIVATE
     coreutils-module
     audio-decoder-module
     c-symbols-module
-    cjson-module
     cpp-symbols-module
     crypt-module
     development-module
@@ -87,6 +86,7 @@ target_link_libraries(TactilityTests PRIVATE
     gps-module
     graphics-module
     http-module
+    json-stream-module
     localisation-module
     location-module
     mbedtls-module
@@ -96,8 +96,7 @@ target_link_libraries(TactilityTests PRIVATE
     mesh-meshtastic-module
     posix-symbols-module
     pthread-module
-    gps-generic-module
-    gps-meshtastic-module
+    gps-uart-module
     service-module
     sound-module
     bluetooth-module
@@ -105,6 +104,5 @@ target_link_libraries(TactilityTests PRIVATE
     lv_screenshot
     minitar
     lvgl
-    cJSON
     SDL2::SDL2-static SDL2-static
 )

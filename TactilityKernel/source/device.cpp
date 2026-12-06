@@ -45,16 +45,18 @@ struct DeviceInternal {
         // also checked by device_get() so no new ref can be acquired while a stop is in flight.
         bool starting : 1 = false;
         bool stopping : 1 = false;
-        // Set while device_remove() updates the parent and the ledger, with `mutex` released.
+        // Set while device_remove() updates the parent and the ledger and notifies the listeners, with `mutex` released.
         // Blocks device_destruct() and device_add() until the removal or its rollback finishes.
         bool removing : 1 = false;
     } state;
     /** Attached child devices */
     std::vector<Device*> children {};
-    // device_hotplug_poll_once() debounce state.
+    // device_hotplug_poll_once() state. `round` and `registered` are guarded by the ledger mutex.
     struct {
         uint8_t consecutive = 0; // probe() results differing from `present` so far
         bool present = false;
+        uint8_t round = 0; // The last poll round that processed this device
+        bool registered = false;
     } hotplug;
     // Outstanding device_get() holders. Guarded by `mutex`. Independent of state.started -
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
@@ -200,6 +202,8 @@ error_t device_remove(Device* device) {
     }
     ledger.devices.erase(iterator);
     ledger_unlock();
+
+    device_listener_notify(device, DEVICE_EVENT_REMOVED);
 
     lock_internal(internal);
     internal->state.removing = false;
@@ -601,21 +605,8 @@ error_t device_get_first_by_compatible(const char* compatible, Device** out_devi
     return error;
 }
 
-struct HotplugAction {
-    Device* device;
-    bool start;     // vs. stop
-    bool mandatory; // probe == nullptr; a start failure here is a real error
-};
-
-// Guards hotplug_registered_devices only - never held during probe()/device_start()/device_stop().
-struct HotplugRegistryMutex {
-    Mutex handle {};
-    HotplugRegistryMutex() { mutex_construct(&handle); }
-    ~HotplugRegistryMutex() { mutex_destruct(&handle); }
-};
-
-static HotplugRegistryMutex hotplug_registry_mutex;
-static std::vector<Device*> hotplug_registered_devices;
+// The current poll round. Guarded by the ledger mutex.
+static uint8_t hotplug_round = 0;
 
 static Timer* hotplug_timer = nullptr;
 
@@ -624,101 +615,114 @@ static void hotplug_timer_callback(void*) {
 }
 
 void device_hotplug_register(Device* device) {
-    mutex_lock(&hotplug_registry_mutex.handle);
-    if (std::ranges::find(hotplug_registered_devices, device) == hotplug_registered_devices.end()) {
+    ledger_lock();
+    auto& hotplug = device->internal->hotplug;
+    if (!hotplug.registered) {
         if (device->internal->driver != nullptr && device->internal->driver->probe != nullptr) {
             device->flags |= DEVICE_FLAG_HOTPLUG;
         }
-        hotplug_registered_devices.push_back(device);
+        hotplug.registered = true;
+        // The round wraps around, so a device that was never polled could hold any value, including the next
+        // round's. One round behind the current one is never mistaken for already processed.
+        hotplug.round = static_cast<uint8_t>(hotplug_round - 1);
     }
-    mutex_unlock(&hotplug_registry_mutex.handle);
+    ledger_unlock();
 }
 
 void device_hotplug_unregister(Device* device) {
-    mutex_lock(&hotplug_registry_mutex.handle);
-    const auto iterator = std::ranges::find(hotplug_registered_devices, device);
-    if (iterator != hotplug_registered_devices.end()) {
-        hotplug_registered_devices.erase(iterator);
+    ledger_lock();
+    auto& hotplug = device->internal->hotplug;
+    if (hotplug.registered) {
+        hotplug.registered = false;
         device->flags &= ~DEVICE_FLAG_HOTPLUG;
     }
-    mutex_unlock(&hotplug_registry_mutex.handle);
+    ledger_unlock();
+}
+
+/**
+ * Finds the first registered device in the ledger that wasn't processed in @a round yet, and marks it as processed.
+ * Devices that are added or removed during a poll can't make it skip or repeat a device.
+ * @return the device, pinned with device_get(), or nullptr when every device was processed
+ */
+static Device* next_hotplug_device(uint8_t round) {
+    ledger_lock();
+    for (Device* device : ledger.devices) {
+        auto& hotplug = device->internal->hotplug;
+        if (!hotplug.registered || hotplug.round == round) {
+            continue;
+        }
+        hotplug.round = round;
+        // A device that is being stopped can't be pinned, it is polled again in the next round
+        if (device_get(device) == ERROR_NONE) {
+            ledger_unlock();
+            return device;
+        }
+    }
+    ledger_unlock();
+    return nullptr;
+}
+
+/**
+ * Starts or stops @a device per its driver's probe(), or starts it when it has no probe
+ * @return the error of a device without probe() that failed to start
+ */
+static error_t poll_hotplug_device(Device* device) {
+    auto* internal = device->internal;
+
+    lock_internal(internal);
+    auto* driver = internal->driver;
+    const bool started = internal->state.started;
+    unlock_internal(internal);
+
+    if (driver == nullptr) {
+        return ERROR_NONE;
+    }
+
+    if (driver->probe == nullptr) {
+        return started ? ERROR_NONE : device_start(device);
+    }
+
+    // Device state is read and written under its own mutex, released before calling probe(): never run caller code under a lock
+    recursive_mutex_lock(&internal->callback_mutex);
+    const bool present = driver->probe(device) == ERROR_NONE;
+    recursive_mutex_unlock(&internal->callback_mutex);
+
+    lock_internal(internal);
+    bool act = false;
+    if (present == internal->hotplug.present) {
+        internal->hotplug.consecutive = 0;
+    } else if (++internal->hotplug.consecutive >= DEVICE_HOTPLUG_DEBOUNCE_COUNT) {
+        // hotplug.present isn't committed yet - only once the action below actually
+        // succeeds. Otherwise a failed device_start()/device_stop() would leave it matching
+        // the next stable probe(), and the poller would never retry.
+        internal->hotplug.consecutive = 0;
+        act = true;
+    }
+    unlock_internal(internal);
+
+    if (act && (present ? device_start(device) : device_stop(device)) == ERROR_NONE) {
+        lock_internal(internal);
+        internal->hotplug.present = present;
+        unlock_internal(internal);
+    }
+    return ERROR_NONE;
 }
 
 error_t device_hotplug_poll_once(void) {
-    // Pin each device (device_get()) so a concurrent unregister+destruct can't free it mid-loop -
-    // device_destruct() refuses to run while a reference is outstanding.
-    std::vector<Device*> devices;
-    mutex_lock(&hotplug_registry_mutex.handle);
-    for (Device* device : hotplug_registered_devices) {
-        if (device_get(device) == ERROR_NONE) {
-            devices.push_back(device);
-        }
-    }
-    mutex_unlock(&hotplug_registry_mutex.handle);
+    ledger_lock();
+    const uint8_t round = ++hotplug_round;
+    ledger_unlock();
 
-    // Collect actions first: start_device()/stop_device() may add/remove child devices
-    // (ledger_lock), so don't call them mid-iteration. Device state is read/written under its own
-    // mutex, released before calling probe() - never run caller code under a lock.
-    std::vector<HotplugAction> actions;
-    for (Device* device : devices) {
-        auto* internal = device->internal;
-
-        lock_internal(internal);
-        auto* driver = internal->driver;
-        bool started = internal->state.started;
-        unlock_internal(internal);
-
-        if (driver == nullptr) {
-            continue;
-        }
-
-        if (driver->probe == nullptr) {
-            if (!started) {
-                actions.push_back({ device, true, true });
-            }
-            continue;
-        }
-
-        recursive_mutex_lock(&internal->callback_mutex);
-        bool present = driver->probe(device) == ERROR_NONE;
-        recursive_mutex_unlock(&internal->callback_mutex);
-
-        lock_internal(internal);
-        bool act = false;
-        if (present == internal->hotplug.present) {
-            internal->hotplug.consecutive = 0;
-        } else if (++internal->hotplug.consecutive >= DEVICE_HOTPLUG_DEBOUNCE_COUNT) {
-            // hotplug.present isn't committed yet - only once the action below actually
-            // succeeds. Otherwise a failed device_start()/device_stop() would leave it matching
-            // the next stable probe(), and the poller would never retry.
-            internal->hotplug.consecutive = 0;
-            act = true;
-        }
-        unlock_internal(internal);
-
-        if (act) {
-            actions.push_back({ device, present, false });
-        }
-    }
-
+    // One device at a time, without the ledger lock: starting or stopping a device may add or remove child devices
     error_t first_mandatory_error = ERROR_NONE;
-    for (const auto& action : actions) {
-        error_t error = action.start ? device_start(action.device) : device_stop(action.device);
-        if (error == ERROR_NONE && !action.mandatory) {
-            auto* internal = action.device->internal;
-            lock_internal(internal);
-            internal->hotplug.present = action.start;
-            unlock_internal(internal);
-        }
-        if (action.mandatory && action.start && error != ERROR_NONE && first_mandatory_error == ERROR_NONE) {
+    Device* device;
+    while ((device = next_hotplug_device(round)) != nullptr) {
+        const error_t error = poll_hotplug_device(device);
+        if (error != ERROR_NONE && first_mandatory_error == ERROR_NONE) {
             first_mandatory_error = error;
         }
-    }
-
-    for (Device* device : devices) {
         device_put(device);
     }
-
     return first_mandatory_error;
 }
 

@@ -7,10 +7,12 @@
 
 #include <tactility/drivers/display.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 #include <tactility/time.h>
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 extern "C" {
@@ -25,14 +27,34 @@ namespace {
 constexpr uint32_t CURSOR_BLINK_INTERVAL_MS = 500;
 
 // Palette comes from vterm rather than being duplicated here, so a program that recolours the
-// terminal (e.g. plasma) actually affects what appears. Index is vterm's 4-bit colour: 0-7
-// normal, 8-15 bright.
+// terminal (e.g. plasma) actually affects what appears. Index is vterm's 256 colour index.
 inline uint16_t paletteColour(uint8_t index) {
-    return vterm_get_palette()[index & 0x0F];
+    return vterm_palette_colour(index);
 }
 
-constexpr char FIRST_GLYPH = 0x20;
-constexpr char LAST_GLYPH = 0x7E;
+constexpr uint32_t FIRST_GLYPH = 0x20;
+constexpr uint32_t LAST_GLYPH = 0x7E;
+constexpr uint32_t NO_BREAK_SPACE = 0xA0;
+constexpr int GLYPH_CACHE_SIZE = 64;
+
+/** Draws a box in an empty mask, which shows where a character is that the font has no glyph for */
+void drawMissingGlyph(uint8_t* mask, int width, int height) {
+    const int left = 1;
+    const int right = width - 2;
+    const int top = height / 6;
+    const int bottom = height - 1 - height / 6;
+    if (right <= left || bottom <= top) {
+        return;
+    }
+    for (int x = left; x <= right; x++) {
+        mask[top * width + x] = 255;
+        mask[bottom * width + x] = 255;
+    }
+    for (int y = top; y <= bottom; y++) {
+        mask[y * width + left] = 255;
+        mask[y * width + right] = 255;
+    }
+}
 
 uint16_t blendRgb565(uint16_t foreground, uint16_t background, uint8_t alpha) {
     const uint32_t inverse = 255U - alpha;
@@ -115,43 +137,99 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
 }
 
 bool TerminalRenderer::createGlyphMasks() {
-    BinFontMetrics metrics;
-    binfont_get_metrics(font, &metrics);
     const size_t mask_size = static_cast<size_t>(cellWidth) * cellHeight;
     glyphMasks = static_cast<uint8_t*>(calloc(static_cast<size_t>(LAST_GLYPH - FIRST_GLYPH + 1), mask_size));
     if (glyphMasks == nullptr) {
         return false;
     }
 
+    for (uint32_t character = FIRST_GLYPH; character <= LAST_GLYPH; character++) {
+        uint8_t* mask = glyphMasks + (character - FIRST_GLYPH) * mask_size;
+        if (!rasterizeGlyph(character, mask)) {
+            memset(mask, 0, mask_size);
+        }
+    }
+
+    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    glyphCache = static_cast<CachedGlyph*>(memory_calloc_with_policy(GLYPH_CACHE_SIZE, sizeof(CachedGlyph), &policy));
+    glyphCacheMasks = static_cast<uint8_t*>(memory_calloc_with_policy(GLYPH_CACHE_SIZE, mask_size, &policy));
+    glyphCacheClock = 0;
+    if (glyphCache == nullptr || glyphCacheMasks == nullptr) {
+        free(glyphMasks);
+        glyphMasks = nullptr;
+        memory_free(glyphCache);
+        glyphCache = nullptr;
+        memory_free(glyphCacheMasks);
+        glyphCacheMasks = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool TerminalRenderer::rasterizeGlyph(uint32_t codepoint, uint8_t* mask) const {
+    BinFontGlyph glyph;
+    if (!binfont_get_glyph(font, codepoint, &glyph)) {
+        return false;
+    }
+    if (glyph.width == 0 || glyph.height == 0) {
+        // A glyph without pixels, such as a space
+        return true;
+    }
+    std::vector<uint8_t> bitmap(static_cast<size_t>(glyph.width) * glyph.height);
+    if (binfont_get_glyph_bitmap(font, &glyph, bitmap.data(), glyph.width) != ERROR_NONE) {
+        return false;
+    }
+
     // Glyphs are cropped to their cell
-    std::vector<uint8_t> bitmap;
-    for (char character = FIRST_GLYPH; character <= LAST_GLYPH; character++) {
-        BinFontGlyph glyph;
-        if (!binfont_get_glyph(font, static_cast<uint32_t>(character), &glyph) || glyph.width == 0 || glyph.height == 0) {
+    BinFontMetrics metrics;
+    binfont_get_metrics(font, &metrics);
+    const int top = metrics.ascent - (glyph.y + glyph.height);
+    for (int row = 0; row < glyph.height; row++) {
+        const int cell_row = top + row;
+        if (cell_row < 0 || cell_row >= cellHeight) {
             continue;
         }
-        bitmap.resize(static_cast<size_t>(glyph.width) * glyph.height);
-        if (binfont_get_glyph_bitmap(font, &glyph, bitmap.data(), glyph.width) != ERROR_NONE) {
-            free(glyphMasks);
-            glyphMasks = nullptr;
-            return false;
-        }
-        uint8_t* mask = glyphMasks + (character - FIRST_GLYPH) * mask_size;
-        const int top = metrics.ascent - (glyph.y + glyph.height);
-        for (int row = 0; row < glyph.height; row++) {
-            const int cell_row = top + row;
-            if (cell_row < 0 || cell_row >= cellHeight) {
-                continue;
-            }
-            for (int column = 0; column < glyph.width; column++) {
-                const int cell_column = glyph.x + column;
-                if (cell_column >= 0 && cell_column < cellWidth) {
-                    mask[cell_row * cellWidth + cell_column] = bitmap[row * glyph.width + column];
-                }
+        for (int column = 0; column < glyph.width; column++) {
+            const int cell_column = glyph.x + column;
+            if (cell_column >= 0 && cell_column < cellWidth) {
+                mask[cell_row * cellWidth + cell_column] = bitmap[row * glyph.width + column];
             }
         }
     }
     return true;
+}
+
+const uint8_t* TerminalRenderer::glyphMask(uint32_t codepoint) {
+    const size_t mask_size = static_cast<size_t>(cellWidth) * cellHeight;
+    // Control characters and unwritten cells show as a space
+    if (codepoint < FIRST_GLYPH || codepoint == NO_BREAK_SPACE) {
+        codepoint = ' ';
+    }
+    if (codepoint <= LAST_GLYPH) {
+        return glyphMasks + (codepoint - FIRST_GLYPH) * mask_size;
+    }
+
+    glyphCacheClock++;
+    int replaced = 0;
+    for (int i = 0; i < GLYPH_CACHE_SIZE; i++) {
+        if (glyphCache[i].codepoint == codepoint) {
+            glyphCache[i].lastUse = glyphCacheClock;
+            return glyphCacheMasks + i * mask_size;
+        }
+        // Unused entries have the lowest lastUse, so they're replaced first
+        if (glyphCache[i].lastUse < glyphCache[replaced].lastUse) {
+            replaced = i;
+        }
+    }
+
+    uint8_t* mask = glyphCacheMasks + replaced * mask_size;
+    memset(mask, 0, mask_size);
+    if (!rasterizeGlyph(codepoint, mask)) {
+        memset(mask, 0, mask_size);
+        drawMissingGlyph(mask, cellWidth, cellHeight);
+    }
+    glyphCache[replaced] = CachedGlyph { codepoint, glyphCacheClock };
+    return mask;
 }
 
 void TerminalRenderer::freeCommon() {
@@ -169,6 +247,10 @@ void TerminalRenderer::freeCommon() {
     shadow = nullptr;
     free(glyphMasks);
     glyphMasks = nullptr;
+    memory_free(glyphCache);
+    glyphCache = nullptr;
+    memory_free(glyphCacheMasks);
+    glyphCacheMasks = nullptr;
     usingHwFrameBuffer = false;
     pixel_buffer_free(hwFrameBuffers[0]);
     pixel_buffer_free(hwFrameBuffers[1]);
@@ -275,16 +357,14 @@ void TerminalRenderer::finishFrame() {
     }
 }
 
-void TerminalRenderer::paintCell(int row, int col, char ch, uint8_t attr) {
+void TerminalRenderer::paintCell(int row, int col, uint16_t ch, uint16_t attr) {
     const uint16_t fg = paletteColour(VTERM_ATTR_FG(attr));
     const uint16_t bg = paletteColour(VTERM_ATTR_BG(attr));
 
     const int pixelY = originY + row * cellHeight - currentRowYOffset;
     const int pixelX = originX + col * cellWidth;
 
-    // Characters without a glyph render as a space
-    const char glyph = (ch >= FIRST_GLYPH && ch <= LAST_GLYPH) ? ch : ' ';
-    const uint8_t* mask = glyphMasks + (glyph - FIRST_GLYPH) * cellWidth * cellHeight;
+    const uint8_t* mask = glyphMask(ch);
     for (int y = 0; y < cellHeight; y++) {
         for (int x = 0; x < cellWidth; x++) {
             const uint8_t alpha = mask[y * cellWidth + x];
@@ -308,7 +388,7 @@ void TerminalRenderer::paintCursor(int row, int col) {
     const Cell& cell = shadow[row * cols + col];
 
     // Swapped fg/bg reads as a block cursor over whatever is there.
-    const uint8_t inverted = VTERM_ATTR(VTERM_ATTR_BG(cell.attr), VTERM_ATTR_FG(cell.attr));
+    const uint16_t inverted = VTERM_ATTR(VTERM_ATTR_BG(cell.attr), VTERM_ATTR_FG(cell.attr));
     paintCell(row, col, cell.ch, inverted);
 }
 
@@ -402,8 +482,8 @@ void TerminalRenderer::render(bool force) {
         // frameBuffer is reused for every row, so every cell must be repainted here, not just the
         // ones that differ from shadow, or an unpainted cell presents the previous row's pixels.
         for (int col = 0; col < cols; col++) {
-            const char ch = source[col].ch;
-            const uint8_t attr = source[col].attr;
+            const uint16_t ch = source[col].ch;
+            const uint16_t attr = source[col].attr;
             paintCell(row, col, ch, attr);
             shadow[row * cols + col] = Cell { ch, attr };
         }

@@ -86,6 +86,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_manager_remove_package_listener),
     DEFINE_MODULE_SYMBOL(app_manager_find_package),
     DEFINE_MODULE_SYMBOL(app_manager_for_each_package),
+    DEFINE_MODULE_SYMBOL(app_manager_get_app_id),
     DEFINE_MODULE_SYMBOL(app_manager_get_topmost_instance_id),
     DEFINE_MODULE_SYMBOL(app_manager_get_topmost_app_id),
     DEFINE_MODULE_SYMBOL(app_manager_is_running),
@@ -96,6 +97,7 @@ static const ModuleSymbol SYMBOLS[] = {
     // app/manifest
     DEFINE_MODULE_SYMBOL(app_manifest_id_is_valid),
     DEFINE_MODULE_SYMBOL(app_manifest_name_is_valid),
+    DEFINE_MODULE_SYMBOL(app_manifest_localised_name_is_valid),
     DEFINE_MODULE_SYMBOL(app_manifest_stack_size_is_valid),
     // app/memory
     DEFINE_MODULE_SYMBOL(app_memory_record_alloc),
@@ -103,6 +105,7 @@ static const ModuleSymbol SYMBOLS[] = {
     // app/package_manifest
     DEFINE_MODULE_SYMBOL(app_package_manifest_parse),
     DEFINE_MODULE_SYMBOL(app_package_manifest_is_compatible),
+    DEFINE_MODULE_SYMBOL(app_package_manifest_get_localised_name),
     // app/paths
     DEFINE_MODULE_SYMBOL(app_paths_get_user_data_directory),
     DEFINE_MODULE_SYMBOL(app_paths_get_user_data_path),

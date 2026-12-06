@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 DEFINE_DEVICETREE(bm8563, struct Bm8563Config)
+DEFINE_DEVICETREE(pcf8563, struct Bm8563Config)
 
 #ifdef __cplusplus
 }

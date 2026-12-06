@@ -231,3 +231,78 @@ TEST_CASE("device_stop waits for a probe() that is in progress") {
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&blocking_probe_driver), ERROR_NONE);
 }
+
+static int counting_probe_calls = 0;
+
+static error_t counting_driver_probe(Device*) {
+    counting_probe_calls++;
+    return ERROR_NOT_FOUND;
+}
+
+static Driver counting_driver = {
+    .name = "hotplug_test_counting_driver",
+    .compatible = (const char*[]) { "hotplug_test,counting", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = counting_driver_probe,
+    .api = nullptr,
+    .device_type = nullptr,
+    .internal = nullptr,
+};
+
+TEST_CASE("device_hotplug_poll_once probes every registered device once per poll, also after its round counter wraps") {
+    static Device first {
+        .name = "hotplug_counting_first",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+    static Device second {
+        .name = "hotplug_counting_second",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+
+    CHECK_EQ(driver_construct_add(&counting_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&first, "hotplug_test,counting"), ERROR_NONE);
+    device_hotplug_register(&first);
+
+    // More polls than the round counter has values
+    for (int i = 0; i < 300; i++) {
+        counting_probe_calls = 0;
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+        CHECK_EQ(counting_probe_calls, 1);
+    }
+
+    // A new device is probed in the next poll, whatever the value of the round counter is
+    for (int i = 0; i < 256; i++) {
+        CHECK_EQ(device_construct_add(&second, "hotplug_test,counting"), ERROR_NONE);
+        device_hotplug_register(&second);
+        counting_probe_calls = 0;
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+        CHECK_EQ(counting_probe_calls, 2);
+        device_hotplug_unregister(&second);
+        CHECK_EQ(device_remove(&second), ERROR_NONE);
+        CHECK_EQ(device_destruct(&second), ERROR_NONE);
+    }
+    CHECK_EQ(device_construct_add(&second, "hotplug_test,counting"), ERROR_NONE);
+    device_hotplug_register(&second);
+
+    // Registering twice doesn't probe twice
+    device_hotplug_register(&second);
+    counting_probe_calls = 0;
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    CHECK_EQ(counting_probe_calls, 2);
+
+    // An unregistered device isn't probed
+    device_hotplug_unregister(&first);
+    counting_probe_calls = 0;
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    CHECK_EQ(counting_probe_calls, 1);
+
+    device_hotplug_unregister(&second);
+    CHECK_EQ(device_remove(&second), ERROR_NONE);
+    CHECK_EQ(device_destruct(&second), ERROR_NONE);
+    CHECK_EQ(device_remove(&first), ERROR_NONE);
+    CHECK_EQ(device_destruct(&first), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&counting_driver), ERROR_NONE);
+}

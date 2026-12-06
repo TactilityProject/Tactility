@@ -76,14 +76,11 @@ public:
         if (!connection.connectSocket(parsed, client.timeoutMs)) {
             return HTTP_CLIENT_FAILURE_CONNECT;
         }
-        if (!connection.handshake(parsed, [&client] { return client.cancelled.load(); })) {
+        if (!connection.handshake(parsed, client.tlsVersion, [&client] { return client.cancelled.load(); })) {
             return connection.isCertificateRejected() ? HTTP_CLIENT_FAILURE_CERTIFICATE : HTTP_CLIENT_FAILURE_CONNECT;
         }
 
-        const bool defaultPort = parsed.port == (parsed.secure ? "443" : "80");
-        const bool ipv6 = parsed.host.find(':') != std::string::npos;
-        std::string request = std::string(wanted.method) + " " + parsed.path + " HTTP/1.1\r\nHost: " + (ipv6 ? "[" + parsed.host + "]" : parsed.host) +
-            (defaultPort ? "" : ":" + parsed.port) + "\r\nConnection: close\r\n";
+        std::string request = std::string(wanted.method) + " " + parsed.path + " HTTP/1.1\r\nHost: " + http_host_header(parsed) + "\r\nConnection: close\r\n";
         for (const auto& header : client.requestHeaders) {
             request.append(header.first).append(": ").append(header.second).append("\r\n");
         }

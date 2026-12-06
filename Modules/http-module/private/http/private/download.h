@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <http/client.h>
 #include <http/download.h>
 
 #include <tactility/concurrent/mutex.h>
@@ -69,7 +70,7 @@ inline void http_download_add_received(HttpDownloadLink* link, size_t bytes) {
 /** Implemented in download_esp.cpp (ESP_PLATFORM) or download_mock.cpp (otherwise). */
 HttpDownloadEvent http_download_run(
     const std::string& url,
-    const std::string& certPem,
+    const HttpClientConfig& config,
     const std::string& targetPath,
     HttpDownloadLink* link
 );

@@ -52,8 +52,26 @@ void HttpClient::clearResponseHeaders() {
 
 extern "C" {
 
+void http_client_config_init(HttpClientConfig* config) {
+    *config = {
+        .timeout_ms = 10000,
+        .certificate_pem = nullptr,
+        .tls_version = HTTP_TLS_VERSION_ANY,
+    };
+}
+
 HttpClient* http_client_alloc() {
     return new (std::nothrow) HttpClient();
+}
+
+HttpClient* http_client_alloc_with_config(const HttpClientConfig* config) {
+    auto* client = new (std::nothrow) HttpClient();
+    if (client != nullptr) {
+        client->timeoutMs = config->timeout_ms;
+        client->certificatePem = config->certificate_pem;
+        client->tlsVersion = config->tls_version;
+    }
+    return client;
 }
 
 void http_client_free(HttpClient* client) {

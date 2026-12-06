@@ -10,15 +10,12 @@ list(APPEND REQUIRES_LIST
 
 if (DEFINED ENV{ESP_IDF_VERSION})
     list(APPEND REQUIRES_LIST
-        esp_http_client
         esp_netif
         lwip
         mbedtls
     )
-    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*(download_posix|client_posix|posix_connection)\\.cpp$")
 else ()
     list(APPEND REQUIRES_LIST mbedtls)
-    list(FILTER SOURCE_FILES EXCLUDE REGEX ".*(download_esp|client_esp)\\.cpp$")
 endif ()
 
 tactility_add_module(http-module

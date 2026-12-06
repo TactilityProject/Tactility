@@ -5,14 +5,22 @@
 
 #include <psa/crypto.h>
 
+#include <tactility/memory.h>
+
 #include <algorithm>
 #include <cstdio>
+#include <memory>
+#include <new>
 #include <string>
+
+#include <sys/stat.h>
 
 namespace {
 
-constexpr uint32_t TIMEOUT_MS = 5000;
-constexpr size_t BUFFER_SIZE = 512;
+constexpr size_t SMALL_BUFFER_SIZE = 512;
+// Fewer and larger file writes on devices with plenty of memory
+constexpr size_t LARGE_BUFFER_SIZE = 16384;
+constexpr size_t LARGE_BUFFER_MIN_MEMORY = 2 * 1024 * 1024;
 
 // RAII: a file that's removed unless commit() renamed it onto the target path
 class TempFile {
@@ -39,17 +47,45 @@ public:
     bool commit(const std::string& targetPath) {
         const bool closed = fclose(file) == 0;
         file = nullptr;
-        if (!closed || rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+        if (!closed) {
             remove(tempPath.c_str());
             return false;
         }
+        if (rename(tempPath.c_str(), targetPath.c_str()) == 0) {
+            return true;
+        }
+        // FAT doesn't replace an existing file on rename. The current file is moved aside, so a failure can put it back.
+        // The backup gets a path that isn't in use, so no other file is replaced.
+        std::string backupPath;
+        struct stat backupStat;
+        for (int i = 0; i < 100; i++) {
+            const std::string candidate = targetPath + ".old" + (i == 0 ? "" : std::to_string(i));
+            if (stat(candidate.c_str(), &backupStat) != 0) {
+                backupPath = candidate;
+                break;
+            }
+        }
+        if (backupPath.empty()) {
+            remove(tempPath.c_str());
+            return false;
+        }
+        if (rename(targetPath.c_str(), backupPath.c_str()) != 0) {
+            remove(tempPath.c_str());
+            return false;
+        }
+        if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+            rename(backupPath.c_str(), targetPath.c_str());
+            remove(tempPath.c_str());
+            return false;
+        }
+        remove(backupPath.c_str());
         return true;
     }
 };
 
 }
 
-HttpDownloadEvent http_download_run(const std::string& url, const std::string& certPem, const std::string& targetPath, HttpDownloadLink* link) {
+HttpDownloadEvent http_download_run(const std::string& url, const HttpClientConfig& config, const std::string& targetPath, HttpDownloadLink* link) {
     if (http_download_is_cancelled(link)) {
         return http_download_make_cancelled_event();
     }
@@ -61,17 +97,22 @@ HttpDownloadEvent http_download_run(const std::string& url, const std::string& c
     if (psa_crypto_init() != PSA_SUCCESS) {
         return http_download_make_error_event("Failed to initialize crypto");
     }
-    HttpPosixConnection connection;
-    if (!connection.loadCertificate(certPem)) {
+    // The TLS session is too large for the stack of the download task
+    auto ownedConnection = std::unique_ptr<HttpPosixConnection>(new (std::nothrow) HttpPosixConnection());
+    if (ownedConnection == nullptr) {
+        return http_download_make_error_event("Out of memory");
+    }
+    HttpPosixConnection& connection = *ownedConnection;
+    if (!connection.loadCertificate(config.certificate_pem != nullptr ? config.certificate_pem : "")) {
         return http_download_make_error_event("Failed to parse certificate");
     }
-    if (!connection.connectSocket(parsedUrl, TIMEOUT_MS) || !connection.handshake(parsedUrl, [link] { return http_download_is_cancelled(link); })) {
+    if (!connection.connectSocket(parsedUrl, config.timeout_ms) || !connection.handshake(parsedUrl, config.tls_version, [link] { return http_download_is_cancelled(link); })) {
         return http_download_make_error_event("Failed to open connection");
     }
 
     const std::string request =
         "GET " + parsedUrl.path + " HTTP/1.1\r\n"
-        "Host: " + parsedUrl.host + "\r\n"
+        "Host: " + http_host_header(parsedUrl) + "\r\n"
         "User-Agent: Tactility\r\n"
         "Accept-Encoding: identity\r\n"
         "Connection: close\r\n"
@@ -134,7 +175,13 @@ HttpDownloadEvent http_download_run(const std::string& url, const std::string& c
         return http_download_make_error_event("Failed to open target file", statusCode);
     }
 
-    char buffer[BUFFER_SIZE];
+    const size_t bufferSize = memory_heap_total() + memory_external_total() > LARGE_BUFFER_MIN_MEMORY ? LARGE_BUFFER_SIZE : SMALL_BUFFER_SIZE;
+    constexpr MemoryPolicy bufferPolicy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    const std::unique_ptr<char, decltype(&memory_free)> ownedBuffer(static_cast<char*>(memory_alloc_with_policy(bufferSize, &bufferPolicy)), &memory_free);
+    if (ownedBuffer == nullptr) {
+        return http_download_make_error_event("Out of memory", statusCode);
+    }
+    char* buffer = ownedBuffer.get();
     bool cancelled = false;
     // Copies up to `count` body bytes to the file. A count of -1 copies until the server closes the connection.
     // @return an error message, or nullptr when the bytes were copied or the download was cancelled
@@ -144,7 +191,7 @@ HttpDownloadEvent http_download_run(const std::string& url, const std::string& c
                 cancelled = true;
                 return nullptr;
             }
-            const size_t wanted = (count < 0) ? sizeof(buffer) : std::min(sizeof(buffer), static_cast<size_t>(count));
+            const size_t wanted = (count < 0) ? bufferSize : std::min(bufferSize, static_cast<size_t>(count));
             const int received = connection.read(buffer, wanted);
             if (received < 0) {
                 return "Failed to read response data";

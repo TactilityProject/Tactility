@@ -36,6 +36,14 @@ enum GpsModel {
 /** @return a human-readable name for the model, e.g. "UBLOX8" or "Unknown" */
 const char* gps_model_to_string(enum GpsModel model);
 
+/** Configuration of a "tactility,gps-generic" device: a receiver on a UART */
+struct GpsUartConfig {
+    /** Baud rate of the receiver's UART */
+    uint32_t baud_rate;
+    /** The receiver model, GPS_MODEL_UNKNOWN to detect it */
+    enum GpsModel model;
+};
+
 /**
  * @brief Lifecycle state of a GPS_TYPE device.
  */

@@ -26,7 +26,7 @@ idf.py build                   # build firmware
 idf.py flash monitor            # flash and monitor
 ```
 
-Device IDs are the folder names under `Devices/` (e.g. `lilygo-tdeck`, `m5stack-cores3`, `cyd-2432s028r`).
+Device IDs are the folder names under `Devices/` (e.g. `lilygo-tdeck`, `m5stack-cores3`, `generic-esp32`).
 
 ### Windows: activating the ESP-IDF environment
 

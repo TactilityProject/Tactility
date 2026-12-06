@@ -185,6 +185,12 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/check-libstdcxx.py" "${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map"
         VERBATIM
     )
+
+    # Warns when the trusted root certificates (CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH) are old
+    add_custom_command(TARGET ${TACTILITY_ELF} POST_BUILD
+        COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/update-ca-bundle.py" --check
+        VERBATIM
+    )
 endif ()
 
 # Defined as regular project for PC and component for ESP
@@ -200,7 +206,6 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
         add_subdirectory(Drivers/networkmanager-module)
         add_subdirectory(Drivers/bluez-module)
     endif ()
-    add_subdirectory(Libraries/cJSON)
     add_subdirectory(Libraries/lv_screenshot)
     add_subdirectory(Libraries/QRCode)
     add_subdirectory(Libraries/minitar)
@@ -212,7 +217,6 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Modules/lodepng-module)
     add_subdirectory(Modules/nanopb-module)
     add_subdirectory(Modules/c-symbols-module)
-    add_subdirectory(Modules/cjson-module)
     add_subdirectory(Modules/cpp-symbols-module)
     add_subdirectory(Modules/crypt-module)
     add_subdirectory(Modules/development-module)
@@ -220,6 +224,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Modules/gps-module)
     add_subdirectory(Modules/graphics-module)
     add_subdirectory(Modules/http-module)
+    add_subdirectory(Modules/json-stream-module)
     add_subdirectory(Modules/localisation-module)
     add_subdirectory(Modules/location-module)
     add_subdirectory(Modules/mbedtls-module)
@@ -238,8 +243,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Modules/coreutils-module)
     add_subdirectory(Modules/app-posix-module)
     add_subdirectory(Modules/lvgl-window-manager-module)
-    add_subdirectory(Drivers/gps-generic-module)
-    add_subdirectory(Drivers/gps-meshtastic-module)
+    add_subdirectory(Drivers/gps-uart-module)
     add_subdirectory(Drivers/mock-drivers-module)
     # Kernel-only software aggregate; built on sim so its device-lifecycle behavior
     # is covered by Drivers/audio-stream-module/tests.
