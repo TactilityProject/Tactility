@@ -73,6 +73,8 @@ public:
         if (parsed.secure && !connection.loadCertificate(client.certificatePem != nullptr ? client.certificatePem : "")) {
             return HTTP_CLIENT_FAILURE_CERTIFICATE;
         }
+        // A cancellation also ends a wait for the server (the backend is the client's, the client outlives it)
+        connection.setCancelCheck([&client] { return client.cancelled.load(); });
         if (!connection.connectSocket(parsed, client.timeoutMs)) {
             return HTTP_CLIENT_FAILURE_CONNECT;
         }

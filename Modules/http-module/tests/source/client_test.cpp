@@ -5,8 +5,15 @@
 #include <http/private/http_parsing.h>
 #include <http/server.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <chrono>
 #include <iterator>
 #include <string>
+#include <thread>
 
 TEST_CASE("http_parse_url accepts http and https") {
     HttpUrl url;
@@ -150,4 +157,34 @@ TEST_CASE("http_client_send sends the method and body") {
     http_client_free(client);
     http_server_stop(server);
     http_server_free(server);
+}
+
+TEST_CASE("http_client_cancel ends a wait for a server that doesn't answer") {
+    // A server that accepts the connection and never sends anything
+    const int listener = socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(listener >= 0);
+    sockaddr_in address {};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    socklen_t length = sizeof(address);
+    REQUIRE(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+    REQUIRE(listen(listener, 1) == 0);
+    const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/";
+
+    HttpClient* client = http_client_alloc();
+    http_client_set_timeout(client, 10000);
+    std::thread canceller([client] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        http_client_cancel(client);
+    });
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_EQ(http_client_send(client, "GET", url.c_str(), nullptr, 0), ERROR_RESOURCE);
+    const auto waited = std::chrono::steady_clock::now() - start;
+    canceller.join();
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_CANCELLED);
+    // Well before the 10 s timeout
+    CHECK(waited < std::chrono::milliseconds(2000));
+    http_client_free(client);
+    close(listener);
 }

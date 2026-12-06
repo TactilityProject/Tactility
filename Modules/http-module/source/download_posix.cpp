@@ -106,6 +106,7 @@ HttpDownloadEvent http_download_run(const std::string& url, const HttpClientConf
     if (!connection.loadCertificate(config.certificate_pem != nullptr ? config.certificate_pem : "")) {
         return http_download_make_error_event("Failed to parse certificate");
     }
+    connection.setCancelCheck([link] { return http_download_is_cancelled(link); });
     if (!connection.connectSocket(parsedUrl, config.timeout_ms) || !connection.handshake(parsedUrl, config.tls_version, [link] { return http_download_is_cancelled(link); })) {
         return http_download_make_error_event("Failed to open connection");
     }
