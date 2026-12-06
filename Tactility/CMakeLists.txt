@@ -43,6 +43,7 @@ list(APPEND REQUIRES_LIST
     json-stream-module
     localisation-module
     location-module
+    miniz-module
     mbedtls-module
     mesh-module
     mesh-meshcore-module

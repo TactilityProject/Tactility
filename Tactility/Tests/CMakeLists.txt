@@ -89,6 +89,7 @@ target_link_libraries(TactilityTests PRIVATE
     json-stream-module
     localisation-module
     location-module
+    miniz-module
     mbedtls-module
     mesh-module
     notification-module

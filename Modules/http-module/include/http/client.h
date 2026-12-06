@@ -7,8 +7,12 @@
  * All calls block and belong on one task, except http_client_cancel().
  * HTTPS servers are verified against the trusted root certificates of the platform: the certificate bundle on ESP32,
  * the system certificates on the simulator. http_client_set_certificate() replaces them with one root certificate.
- * Redirects are not followed: read the "location" header and send again. What is sent then is up to the caller: after
- * 301, 302 or 303 a GET without a body is customary, while 307 and 308 ask for the same method and body.
+ * Redirects are not followed unless http_client_set_max_redirects() allows it. Otherwise read the "location" header and
+ * send again. What is sent then is up to the caller: after 301, 302 or 303 a GET without a body is customary, while
+ * 307 and 308 ask for the same method and body.
+ * A connection stays open once its response was read to the end, and the next request to the same server uses it
+ * again (no new TCP and TLS handshake). The server may close it in the meantime: the client then connects again.
+ * http_client_disconnect() closes it.
  */
 
 #include <tactility/error.h>
@@ -31,6 +35,8 @@ enum HttpClientFailure {
     HTTP_CLIENT_FAILURE_MEMORY,
     HTTP_CLIENT_FAILURE_NOT_OPEN, // there is no open response to read
     HTTP_CLIENT_FAILURE_REQUEST, // not a supported method, or a body without data
+    HTTP_CLIENT_FAILURE_TIMEOUT, // the server did not answer in time: the request is still open, see http_client_resume()
+    HTTP_CLIENT_FAILURE_REDIRECT, // too many redirects, a redirect without a valid location, or a redirect from https to http
 };
 
 /** The TLS versions that HTTPS connections may use */
@@ -76,8 +82,33 @@ void http_client_free(struct HttpClient* client);
  */
 error_t http_client_set_header(struct HttpClient* client, const char* name, const char* value);
 
-/** The time to wait for the server per step (connect, read, write). The default is 10 seconds. */
+/**
+ * Removes a header that http_client_set_header() set, so that the requests that follow don't send it. Unknown names are ignored.
+ * @param[in] name case-insensitive
+ */
+void http_client_remove_header(struct HttpClient* client, const char* name);
+
+/** The time to wait for the server per step (connect, read, write). The default is 10 seconds. Also applies to an open response. */
 void http_client_set_timeout(struct HttpClient* client, uint32_t timeout_ms);
+
+/**
+ * The time to wait for the server once connected: for the status and headers after the request was sent, and for each
+ * part of the body. 0 (the default) uses the timeout of http_client_set_timeout(). A shorter time lets a caller that
+ * waits for a slow server look at other things in between, and then wait on with http_client_resume() or http_client_read().
+ */
+void http_client_set_read_timeout(struct HttpClient* client, uint32_t timeout_ms);
+
+/**
+ * Follows redirects (301, 302, 303, 307 and 308) up to this many times within http_client_send(). The default is 0:
+ * the response with the redirect is returned as it is.
+ * After 301, 302 and 303 the request is sent again as a GET without a body (HEAD stays HEAD); 307 and 308 repeat the method and the body.
+ * Headers that identify the user (Authorization, Cookie, Proxy-Authorization) are not sent to another server.
+ * A redirect from https to http is refused (HTTP_CLIENT_FAILURE_REDIRECT).
+ */
+void http_client_set_max_redirects(struct HttpClient* client, uint32_t count);
+
+/** @return the URL of the open response: the one of the last request, after the redirects that were followed. Valid until the next send, close or free. */
+const char* http_client_get_url(struct HttpClient* client);
 
 /**
  * Verifies the servers of the requests that follow with one root certificate instead of the trusted roots of the platform.
@@ -94,6 +125,8 @@ void http_client_set_certificate(struct HttpClient* client, const char* certific
  * @retval ERROR_NONE a response arrived
  * @retval ERROR_INVALID_ARGUMENT the method, URL or body is not valid
  * @retval ERROR_RESOURCE the request failed, see http_client_get_failure()
+ * @retval ERROR_TIMEOUT the request was sent, but the status and headers did not arrive in time. The request is
+ * still open (http_client_get_failure() is HTTP_CLIENT_FAILURE_TIMEOUT): http_client_resume() waits on, http_client_close() gives up.
  */
 error_t http_client_send(struct HttpClient* client, const char* method, const char* url, const void* body, size_t body_size);
 
@@ -103,8 +136,18 @@ error_t http_client_send(struct HttpClient* client, const char* method, const ch
  * @retval ERROR_NONE a response arrived
  * @retval ERROR_INVALID_ARGUMENT the URL is not valid
  * @retval ERROR_RESOURCE the request failed, see http_client_get_failure()
+ * @retval ERROR_TIMEOUT see http_client_send()
  */
 error_t http_client_open(struct HttpClient* client, const char* url);
+
+/**
+ * Waits on for the status and headers of a request that http_client_send() answered with ERROR_TIMEOUT, for another read timeout.
+ * @retval ERROR_NONE a response arrived
+ * @retval ERROR_TIMEOUT it did not arrive yet, the request is still open
+ * @retval ERROR_RESOURCE the request failed, see http_client_get_failure()
+ * @retval ERROR_INVALID_STATE no request is waiting for its response
+ */
+error_t http_client_resume(struct HttpClient* client);
 
 /** @return the status code of the open response, or 0 */
 int http_client_get_status_code(struct HttpClient* client);
@@ -120,7 +163,8 @@ const char* http_client_get_header(struct HttpClient* client, const char* name);
 
 /**
  * Reads the next part of the body, without any chunked transfer encoding.
- * @return the number of bytes read, 0 at the end of the body, or -1 on failure (including a body that ended early)
+ * @return the number of bytes read, 0 at the end of the body, or -1 on failure (including a body that ended early).
+ * With the failure HTTP_CLIENT_FAILURE_TIMEOUT the server was too slow, and the response is still open: call again to wait on.
  */
 int http_client_read(struct HttpClient* client, void* buffer, size_t size);
 
@@ -137,8 +181,14 @@ void http_client_cancel(struct HttpClient* client);
 /** Clears a cancellation, so that the client can be used again */
 void http_client_reset(struct HttpClient* client);
 
-/** Closes the connection of the open response. Request headers are kept. */
+/**
+ * Ends the open response. A connection whose response was read to the end stays open for the next request,
+ * otherwise it is closed. Request headers are kept.
+ */
 void http_client_close(struct HttpClient* client);
+
+/** Ends the open response and closes the connection, also one that was kept for the next request. Request headers are kept. */
+void http_client_disconnect(struct HttpClient* client);
 
 #ifdef __cplusplus
 }

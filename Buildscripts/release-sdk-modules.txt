@@ -9,6 +9,7 @@ localisation-module
 location-module
 lvgl-module
 lvgl-window-manager-module
+miniz-module
 service-module
 sound-module
 graphics-module

@@ -23,16 +23,38 @@ struct HttpClientRequest {
     bool needsLength() const { return bodySize > 0 || method == "POST" || method == "PUT" || method == "PATCH"; }
 };
 
-/** The platform's part of an HttpClient: one request and its response */
+/** What a backend says about a response that it can't give yet */
+constexpr int HTTP_CLIENT_READ_TIMEOUT = -2;
+
+/**
+ * The platform's part of an HttpClient: a connection, and the request and response on it.
+ * A backend can serve one request after the other (keep-alive) when reusable() is true after a response.
+ */
 class HttpClientBackend {
 public:
     virtual ~HttpClientBackend() = default;
 
-    /** Sends the request and fills in the status code, content length and response headers */
-    virtual HttpClientFailure open(struct HttpClient& client, const HttpClientRequest& request) = 0;
+    /**
+     * Sends the request and waits for the status and headers (fills in the status code, content length and response headers).
+     * @param reuse the backend served a request before and the connection is meant to be used again: no connect and no handshake.
+     * HTTP_CLIENT_FAILURE_TIMEOUT: the request is sent but the head is not complete, continue with resume().
+     * HTTP_CLIENT_FAILURE_CONNECT with reused set to true and nothing received: the server closed the idle connection.
+     */
+    virtual HttpClientFailure open(struct HttpClient& client, const HttpClientRequest& request, bool reuse) = 0;
 
-    /** See http_client_read() */
+    /** Waits on for the head of a response after open() returned HTTP_CLIENT_FAILURE_TIMEOUT */
+    virtual HttpClientFailure resume(struct HttpClient& client) = 0;
+
+    /**
+     * See http_client_read(). Returns HTTP_CLIENT_READ_TIMEOUT when the server was too slow: the state is kept, and read() can be called again.
+     */
     virtual int read(struct HttpClient& client, void* buffer, size_t size) = 0;
+
+    /** Whether the response was read to the end and the server keeps the connection open, so that another request can use it */
+    virtual bool reusable() const = 0;
+
+    /** Whether the server has closed the connection (or sent data nobody asked for) while it was idle */
+    virtual bool isStale() = 0;
 };
 
 using HttpHeaders = tt::std::vector<std::pair<tt::std::string, tt::std::string>>;
@@ -49,6 +71,24 @@ struct HttpClient {
     int statusCode = 0;
     int64_t contentLength = -1;
     uint32_t timeoutMs = 10000;
+    /** The wait for the server once connected, 0 for timeoutMs */
+    uint32_t readTimeoutMs = 0;
+    uint32_t maxRedirects = 0;
+    /** The URL of the last request */
+    std::string currentUrl;
+    /** A backend whose response was read to the end, with the scheme, host and port that it is connected to ("https://host:443") */
+    std::unique_ptr<HttpClientBackend> idleBackend;
+    std::string idleOrigin;
+    /** The scheme, host and port of the connection of the last request */
+    std::string currentOrigin;
+    /** The request is sent and its head is not complete: http_client_resume() waits on */
+    bool waitingForHead = false;
+    /** The request that redirects repeat: the method and, for 307 and 308, the body (copied, as the caller's copy is only valid during the call) */
+    std::string redirectMethod;
+    std::string redirectBody;
+    uint32_t redirectsLeft = 0;
+    /** The request goes to another server than the one that the caller chose: no headers that identify the user */
+    bool crossOrigin = false;
     /** NULL for the trusted roots of the platform */
     const char* certificatePem = nullptr;
     HttpTlsVersion tlsVersion = HTTP_TLS_VERSION_ANY;
@@ -59,6 +99,9 @@ struct HttpClient {
     void addResponseHeader(const std::string& name, const std::string& value);
 
     void clearResponseHeaders();
+
+    /** The wait for the server once connected */
+    uint32_t effectiveReadTimeoutMs() const { return readTimeoutMs != 0 ? readTimeoutMs : timeoutMs; }
 };
 
 /** Implemented per platform */

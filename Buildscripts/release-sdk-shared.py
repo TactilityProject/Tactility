@@ -69,6 +69,10 @@ MODULE_EXTRA_MAPPINGS = {
         {'src': 'Libraries/json-stream/include/json/*.h', 'dst': 'Modules/json-stream-module/include/json/'},
         {'src': 'Libraries/json-stream/LICENSE', 'dst': 'Modules/json-stream-module/LICENSE-json-stream.txt'},
     ],
+    'miniz-module': [
+        {'src': 'Libraries/miniz/miniz/miniz*.h', 'dst': 'Modules/miniz-module/include/'},
+        {'src': 'Libraries/miniz/miniz/LICENSE', 'dst': 'Modules/miniz-module/LICENSE-miniz.txt'},
+    ],
     'nanopb-module': [
         {'src': 'Libraries/nanopb/pb*.h', 'dst': 'Modules/nanopb-module/include/'},
         {'src': 'Libraries/nanopb/LICENSE.txt', 'dst': 'Modules/nanopb-module/LICENSE-nanopb.txt'},

@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstdlib>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -37,6 +38,74 @@ bool http_parse_https_url(const std::string& url, HttpUrl& out) {
         return false;
     }
     out = parsed;
+    return true;
+}
+
+bool http_resolve_url(const HttpUrl& base, const std::string& location, std::string& out) {
+    const std::string origin = std::string(base.secure ? "https://" : "http://") + http_host_header(base);
+    std::string result;
+    // Another scheme ("ftp://", "mailto:x") is not a path
+    const auto schemeEnd = location.find("://");
+    if (schemeEnd != std::string::npos && schemeEnd < location.find_first_of("/?#") && location.compare(0, 7, "http://") != 0 && location.compare(0, 8, "https://") != 0) {
+        return false;
+    }
+    if (location.compare(0, 8, "https://") == 0 || location.compare(0, 7, "http://") == 0) {
+        result = location;
+    } else if (location.compare(0, 2, "//") == 0) {
+        result = std::string(base.secure ? "https:" : "http:") + location;
+    } else if (!location.empty() && location[0] == '/') {
+        result = origin + location;
+    } else if (!location.empty() && location[0] == '?') {
+        const auto query = base.path.find('?');
+        result = origin + base.path.substr(0, query) + location;
+    } else if (!location.empty()) {
+        // Relative to the directory of the path (without the query)
+        std::string directory = base.path.substr(0, base.path.find('?'));
+        directory.erase(directory.rfind('/') + 1);
+        std::string path = directory + location;
+        // Remove "." and ".." segments, only in the path part
+        const auto queryStart = path.find('?');
+        const std::string query = queryStart == std::string::npos ? "" : path.substr(queryStart);
+        path = path.substr(0, queryStart);
+        std::vector<std::string> segments;
+        bool endsWithSlash = false;
+        size_t position = 1;
+        while (position <= path.size()) {
+            auto end = path.find('/', position);
+            if (end == std::string::npos) {
+                end = path.size();
+            }
+            const std::string segment = path.substr(position, end - position);
+            endsWithSlash = end == path.size() ? (segment.empty() || segment == "." || segment == "..") : false;
+            if (segment == "..") {
+                if (!segments.empty()) {
+                    segments.pop_back();
+                }
+            } else if (segment != "." && !segment.empty()) {
+                segments.push_back(segment);
+            }
+            position = end + 1;
+        }
+        std::string normalized;
+        for (const auto& segment : segments) {
+            normalized += "/" + segment;
+        }
+        if (normalized.empty() || endsWithSlash) {
+            normalized += "/";
+        }
+        result = origin + normalized + query;
+    } else {
+        return false;
+    }
+    const auto fragment = result.find('#');
+    if (fragment != std::string::npos) {
+        result.erase(fragment);
+    }
+    HttpUrl parsed;
+    if (!http_parse_url(result, parsed)) {
+        return false;
+    }
+    out = result;
     return true;
 }
 
