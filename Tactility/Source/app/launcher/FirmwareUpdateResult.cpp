@@ -1,8 +1,8 @@
 #include <Tactility/app/launcher/FirmwareUpdateResult.h>
 
-#include <Tactility/app/alertdialog/AlertDialog.h>
-
+#include <lvgl_window_manager/dialog.h>
 #include <localisation/tr.h>
+#include <tactility/log.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/firmware/firmware.h>
@@ -13,7 +13,7 @@ namespace tt::app::launcher {
 
 namespace {
 
-std::atomic<uint32_t> dialogId { 0 };
+constexpr auto* TAG = "FirmwareUpdateResult";
 
 struct BootCompletedState {
     Mutex mutex {};
@@ -67,15 +67,19 @@ void showFirmwareUpdateResult(uint32_t launcherInstanceId) {
     if (ops->take_update_result(ctx, &result) != ERROR_NONE) {
         return;
     }
+    const char* message = nullptr;
     if (result == FIRMWARE_UPDATE_RESULT_SUCCEEDED) {
-        dialogId = alertdialog::start(launcherInstanceId, tr("Firmware update"), tr("The firmware was updated successfully."));
+        message = tr("The firmware was updated successfully.");
     } else if (result == FIRMWARE_UPDATE_RESULT_FAILED) {
-        dialogId = alertdialog::start(launcherInstanceId, tr("Firmware update"), tr("The new firmware failed to start, so the previous firmware was restored."));
+        message = tr("The new firmware failed to start, so the previous firmware was restored.");
+    } else {
+        return;
     }
-}
-
-bool isFirmwareUpdateResultDialog(uint32_t launchId) {
-    return launchId != 0 && launchId == dialogId;
+    const char* const buttons[] = { tr("OK") };
+    const error_t error = window_manager_alert_dialog(launcherInstanceId, tr("Firmware update"), message, buttons, 1, nullptr, nullptr);
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Failed to show the update result: %s", error_to_string(error));
+    }
 }
 
 }

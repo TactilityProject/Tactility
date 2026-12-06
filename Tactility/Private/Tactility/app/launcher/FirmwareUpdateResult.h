@@ -19,11 +19,8 @@ void setBootCompletedListener(TaskEventGroup* group, uint32_t bit);
  * Shows a dialog when a firmware update was activated before this boot: it says whether the device runs the new
  * firmware or the previous one was restored. Call after the system finished booting (see isBootCompleted()),
  * once the launcher's window exists.
- * @param[in] launcherInstanceId the launcher, which receives the result of the dialog
+ * @param[in] launcherInstanceId the launcher, over which the window manager shows the dialog
  */
 void showFirmwareUpdateResult(uint32_t launcherInstanceId);
-
-/** @return true when the result of the dialog of showFirmwareUpdateResult() has this launch id */
-bool isFirmwareUpdateResultDialog(uint32_t launchId);
 
 }

@@ -390,12 +390,8 @@ int32_t appMain(int argc, char* argv[]) {
                 shouldClose = true;
                 break;
             }
-            if (event.type == APP_EVENT_RESULT && isFirmwareUpdateResultDialog(event.result.launch_id)) {
-                app_manager_stop(event.result.launch_id);
-                continue;
-            }
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
-            // The other child that the launcher starts is the touch calibration. The auto start runs again to check the result
+            // The launcher only starts a child for the touch calibration. The auto start runs again to check the result
             if (event.type == APP_EVENT_RESULT) {
                 app_manager_stop(event.result.launch_id);
                 // A cancelled or failed calibration starts again. The result is 0 when it was applied
