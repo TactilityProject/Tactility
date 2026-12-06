@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/firmware/esp32_system_firmware.h>
 
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/error_esp32.h>
+#include <tactility/file_ops.h>
 #include <tactility/firmware/firmware.h>
 #include <tactility/log.h>
 #include <tactility/system_event.h>
@@ -63,7 +65,35 @@ void readLayoutId() {
     }
 }
 
-bool storeActivatedTarget(const char* label) {
+/**
+ * Runs work on the file operations task and waits for it. Flash can't be written from a task with its stack in
+ * external memory (an app task, for example), and the file operations task has its stack in internal memory.
+ */
+template <typename Work>
+bool runOnFileOperationsTask(Work work) {
+    struct Job {
+        Work* work;
+    } job { &work };
+    const auto run = [](void* context) { (*static_cast<Job*>(context)->work)(); };
+    if (file_ops_is_worker()) {
+        run(&job);
+        return true;
+    }
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool done = false;
+    file_ops_tag(&subscription, "firmware");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        // The work lives on this stack, so it has to finish before returning
+        done = file_ops_queue(run, &job, &subscription) == ERROR_NONE && file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return done;
+}
+
+bool storeActivatedTargetNow(const char* label) {
     nvs_handle_t handle;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
         return false;
@@ -73,7 +103,12 @@ bool storeActivatedTarget(const char* label) {
     return stored;
 }
 
-esp_err_t clearActivatedTarget() {
+bool storeActivatedTarget(const char* label) {
+    bool stored = false;
+    return runOnFileOperationsTask([&] { stored = storeActivatedTargetNow(label); }) && stored;
+}
+
+esp_err_t clearActivatedTargetNow() {
     nvs_handle_t handle;
     esp_err_t result = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (result != ESP_OK) {
@@ -85,6 +120,11 @@ esp_err_t clearActivatedTarget() {
     }
     nvs_close(handle);
     return result;
+}
+
+esp_err_t clearActivatedTarget() {
+    esp_err_t result = ESP_FAIL;
+    return runOnFileOperationsTask([&] { result = clearActivatedTargetNow(); }) ? result : ESP_FAIL;
 }
 
 /** Compares the partition that an earlier activate() chose with the one that runs now */
