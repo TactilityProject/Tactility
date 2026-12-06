@@ -39,6 +39,16 @@ struct FirmwareLayout {
     char layout_id[33];
 };
 
+/** What happened to the update that was activated before the last restart */
+enum FirmwareUpdateResult {
+    /** No update was activated, or its result was reported already */
+    FIRMWARE_UPDATE_RESULT_NONE,
+    /** The device runs the activated update */
+    FIRMWARE_UPDATE_RESULT_SUCCEEDED,
+    /** The activated update didn't start (or didn't keep running) and the previous firmware runs again */
+    FIRMWARE_UPDATE_RESULT_FAILED
+};
+
 struct FirmwareUpdateRequest {
     size_t image_size;
     uint32_t flags;
@@ -90,6 +100,14 @@ struct FirmwareOps {
      * @return ERROR_NONE on success, or an error code
      */
     error_t (*get_layout)(void* ctx, struct FirmwareLayout* layout);
+
+    /**
+     * Get the result of the update that was activated before the last restart, and forget it, so it's reported once.
+     * A success is only reported once the update is kept, so call this after the system finished booting.
+     * Optional: NULL when the firmware can't tell. Added after the other operations, so code that was built before it never calls it.
+     * @return ERROR_NONE on success, or an error code
+     */
+    error_t (*take_update_result)(void* ctx, enum FirmwareUpdateResult* result);
 };
 
 /** The id of the firmware that the device runs: writing it updates the operating system */

@@ -34,6 +34,7 @@
 #include <Tactility/TactilityPrivate.h>
 #include <Tactility/app/boot/BootScreen.h>
 #include <Tactility/app/boot/BootScripts.h>
+#include <Tactility/app/launcher/FirmwareUpdateResult.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 #include <Tactility/file/File.h>
 #include <generated_assets.h>
@@ -385,13 +386,15 @@ void waitForInputAndReboot() {
     reboot();
 }
 
-void startNextApp() {
+/** @return the instance id of the launcher, 0 when it didn't start */
+uint32_t startNextApp() {
     auto launcher_app_id = getLauncherAppId();
     uint32_t launcher_instance_id = 0;
     AppStartContext context;
     if (app_start_context_from_id(launcher_app_id.c_str(), &context) == ERROR_NONE) {
         app_start_with_context(&context, &launcher_instance_id);
     }
+    return launcher_instance_id;
 }
 
 #ifdef CONFIG_TT_VIBRATION_ON_BOOT
@@ -568,12 +571,17 @@ bool bootInit(TickType_t startTime) {
     // The logo is shown at least this long, also while LVGL shows it
     waitForMinimalSplashDuration(startTime);
 
-    startNextApp();
+    const uint32_t launcher_instance_id = startNextApp();
 
     // This event will likely block as other systems are initialized
     // e.g. Wi-Fi reads AP configs from SD card
     LOG_I(TAG, "Publish event");
     system_event_emit(KERNEL_EVENT_BOOT_COMPLETED, nullptr, 0);
+
+    // After the event, as the update is only kept once the boot completed
+    if (launcher_instance_id != 0) {
+        launcher::showFirmwareUpdateResult(launcher_instance_id);
+    }
 
     return true;
 }

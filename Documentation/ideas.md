@@ -9,6 +9,7 @@
 
 ## Medium Priority
 
+- OTA update: after reboot, show an alert dialog about the firmware being succesfully installed or not
 - ripple animation on startup logo?
 - Maps should work on desktop and simulator targets too
 - Track application and kernel module alloc via wrapping
