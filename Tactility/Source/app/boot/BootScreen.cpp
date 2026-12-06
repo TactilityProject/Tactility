@@ -104,6 +104,10 @@ bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
     if (target == nullptr || bootLogo.data == nullptr) {
         return false;
     }
+    // Every frame of the animation would be a visible refresh on these displays, so they show the logo as it is
+    if (display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH) || display_get_color_format(display) == DISPLAY_COLOR_FORMAT_MONOCHROME) {
+        return show(bootLogo, {});
+    }
 
     auto* new_ripple = new Ripple();
     const unsigned error = lodepng_decode32(&new_ripple->logo.rgba, &new_ripple->logo.width, &new_ripple->logo.height, bootLogo.data, bootLogo.size);
