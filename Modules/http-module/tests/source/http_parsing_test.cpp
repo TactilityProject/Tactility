@@ -96,3 +96,46 @@ TEST_CASE("http_is_valid_header_name accepts tokens only") {
     CHECK_FALSE(http_is_valid_header_name("X(Test)"));
     CHECK_FALSE(http_is_valid_header_name("X=Test"));
 }
+
+TEST_CASE("http_resolve_url resolves a Location against the request URL") {
+    HttpUrl base;
+    REQUIRE(http_parse_url("https://example.org:8443/a/b/c.json?x=1", base));
+    std::string out;
+    REQUIRE(http_resolve_url(base, "https://other.example/z#frag", out));
+    CHECK_EQ(out, "https://other.example/z");
+    REQUIRE(http_resolve_url(base, "//cdn.example/f", out));
+    CHECK_EQ(out, "https://cdn.example/f");
+    REQUIRE(http_resolve_url(base, "/root?y=2", out));
+    CHECK_EQ(out, "https://example.org:8443/root?y=2");
+    REQUIRE(http_resolve_url(base, "d.json", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/d.json");
+    REQUIRE(http_resolve_url(base, "../up.json?z=3", out));
+    CHECK_EQ(out, "https://example.org:8443/a/up.json?z=3");
+    REQUIRE(http_resolve_url(base, "../../../way/up/", out));
+    CHECK_EQ(out, "https://example.org:8443/way/up/");
+    REQUIRE(http_resolve_url(base, "./", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/");
+    REQUIRE(http_resolve_url(base, "?only=query", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/c.json?only=query");
+    REQUIRE(http_resolve_url(base, "x#a/../y", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/x");
+    REQUIRE(http_resolve_url(base, "#frag", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/c.json?x=1");
+    REQUIRE(http_resolve_url(base, "d//e", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/d//e");
+    REQUIRE(http_resolve_url(base, "..", out));
+    CHECK_EQ(out, "https://example.org:8443/a/");
+    REQUIRE(http_resolve_url(base, "dir/item:x", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/dir/item:x");
+}
+
+TEST_CASE("http_resolve_url rejects what is not an http or https URL") {
+    HttpUrl base;
+    REQUIRE(http_parse_url("http://example.org/a", base));
+    std::string out;
+    CHECK_FALSE(http_resolve_url(base, "", out));
+    CHECK_FALSE(http_resolve_url(base, "ftp://example.org/", out));
+    CHECK_FALSE(http_resolve_url(base, "mailto:x", out));
+    CHECK_FALSE(http_resolve_url(base, "/a b", out));
+    CHECK_FALSE(http_resolve_url(base, "/a\r\nHost: x", out));
+}

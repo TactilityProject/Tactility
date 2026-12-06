@@ -16,7 +16,6 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_vfs.h>
-#include <miniz.h>
 #include <nvs_flash.h>
 #include <sys/errno.h>
 
@@ -227,17 +226,6 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(i2s_channel_reconfig_std_clock),
     DEFINE_MODULE_SYMBOL(i2s_channel_reconfig_std_slot),
     DEFINE_MODULE_SYMBOL(i2s_channel_reconfig_std_gpio),
-    // miniz.h
-    DEFINE_MODULE_SYMBOL(tinfl_decompress),
-    DEFINE_MODULE_SYMBOL(tinfl_decompress_mem_to_callback),
-    DEFINE_MODULE_SYMBOL(tinfl_decompress_mem_to_mem),
-    DEFINE_MODULE_SYMBOL(tdefl_init),
-    DEFINE_MODULE_SYMBOL(tdefl_compress),
-    DEFINE_MODULE_SYMBOL(tdefl_compress_buffer),
-    DEFINE_MODULE_SYMBOL(tdefl_compress_mem_to_mem),
-    DEFINE_MODULE_SYMBOL(tdefl_compress_mem_to_output),
-    DEFINE_MODULE_SYMBOL(tdefl_get_adler32),
-    DEFINE_MODULE_SYMBOL(tdefl_get_prev_return_status),
     // ledc
     DEFINE_MODULE_SYMBOL(ledc_update_duty),
     DEFINE_MODULE_SYMBOL(ledc_set_freq),

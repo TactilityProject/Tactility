@@ -34,6 +34,7 @@
 #include <Tactility/TactilityPrivate.h>
 #include <Tactility/app/boot/BootScreen.h>
 #include <Tactility/app/boot/BootScripts.h>
+#include <Tactility/app/launcher/FirmwareUpdateResult.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 #include <Tactility/file/File.h>
 #include <generated_assets.h>
@@ -451,12 +452,12 @@ bool bootInit(TickType_t startTime) {
             const auto logo_start_time = get_millis();
             auto& lvgl_logo = lvglLogo();
             const BootLogo custom_logo = loadCustomLogo(lvgl_logo.customData);
-            if (custom_logo.data != nullptr && screen.show(custom_logo, {})) {
+            if (custom_logo.data != nullptr && screen.startLogoRipple(custom_logo)) {
                 lvgl_logo.logo = custom_logo;
             } else {
                 lvgl_logo.customData.reset();
                 lvgl_logo.logo = getLogo(screen);
-                screen.show(lvgl_logo.logo, {});
+                screen.startLogoRipple(lvgl_logo.logo);
             }
             const auto logo_duration = get_millis() - logo_start_time;
             if (custom_logo.data != nullptr && logo_duration > 500) {
@@ -574,6 +575,9 @@ bool bootInit(TickType_t startTime) {
     // e.g. Wi-Fi reads AP configs from SD card
     LOG_I(TAG, "Publish event");
     system_event_emit(KERNEL_EVENT_BOOT_COMPLETED, nullptr, 0);
+
+    // After the event, as a firmware update is only kept once the boot completed
+    launcher::setBootCompleted();
 
     return true;
 }

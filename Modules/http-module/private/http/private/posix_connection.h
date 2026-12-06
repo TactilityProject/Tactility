@@ -31,7 +31,12 @@ class HttpPosixConnection {
     /** Asked while waiting for the server, so that a cancellation ends the wait */
     std::function<bool()> isCancelled;
 
-    /** @return the number of bytes read, 0 when the server closed the connection, or -1 on an error */
+    /** Whether the last receive() ended because the server was too slow */
+    bool receiveTimedOut = false;
+    /** Whether the last waitReadable() ran out of time */
+    bool waitTimedOut = false;
+
+    /** @return the number of bytes read, 0 when the server closed the connection, or -1 on an error or a timeout (see timedOut()) */
     int receive(char* buffer, size_t size);
 
 public:
@@ -51,6 +56,9 @@ public:
 
     bool connectSocket(const HttpUrl& url, uint32_t timeoutMs);
 
+    /** Changes the longest wait for a write of the open connection */
+    void setWriteTimeout(uint32_t timeoutMs);
+
     bool handshake(const HttpUrl& url, HttpTlsVersion tlsVersion, const std::function<bool()>& isCancelled);
 
     /** True when the handshake failed because the server's certificate could not be verified */
@@ -58,11 +66,29 @@ public:
 
     bool writeAll(const std::string& data);
 
-    /** @return the number of bytes read, 0 when the server closed the connection, or -1 on an error */
+    /**
+     * @return the number of bytes read, 0 when the server closed the connection, or -1 on an error or a timeout (see timedOut()).
+     * After a timeout the connection can be read again.
+     */
     int read(char* buffer, size_t size);
 
-    /** Reads a line that ends with CRLF, without the CRLF */
+    /**
+     * Reads a line that ends with CRLF, without the CRLF. After a timeout (see timedOut()) the bytes of the line that
+     * arrived are kept, and the next call goes on with the line.
+     */
     bool readLine(std::string& line);
+
+    /** Whether bytes were received that readLine() has not returned yet */
+    bool hasBufferedData() const { return !pending.empty(); }
+
+    /** Whether the last read() or readLine() failed because the server was too slow, not because the connection broke */
+    bool timedOut() const { return receiveTimedOut; }
+
+    /** Changes the longest wait for data from the server, also while the connection is open */
+    void setTimeout(uint32_t timeout) { timeoutMs = timeout; }
+
+    /** Whether an idle connection can no longer be used: the server closed it, or sent data that nobody asked for */
+    bool isStale();
 
     /** Waits until the socket has data, in steps that look for a cancellation (setCancelCheck). */
     enum class Wait { Ready, TimedOut, Cancelled };
