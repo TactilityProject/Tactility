@@ -19,14 +19,24 @@ def get_driver_mappings(driver_name):
         {'src': f'build/esp-idf/{driver_name}/lib{driver_name}.a', 'dst': f'Drivers/{driver_name}/binary/lib{driver_name}.a'},
     ]
 
-def create_module_cmakelists(module_name):
+def create_module_cmakelists(module_name, requires=()):
+    include_dirs = '"include"'
+    lvgl = ''
+    # LVGL is only available to apps that require lvgl-module
+    if module_name == 'lvgl-module':
+        include_dirs += ' "../../Libraries/lvgl/include"'
+        lvgl = dedent('''
+        add_prebuilt_library(lvgl "../../Libraries/lvgl/binary/liblvgl.a")
+        target_link_libraries(${COMPONENT_LIB} INTERFACE lvgl)
+        ''')
+    requires_line = f"\n        REQUIRES {' '.join(requires)}" if requires else ''
     return dedent(f'''
     cmake_minimum_required(VERSION 3.20)
     idf_component_register(
-        INCLUDE_DIRS "include"
+        INCLUDE_DIRS {include_dirs}{requires_line}
     )
     add_prebuilt_library({module_name} "binary/lib{module_name}.a")
-    ''')
+    ''') + lvgl
 
 def driver_is_available(driver_name):
     """
@@ -48,7 +58,7 @@ def add_driver(target_path, driver_name):
 def add_module(target_path, module_name):
     mappings = shared.get_module_mappings(module_name, f'build/esp-idf/{module_name}/lib{module_name}.a')
     shared.map_copy(mappings, target_path)
-    cmakelists_content = create_module_cmakelists(module_name)
+    cmakelists_content = create_module_cmakelists(module_name, shared.get_module_sdk_requires(module_name))
     shared.write_module_cmakelists(os.path.join(target_path, f"Modules/{module_name}/CMakeLists.txt"), cmakelists_content)
 
 def get_idf_target():

@@ -79,6 +79,17 @@ MODULE_EXTRA_MAPPINGS = {
     ],
 }
 
+# The SDK modules whose headers the public headers of a module include. An app that requires the
+# module gets these too.
+MODULE_SDK_REQUIRES = {
+    'app-hub-module': ['app-module'],
+    'binfont-module': ['graphics-module'],
+    'lvgl-window-manager-module': ['app-module', 'lvgl-module'],
+}
+
+def get_module_sdk_requires(module_name):
+    return MODULE_SDK_REQUIRES.get(module_name, [])
+
 def get_module_mappings(module_name, binary_path):
     """
     The headers, documentation and compiled library of a module.
