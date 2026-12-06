@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "All"
+msgstr "Wszystkie"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Cannot reach server"
+msgstr "Nie można połączyć się z serwerem"
+
+msgid "Failed to load content"
+msgstr "Nie udało się wczytać zawartości"
+
+msgid "Installed"
+msgstr "Zainstalowane"
+
+msgid "No Internet Connection"
+msgstr "Brak połączenia z internetem"
+
+msgid "No installed apps"
+msgstr "Brak zainstalowanych aplikacji"
+
+msgid "No updates available"
+msgstr "Brak dostępnych aktualizacji"
+
+msgid "Update failed"
+msgstr "Aktualizacja nie powiodła się"
+
+msgid "Updates"
+msgstr "Aktualizacje"
+
+msgid "{} app failed to update: {}"
+msgstr "Nie udało się zaktualizować aplikacji ({}): {}"
+
+msgid "{} apps failed to update: {}"
+msgstr "Nie udało się zaktualizować aplikacji ({}): {}"
+
+msgid "No apps found"
+msgstr "Nie znaleziono aplikacji"
+
+msgid "Search apps"
+msgstr "Szukaj aplikacji"
+
+msgid "Update available"
+msgstr "Dostępna aktualizacja"

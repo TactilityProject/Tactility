@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "(open)"
+msgstr "(otwarta)"
+
+msgid "Connect to hidden SSID"
+msgstr "Połącz z ukrytym SSID"
+
+msgid "Connected"
+msgstr "Połączono"
+
+msgid "Networks"
+msgstr "Sieci"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

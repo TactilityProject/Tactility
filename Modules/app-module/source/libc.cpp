@@ -492,14 +492,25 @@ bool app_libc_try_poll(struct pollfd* fds, nfds_t nfds, int timeout, AppLibcPoll
         if (active_count > 1 && remaining > POLL_INTERVAL_TICKS) {
             remaining = POLL_INTERVAL_TICKS;
         }
-        const struct pollfd& first = fds[first_app_index];
         const TickType_t wait_ticks = remaining < SIGNAL_CHECK_INTERVAL_TICKS ? remaining : SIGNAL_CHECK_INTERVAL_TICKS;
+        const TickType_t wait_start = get_ticks();
+        if (first_app_index < 0) {
+            // Only closed app fds and real ones: nothing to await, so sleep
+            delay_ticks(remaining < POLL_INTERVAL_TICKS ? remaining : POLL_INTERVAL_TICKS);
+            continue;
+        }
+        const struct pollfd& first = fds[first_app_index];
         if (first.events & POLLIN) {
             app_io_await(first.fd, APP_FILE_WAIT_READABLE, wait_ticks);
         } else if (first.events & POLLOUT) {
             app_io_await(first.fd, APP_FILE_WAIT_WRITABLE, wait_ticks);
         } else {
             delay_ticks(remaining < POLL_INTERVAL_TICKS ? remaining : POLL_INTERVAL_TICKS);
+        }
+        // An await that returns at once although nothing is ready (a stale event bit, or a stream whose other end
+        // went away) would make this loop spin for the whole timeout and starve the idle task: give up a tick
+        if (get_ticks() == wait_start) {
+            delay_ticks(1);
         }
     }
 }

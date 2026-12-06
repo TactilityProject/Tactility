@@ -92,21 +92,29 @@ ssize_t stream_file_read(void* object, void* buffer, size_t size) {
 ssize_t stream_file_write(void* object, const void* buffer, size_t size) {
     auto* stream = static_cast<AppStream*>(object);
     StreamOperationGuard guard(stream);
-    if (!await_unless_signalled(stream, APP_FILE_WAIT_WRITABLE)) {
-        return -1;
+    if (size == 0) {
+        return 0;
     }
-    // app_stream_write() itself refuses to copy anything once closed (checked under the same
-    // lock as the copy, so a close() racing right after this await() can't slip bytes in), and
-    // reports that as 0, indistinguishable here from "woke writable, nothing to copy" without
-    // checking closed separately.
-    size_t written = app_stream_write(stream, buffer, size);
-    if (written > 0) {
-        return static_cast<ssize_t>(written);
+    while (true) {
+        if (!await_unless_signalled(stream, APP_FILE_WAIT_WRITABLE)) {
+            return -1;
+        }
+        // app_stream_write() itself refuses to copy anything once closed (checked under the same
+        // lock as the copy, so a close() racing right after this await() can't slip bytes in), and
+        // reports that as 0, indistinguishable here from "woke writable, nothing to copy" without
+        // checking closed separately.
+        size_t written = app_stream_write(stream, buffer, size);
+        if (written > 0) {
+            return static_cast<ssize_t>(written);
+        }
+        mutex_lock(&stream->mutex);
+        bool is_closed = stream->closed;
+        mutex_unlock(&stream->mutex);
+        if (is_closed) {
+            return -1; // broken pipe
+        }
+        // Woke writable on a stale event while the buffer is full. Re-await rather than report a short write.
     }
-    mutex_lock(&stream->mutex);
-    bool is_closed = stream->closed;
-    mutex_unlock(&stream->mutex);
-    return is_closed ? -1 : 0; // broken pipe, or a spurious wake with nothing to copy
 }
 
 error_t stream_file_close(void* object) {

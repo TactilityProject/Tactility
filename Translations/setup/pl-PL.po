@@ -1,0 +1,70 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Back"
+msgstr "Wstecz"
+
+msgid "Skip"
+msgstr "Pomiń"
+
+msgid "Continue"
+msgstr "Dalej"
+
+msgid "Finish"
+msgstr "Zakończ"
+
+msgid "Welcome"
+msgstr "Witaj"
+
+msgid "It's time to set up your {}!"
+msgstr "Czas skonfigurować {}!"
+
+msgid "Let's update some settings for your {}."
+msgstr "Zmieńmy kilka ustawień {}."
+
+msgid "Setup Complete"
+msgstr "Konfiguracja zakończona"
+
+msgid "You're all set."
+msgstr "Wszystko gotowe."
+
+msgid "Wi-Fi Setup"
+msgstr "Konfiguracja Wi-Fi"
+
+msgid "Let's connect to a Wi-Fi access point."
+msgstr "Połączmy się z punktem dostępu Wi-Fi."
+
+msgid "Location Services"
+msgstr "Usługi lokalizacji"
+
+msgid "Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"
+msgstr "Pozwól aplikacjom ustalać Twoją lokalizację. Używa GPS i/lub łączy się z geoiplookup.io"
+
+msgid "App location access:"
+msgstr "Dostęp aplikacji do lokalizacji:"
+
+msgid "Time Zone"
+msgstr "Strefa czasowa"
+
+msgid "Time from satellite"
+msgstr "Czas z satelity"
+
+msgid "Set time from satellite at boot?"
+msgstr "Ustawiać czas z satelity przy uruchomieniu?"
+
+msgid "Enable Mesh?"
+msgstr "Włączyć mesh?"
+
+msgid "Connecting"
+msgstr "Łączenie"
+
+msgid "Failed to connect"
+msgstr "Nie udało się połączyć"
+
+msgid "No Wi-Fi available."
+msgstr "Brak dostępnego Wi-Fi."
+
+msgid "Scanning"
+msgstr "Skanowanie"

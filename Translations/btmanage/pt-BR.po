@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Available"
+msgstr "Disponíveis"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "No devices found."
+msgstr "Nenhum dispositivo encontrado."
+
+msgid "Paired"
+msgstr "Pareados"
+
+msgid "Scan"
+msgstr "Procurar"
+
+msgid "Stop scan"
+msgstr "Parar busca"
+
+msgid "Unknown ({}) {}%"
+msgstr "Desconhecido ({}) {}%"

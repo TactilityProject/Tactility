@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Battery voltage: {} mV"
+msgstr "Napięcie baterii: {} mV"
+
+msgid "Charge level: {}%"
+msgstr "Poziom naładowania: {}%"
+
+msgid "Charging enabled"
+msgstr "Ładowanie włączone"
+
+msgid "Charging: {}"
+msgstr "Ładowanie: {}"
+
+msgid "Current: {} mA"
+msgstr "Prąd: {} mA"
+
+msgid "Device power"
+msgstr "Zasilanie urządzenia"
+
+msgid "Power"
+msgstr "Zasilanie"
+
+msgid "Power off"
+msgstr "Wyłącz"
+
+msgid "Quick charge"
+msgstr "Szybkie ładowanie"
+
+msgid "no"
+msgstr "nie"
+
+msgid "yes"
+msgstr "tak"

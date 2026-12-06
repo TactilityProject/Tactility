@@ -157,6 +157,15 @@ uint32_t lvgl_keyboard_translate_key(lv_indev_t* indev, const struct KeyboardKey
         }
     }
 
+    // A widget that is being edited, e.g. a list the user entered to select its items, gets the arrow keys
+    if (focused != nullptr && lv_group_get_editing(group)) {
+        if (key_data->key == CODEPOINT_ARROW_UP) {
+            return LV_KEY_UP;
+        } else if (key_data->key == CODEPOINT_ARROW_DOWN) {
+            return LV_KEY_DOWN;
+        }
+    }
+
     if (lvgl_grid_navigation_is_container(focused)) {
         // Grid navigation moves the focus in two dimensions with the arrow keys
         // The default maps to prev/next, so we must override it

@@ -1,0 +1,115 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "\"{}\" already exists."
+msgstr "\"{}\" já existe."
+
+msgid "\"{}\" can't be pasted into itself."
+msgstr "\"{}\" não pode ser colado dentro de si mesmo."
+
+msgid "\"{}\" changed while the dialog was open."
+msgstr "\"{}\" foi alterado enquanto a caixa de diálogo estava aberta."
+
+msgid "\"{}\" could not be copied."
+msgstr "Não foi possível copiar \"{}\"."
+
+msgid "\"{}\" could not be moved."
+msgstr "Não foi possível mover \"{}\"."
+
+msgid "\"{}\" is not an executable."
+msgstr "\"{}\" não é um executável."
+
+msgid "\"{}\" was copied but the original could not be removed."
+msgstr "\"{}\" foi copiado, mas o original não pôde ser removido."
+
+msgid "Are you sure?"
+msgstr "Tem certeza?"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Could not eject \"{}\"."
+msgstr "Não foi possível ejetar \"{}\"."
+
+msgid "Could not remove \"{}\" before overwriting."
+msgstr "Não foi possível remover \"{}\" antes de substituir."
+
+msgid "Could not run \"{}\"."
+msgstr "Não foi possível executar \"{}\"."
+
+msgid "Cut"
+msgstr "Recortar"
+
+msgid "Delete"
+msgstr "Excluir"
+
+msgid "Deselect all"
+msgstr "Desmarcar tudo"
+
+msgid "Do you want to delete these {} items?"
+msgstr "Deseja excluir estes {} itens?"
+
+msgid "Do you want to delete this?\n{}"
+msgstr "Deseja excluir isto?\n{}"
+
+msgid "Do you want to install {}?"
+msgstr "Deseja instalar {}?"
+
+msgid "Eject"
+msgstr "Ejetar"
+
+msgid "Eject failed"
+msgstr "Falha ao ejetar"
+
+msgid "Enter filename:"
+msgstr "Digite o nome do arquivo:"
+
+msgid "Enter folder name:"
+msgstr "Digite o nome da pasta:"
+
+msgid "File exists"
+msgstr "O arquivo já existe"
+
+msgid "Files"
+msgstr "Arquivos"
+
+msgid "Install?"
+msgstr "Instalar?"
+
+msgid "New File"
+msgstr "Novo arquivo"
+
+msgid "New Folder"
+msgstr "Nova pasta"
+
+msgid "Overwrite"
+msgstr "Substituir"
+
+msgid "Overwrite \"{}\"?"
+msgstr "Substituir \"{}\"?"
+
+msgid "Paste"
+msgstr "Colar"
+
+msgid "Paste failed"
+msgstr "Falha ao colar"
+
+msgid "Rename"
+msgstr "Renomear"
+
+msgid "Rename failed"
+msgstr "Falha ao renomear"
+
+msgid "Run failed"
+msgstr "Falha ao executar"
+
+msgid "{} selected"
+msgstr "{} selecionados"
+
+msgid "Could not open \"{}\"."
+msgstr "Não foi possível abrir \"{}\"."
+
+msgid "Open failed"
+msgstr "Falha ao abrir"

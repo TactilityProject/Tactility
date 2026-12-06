@@ -9,8 +9,9 @@
 
 ## Medium Priority
 
+- ripple animation on startup logo?
+- Maps should work on desktop and simulator targets too
 - Track application and kernel module alloc via wrapping
-- Support Polish and Portuguese languages
 - web installer should offer manual download links (to zip distribution package and to merged bin package)
 - Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.

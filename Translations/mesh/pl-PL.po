@@ -1,0 +1,403 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Add by key"
+msgstr "Dodaj kluczem"
+
+msgid "Add channel"
+msgstr "Dodaj kanał"
+
+msgid "Add contact"
+msgstr "Dodaj kontakt"
+
+msgid "Add seen"
+msgstr "Dodaj usłyszany"
+
+msgid "Cancelled"
+msgstr "Anulowano"
+
+msgid "Channel key"
+msgstr "Klucz kanału"
+
+msgid "Channels"
+msgstr "Kanały"
+
+msgid "Contacts"
+msgstr "Kontakty"
+
+msgid "Couldn't add contact"
+msgstr "Nie udało się dodać kontaktu"
+
+msgid "Couldn't create QR code"
+msgstr "Nie udało się utworzyć kodu QR"
+
+msgid "Couldn't create channel"
+msgstr "Nie udało się utworzyć kanału"
+
+msgid "Couldn't join channel"
+msgstr "Nie udało się dołączyć do kanału"
+
+msgid "Couldn't remove"
+msgstr "Nie udało się usunąć"
+
+msgid "Create private channel"
+msgstr "Utwórz kanał prywatny"
+
+msgid "Delivered"
+msgstr "Dostarczono"
+
+msgid "Enter a name for the channel."
+msgstr "Wpisz nazwę kanału."
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "Wpisz klucz w postaci szesnastkowej, dwa znaki na każdy bajt."
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "Wpisz klucz publiczny w postaci szesnastkowej, dwa znaki na każdy bajt."
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "Nazwa kanału z hashtagiem, np. #test. Aby dołączyć do Public, najpierw usuń #."
+
+msgid "Invalid key"
+msgstr "Nieprawidłowy klucz"
+
+msgid "Join channel"
+msgstr "Dołącz do kanału"
+
+msgid "Join private channel"
+msgstr "Dołącz do kanału prywatnego"
+
+msgid "Join public channel"
+msgstr "Dołącz do kanału publicznego"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "Klucz kanału w postaci szesnastkowej"
+
+msgid "Leave channel"
+msgstr "Opuść kanał"
+
+msgid "Load more"
+msgstr "Wczytaj więcej"
+
+msgid "Mesh is off"
+msgstr "Mesh jest wyłączony"
+
+msgid "Mesh: {}"
+msgstr "Mesh: {}"
+
+msgid "Name of the channel"
+msgstr "Nazwa kanału"
+
+msgid "Name of the contact"
+msgstr "Nazwa kontaktu"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "Brak kontaktów. Dodaj usłyszany węzeł lub poczekaj na wiadomość bezpośrednią."
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "Nie usłyszano jeszcze żadnych węzłów. Węzły usłyszane w sieci mesh pojawią się tutaj."
+
+msgid "Not available"
+msgstr "Niedostępne"
+
+msgid "Not delivered"
+msgstr "Nie dostarczono"
+
+msgid "Public key"
+msgstr "Klucz publiczny"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "Klucz publiczny kontaktu w postaci szesnastkowej"
+
+msgid "Remove"
+msgstr "Usuń"
+
+msgid "Remove contact"
+msgstr "Usuń kontakt"
+
+msgid "Send"
+msgstr "Wyślij"
+
+msgid "Sending..."
+msgstr "Wysyłanie..."
+
+msgid "Sent"
+msgstr "Wysłano"
+
+msgid "The key isn't available."
+msgstr "Klucz jest niedostępny."
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "Wiadomości zostaną zachowane, ale nowe wiadomości z tego kanału nie będą już odbierane."
+
+msgid "The messages are kept."
+msgstr "Wiadomości zostaną zachowane."
+
+msgid "There are too many contacts."
+msgstr "Jest zbyt wiele kontaktów."
+
+msgid "This channel can't be left."
+msgstr "Nie można opuścić tego kanału."
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "Ta sieć mesh nie może udostępnić kontaktu jako kodu QR."
+
+msgid "This mesh network expects a key of a different length."
+msgstr "Ta sieć mesh oczekuje klucza o innej długości."
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "Ta sieć mesh oczekuje klucza publicznego o innej długości."
+
+msgid "Turn mesh on to send messages"
+msgstr "Włącz mesh, aby wysyłać wiadomości"
+
+msgid "Type a message..."
+msgstr "Wpisz wiadomość..."
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "Użyj nazwy kanału zaczynającej się od # lub Public. Ta sieć mesh nie może dołączyć do kanału po nazwie."
+
+msgid "Waiting"
+msgstr "Oczekiwanie"
+
+msgid "You"
+msgstr "Ty"
+
+msgid "Heard 1 repeat"
+msgstr "Usłyszano 1 powtórzenie"
+
+msgid "Heard repeats"
+msgstr "Usłyszano powtórzenia"
+
+msgid "Heard {} repeats"
+msgstr "Usłyszane powtórzenia: {}"
+
+msgid "Inspect"
+msgstr "Sprawdź"
+
+msgid "Retrying {}/{}..."
+msgstr "Ponawianie {}/{}..."
+
+msgid "Retrying..."
+msgstr "Ponawianie..."
+
+msgid "Advert: Zero hop"
+msgstr "Ogłoszenie: bez przeskoków"
+
+msgid "Advert: Flood routed"
+msgstr "Ogłoszenie: rozgłaszane"
+
+msgid "Turn mesh on to send an advert"
+msgstr "Włącz mesh, aby wysłać ogłoszenie"
+
+msgid "This mesh network has no adverts."
+msgstr "Ta sieć mesh nie ma ogłoszeń."
+
+msgid "Couldn't send advert"
+msgstr "Nie udało się wysłać ogłoszenia"
+
+msgid "Show QR"
+msgstr "Pokaż QR"
+
+msgid "Info"
+msgstr "Informacje"
+
+msgid "Status: {}"
+msgstr "Stan: {}"
+
+msgid "Network: {}"
+msgstr "Sieć: {}"
+
+msgid "Region: {}"
+msgstr "Region: {}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "Cykl pracy: bez ograniczeń"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "Cykl pracy: użyto {} s z {} s (dozwolone {}%)"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "Nadawanie wstrzymane do czasu zwolnienia limitu"
+
+msgid "Waiting to transmit: {}"
+msgstr "Oczekiwanie na nadanie: {}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "Ramki: wysłane {}, nieudane {}, odebrane {}, nieczytelne {}"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "Wiadomości: odebrane {}, wysłane {}, nieudane {}"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "Usłyszane węzły: {}, kontakty: {}"
+
+msgid "Set path"
+msgstr "Ustaw ścieżkę"
+
+msgid "Reset path"
+msgstr "Resetuj ścieżkę"
+
+msgid "No contacts"
+msgstr "Brak kontaktów"
+
+msgid "Add a contact first."
+msgstr "Najpierw dodaj kontakt."
+
+msgid "Couldn't change path"
+msgstr "Nie udało się zmienić ścieżki"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "Hashe przekaźników w postaci szesnastkowej, np. a1,b2,c3"
+
+msgid "Invalid path"
+msgstr "Nieprawidłowa ścieżka"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "Wpisz hashe przekaźników w postaci szesnastkowej, wszystkie tej samej długości, oddzielone przecinkami."
+
+msgid "The path is too long."
+msgstr "Ścieżka jest zbyt długa."
+
+msgid "Delete message history"
+msgstr "Usuń historię wiadomości"
+
+msgid "All messages of this conversation are deleted."
+msgstr "Wszystkie wiadomości tej rozmowy zostaną usunięte."
+
+msgid "Delete"
+msgstr "Usuń"
+
+msgid "Couldn't delete"
+msgstr "Nie udało się usunąć"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "Włącz mesh, aby usunąć wiadomości."
+
+msgid "Details"
+msgstr "Szczegóły"
+
+msgid "{} s ago"
+msgstr "{} s temu"
+
+msgid "{} min ago"
+msgstr "{} min temu"
+
+msgid "{} h ago"
+msgstr "{} godz. temu"
+
+msgid "Name: {}"
+msgstr "Nazwa: {}"
+
+msgid "Public key: {}"
+msgstr "Klucz publiczny: {}"
+
+msgid "Path (set by you): {}"
+msgstr "Ścieżka (ustawiona przez Ciebie): {}"
+
+msgid "Path (learned): {}"
+msgstr "Ścieżka (wyuczona): {}"
+
+msgid "Path: none, messages are flooded"
+msgstr "Ścieżka: brak, wiadomości są rozgłaszane"
+
+msgid "Last advert heard: {}"
+msgstr "Ostatnio usłyszane ogłoszenie: {}"
+
+msgid "Last advert heard: not since start"
+msgstr "Ostatnio usłyszane ogłoszenie: nie od uruchomienia"
+
+msgid "Last heard: {}"
+msgstr "Ostatnio usłyszany: {}"
+
+msgid "Signal: {} dBm"
+msgstr "Sygnał: {} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "Sygnał: {} dBm, {} dB"
+
+msgid "All messages"
+msgstr "Wszystkie wiadomości"
+
+msgid "current"
+msgstr "bieżący"
+
+msgid "Mark all as read"
+msgstr "Oznacz wszystkie jako przeczytane"
+
+msgid "Show on map"
+msgstr "Pokaż na mapie"
+
+msgid "Share location"
+msgstr "Udostępnij lokalizację"
+
+msgid "The location isn't known yet."
+msgstr "Lokalizacja nie jest jeszcze znana."
+
+msgid "Couldn't send"
+msgstr "Nie udało się wysłać"
+
+msgid "Altitude: {} m"
+msgstr "Wysokość: {} m"
+
+msgid "Battery: {} V"
+msgstr "Bateria: {} V"
+
+msgid "Battery: {}%"
+msgstr "Bateria: {}%"
+
+msgid "Battery: {}%, {} V"
+msgstr "Bateria: {}%, {} V"
+
+msgid "Channel URL"
+msgstr "Adres URL kanału"
+
+msgid "Couldn't send the request"
+msgstr "Nie udało się wysłać żądania"
+
+msgid "Couldn't share channel"
+msgstr "Nie udało się udostępnić kanału"
+
+msgid "Humidity: {}%"
+msgstr "Wilgotność: {}%"
+
+msgid "Location: {}, {}"
+msgstr "Lokalizacja: {}, {}"
+
+msgid "No telemetry received yet"
+msgstr "Nie odebrano jeszcze telemetrii"
+
+msgid "Other apps only accept a channel name of up to 11 characters."
+msgstr "Inne aplikacje akceptują nazwę kanału do 11 znaków."
+
+msgid "Pressure: {} hPa"
+msgstr "Ciśnienie: {} hPa"
+
+msgid "Received: {}"
+msgstr "Odebrano: {}"
+
+msgid "Request telemetry"
+msgstr "Poproś o telemetrię"
+
+msgid "Requested, waiting for an answer"
+msgstr "Wysłano prośbę, oczekiwanie na odpowiedź"
+
+msgid "Share as QR code"
+msgstr "Udostępnij jako kod QR"
+
+msgid "Share my location"
+msgstr "Udostępniaj moją lokalizację"
+
+msgid "Share my telemetry"
+msgstr "Udostępniaj moją telemetrię"
+
+msgid "Sharing is turned off in the mesh settings"
+msgstr "Udostępnianie jest wyłączone w ustawieniach mesh"
+
+msgid "Temperature: {} °C"
+msgstr "Temperatura: {} °C"

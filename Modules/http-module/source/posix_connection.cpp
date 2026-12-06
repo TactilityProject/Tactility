@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstring>
 #include <netdb.h>
+#include <sys/poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -21,6 +22,8 @@ namespace {
 
 constexpr auto* TAG = "http-connection";
 constexpr size_t BUFFER_SIZE = 512;
+// How often a wait for the server looks whether the request was cancelled
+constexpr uint32_t CANCEL_CHECK_MS = 200;
 #ifndef ESP_PLATFORM
 constexpr const char* SYSTEM_CERTIFICATE_FILES[] = {
     "/etc/ssl/certs/ca-certificates.crt",
@@ -37,7 +40,7 @@ constexpr int SEND_FLAGS = 0;
 #endif
 
 int bio_send(void* context, const unsigned char* data, size_t size) {
-    const int fd = *static_cast<int*>(context);
+    const int fd = static_cast<HttpPosixConnection*>(context)->descriptor();
     const ssize_t sent = send(fd, data, size, SEND_FLAGS);
     if (sent >= 0) {
         return static_cast<int>(sent);
@@ -49,7 +52,16 @@ int bio_send(void* context, const unsigned char* data, size_t size) {
 }
 
 int bio_receive(void* context, unsigned char* data, size_t size) {
-    const int fd = *static_cast<int*>(context);
+    auto* connection = static_cast<HttpPosixConnection*>(context);
+    switch (connection->waitReadable()) {
+        case HttpPosixConnection::Wait::Cancelled:
+            return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+        case HttpPosixConnection::Wait::TimedOut:
+            return MBEDTLS_ERR_SSL_TIMEOUT;
+        default:
+            break;
+    }
+    const int fd = connection->descriptor();
     const ssize_t received = recv(fd, data, size, 0);
     if (received >= 0) {
         return static_cast<int>(received);
@@ -103,8 +115,35 @@ bool HttpPosixConnection::loadCertificate(const std::string& certPem) {
 #endif
 }
 
+HttpPosixConnection::Wait HttpPosixConnection::waitReadable() {
+    uint32_t waited = 0;
+    while (true) {
+        if (isCancelled && isCancelled()) {
+            return Wait::Cancelled;
+        }
+        uint32_t step = isCancelled ? CANCEL_CHECK_MS : timeoutMs;
+        if (timeoutMs > 0) {
+            step = std::min(step, timeoutMs - waited);
+        }
+        pollfd watched { fd, POLLIN, 0 };
+        // Without a timeout or a cancel check: wait for as long as it takes
+        const int result = poll(&watched, 1, step > 0 ? static_cast<int>(step) : -1);
+        if (result > 0 || (result < 0 && errno != EINTR)) {
+            // Data, or a closed or broken connection: the receive tells which
+            return Wait::Ready;
+        }
+        if (result == 0) {
+            waited += step;
+            if (timeoutMs > 0 && waited >= timeoutMs) {
+                return Wait::TimedOut;
+            }
+        }
+    }
+}
+
 bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) {
     secure = url.secure;
+    this->timeoutMs = timeoutMs;
     addrinfo hints {};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -172,7 +211,7 @@ bool HttpPosixConnection::handshake(const HttpUrl& url, HttpTlsVersion tlsVersio
     if (mbedtls_ssl_setup(&ssl, &config) != 0 || mbedtls_ssl_set_hostname(&ssl, url.host.c_str()) != 0) {
         return false;
     }
-    mbedtls_ssl_set_bio(&ssl, &fd, bio_send, bio_receive, nullptr);
+    mbedtls_ssl_set_bio(&ssl, this, bio_send, bio_receive, nullptr);
 
     int result;
     while ((result = mbedtls_ssl_handshake(&ssl)) != 0) {
@@ -211,6 +250,9 @@ bool HttpPosixConnection::writeAll(const std::string& data) {
 int HttpPosixConnection::receive(char* buffer, size_t size) {
     while (true) {
         if (!secure) {
+            if (waitReadable() != Wait::Ready) {
+                return -1;
+            }
             const ssize_t received = recv(fd, buffer, size, 0);
             if (received >= 0) {
                 return static_cast<int>(received);

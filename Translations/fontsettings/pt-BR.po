@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "Contém {} caracteres: criar as fontes pode demorar e usar muita memória."
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "Falha ao criar as fontes. Verifique se os arquivos selecionados são fontes TrueType."
+
+msgid "Font size"
+msgstr "Tamanho da fonte"
+
+msgid "Fonts"
+msgstr "Fontes"
+
+msgid "Monospace font"
+msgstr "Fonte monoespaçada"
+
+msgid "Regular font"
+msgstr "Fonte normal"
+
+msgid "System font"
+msgstr "Fonte do sistema"
+
+msgid "Custom fonts"
+msgstr "Fontes personalizadas"
+
+msgid "Downloads"
+msgstr "Downloads"
+
+msgid "In use"
+msgstr "Em uso"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "Baixe as fontes do sistema abaixo para alterar o tamanho da fonte."
+
+msgid "The file could not be deleted."
+msgstr "Não foi possível excluir o arquivo."
+
+msgid "The downloaded file is damaged."
+msgstr "O arquivo baixado está danificado."
+
+msgid "The file could not be downloaded."
+msgstr "Não foi possível baixar o arquivo."

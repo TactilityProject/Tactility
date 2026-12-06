@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "Trwa inna operacja. Spróbuj ponownie, gdy się zakończy."
+
+msgid "Busy"
+msgstr "Zajęte"
+
+msgid "Failed to install app"
+msgstr "Nie udało się zainstalować aplikacji"
+
+msgid "Failed to uninstall app"
+msgstr "Nie udało się odinstalować aplikacji"
+
+msgid "Failed to update app"
+msgstr "Nie udało się zaktualizować aplikacji"
+
+msgid "This app has no description yet."
+msgstr "Ta aplikacja nie ma jeszcze opisu."
+
+msgid "Update available!"
+msgstr "Dostępna aktualizacja!"
+
+msgid "Version {}"
+msgstr "Wersja {}"
+
+msgid "Failed to load the details"
+msgstr "Nie udało się wczytać szczegółów"
+
+msgid "Install"
+msgstr "Zainstaluj"
+
+msgid "Installed"
+msgstr "Zainstalowano"
+
+msgid "Not compatible with this device"
+msgstr "Niezgodne z tym urządzeniem"
+
+msgid "Uninstall"
+msgstr "Odinstaluj"
+
+msgid "Update"
+msgstr "Aktualizuj"

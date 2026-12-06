@@ -6,7 +6,10 @@
 #include <Tactility/lvgl/Fonts.h>
 #include <Tactility/settings/Language.h>
 
+#include <algorithm>
 #include <cstring>
+#include <string>
+#include <vector>
 
 using namespace tt;
 
@@ -75,6 +78,22 @@ TEST_CASE("Every language but English needs a language pack, and Chinese has a L
     CHECK_FALSE(settings::needsLanguagePack(settings::Language::en_GB));
     CHECK_EQ(std::string(settings::getDisplayName(settings::Language::zh_CN, false)), "Chinese (Simplified)");
     CHECK_EQ(std::string(settings::getDisplayName(settings::Language::zh_CN, true)), "简体中文");
+}
+
+TEST_CASE("Languages are listed by name, then the ones the system fonts can't show by tag") {
+    std::vector<settings::Language> languages;
+    for (int i = 0; i < static_cast<int>(settings::Language::count); i++) {
+        languages.push_back(static_cast<settings::Language>(i));
+    }
+    std::ranges::sort(languages, settings::isListedBefore);
+    std::vector<std::string> tags;
+    for (const auto language : languages) {
+        tags.push_back(settings::toString(language));
+    }
+    const std::vector<std::string> expected = {
+        "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "nl-NL", "pl-PL", "pt-BR", "ja-JP", "ko-KR", "zh-CN", "zh-TW"
+    };
+    CHECK_EQ(tags, expected);
 }
 
 TEST_CASE("parseLanguagePackMinFontSize reads the smallest size, 0 when it's missing or invalid") {

@@ -26,6 +26,7 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/toolbar.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <string>
@@ -391,6 +392,7 @@ int32_t appMain(int argc, char* argv[]) {
             ctx.languages.push_back(language);
         }
     }
+    std::ranges::sort(ctx.languages, settings::isListedBefore);
 
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);

@@ -329,3 +329,15 @@ msgstr "huidig"
 
 msgid "Mark all as read"
 msgstr "Alles als gelezen markeren"
+
+msgid "Show on map"
+msgstr "Op kaart tonen"
+
+msgid "Share location"
+msgstr "Locatie delen"
+
+msgid "The location isn't known yet."
+msgstr "De locatie is nog niet bekend."
+
+msgid "Couldn't send"
+msgstr "Versturen mislukt"

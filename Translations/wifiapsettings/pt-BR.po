@@ -1,0 +1,7 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Forget the Wi-Fi access point?"
+msgstr "Esquecer o ponto de acesso Wi-Fi?"

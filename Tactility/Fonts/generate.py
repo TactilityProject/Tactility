@@ -26,6 +26,7 @@ TEXT_WEIGHT = 550
 TEXT_CODEPOINT_RANGES = [
     (0x0020, 0x007E), # ASCII
     (0x00A0, 0x00FF), # Latin-1 Supplement
+    (0x0100, 0x017F), # Latin Extended-A
     (0x2010, 0x2027), # Dashes, quotes, bullet, ellipsis
     (0x2030, 0x203A), # Per mille, primes, angle quotes
     (0x20AC, 0x20AC), # Euro sign

@@ -31,6 +31,8 @@ void lvgl_grid_navigation_focus_without_touch(lv_obj_t* container, lv_obj_t* chi
 /**
  * @brief Moves the focus to the next or previous widget, for devices that can only step through widgets.
  * The children of grid navigation containers are visited in their order: entering a container forwards focuses its first child, and backwards its last child.
+ * While the group is in editing mode (lv_group_set_editing()), the focused widget gets LV_KEY_DOWN (next) or LV_KEY_UP
+ * (previous) instead, and so do the up and down arrow keys: a widget can let the user step through its own items that way.
  * @param[in] group the focus group
  * @param[in] next true for the next widget, false for the previous widget
  */

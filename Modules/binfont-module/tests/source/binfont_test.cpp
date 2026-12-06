@@ -316,12 +316,12 @@ TEST_CASE("binfont_generate includes every codepoint of the TTF without a codepo
     REQUIRE(binfont_open_memory(data, size, true, &font) == ERROR_NONE);
 
     BinFontGlyph glyph;
-    for (uint32_t codepoint : { 0x20u, 0x41u, 0x7Eu, 0xE9u, 0xFFu, 0x2026u, 0x20ACu }) {
+    for (uint32_t codepoint : { 0x20u, 0x41u, 0x7Eu, 0xE9u, 0xFFu, 0x105u, 0x142u, 0x2026u, 0x20ACu }) {
         CAPTURE(codepoint);
         CHECK(binfont_get_glyph(font, codepoint, &glyph));
     }
     // Not in the subset
-    CHECK_FALSE(binfont_get_glyph(font, 0x0100, &glyph));
+    CHECK_FALSE(binfont_get_glyph(font, 0x0180, &glyph));
     CHECK_FALSE(binfont_get_glyph(font, 0x0416, &glyph));
 
     binfont_close(font);

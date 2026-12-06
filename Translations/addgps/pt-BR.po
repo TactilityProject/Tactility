@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "A GPS is already configured for this bus."
+msgstr "Já existe um GPS configurado para este barramento."
+
+msgid "Add"
+msgstr "Adicionar"
+
+msgid "Add GPS"
+msgstr "Adicionar GPS"
+
+msgid "Auto-detect"
+msgstr "Detectar automaticamente"
+
+msgid "Baud"
+msgstr "Baud"
+
+msgid "Bus"
+msgstr "Barramento"
+
+msgid "Failed to add configuration"
+msgstr "Falha ao adicionar a configuração"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "No bus/uart found."
+msgstr "Nenhum barramento/UART encontrado."
+
+msgid "You must select a bus/uart."
+msgstr "Você precisa selecionar um barramento/UART."

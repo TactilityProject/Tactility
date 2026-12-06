@@ -129,7 +129,7 @@ enum HttpClientFailure http_client_get_failure(struct HttpClient* client);
 
 /**
  * Makes the current and following calls fail with HTTP_CLIENT_FAILURE_CANCELLED. Safe to call from any task.
- * A call that is waiting for the server returns when data arrives or its timeout passes.
+ * A call that is waiting for the server returns within about 200 ms.
  * The client stays cancelled until http_client_reset().
  */
 void http_client_cancel(struct HttpClient* client);

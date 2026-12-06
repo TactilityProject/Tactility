@@ -18,6 +18,7 @@
 #include <tactility/std/vector.hpp>
 
 #include <mesh/mesh.h>
+#include <location/location.h>
 
 #include <tactility/check.h>
 #include <tactility/concurrent/task_event_group.h>
@@ -60,6 +61,12 @@ struct Context {
     TaskEventGroup* eventGroup = nullptr;
     uint32_t menuBit = 0;
     uint32_t loadOlderBit = 0;
+    /** Signaled by a location's "Show on map" button, which stored the location in mapLatitude and mapLongitude first */
+    uint32_t mapBit = 0;
+    double mapLatitude = 0.0;
+    double mapLongitude = 0.0;
+    /** Whether Maps is installed, which shows the locations in messages. Read when the conversation opens. */
+    bool mapsInstalled = false;
     /** Signaled by a selection dialog, which stores what it was for in selectKind, and the selected index in selectResult, first */
     uint32_t selectResultBit = 0;
     enum class SelectKind { Menu, Notifications } selectKind = SelectKind::Menu;
@@ -91,6 +98,12 @@ struct Context {
     /** The first child of the list while there are older messages */
     lv_obj_t* loadOlderButton = nullptr;
     lv_obj_t* input = nullptr;
+    /**
+     * Keys and the rotary encoder treat the history as one widget, so they don't step through every message to reach
+     * the input. Pressing it enters it: the group is then in editing mode, and the steps select its messages and
+     * buttons (this one) until they leave it at either end.
+     */
+    lv_obj_t* selected = nullptr;
 };
 
 const MeshAddress* getPeer(const Context* ctx) {
@@ -194,6 +207,28 @@ lv_color_t getBarColor(lv_obj_t* obj, const MeshMessage& message, lv_color_t sen
     return senderColor;
 }
 
+/** The history's buttons are selected through the history (see Context::selected), so they aren't in the focus group */
+void keepOutOfGroup(lv_obj_t* obj) {
+    if (lv_obj_get_group(obj) != nullptr) {
+        lv_group_remove_obj(obj);
+    }
+}
+
+void onShowOnMapPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    const auto seq = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event))));
+    for (const auto& message : ctx->messages) {
+        ChatLocation location;
+        if (message.seq == seq && findChatLocation(message.text, location)) {
+            ctx->mapLatitude = location.latitude;
+            ctx->mapLongitude = location.longitude;
+            // Starting an app is done by the app's own thread
+            task_event_group_signal(ctx->eventGroup, ctx->mapBit);
+            return;
+        }
+    }
+}
+
 /** Requires the LVGL lock. Messages of the user are right-aligned. */
 lv_obj_t* createMessageItem(Context* ctx, const MeshMessage& message) {
     const bool right = message.outgoing;
@@ -207,6 +242,10 @@ lv_obj_t* createMessageItem(Context* ctx, const MeshMessage& message) {
     lv_obj_set_style_bg_opa(item, LV_OPA_TRANSP, LV_STATE_DEFAULT);
     lv_obj_set_scrollable(item, false);
     lv_obj_set_user_data(item, reinterpret_cast<void*>(static_cast<uintptr_t>(message.seq)));
+    // Shown when the message is selected in the history (see Context::selected)
+    lv_obj_set_style_outline_color(item, lv_theme_get_color_primary(item), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(item, LV_DPX(2), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_pad(item, -LV_DPX(1), LV_STATE_FOCUS_KEY);
     const auto align = right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT;
 
     // The bar is the content's border on the side of the alignment
@@ -214,6 +253,8 @@ lv_obj_t* createMessageItem(Context* ctx, const MeshMessage& message) {
     lv_obj_remove_style_all(content);
     lv_obj_set_size(content, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
+    // The full-width labels aren't moved by this, only the "Show on map" button
+    lv_obj_set_flex_align(content, LV_FLEX_ALIGN_START, right ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_border_width(content, LV_DPX(3), LV_STATE_DEFAULT);
     lv_obj_set_style_border_color(content, getBarColor(ctx->list, message, color), LV_STATE_DEFAULT);
     lv_obj_set_style_border_opa(content, LV_OPA_COVER, LV_STATE_DEFAULT);
@@ -250,7 +291,16 @@ lv_obj_t* createMessageItem(Context* ctx, const MeshMessage& message) {
     lv_obj_set_width(text, LV_PCT(100));
     lv_obj_set_style_text_align(text, align, LV_STATE_DEFAULT);
     lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_WRAP);
-    lv_label_set_text(text, message.text);
+    ChatLocation location;
+    const bool hasLocation = findChatLocation(message.text, location);
+    if (hasLocation && location.isPin) {
+        // A location pin shows its label above the coordinates, not its wire format
+        const ::std::string coordinates = formatCoordinates(location.latitude, location.longitude);
+        const ::std::string pin = location.label.empty() ? coordinates : location.label + "\n" + coordinates;
+        lv_label_set_text(text, pin.c_str());
+    } else {
+        lv_label_set_text(text, message.text);
+    }
 
     if (message.outgoing) {
         auto* status = lv_label_create(content);
@@ -259,6 +309,14 @@ lv_obj_t* createMessageItem(Context* ctx, const MeshMessage& message) {
         lv_obj_set_style_text_font(status, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
         lv_obj_set_style_text_color(status, getMutedTextColor(status), LV_STATE_DEFAULT);
         lv_label_set_text(status, getStatusText(ctx, message).c_str());
+    }
+    // After the status, which onDelivery() finds as the content's third child
+    if (hasLocation && ctx->mapsInstalled) {
+        auto* button = lvgl_text_button_create(content);
+        lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<uintptr_t>(message.seq)));
+        lv_obj_add_event_cb(button, onShowOnMapPressed, LV_EVENT_SHORT_CLICKED, ctx);
+        keepOutOfGroup(button);
+        lv_label_set_text(lv_label_create(button), tr("Show on map"));
     }
     return item;
 }
@@ -279,6 +337,7 @@ void createLoadOlderButton(Context* ctx) {
     ctx->loadOlderButton = lvgl_text_button_create(ctx->list);
     lv_obj_set_width(ctx->loadOlderButton, LV_PCT(100));
     lv_obj_add_event_cb(ctx->loadOlderButton, onLoadOlderPressed, LV_EVENT_SHORT_CLICKED, ctx);
+    keepOutOfGroup(ctx->loadOlderButton);
     auto* label = lv_label_create(ctx->loadOlderButton);
     lv_label_set_text(label, tr("Load more"));
     lv_obj_center(label);
@@ -384,6 +443,133 @@ void scrollHistory(void* userData, int32_t direction) {
 void onPreviousPage(void* userData) { scrollHistory(userData, 1); }
 void onNextPage(void* userData) { scrollHistory(userData, -1); }
 
+/** What can be selected in the history, top to bottom: the "Load more" button, each message and its buttons */
+void collectSelectable(lv_obj_t* obj, tt::std::vector<lv_obj_t*>& out, bool isMessage) {
+    const uint32_t count = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < count; i++) {
+        auto* child = lv_obj_get_child(obj, static_cast<int32_t>(i));
+        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) {
+            continue;
+        }
+        if (lv_obj_has_class(child, &lv_button_class)) {
+            out.push_back(child);
+        } else if (!isMessage) {
+            // A message: selectable itself, then its buttons
+            out.push_back(child);
+            collectSelectable(child, out, true);
+        } else {
+            collectSelectable(child, out, true);
+        }
+    }
+}
+
+void onSelectedDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->selected = nullptr;
+}
+
+/** Requires the LVGL lock. Null clears the selection. */
+void selectInHistory(Context* ctx, lv_obj_t* obj) {
+    if (ctx->selected != nullptr) {
+        lv_obj_remove_state(ctx->selected, LV_STATE_FOCUS_KEY);
+        lv_obj_remove_event_cb_with_user_data(ctx->selected, onSelectedDeleted, ctx);
+    }
+    ctx->selected = obj;
+    if (obj != nullptr) {
+        lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
+        lv_obj_add_event_cb(obj, onSelectedDeleted, LV_EVENT_DELETE, ctx);
+        lv_obj_scroll_to_view_recursive(obj, LV_ANIM_ON);
+    }
+}
+
+/** Requires the LVGL lock. Leaves the history: the focus goes to the widget before or after it. */
+void leaveHistory(Context* ctx, int direction) {
+    selectInHistory(ctx, nullptr);
+    lv_group_t* group = lv_obj_get_group(ctx->list);
+    if (group == nullptr) {
+        return;
+    }
+    lv_group_set_editing(group, false);
+    if (direction < 0) {
+        lv_group_focus_prev(group);
+    } else if (direction > 0) {
+        lv_group_focus_next(group);
+    }
+}
+
+/** A key or the encoder's press on the history enters it, at the newest message. Touch scrolls it instead. */
+void onHistoryClicked(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    lv_indev_t* indev = lv_indev_active();
+    if (indev == nullptr || lv_indev_get_type(indev) != LV_INDEV_TYPE_KEYPAD) {
+        return;
+    }
+    lv_group_t* group = lv_obj_get_group(ctx->list);
+    if (group == nullptr || lv_group_get_editing(group)) {
+        return;   // the release of the key that pressed an item in the history
+    }
+    tt::std::vector<lv_obj_t*> selectable;
+    collectSelectable(ctx->list, selectable, false);
+    if (selectable.empty()) {
+        return;
+    }
+    lv_group_set_editing(group, true);
+    selectInHistory(ctx, selectable.back());
+}
+
+/** While the history is entered, the steps and arrow keys arrive here as LV_KEY_UP and LV_KEY_DOWN */
+void onHistoryKey(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    lv_group_t* group = lv_obj_get_group(ctx->list);
+    if (group == nullptr || !lv_group_get_editing(group)) {
+        return;
+    }
+    const uint32_t key = lv_event_get_key(event);
+    if (key == LV_KEY_ESC) {
+        leaveHistory(ctx, 0);
+        return;
+    }
+    if (key == LV_KEY_ENTER) {
+        if (ctx->selected != nullptr && lv_obj_has_class(ctx->selected, &lv_button_class)) {
+            lv_obj_send_event(ctx->selected, LV_EVENT_SHORT_CLICKED, nullptr);
+        }
+        return;
+    }
+    int direction = 0;
+    if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT) {
+        direction = 1;
+    } else if (key == LV_KEY_UP || key == LV_KEY_LEFT) {
+        direction = -1;
+    } else {
+        return;
+    }
+    tt::std::vector<lv_obj_t*> selectable;
+    collectSelectable(ctx->list, selectable, false);
+    int index = -1;
+    for (size_t i = 0; i < selectable.size(); i++) {
+        if (selectable[i] == ctx->selected) {
+            index = static_cast<int>(i);
+            break;
+        }
+    }
+    // A selection that was deleted (e.g. the oldest message when a new one came in) continues at the newest one
+    const int next = index < 0 ? static_cast<int>(selectable.size()) - 1 : index + direction;
+    if (next < 0 || next >= static_cast<int>(selectable.size())) {
+        leaveHistory(ctx, direction);
+    } else {
+        selectInHistory(ctx, selectable[next]);
+    }
+}
+
+/** Another widget took the focus, e.g. by touch: the history is left */
+void onHistoryDefocused(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    selectInHistory(ctx, nullptr);
+    if (lv_group_t* group = lv_obj_get_group(ctx->list)) {
+        lv_group_set_editing(group, false);
+    }
+}
+
 void createWidgets(lv_obj_t* parent, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
 
@@ -405,6 +591,18 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(ctx->list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ctx->list, LV_DPX(2), LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(ctx->list, 0, LV_STATE_DEFAULT);
+    // One stop for keys and the encoder, between the toolbar and the input (see Context::selected)
+    ctx->selected = nullptr;
+    if (lv_group_t* group = lv_group_get_default()) {
+        lv_group_add_obj(group, ctx->list);
+    }
+    lv_obj_add_event_cb(ctx->list, onHistoryClicked, LV_EVENT_CLICKED, ctx);
+    lv_obj_add_event_cb(ctx->list, onHistoryKey, LV_EVENT_KEY, ctx);
+    lv_obj_add_event_cb(ctx->list, onHistoryDefocused, LV_EVENT_DEFOCUSED, ctx);
+    const lv_color_t ring = lv_theme_get_color_primary(ctx->list);
+    lv_obj_set_style_outline_color(ctx->list, ring, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(ctx->list, LV_DPX(2), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_pad(ctx->list, -LV_DPX(2), LV_STATE_FOCUS_KEY);
     showMessages(ctx);
     // The history scrolls with the page buttons, also without touch
     system_bars_set_page_button_callbacks(onPreviousPage, onNextPage, ctx);
@@ -441,6 +639,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
 void destroyWidgets(void* userData) {
     auto* ctx = static_cast<Context*>(userData);
+    ctx->selected = nullptr;
     ctx->statusLabel = nullptr;
     ctx->list = nullptr;
     ctx->loadOlderButton = nullptr;
@@ -694,7 +893,25 @@ void onDeleteHistoryResult(Context* ctx, int32_t result) {
 }
 
 /** The order of these matches the options of the selection dialog, see startMenu() */
-enum class MenuItem { Details, ChannelKey, ChannelQr, ChannelUrl, Notifications, DeleteHistory, Remove };
+enum class MenuItem { ShareLocation, Details, ChannelKey, ChannelQr, ChannelUrl, Notifications, DeleteHistory, Remove };
+
+/** Sends this device's location as a location pin (m:<lat>,<lon>|<name>|), which other clients show as a place */
+void shareLocation(Context* ctx) {
+    Location location {};
+    if (!location_is_enabled() || location_get(&location) != ERROR_NONE) {
+        dialog::alert(ctx->appInstanceId, tr("Share location"), tr("The location isn't known yet."));
+        return;
+    }
+    char name[MESH_NAME_MAX_LENGTH + 1] = {};
+    if (mesh_get_node_name(name, sizeof(name)) != ERROR_NONE) {
+        name[0] = '\0';
+    }
+    const ::std::string pin = formatChatLocationPin(location.latitude, location.longitude, name);
+    const error_t error = mesh_send_text(getPeer(ctx), ctx->channel, pin.substr(0, MESH_TEXT_MAX_LENGTH).c_str(), nullptr);
+    if (error != ERROR_NONE) {
+        dialog::alert(ctx->appInstanceId, tr("Couldn't send"), error == ERROR_INVALID_STATE ? tr("Turn mesh on to send messages") : error_to_string(error));
+    }
+}
 
 void startSelection(Context* ctx, Context::SelectKind kind, const char* title, const ::std::vector<::std::string>& items) {
     ctx->selectKind = kind;
@@ -715,6 +932,10 @@ bool canShareChannel(Context* ctx) {
 void startMenu(Context* ctx) {
     ctx->menuItems.clear();
     ::std::vector<::std::string> items;
+    if (location_is_enabled()) {
+        ctx->menuItems.push_back(static_cast<int>(MenuItem::ShareLocation));
+        items.emplace_back(tr("Share location"));
+    }
     if (ctx->isContact) {
         ctx->menuItems.push_back(static_cast<int>(MenuItem::Details));
         items.emplace_back(tr("Details"));
@@ -742,6 +963,9 @@ void onMenuSelected(Context* ctx, int32_t selected) {
         return;
     }
     switch (static_cast<MenuItem>(ctx->menuItems[selected])) {
+        case MenuItem::ShareLocation:
+            shareLocation(ctx);
+            break;
         case MenuItem::Details: {
             const ::std::string address = addressToHex(ctx->peer);
             const char* argv[] = { address.c_str() };
@@ -815,6 +1039,8 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &eventGroup;
     check(task_event_group_claim_bit(&eventGroup, &ctx.menuBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.loadOlderBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &ctx.mapBit) == ERROR_NONE);
+    ctx.mapsInstalled = isMapsInstalled();
     check(task_event_group_claim_bit(&eventGroup, &ctx.confirmBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.selectResultBit) == ERROR_NONE);
 
@@ -844,6 +1070,13 @@ int32_t appMain(int argc, char* argv[]) {
         }
         if (flags & ctx.loadOlderBit) {
             loadOlderMessages(&ctx);
+        }
+        if (flags & ctx.mapBit) {
+            lvgl_lock();
+            const double latitude = ctx.mapLatitude;
+            const double longitude = ctx.mapLongitude;
+            lvgl_unlock();
+            showOnMap(latitude, longitude);
         }
         if (flags & ctx.selectResultBit) {
             if (ctx.selectKind == Context::SelectKind::Menu) {

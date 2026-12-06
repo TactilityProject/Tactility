@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Notes..."
+msgstr "Notas..."
+
+msgid "Untitled"
+msgstr "Sem título"
+
+msgid "New"
+msgstr "Nova"
+
+msgid "Save"
+msgstr "Salvar"
+
+msgid "Save as"
+msgstr "Salvar como"
+
+msgid "Open"
+msgstr "Abrir"
