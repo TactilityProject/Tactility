@@ -57,4 +57,10 @@ const char* getDisplayName(Language language);
  */
 const char* getDisplayName(Language language, bool showsNativeName);
 
+/**
+ * The order of languages in a list: the languages that the system fonts can show sorted by their name in that language,
+ * then the others sorted by their tag. @return true when @a a comes before @a b
+ */
+bool isListedBefore(Language a, Language b);
+
 }

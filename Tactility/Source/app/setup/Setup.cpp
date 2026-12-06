@@ -42,7 +42,6 @@
 #include <cstdio>
 #include <cstring>
 #include <string_view>
-#include <strings.h>
 
 // Included last, as it makes std:: resolve to tt::std
 #include <Tactility/app/setup/SetupPrivate.h>
@@ -620,12 +619,8 @@ int32_t appMain(int argc, char* argv[]) {
             languages.push_back(i);
         }
     }
-    // Sorted by the name in the language, which doesn't depend on the fonts
-    auto displayName = [](int32_t language) {
-        return settings::getDisplayName(static_cast<settings::Language>(language));
-    };
-    ::std::ranges::sort(languages, [&displayName](int32_t a, int32_t b) {
-        return strcasecmp(displayName(a), displayName(b)) < 0;
+    ::std::ranges::sort(languages, [](int32_t a, int32_t b) {
+        return settings::isListedBefore(static_cast<settings::Language>(a), static_cast<settings::Language>(b));
     });
     // A saved language whose pack isn't installed, e.g. after an update from a firmware that had the language built in, is
     // picked and shown with the texts of the firmware, and its pack is downloaded after the Wi-Fi step

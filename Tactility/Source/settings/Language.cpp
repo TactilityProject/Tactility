@@ -200,6 +200,17 @@ const char* getDisplayName(Language language) {
     return getInfo(language).displayName;
 }
 
+bool isListedBefore(Language a, Language b) {
+    const auto& infoA = getInfo(a);
+    const auto& infoB = getInfo(b);
+    const bool latinA = infoA.latinName == nullptr;
+    const bool latinB = infoB.latinName == nullptr;
+    if (latinA != latinB) {
+        return latinA;
+    }
+    return latinA ? strcasecmp(infoA.displayName, infoB.displayName) < 0 : strcasecmp(infoA.tag, infoB.tag) < 0;
+}
+
 const char* getDisplayName(Language language, bool showsNativeName) {
     const auto& info = getInfo(language);
     return info.latinName != nullptr && !showsNativeName ? info.latinName : info.displayName;

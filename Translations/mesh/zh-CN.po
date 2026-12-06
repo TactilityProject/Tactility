@@ -329,3 +329,15 @@ msgstr "当前"
 
 msgid "Mark all as read"
 msgstr "全部标为已读"
+
+msgid "Show on map"
+msgstr "在地图上显示"
+
+msgid "Share location"
+msgstr "分享位置"
+
+msgid "The location isn't known yet."
+msgstr "尚不知道位置。"
+
+msgid "Couldn't send"
+msgstr "无法发送"

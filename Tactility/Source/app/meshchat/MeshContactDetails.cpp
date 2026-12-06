@@ -45,6 +45,8 @@ struct Context {
     TaskEventGroup* eventGroup = nullptr;
     /** Signaled by the request button */
     uint32_t requestBit = 0;
+    /** Signaled by the "Show on map" button */
+    uint32_t mapBit = 0;
     /** Signaled by the sharing switches, which stored the permissions in sharingRequest first */
     uint32_t sharingBit = 0;
     ::std::atomic<uint32_t> sharingRequest { 0 };
@@ -53,6 +55,10 @@ struct Context {
     /** Whether the network supports telemetry, and the lines that describe the contact's telemetry */
     bool telemetrySupported = false;
     tt::std::vector<tt::std::string> telemetryLines;
+    /** The contact's last known location, in degrees times 10^7, when it has one and Maps is installed */
+    bool canShowOnMap = false;
+    int32_t latitude = 0;
+    int32_t longitude = 0;
     /** What this node shares with the contact, and whether sharing is enabled at all */
     uint32_t sharing = 0;
     bool sharingEnabled = false;
@@ -161,14 +167,14 @@ void buildLines(Context* ctx, tt::std::vector<tt::std::string>& lines) {
 }
 
 /** Status is the state of the last request, which comes first */
-void buildTelemetryLines(Context* ctx, const char* status, tt::std::vector<tt::std::string>& lines) {
+void buildTelemetryLines(Context* ctx, const char* status, tt::std::vector<tt::std::string>& lines, MeshTelemetry& telemetry) {
     using i18n::format;
     auto add = [&lines](const ::std::string& line) { lines.push_back(line.c_str()); };
     if (status != nullptr) {
         add(status);
     }
-    MeshTelemetry telemetry {};
     if (mesh_get_telemetry(&ctx->address, &telemetry) != ERROR_NONE) {
+        telemetry.fields = 0;
         if (status == nullptr) {
             add(tr("No telemetry received yet"));
         }
@@ -211,9 +217,12 @@ void loadLines(Context* ctx, const char* telemetryStatus = nullptr) {
     buildLines(ctx, lines);
     const bool telemetrySupported = mesh_supports(MESH_FEATURE_TELEMETRY);
     tt::std::vector<tt::std::string> telemetryLines;
+    MeshTelemetry telemetry {};
     if (telemetrySupported) {
-        buildTelemetryLines(ctx, telemetryStatus, telemetryLines);
+        buildTelemetryLines(ctx, telemetryStatus, telemetryLines, telemetry);
     }
+    // Only offered when Maps is installed, which can be any time
+    const bool canShowOnMap = (telemetry.fields & MESH_TELEMETRY_LOCATION) != 0 && isMapsInstalled();
     // Reads the stored choices once, so it's done here and not on the LVGL thread
     const uint32_t sharing = mesh_get_contact_telemetry_sharing(&ctx->address);
     const bool sharingEnabled = mesh_is_telemetry_sharing_enabled();
@@ -221,6 +230,9 @@ void loadLines(Context* ctx, const char* telemetryStatus = nullptr) {
     ctx->lines = ::std::move(lines);
     ctx->telemetrySupported = telemetrySupported;
     ctx->telemetryLines = ::std::move(telemetryLines);
+    ctx->canShowOnMap = canShowOnMap;
+    ctx->latitude = telemetry.latitude;
+    ctx->longitude = telemetry.longitude;
     ctx->sharing = sharing;
     ctx->sharingEnabled = sharingEnabled;
     lvgl_unlock();
@@ -230,6 +242,11 @@ void onRequestPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     // Requesting waits for the service thread, which the app's own thread does
     task_event_group_signal(ctx->eventGroup, ctx->requestBit);
+}
+
+void onShowOnMapPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->mapBit);
 }
 
 /** The switch is part of the row's button, which toggles it, so keys don't toggle it by moving the focus */
@@ -289,6 +306,10 @@ void updateWidgets(Context* ctx) {
         for (const auto& line : ctx->telemetryLines) {
             lvgl_list_add_text(telemetry, line.c_str());
         }
+        if (ctx->canShowOnMap) {
+            auto* map = lvgl_list_add_button(telemetry, LV_SYMBOL_GPS, tr("Show on map"));
+            lv_obj_add_event_cb(map, onShowOnMapPressed, LV_EVENT_SHORT_CLICKED, ctx);
+        }
         auto* request = lvgl_list_add_button(telemetry, LV_SYMBOL_REFRESH, tr("Request telemetry"));
         lv_obj_add_event_cb(request, onRequestPressed, LV_EVENT_SHORT_CLICKED, ctx);
         lvgl_list_hide_last_divider(telemetry);
@@ -334,6 +355,7 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &eventGroup;
     check(task_event_group_claim_bit(&eventGroup, &ctx.requestBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.sharingBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &ctx.mapBit) == ERROR_NONE);
 
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
@@ -361,6 +383,13 @@ int32_t appMain(int argc, char* argv[]) {
                 telemetryStatus = tr("Couldn't send the request");
             }
             changed = true;
+        }
+        if (flags & ctx.mapBit) {
+            lvgl_lock();
+            const int32_t latitude = ctx.latitude;
+            const int32_t longitude = ctx.longitude;
+            lvgl_unlock();
+            showOnMap(latitude / 1e7, longitude / 1e7);
         }
         if (flags & ctx.sharingBit) {
             if (mesh_set_contact_telemetry_sharing(&ctx.address, ctx.sharingRequest) != ERROR_NONE) {

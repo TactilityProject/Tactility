@@ -329,3 +329,15 @@ msgstr "bieżący"
 
 msgid "Mark all as read"
 msgstr "Oznacz wszystkie jako przeczytane"
+
+msgid "Show on map"
+msgstr "Pokaż na mapie"
+
+msgid "Share location"
+msgstr "Udostępnij lokalizację"
+
+msgid "The location isn't known yet."
+msgstr "Lokalizacja nie jest jeszcze znana."
+
+msgid "Couldn't send"
+msgstr "Nie udało się wysłać"
