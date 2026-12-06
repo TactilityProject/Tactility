@@ -12,6 +12,8 @@
  * 307 and 308 ask for the same method and body.
  * A connection stays open once its response was read to the end, and the next request to the same server uses it
  * again (no new TCP and TLS handshake). The server may close it in the meantime: the client then connects again.
+ * A POST or PATCH is not sent twice: when the server closes the connection before it answers, the request fails
+ * with HTTP_CLIENT_FAILURE_CONNECT.
  * http_client_disconnect() closes it.
  */
 
@@ -103,7 +105,7 @@ void http_client_set_read_timeout(struct HttpClient* client, uint32_t timeout_ms
  * the response with the redirect is returned as it is.
  * After 301, 302 and 303 the request is sent again as a GET without a body (HEAD stays HEAD); 307 and 308 repeat the method and the body.
  * Headers that identify the user (Authorization, Cookie, Proxy-Authorization) are not sent to another server.
- * A redirect from https to http is refused (HTTP_CLIENT_FAILURE_REDIRECT).
+ * A redirect from https to http, one without a valid location, and one past the limit fail with HTTP_CLIENT_FAILURE_REDIRECT.
  */
 void http_client_set_max_redirects(struct HttpClient* client, uint32_t count);
 

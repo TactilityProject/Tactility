@@ -33,6 +33,8 @@ class HttpPosixConnection {
 
     /** Whether the last receive() ended because the server was too slow */
     bool receiveTimedOut = false;
+    /** Whether the last waitReadable() ran out of time */
+    bool waitTimedOut = false;
 
     /** @return the number of bytes read, 0 when the server closed the connection, or -1 on an error or a timeout (see timedOut()) */
     int receive(char* buffer, size_t size);
@@ -53,6 +55,9 @@ public:
     void setCancelCheck(std::function<bool()> check) { isCancelled = std::move(check); }
 
     bool connectSocket(const HttpUrl& url, uint32_t timeoutMs);
+
+    /** Changes the longest wait for a write of the open connection */
+    void setWriteTimeout(uint32_t timeoutMs);
 
     bool handshake(const HttpUrl& url, HttpTlsVersion tlsVersion, const std::function<bool()>& isCancelled);
 

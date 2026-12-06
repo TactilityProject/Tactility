@@ -58,7 +58,9 @@ int bio_receive(void* context, unsigned char* data, size_t size) {
         case HttpPosixConnection::Wait::Cancelled:
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         case HttpPosixConnection::Wait::TimedOut:
-            return MBEDTLS_ERR_SSL_TIMEOUT;
+            // Like a non-blocking socket without data: mbedTLS keeps its state, so the read can go on later.
+            // MBEDTLS_ERR_SSL_TIMEOUT would leave the context unusable.
+            return MBEDTLS_ERR_SSL_WANT_READ;
         default:
             break;
     }
@@ -119,17 +121,19 @@ bool HttpPosixConnection::loadCertificate(const std::string& certPem) {
 HttpPosixConnection::Wait HttpPosixConnection::waitReadable() {
     // A deadline instead of counting the steps: a signal (the FreeRTOS simulator ticks with them) ends a poll early
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    waitTimedOut = false;
     while (true) {
         if (isCancelled && isCancelled()) {
             return Wait::Cancelled;
         }
         int step = -1;
         if (timeoutMs > 0) {
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-            if (left <= 0) {
+            const auto left = deadline - std::chrono::steady_clock::now();
+            if (left <= std::chrono::steady_clock::duration::zero()) {
+                waitTimedOut = true;
                 return Wait::TimedOut;
             }
-            step = static_cast<int>(left);
+            step = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(left).count());
         }
         if (isCancelled && (step < 0 || step > static_cast<int>(CANCEL_CHECK_MS))) {
             step = static_cast<int>(CANCEL_CHECK_MS);
@@ -142,6 +146,22 @@ HttpPosixConnection::Wait HttpPosixConnection::waitReadable() {
             return Wait::Ready;
         }
     }
+}
+
+namespace {
+
+void set_send_timeout(int fd, uint32_t timeoutMs) {
+    const timeval timeout {
+        .tv_sec = static_cast<time_t>(timeoutMs / 1000),
+        .tv_usec = static_cast<suseconds_t>((timeoutMs % 1000) * 1000)
+    };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+}
+
+}
+
+void HttpPosixConnection::setWriteTimeout(uint32_t timeoutMs) {
+    set_send_timeout(fd, timeoutMs);
 }
 
 bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) {
@@ -166,7 +186,7 @@ bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) 
             continue;
         }
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        set_send_timeout(fd, timeoutMs);
 #ifdef SO_NOSIGPIPE
         const int enabled = 1;
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
@@ -217,8 +237,9 @@ bool HttpPosixConnection::handshake(const HttpUrl& url, HttpTlsVersion tlsVersio
     mbedtls_ssl_set_bio(&ssl, this, bio_send, bio_receive, nullptr);
 
     int result;
+    waitTimedOut = false;
     while ((result = mbedtls_ssl_handshake(&ssl)) != 0) {
-        if ((result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE) || isCancelled()) {
+        if ((result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE) || waitTimedOut || isCancelled()) {
             certificateRejected = result == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
             LOG_E(TAG, "TLS handshake with %s failed: -0x%04x", url.host.c_str(), static_cast<unsigned>(-result));
             return false;
@@ -240,10 +261,11 @@ bool HttpPosixConnection::writeAll(const std::string& data) {
             }
             continue;
         }
+        waitTimedOut = false;
         const int written = mbedtls_ssl_write(&ssl, reinterpret_cast<const unsigned char*>(data.data()) + offset, data.size() - offset);
         if (written > 0) {
             offset += static_cast<size_t>(written);
-        } else if (written != MBEDTLS_ERR_SSL_WANT_READ && written != MBEDTLS_ERR_SSL_WANT_WRITE) {
+        } else if ((written != MBEDTLS_ERR_SSL_WANT_READ && written != MBEDTLS_ERR_SSL_WANT_WRITE) || waitTimedOut) {
             return false;
         }
     }
@@ -281,6 +303,7 @@ int HttpPosixConnection::receive(char* buffer, size_t size) {
             }
             continue;
         }
+        waitTimedOut = false;
         const int result = mbedtls_ssl_read(&ssl, reinterpret_cast<unsigned char*>(buffer), size);
         if (result >= 0) {
             return result;
@@ -288,7 +311,7 @@ int HttpPosixConnection::receive(char* buffer, size_t size) {
         if (result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
             return 0;
         }
-        if (result == MBEDTLS_ERR_SSL_TIMEOUT) {
+        if (result == MBEDTLS_ERR_SSL_WANT_READ && waitTimedOut) {
             // The wait for the server ran out: mbedTLS keeps what it has, and the read can go on
             receiveTimedOut = true;
             return -1;

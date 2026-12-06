@@ -79,6 +79,8 @@ struct HttpClient {
     /** A backend whose response was read to the end, with the scheme, host and port that it is connected to ("https://host:443") */
     std::unique_ptr<HttpClientBackend> idleBackend;
     std::string idleOrigin;
+    /** The certificate changed after the connection of backend was verified, so it is not kept */
+    bool backendCertificateChanged = false;
     /** The scheme, host and port of the connection of the last request */
     std::string currentOrigin;
     /** The request is sent and its head is not complete: http_client_resume() waits on */

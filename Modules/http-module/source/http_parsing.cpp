@@ -30,6 +30,19 @@ bool is_digits(const std::string& text) {
     return true;
 }
 
+/** Whether the text is a URI scheme: a letter, then letters, digits, "+", "-" or "." */
+bool is_scheme(const std::string& text) {
+    if (text.empty() || !std::isalpha(static_cast<unsigned char>(text[0]))) {
+        return false;
+    }
+    for (const char c : text) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '+' && c != '-' && c != '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
 }
 
 bool http_parse_https_url(const std::string& url, HttpUrl& out) {
@@ -43,32 +56,36 @@ bool http_parse_https_url(const std::string& url, HttpUrl& out) {
 
 bool http_resolve_url(const HttpUrl& base, const std::string& location, std::string& out) {
     const std::string origin = std::string(base.secure ? "https://" : "http://") + http_host_header(base);
-    std::string result;
+    // The fragment isn't part of the request
+    const auto fragmentStart = location.find('#');
+    const std::string reference = location.substr(0, fragmentStart);
     // Another scheme ("ftp://", "mailto:x") is not a path
-    const auto schemeEnd = location.find("://");
-    if (schemeEnd != std::string::npos && schemeEnd < location.find_first_of("/?#") && location.compare(0, 7, "http://") != 0 && location.compare(0, 8, "https://") != 0) {
+    const auto schemeEnd = reference.find(':');
+    if (schemeEnd != std::string::npos && schemeEnd < reference.find_first_of("/?") && is_scheme(reference.substr(0, schemeEnd)) &&
+        reference.compare(0, 7, "http://") != 0 && reference.compare(0, 8, "https://") != 0) {
         return false;
     }
-    if (location.compare(0, 8, "https://") == 0 || location.compare(0, 7, "http://") == 0) {
-        result = location;
-    } else if (location.compare(0, 2, "//") == 0) {
-        result = std::string(base.secure ? "https:" : "http:") + location;
-    } else if (!location.empty() && location[0] == '/') {
-        result = origin + location;
-    } else if (!location.empty() && location[0] == '?') {
+    std::string result;
+    if (reference.compare(0, 8, "https://") == 0 || reference.compare(0, 7, "http://") == 0) {
+        result = reference;
+    } else if (reference.compare(0, 2, "//") == 0) {
+        result = std::string(base.secure ? "https:" : "http:") + reference;
+    } else if (!reference.empty() && reference[0] == '/') {
+        result = origin + reference;
+    } else if (!reference.empty() && reference[0] == '?') {
         const auto query = base.path.find('?');
-        result = origin + base.path.substr(0, query) + location;
-    } else if (!location.empty()) {
+        result = origin + base.path.substr(0, query) + reference;
+    } else if (!reference.empty()) {
         // Relative to the directory of the path (without the query)
         std::string directory = base.path.substr(0, base.path.find('?'));
         directory.erase(directory.rfind('/') + 1);
-        std::string path = directory + location;
+        std::string path = directory + reference;
         // Remove "." and ".." segments, only in the path part
         const auto queryStart = path.find('?');
         const std::string query = queryStart == std::string::npos ? "" : path.substr(queryStart);
         path = path.substr(0, queryStart);
+        // An empty segment is kept: the one at the end is a slash at the end
         std::vector<std::string> segments;
-        bool endsWithSlash = false;
         size_t position = 1;
         while (position <= path.size()) {
             auto end = path.find('/', position);
@@ -76,13 +93,16 @@ bool http_resolve_url(const HttpUrl& base, const std::string& location, std::str
                 end = path.size();
             }
             const std::string segment = path.substr(position, end - position);
-            endsWithSlash = end == path.size() ? (segment.empty() || segment == "." || segment == "..") : false;
             if (segment == "..") {
                 if (!segments.empty()) {
                     segments.pop_back();
                 }
-            } else if (segment != "." && !segment.empty()) {
+            } else if (segment != ".") {
                 segments.push_back(segment);
+            }
+            // "." and ".." at the end name a directory
+            if (end == path.size() && (segment == "." || segment == "..")) {
+                segments.emplace_back();
             }
             position = end + 1;
         }
@@ -90,16 +110,15 @@ bool http_resolve_url(const HttpUrl& base, const std::string& location, std::str
         for (const auto& segment : segments) {
             normalized += "/" + segment;
         }
-        if (normalized.empty() || endsWithSlash) {
-            normalized += "/";
+        if (normalized.empty()) {
+            normalized = "/";
         }
         result = origin + normalized + query;
+    } else if (fragmentStart != std::string::npos) {
+        // Only a fragment: the same resource
+        result = origin + base.path;
     } else {
         return false;
-    }
-    const auto fragment = result.find('#');
-    if (fragment != std::string::npos) {
-        result.erase(fragment);
     }
     HttpUrl parsed;
     if (!http_parse_url(result, parsed)) {

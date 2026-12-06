@@ -162,17 +162,17 @@ int32_t BootScreen::rippleMain(void* context) {
             if (alpha == 0) {
                 return false;
             }
-            // Blended onto the black background
-            const uint32_t red = pixel[0] * alpha / 255;
-            const uint32_t green = pixel[1] * alpha / 255;
-            const uint32_t blue = pixel[2] * alpha / 255;
+            const uint32_t red = pixel[0];
+            const uint32_t green = pixel[1];
+            const uint32_t blue = pixel[2];
             const uint32_t luma = (red * 77 + green * 150 + blue * 29) >> 8;
             const int percent = row_reveal[y];
             const int gain = row_gain[y];
+            // Blended onto the black background after the effects, so a transparent pixel stays dark
             color = toRgb565(
-                brighten(reveal(red, luma, percent), gain),
-                brighten(reveal(green, luma, percent), gain),
-                brighten(reveal(blue, luma, percent), gain)
+                brighten(reveal(red, luma, percent), gain) * alpha / 255,
+                brighten(reveal(green, luma, percent), gain) * alpha / 255,
+                brighten(reveal(blue, luma, percent), gain) * alpha / 255
             );
             return true;
         }, {}, !first_frame, last_frame);

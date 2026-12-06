@@ -123,13 +123,14 @@ const char* http_client_get_url(HttpClient* client) {
 
 void http_client_set_certificate(HttpClient* client, const char* certificate_pem) {
     client->certificatePem = certificate_pem;
-    // A kept connection was verified with the old certificate
+    // A kept connection, and the one of the open response, were verified with the old certificate
     client->idleBackend = nullptr;
+    client->backendCertificateChanged = true;
 }
 
 void http_client_close(HttpClient* client) {
     // A response that was read to the end leaves a connection that the next request to the same server can use
-    if (client->backend != nullptr && !client->cancelled && client->backend->reusable()) {
+    if (client->backend != nullptr && !client->cancelled && !client->backendCertificateChanged && client->backend->reusable()) {
         client->idleBackend = std::move(client->backend);
         client->idleOrigin = client->currentOrigin;
     }
@@ -148,6 +149,10 @@ void http_client_disconnect(HttpClient* client) {
 
 namespace {
 
+bool is_idempotent(std::string_view method) {
+    return method != "POST" && method != "PATCH";
+}
+
 /** Sends a request on a kept connection to the server when there is one, otherwise on a new connection */
 HttpClientFailure start_request(HttpClient* client, std::string_view method, const std::string& url, const char* body, size_t bodySize) {
     HttpUrl parsed;
@@ -163,8 +168,9 @@ HttpClientFailure start_request(HttpClient* client, std::string_view method, con
     if (kept != nullptr && client->idleOrigin == origin && !kept->isStale()) {
         client->backend = std::move(kept);
         const HttpClientFailure failure = client->backend->open(*client, request, true);
-        // The server closed the connection while it was idle, or just now: a new one
-        if (failure != HTTP_CLIENT_FAILURE_CONNECT || client->cancelled) {
+        // The server closed the connection while it was idle, or just now: a new one. The server may have
+        // received the request, so only a request that can be repeated without harm is sent again.
+        if (failure != HTTP_CLIENT_FAILURE_CONNECT || client->cancelled || !is_idempotent(method)) {
             return failure;
         }
         client->backend = nullptr;
@@ -176,6 +182,7 @@ HttpClientFailure start_request(HttpClient* client, std::string_view method, con
     if (client->backend == nullptr) {
         return HTTP_CLIENT_FAILURE_MEMORY;
     }
+    client->backendCertificateChanged = false;
     return client->backend->open(*client, request, false);
 }
 
@@ -205,15 +212,15 @@ error_t complete_request(HttpClient* client, HttpClientFailure failure) {
         }
         client->waitingForHead = false;
 
-        const char* location = http_client_get_header(client, "location");
-        if (client->redirectsLeft == 0 || !is_redirect(client->statusCode) || location == nullptr) {
+        if (client->maxRedirects == 0 || !is_redirect(client->statusCode)) {
             return ERROR_NONE;
         }
+        const char* location = http_client_get_header(client, "location");
         HttpUrl current;
         http_parse_url(client->currentUrl, current);
         std::string target;
         HttpUrl next;
-        if (!http_resolve_url(current, location, target) || !http_parse_url(target, next) || (current.secure && !next.secure)) {
+        if (client->redirectsLeft == 0 || location == nullptr || !http_resolve_url(current, location, target) || !http_parse_url(target, next) || (current.secure && !next.secure)) {
             http_client_disconnect(client);
             client->failure = HTTP_CLIENT_FAILURE_REDIRECT;
             return ERROR_RESOURCE;

@@ -201,6 +201,8 @@ class ScriptedServer {
     std::thread acceptor;
     std::atomic<bool> stopping = false;
     std::vector<std::thread> handlers;
+    // Closed after the handlers end, so that a shutdown can't hit a reused descriptor
+    std::vector<int> sockets;
 
 public:
     std::atomic<int> connections = 0;
@@ -227,9 +229,10 @@ public:
                     break;
                 }
                 const int number = ++connections;
+                sockets.push_back(socketFd);
                 handlers.emplace_back([script, socketFd, number] {
                     script(socketFd, number);
-                    close(socketFd);
+                    shutdown(socketFd, SHUT_RDWR);
                 });
             }
         });
@@ -240,8 +243,15 @@ public:
         shutdown(listener, SHUT_RDWR);
         close(listener);
         acceptor.join();
+        // A handler can wait for a request from a client that the test didn't free (e.g. after a failed REQUIRE)
+        for (const int socketFd : sockets) {
+            shutdown(socketFd, SHUT_RDWR);
+        }
         for (auto& handler : handlers) {
             handler.join();
+        }
+        for (const int socketFd : sockets) {
+            close(socketFd);
         }
     }
 };
@@ -333,6 +343,42 @@ TEST_CASE("http_client reuses a connection after a response was read to the end"
     http_client_free(client);
 }
 
+TEST_CASE("http_client reuses a connection after a response without a body") {
+    ScriptedServer server([](int socketFd, int) {
+        while (!read_request(socketFd).empty()) {
+            send_text(socketFd, "HTTP/1.1 204 No Content\r\n\r\n");
+        }
+    });
+    HttpClient* client = http_client_alloc();
+    for (int i = 0; i < 2; i++) {
+        REQUIRE_EQ(http_client_open(client, (server.url + "/").c_str()), ERROR_NONE);
+        CHECK_EQ(read_all(client), "");
+    }
+    CHECK_EQ(server.connections.load(), 1);
+    http_client_free(client);
+}
+
+TEST_CASE("http_client doesn't send a POST again when a kept connection was closed") {
+    ScriptedServer server([](int socketFd, int number) {
+        if (read_request(socketFd).empty()) {
+            return;
+        }
+        send_text(socketFd, ok_response("first"));
+        // Reads the second request, and closes without an answer
+        if (number == 1) {
+            read_request(socketFd);
+        }
+    });
+    HttpClient* client = http_client_alloc();
+    http_client_set_header(client, "Content-Type", "text/plain");
+    REQUIRE_EQ(http_client_open(client, (server.url + "/").c_str()), ERROR_NONE);
+    CHECK_EQ(read_all(client), "first");
+    CHECK_EQ(http_client_send(client, "POST", (server.url + "/").c_str(), "data", 4), ERROR_RESOURCE);
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_CONNECT);
+    CHECK_EQ(server.connections.load(), 1);
+    http_client_free(client);
+}
+
 TEST_CASE("http_client doesn't reuse a connection that the server closes") {
     ScriptedServer server([](int socketFd, int) {
         if (!read_request(socketFd).empty()) {
@@ -384,6 +430,8 @@ TEST_CASE("http_client follows redirects when allowed") {
                 send_text(socketFd, "HTTP/1.1 302 Found\r\nLocation: ftp://example.org/\r\nContent-Length: 0\r\n\r\n");
             } else if (request.compare(0, 9, "GET /loop") == 0) {
                 send_text(socketFd, "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n");
+            } else if (request.compare(0, 12, "GET /nowhere") == 0) {
+                send_text(socketFd, "HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n");
             } else {
                 {
                     std::lock_guard<std::mutex> guard(lock);
@@ -427,9 +475,11 @@ TEST_CASE("http_client follows redirects when allowed") {
     // A location that isn't http or https, and a loop
     CHECK_EQ(http_client_open(client, (server.url + "/bad").c_str()), ERROR_RESOURCE);
     CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_REDIRECT);
-    CHECK_EQ(http_client_open(client, (server.url + "/loop").c_str()), ERROR_NONE);
-    // The last redirect is returned as it is once the limit is reached
-    CHECK_EQ(http_client_get_status_code(client), 302);
+    CHECK_EQ(http_client_open(client, (server.url + "/loop").c_str()), ERROR_RESOURCE);
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_REDIRECT);
+    // A redirect without a location
+    CHECK_EQ(http_client_open(client, (server.url + "/nowhere").c_str()), ERROR_RESOURCE);
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_REDIRECT);
     http_client_free(client);
 }
 

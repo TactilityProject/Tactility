@@ -6,6 +6,7 @@
 
 ## Medium Priority
 
+- Clean up TactilitySDK.*.cmake to not included so many modules by default? Or add them all?
 - Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?
 - saveBacklightDuty() and similar settings should be bound to a device

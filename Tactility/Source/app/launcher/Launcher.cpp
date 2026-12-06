@@ -320,10 +320,14 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.packagesChangedBit) == ERROR_NONE);
     check(app_manager_add_package_listener(onPackagesChanged, &ctx) == ERROR_NONE);
+    uint32_t bootCompletedBit = 0;
+    check(task_event_group_claim_bit(&event_group, &bootCompletedBit) == ERROR_NONE);
+    setBootCompletedListener(&event_group, bootCompletedBit);
 
     WindowId window = 0;
     bool windowCreated = false;
     bool iconsReloading = false;
+    bool updateResultShown = false;
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
     bool touchCalibrationFinished = false;
 #endif
@@ -341,6 +345,12 @@ int32_t appMain(int argc, char* argv[]) {
             windowCreated = true;
             // The file operations run in order: the favourites are available when auto-start runs
             queueAutoStart(appInstanceId, false);
+        }
+
+        // On top of the window, so it's not buried by it
+        if (windowCreated && !updateResultShown && isBootCompleted()) {
+            updateResultShown = true;
+            showFirmwareUpdateResult(appInstanceId);
         }
 
         if (windowCreated && iconsReloading && file_ops_poll(&file_ops_sub) == ERROR_NONE) {
@@ -404,6 +414,8 @@ int32_t appMain(int argc, char* argv[]) {
     releaseRetiredAppIcons();
     releaseRetiredSettingsIcons();
     app_manager_remove_package_listener(onPackagesChanged, &ctx);
+    setBootCompletedListener(nullptr, 0);
+    task_event_group_release_bit(&event_group, bootCompletedBit);
     task_event_group_release_bit(&event_group, ctx.packagesChangedBit);
     file_ops_unsubscribe(&file_ops_sub);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

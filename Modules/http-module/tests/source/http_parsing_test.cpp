@@ -117,6 +117,16 @@ TEST_CASE("http_resolve_url resolves a Location against the request URL") {
     CHECK_EQ(out, "https://example.org:8443/a/b/");
     REQUIRE(http_resolve_url(base, "?only=query", out));
     CHECK_EQ(out, "https://example.org:8443/a/b/c.json?only=query");
+    REQUIRE(http_resolve_url(base, "x#a/../y", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/x");
+    REQUIRE(http_resolve_url(base, "#frag", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/c.json?x=1");
+    REQUIRE(http_resolve_url(base, "d//e", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/d//e");
+    REQUIRE(http_resolve_url(base, "..", out));
+    CHECK_EQ(out, "https://example.org:8443/a/");
+    REQUIRE(http_resolve_url(base, "dir/item:x", out));
+    CHECK_EQ(out, "https://example.org:8443/a/b/dir/item:x");
 }
 
 TEST_CASE("http_resolve_url rejects what is not an http or https URL") {
@@ -125,6 +135,7 @@ TEST_CASE("http_resolve_url rejects what is not an http or https URL") {
     std::string out;
     CHECK_FALSE(http_resolve_url(base, "", out));
     CHECK_FALSE(http_resolve_url(base, "ftp://example.org/", out));
+    CHECK_FALSE(http_resolve_url(base, "mailto:x", out));
     CHECK_FALSE(http_resolve_url(base, "/a b", out));
     CHECK_FALSE(http_resolve_url(base, "/a\r\nHost: x", out));
 }

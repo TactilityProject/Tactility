@@ -121,6 +121,10 @@ class PosixBackend final : public HttpClientBackend {
         needChunkEnd = false;
         inTrailers = false;
         done = head || client.statusCode == 204 || client.statusCode == 304 || client.contentLength == 0;
+        if (done) {
+            // No body, so the connection doesn't end with it
+            remaining = 0;
+        }
         const char* connectionHeader = http_client_get_header(&client, "connection");
         keepAlive = !http10 && !(connectionHeader != nullptr && contains_token(connectionHeader, "close"));
         return HTTP_CLIENT_FAILURE_NONE;
@@ -150,6 +154,8 @@ public:
             if (!connection.handshake(parsed, client.tlsVersion, [&client] { return client.cancelled.load(); })) {
                 return connection.isCertificateRejected() ? HTTP_CLIENT_FAILURE_CERTIFICATE : HTTP_CLIENT_FAILURE_CONNECT;
             }
+        } else {
+            connection.setWriteTimeout(client.timeoutMs);
         }
         // Once connected the server gets its own time to answer
         connection.setTimeout(client.effectiveReadTimeoutMs());

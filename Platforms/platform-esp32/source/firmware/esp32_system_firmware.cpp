@@ -73,14 +73,18 @@ bool storeActivatedTarget(const char* label) {
     return stored;
 }
 
-void clearActivatedTarget() {
+esp_err_t clearActivatedTarget() {
     nvs_handle_t handle;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
-        return;
+    esp_err_t result = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (result != ESP_OK) {
+        return result;
     }
-    nvs_erase_key(handle, NVS_KEY_TARGET);
-    nvs_commit(handle);
+    result = nvs_erase_key(handle, NVS_KEY_TARGET);
+    if (result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND) {
+        result = nvs_commit(handle);
+    }
     nvs_close(handle);
+    return result;
 }
 
 /** Compares the partition that an earlier activate() chose with the one that runs now */
@@ -223,9 +227,14 @@ error_t takeUpdateResult(void* /*ctx*/, FirmwareUpdateResult* result) {
     if (pendingResult == FIRMWARE_UPDATE_RESULT_NONE || (pendingResult == FIRMWARE_UPDATE_RESULT_SUCCEEDED && !pendingResultKept)) {
         return ERROR_NONE;
     }
+    // The result stays until it's forgotten across restarts too, so it's reported once
+    const esp_err_t cleared = clearActivatedTarget();
+    if (cleared != ESP_OK) {
+        LOG_E(TAG, "Failed to clear the update result: %s", esp_err_to_name(cleared));
+        return esp_err_to_error(cleared);
+    }
     *result = pendingResult;
     pendingResult = FIRMWARE_UPDATE_RESULT_NONE;
-    clearActivatedTarget();
     return ERROR_NONE;
 }
 
