@@ -36,6 +36,7 @@
 #include <atomic>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -55,7 +56,6 @@ enum class Request : int32_t {
     Install,
     Restart,
     ForceUpdate,
-    EnableDevelop,
     ChooseChannel,
     OpenRepositories,
 };
@@ -72,7 +72,6 @@ struct Context {
     uint32_t installDialogBit = 0;
     uint32_t restartDialogBit = 0;
     uint32_t forceDialogBit = 0;
-    uint32_t developDialogBit = 0;
     uint32_t channelDialogBit = 0;
     std::atomic<int32_t> dialogResult { -1 };
     /** The commit of the release that the install dialog shows, so only that release is installed */
@@ -90,8 +89,6 @@ struct Context {
     };
     /** Taps on the status label, which unlock a forced update */
     TapCounter statusTaps;
-    /** Taps on the channel label, which offer the develop channel */
-    TapCounter channelTaps;
     /** The button offers a forced update instead of a check. Only used with the LVGL lock held. */
     bool forceUpdateUnlocked = false;
     /** What the widgets show. Written by the app's task with the LVGL lock held. */
@@ -177,30 +174,24 @@ void onStatusPressed(lv_event_t* event) {
     }
 }
 
-/** Tapping the channel texts or pressing Enter on them 5 times within 3 seconds offers the develop channel, which isn't listed otherwise */
-void onChannelLabelPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    if (countTap(ctx->channelTaps) && ctx->snapshot.channel != firmwareupdate::Channel::Develop) {
-        signal(ctx, Request::EnableDevelop);
-    }
-}
-
 void onChannelPressed(lv_event_t* event) {
     signal(static_cast<Context*>(lv_event_get_user_data(event)), Request::ChooseChannel);
 }
 
-/** The channels that can be chosen, in order. Develop is only listed for a device that follows it already. */
-constexpr firmwareupdate::Channel SELECTABLE_CHANNELS[] = { firmwareupdate::Channel::Stable, firmwareupdate::Channel::Unstable, firmwareupdate::Channel::Develop };
-
-bool isChannelListed(firmwareupdate::Channel channel, firmwareupdate::Channel current) {
-    return channel != firmwareupdate::Channel::Develop || channel == current;
-}
+/** The channels of the selection dialog, in order */
+constexpr firmwareupdate::Channel SELECTABLE_CHANNELS[] = {
+    firmwareupdate::Channel::Stable,
+    firmwareupdate::Channel::Beta,
+    firmwareupdate::Channel::Develop,
+    firmwareupdate::Channel::Snapshot,
+};
 
 const char* getChannelName(firmwareupdate::Channel channel) {
     switch (channel) {
-        case firmwareupdate::Channel::Stable: return tr("Main");
-        case firmwareupdate::Channel::Unstable: return tr("Beta");
+        case firmwareupdate::Channel::Stable: return tr("Stable");
+        case firmwareupdate::Channel::Beta: return tr("Beta");
         case firmwareupdate::Channel::Develop: return tr("Develop");
+        case firmwareupdate::Channel::Snapshot: return tr("Snapshot");
     }
     return "";
 }
@@ -342,12 +333,7 @@ void updateFirmwareWidgets(Context* ctx) {
         lv_bar_set_value(ctx->progressBar, snapshot.progress, LV_ANIM_OFF);
     }
     lv_label_set_text(ctx->channelLabel, getChannelName(snapshot.channel));
-    size_t listedChannels = 0;
-    for (const auto channel : SELECTABLE_CHANNELS) {
-        listedChannels += isChannelListed(channel, snapshot.channel) ? 1 : 0;
-    }
-    // Nothing to choose from with one channel, until the develop channel is unlocked
-    lv_obj_set_state(ctx->channelButton, LV_STATE_DISABLED, installing || listedChannels < 2);
+    lv_obj_set_state(ctx->channelButton, LV_STATE_DISABLED, installing);
 }
 
 /** Requires the LVGL lock */
@@ -386,7 +372,7 @@ void createFirmwareCard(lv_obj_t* parent, Context* ctx) {
     ctx->progressSpinner = lvgl_spinner_create(card);
 
     auto* channelRow = createRow(card);
-    auto* channelTexts = createSelectableTexts(channelRow, onChannelLabelPressed, ctx);
+    auto* channelTexts = createTexts(channelRow);
     lv_label_set_text(createLabel(channelTexts, false), tr("Update channel"));
     ctx->channelLabel = createLabel(channelTexts, true);
     ctx->channelButton = createTextButton(createButtonGroup(channelRow), LV_SYMBOL_LIST, onChannelPressed, ctx);
@@ -490,21 +476,6 @@ void startForceDialog(Context* ctx) {
     }, ctx);
 }
 
-void startDevelopDialog(Context* ctx) {
-    dialog::alert(
-        ctx->appInstanceId,
-        tr("Develop channel"),
-        tr("Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"),
-        { tr("Cancel"), tr("Switch") },
-        [](int32_t button, void* userData) {
-            auto* ctx = static_cast<Context*>(userData);
-            ctx->dialogResult = button;
-            task_event_group_signal(ctx->eventGroup, ctx->developDialogBit);
-        },
-        ctx
-    );
-}
-
 void startRestartDialog(Context* ctx) {
     dialog::alert(ctx->appInstanceId, tr("Update installed"), tr("Restart now to use the new version?"), { tr("Later"), tr("Restart") }, [](int32_t button, void* userData) {
         auto* ctx = static_cast<Context*>(userData);
@@ -513,20 +484,9 @@ void startRestartDialog(Context* ctx) {
     }, ctx);
 }
 
-/** The channels of the selection dialog, in order */
-std::vector<firmwareupdate::Channel> getListedChannels(firmwareupdate::Channel current) {
-    std::vector<firmwareupdate::Channel> channels;
-    for (const auto channel : SELECTABLE_CHANNELS) {
-        if (isChannelListed(channel, current)) {
-            channels.push_back(channel);
-        }
-    }
-    return channels;
-}
-
 void startChannelDialog(Context* ctx) {
     std::vector<std::string> items;
-    for (const auto channel : getListedChannels(ctx->snapshot.channel)) {
+    for (const auto channel : SELECTABLE_CHANNELS) {
         items.emplace_back(getChannelName(channel));
     }
     dialog::selection(ctx->appInstanceId, tr("Update channel"), items, [](int32_t index, void* userData) {
@@ -537,10 +497,9 @@ void startChannelDialog(Context* ctx) {
 }
 
 void onChannelResult(Context* ctx) {
-    const auto channels = getListedChannels(ctx->snapshot.channel);
     const int32_t index = ctx->dialogResult;
-    if (index >= 0 && static_cast<size_t>(index) < channels.size()) {
-        firmwareupdate::setChannel(channels[index]);
+    if (index >= 0 && static_cast<size_t>(index) < std::size(SELECTABLE_CHANNELS)) {
+        firmwareupdate::setChannel(SELECTABLE_CHANNELS[index]);
     }
 }
 
@@ -570,15 +529,16 @@ void explainIncompatible(Context* ctx) {
     }
 }
 
-/** The Main channel has no builds before the first release that publishes them */
+/** The Stable and Beta channels have no builds before the first release that publishes them */
 void explainNotPublished(Context* ctx) {
+    const auto channel = ctx->snapshot.channel;
     const bool notPublished = ctx->snapshot.status == firmwareupdate::Status::CheckFailed && ctx->snapshot.notPublished &&
-        ctx->snapshot.channel == firmwareupdate::Channel::Stable;
+        (channel == firmwareupdate::Channel::Stable || channel == firmwareupdate::Channel::Beta);
     if (!notPublished) {
         ctx->notPublishedExplained = false;
     } else if (!ctx->notPublishedExplained) {
         ctx->notPublishedExplained = true;
-        dialog::alert(ctx->appInstanceId, tr("Not available yet"), tr("Main builds arrive with the next official release. Use Beta until then."));
+        dialog::alert(ctx->appInstanceId, tr("Not available yet"), tr("This channel has no builds yet. Use Develop until then."));
     }
 }
 
@@ -610,9 +570,6 @@ void handleRequest(Context* ctx) {
         case Request::ForceUpdate:
             startForceDialog(ctx);
             break;
-        case Request::EnableDevelop:
-            startDevelopDialog(ctx);
-            break;
         case Request::Restart:
             startRestartDialog(ctx);
             break;
@@ -632,7 +589,6 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&eventGroup, &ctx.requestBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.installDialogBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.forceDialogBit) == ERROR_NONE);
-    check(task_event_group_claim_bit(&eventGroup, &ctx.developDialogBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.restartDialogBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.channelDialogBit) == ERROR_NONE);
     const bool firmwareSubscribed = firmwareupdate::subscribe(&eventGroup, &ctx.firmwareBit) == ERROR_NONE;
@@ -695,13 +651,6 @@ int32_t appMain(int argc, char* argv[]) {
                 if (error != ERROR_NONE) {
                     LOG_E(TAG, "Failed to start the forced update: %s", error_to_string(error));
                 }
-            }
-        }
-
-        if (flags & ctx.developDialogBit) {
-            // The second button switches
-            if (ctx.dialogResult == 1) {
-                firmwareupdate::setChannel(firmwareupdate::Channel::Develop);
             }
         }
 

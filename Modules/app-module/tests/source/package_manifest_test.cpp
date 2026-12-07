@@ -4,12 +4,29 @@
 #include <app/package_manifest.h>
 #include <app/private/package_manifest_parsing.h>
 
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
 #include <vector>
 
 namespace {
+
+struct FirmwareVersion {
+    unsigned major = 0;
+    unsigned minor = 0;
+    unsigned patch = 0;
+};
+
+FirmwareVersion firmware_version() {
+    FirmwareVersion version;
+    REQUIRE_EQ(sscanf(TT_VERSION, "%u.%u.%u", &version.major, &version.minor, &version.patch), 3);
+    return version;
+}
+
+std::string make_version(unsigned major, unsigned minor, unsigned patch) {
+    return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
+}
 
 std::map<std::string, std::string> minimal_v3_properties() {
     return {
@@ -90,7 +107,7 @@ TEST_CASE("package manifest v3: an invalid cleanup rejects the manifest") {
 
 TEST_CASE("package manifest compatibility: requires_device_id must list this device, if set") {
     PackageManifest package {};
-    strcpy(package.target_sdk, "0.8.0");
+    strcpy(package.target_sdk, TT_VERSION);
     CHECK(app_package_manifest_is_compatible(&package));
 
     strcpy(package.requires_device_id, CONFIG_TT_DEVICE_ID);
@@ -109,39 +126,55 @@ TEST_CASE("package manifest compatibility: requires_device_id must list this dev
 
 TEST_CASE("package manifest compatibility: requires_ram must fit in total RAM") {
     PackageManifest package {};
-    strcpy(package.target_sdk, "0.8.0");
+    strcpy(package.target_sdk, TT_VERSION);
     package.requires_ram = 1;
     CHECK(app_package_manifest_is_compatible(&package));
 }
 
 TEST_CASE("package manifest compatibility: target_sdk can't be newer than the firmware") {
+    const auto firmware = firmware_version();
     PackageManifest package {};
     strcpy(package.target_sdk, TT_VERSION);
     CHECK(app_package_manifest_is_compatible(&package));
 
     // The tag is ignored
-    strcpy(package.target_sdk, "0.8.0");
-    CHECK(app_package_manifest_is_compatible(&package));
-
-    strcpy(package.target_sdk, "0.0.1");
+    strcpy(package.target_sdk, make_version(firmware.major, firmware.minor, firmware.patch).c_str());
     CHECK(app_package_manifest_is_compatible(&package));
 
     strcpy(package.target_sdk, "99.0.0");
     CHECK_FALSE(app_package_manifest_is_compatible(&package));
 
-    strcpy(package.target_sdk, "0.99.0");
+    strcpy(package.target_sdk, make_version(firmware.major, firmware.minor + 1, 0).c_str());
     CHECK_FALSE(app_package_manifest_is_compatible(&package));
 
-    strcpy(package.target_sdk, "0.8.99");
+    strcpy(package.target_sdk, make_version(firmware.major, firmware.minor, firmware.patch + 1).c_str());
     CHECK_FALSE(app_package_manifest_is_compatible(&package));
 
     strcpy(package.target_sdk, "latest");
     CHECK_FALSE(app_package_manifest_is_compatible(&package));
 }
 
+TEST_CASE("package manifest compatibility: target_sdk must have the major version of the firmware, or major and minor before 1.0.0") {
+    const auto firmware = firmware_version();
+    PackageManifest package {};
+    if (firmware.major == 0) {
+        if (firmware.minor > 0) {
+            strcpy(package.target_sdk, make_version(0, firmware.minor - 1, 0).c_str());
+            CHECK_FALSE(app_package_manifest_is_compatible(&package));
+        }
+        strcpy(package.target_sdk, make_version(0, firmware.minor, 0).c_str());
+        CHECK(app_package_manifest_is_compatible(&package));
+    } else {
+        strcpy(package.target_sdk, make_version(firmware.major - 1, 0, 0).c_str());
+        CHECK_FALSE(app_package_manifest_is_compatible(&package));
+        strcpy(package.target_sdk, make_version(firmware.major, 0, 0).c_str());
+        CHECK(app_package_manifest_is_compatible(&package));
+    }
+}
+
 TEST_CASE("package manifest compatibility: target_platforms must list this platform, if set") {
     PackageManifest package {};
-    strcpy(package.target_sdk, "0.8.0");
+    strcpy(package.target_sdk, TT_VERSION);
     CHECK(app_package_manifest_is_compatible(&package));
 
     strcpy(package.target_platforms, "other-platform");

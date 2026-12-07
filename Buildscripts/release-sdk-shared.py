@@ -9,6 +9,8 @@ import shutil
 import glob
 import sys
 
+from build_version import read_build_version
+
 def map_copy(mappings, target_base):
     """
     Helper function to map input files/directories to output files/directories.
@@ -93,7 +95,6 @@ def get_module_mappings(module_name, binary_path):
 def get_common_mappings():
     """The files of the SDK that are the same for every platform: everything but compiled libraries and platform configuration"""
     return [
-        {'src': 'version.txt', 'dst': ''},
         # TactilityFreeRtos
         {'src': 'TactilityFreeRtos/Include/**', 'dst': 'Libraries/TactilityFreeRtos/Include/'},
         {'src': 'TactilityFreeRtos/CMakeLists.txt', 'dst': 'Libraries/TactilityFreeRtos/'},
@@ -119,6 +120,11 @@ def get_common_mappings():
         {'src': 'Libraries/minmea/LICENSE*.*', 'dst': 'Libraries/minmea/'},
         {'src': 'Libraries/minmea/COPYING', 'dst': 'Libraries/minmea/'},
     ]
+
+def write_version_file(target_path):
+    """The SDK's version.txt holds the version of the build, see Buildscripts/build_version.py"""
+    with open(os.path.join(target_path, "version.txt"), "w") as f:
+        f.write(read_build_version())
 
 def write_module_cmakelists(path, content):
     with open(path, 'w') as f:

@@ -404,6 +404,91 @@ class TtTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["version"], VERSION)
         self.assertNotIn("9.9.9", result.stderr)
 
+    def write_project(self, version="0.8.0"):
+        """An app without target.sdk in a project with tactility.properties"""
+        app_directory = os.path.join(self.work, "Apps", "a")
+        os.makedirs(app_directory)
+        with open(os.path.join(app_directory, "manifest.properties"), "w") as file:
+            file.write("target.platforms=posix\n")
+        with open(os.path.join(self.work, "tactility.properties"), "w") as file:
+            file.write(f"sdk.version={version}\n")
+
+    def publish_newest_beta(self, version):
+        os.makedirs(os.path.join(self.cdn, "sdk"), exist_ok=True)
+        with open(os.path.join(self.cdn, "sdk", "0.8.0-beta.json"), "w") as file:
+            json.dump({"version": version}, file)
+
+    def test_project_sdk_version_gets_the_dev_suffix_by_default(self):
+        self.write_project()
+        result = self.run_tt("echo")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["version"], VERSION)
+
+    def test_project_sdk_version_on_the_stable_channel_has_no_suffix(self):
+        self.write_project()
+        result = self.run_tt("sdk", environment={"TT_SDK_CHANNEL": "stable"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0.8.0 (from project", result.stdout)
+        self.assertIn("tactility.properties", result.stdout)
+
+    def test_project_sdk_version_on_the_beta_channel_is_the_newest_beta(self):
+        self.write_project()
+        self.publish_newest_beta("0.8.0-beta.3")
+        result = self.run_tt("sdk", environment={"TT_SDK_CHANNEL": "beta"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0.8.0-beta.3 (from project", result.stdout)
+
+    def test_project_sdk_version_without_a_published_beta_fails(self):
+        self.write_project()
+        result = self.run_tt("sdk", environment={"TT_SDK_CHANNEL": "beta"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no beta SDK of 0.8.0 is available", result.stderr)
+
+    def test_invalid_newest_beta_is_refused(self):
+        self.write_project()
+        self.publish_newest_beta("0.9.0-beta.1")
+        result = self.run_tt("sdk", environment={"TT_SDK_CHANNEL": "beta"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid newest beta SDK of 0.8.0", result.stderr)
+
+    def test_project_sdk_channel_follows_the_git_branch(self):
+        self.write_project()
+        self.publish_newest_beta("0.8.0-beta.2")
+        git_environment = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        subprocess.run(["git", "init", "-q", "-b", "beta"], cwd=self.work, check=True, env=git_environment)
+        self.assertIn("0.8.0-beta.2 (from project", self.run_tt("sdk").stdout)
+        subprocess.run(["git", "checkout", "-q", "-b", "stable"], cwd=self.work, check=True, env=git_environment)
+        self.assertIn("0.8.0 (from project", self.run_tt("sdk").stdout)
+        subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=self.work, check=True, env=git_environment)
+        self.assertIn(f"{VERSION} (from project", self.run_tt("sdk").stdout)
+
+    def test_project_sdk_version_needs_a_version_without_suffix(self):
+        self.write_project(version="0.8.0-dev")
+        result = self.run_tt("sdk")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid sdk.version", result.stderr)
+
+    def test_invalid_sdk_channel_fails(self):
+        self.write_project()
+        result = self.run_tt("sdk", environment={"TT_SDK_CHANNEL": "nightly"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid TT_SDK_CHANNEL", result.stderr)
+
+    def test_manifest_target_sdk_beats_the_project(self):
+        self.write_project(version="9.9.9")
+        self.write_manifest(self.work)
+        result = self.run_tt("echo")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["version"], VERSION)
+
+    def test_manifest_without_target_sdk_and_project_fails(self):
+        os.makedirs(os.path.join(self.work, "Apps", "a"))
+        with open(os.path.join(self.work, "Apps", "a", "manifest.properties"), "w") as file:
+            file.write("target.platforms=posix\n")
+        result = self.run_tt("echo")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no tactility.properties found", result.stderr)
+
     def test_without_a_project_and_version_it_fails(self):
         result = self.run_tt("echo", input_text="\n")
         self.assertEqual(result.returncode, 1)

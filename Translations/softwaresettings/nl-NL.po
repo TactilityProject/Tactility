@@ -39,8 +39,8 @@ msgstr "Installeren"
 msgid "Update channel"
 msgstr "Updatekanaal"
 
-msgid "Main"
-msgstr "Main"
+msgid "Stable"
+msgstr "Stabiel"
 
 msgid "Beta"
 msgstr "Bèta"
@@ -65,6 +65,9 @@ msgstr "Herstarten"
 
 msgid "Develop"
 msgstr "Ontwikkeling"
+
+msgid "Snapshot"
+msgstr "Snapshot"
 
 msgid "Up to date"
 msgstr "Up-to-date"
@@ -99,15 +102,6 @@ msgstr "Update voorbereiden..."
 msgid "This update needs a full install with the web flasher."
 msgstr "Deze update vereist een volledige installatie met de webflasher."
 
-msgid "Develop channel"
-msgstr "Ontwikkelkanaal"
-
-msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
-msgstr "Builds van het ontwikkelkanaal komen uit pull requests die niet af of getest zijn. Ze kunnen instabiel zijn of je gegevens wissen. Overschakelen naar het ontwikkelkanaal?"
-
-msgid "Switch"
-msgstr "Overschakelen"
-
 msgid "Incompatible update"
 msgstr "Incompatibele update"
 
@@ -117,5 +111,5 @@ msgstr "Installeer deze update via install.tactilityproject.org"
 msgid "Not available yet"
 msgstr "Nog niet beschikbaar"
 
-msgid "Main builds arrive with the next official release. Use Beta until then."
-msgstr "Main-builds komen met de volgende officiële release. Gebruik tot die tijd Bèta."
+msgid "This channel has no builds yet. Use Develop until then."
+msgstr "Dit kanaal heeft nog geen builds. Gebruik tot die tijd Ontwikkeling."

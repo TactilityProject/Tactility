@@ -302,7 +302,7 @@ add_dependencies(${COMPONENT_LIB} GeneratedAssets)
 
 add_custom_target(GeneratedBuildInfo ALL
     COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/generate-build-info.py"
-        "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/version.txt" "${GENERATED_DIR}" "${CMAKE_BINARY_DIR}/build_info.json"
+        "${CMAKE_SOURCE_DIR}" "${GENERATED_DIR}" "${CMAKE_BINARY_DIR}/build_info.json"
     BYPRODUCTS "${GENERATED_DIR}/build_info.c" "${CMAKE_BINARY_DIR}/build_info.json"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Generating build info..."

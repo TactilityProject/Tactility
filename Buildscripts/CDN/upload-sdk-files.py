@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import sys
 import boto3
 
@@ -65,6 +67,20 @@ def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: 
             except Exception as e:
                 exit_with_error(f"Failed to upload {file_name}: {str(e)}")
             counter += 1
+    upload_newest_beta(s3, version)
+
+def upload_newest_beta(s3, version):
+    """tt builds the beta branch of an app project against the newest beta SDK of its version, which sdk/<version>-beta.json names"""
+    match = re.match(r"^([0-9]+\.[0-9]+\.[0-9]+)-beta\.[0-9]+$", version)
+    if match is None:
+        return
+    object_path = f"sdk/{match.group(1)}-beta.json"
+    print(f"Uploading {object_path}")
+    try:
+        # Last, so it never names an SDK that isn't uploaded yet
+        s3.put_object(Bucket="tactility", Key=object_path, Body=json.dumps({"version": version}).encode("utf-8"), ContentType="application/json")
+    except Exception as e:
+        exit_with_error(f"Failed to upload {object_path}: {str(e)}")
 
 if __name__ == "__main__":
     print("Tactility CDN SDK Uploader")

@@ -302,7 +302,11 @@ def validate_environment(platforms):
 #region Manifest
 
 def read_manifest():
-    return read_properties_file("manifest.properties")
+    manifest = read_properties_file("manifest.properties")
+    # Without target.sdk, tt chose the SDK from tactility.properties of the project
+    if "target.sdk" not in manifest and tt_sdk_version is not None:
+        manifest["target.sdk"] = tt_sdk_version
+    return manifest
 
 def is_v3_manifest(manifest):
     return manifest.get("manifest.version") == "0.3"
@@ -768,11 +772,16 @@ def build_consecutively(version, platform, skip_build):
 
 #region Packaging
 
-def package_intermediate_manifest(target_path):
+def package_intermediate_manifest(target_path, manifest):
     if not os.path.isfile("manifest.properties"):
         print_error("manifest.properties not found")
         return False
-    shutil.copy("manifest.properties", os.path.join(target_path, "manifest.properties"))
+    target_manifest_path = os.path.join(target_path, "manifest.properties")
+    shutil.copy("manifest.properties", target_manifest_path)
+    # The package always names the SDK that it was built with
+    if "target.sdk" not in read_properties_file("manifest.properties"):
+        with open(target_manifest_path, "a", encoding="utf-8") as file:
+            file.write(f"\ntarget.sdk={manifest['target.sdk']}\n")
     return True
 
 def get_artifact_extension(platform):
@@ -841,7 +850,7 @@ def package_intermediate(platforms, manifest):
     if os.path.isdir(target_path):
         shutil.rmtree(target_path)
     os.makedirs(target_path, exist_ok=True)
-    if not package_intermediate_manifest(target_path):
+    if not package_intermediate_manifest(target_path, manifest):
         return False
     if not package_intermediate_binaries(target_path, platforms, manifest):
         return False

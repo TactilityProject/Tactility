@@ -1,6 +1,6 @@
-name: Publish Firmware Develop Comment
-# After a successful build of a pull request, a comment on the pull request offers to publish it to the develop channel.
-# Ticking its checkbox starts publish-develop.yml.
+name: Publish Firmware Snapshot Comment
+# After a successful build of a pull request into main, a comment on the pull request offers to publish it as a snapshot.
+# Ticking its checkbox starts publish-snapshot.yml.
 on:
   workflow_run:
     workflows: [ Build Firmware ]
@@ -13,7 +13,7 @@ permissions:
 jobs:
   Comment:
     runs-on: ubuntu-latest
-    # Pull requests from forks are not published, see publish-develop.yml
+    # Pull requests from forks are not published, see publish-snapshot.yml
     if: |
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -26,19 +26,20 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          pull_request=$(gh api "repos/$REPOSITORY/pulls?state=open&head=${REPOSITORY%%/*}:$HEAD_BRANCH" --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
+          # Only pull requests into main are published (ADR 0023)
+          pull_request=$(gh api "repos/$REPOSITORY/pulls?state=open&base=main&head=${REPOSITORY%%/*}:$HEAD_BRANCH" --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
           if [ -z "$pull_request" ]; then
-            echo "::notice::No open pull request for $HEAD_SHA"
+            echo "::notice::No open pull request into main for $HEAD_SHA"
             exit 0
           fi
           body=$(printf '%s\n' \
-            '<!-- publish-develop -->' \
+            '<!-- publish-snapshot -->' \
             "The firmware of $HEAD_SHA is built." \
             '' \
-            '- [ ] Publish to develop' \
+            '- [ ] Publish snapshot' \
             '' \
             'Only members with write access can publish.')
-          comment_id=$(gh api --paginate "repos/$REPOSITORY/issues/$pull_request/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- publish-develop -->"))) | .id' | head -n 1)
+          comment_id=$(gh api --paginate "repos/$REPOSITORY/issues/$pull_request/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- publish-snapshot -->"))) | .id' | head -n 1)
           if [ -n "$comment_id" ]; then
             gh api -X PATCH "repos/$REPOSITORY/issues/comments/$comment_id" -f body="$body" > /dev/null
           else

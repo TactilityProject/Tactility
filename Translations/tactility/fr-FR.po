@@ -225,3 +225,24 @@ msgstr "L'app Polices n'a pas pu être ouverte."
 
 msgid "The settings could not be saved."
 msgstr "Les réglages n'ont pas pu être enregistrés."
+
+msgid "Firmware update"
+msgstr "Mise à jour du firmware"
+
+msgid "The firmware was updated successfully."
+msgstr "Le firmware a été mis à jour."
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "Le nouveau firmware n'a pas pu démarrer, le firmware précédent a donc été restauré."
+
+msgid "The update channel Main is now called Stable."
+msgstr "Le canal de mise à jour Principal s'appelle désormais Stable."
+
+msgid "The update channel Beta is now called Develop."
+msgstr "Le canal de mise à jour Bêta s'appelle désormais Développement."
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "Le canal de mise à jour Développement s'appelle désormais Snapshot."
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "Certaines apps ne fonctionnent pas avec ce firmware. Mettez-les à jour dans App Hub."

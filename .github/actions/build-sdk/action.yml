@@ -14,6 +14,10 @@ runs:
     - uses: actions/checkout@v6
       with:
         submodules: recursive
+    # The version of the build, see Buildscripts/ci-version.py
+    - name: 'Version'
+      shell: bash
+      run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
     - name: 'Board select'
       shell: bash
       run: python device.py ${{ inputs.board_id }}

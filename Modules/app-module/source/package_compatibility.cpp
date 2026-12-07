@@ -33,6 +33,11 @@ bool parse_version(const char* text, Version& version) {
     return text[consumed] == '\0' || text[consumed] == '-';
 }
 
+// Breaking changes bump the major version, or the minor version before 1.0.0 (ADR 0023)
+bool is_same_compatibility_line(const Version& left, const Version& right) {
+    return left.major == right.major && (left.major != 0 || left.minor == right.minor);
+}
+
 bool is_newer(const Version& left, const Version& right) {
     if (left.major != right.major) {
         return left.major > right.major;
@@ -71,11 +76,13 @@ bool app_package_manifest_is_compatible(const struct PackageManifest* const mani
         !is_device_listed(manifest->target_platforms, THIS_PLATFORM)) {
         return false;
     }
-    // An app built for a newer SDK can use APIs this firmware doesn't have. Not every caller knows the SDK version.
+    // An app built for a newer SDK can use APIs this firmware doesn't have, and one built for an older major version
+    // (minor before 1.0.0) can use APIs that changed. Not every caller knows the SDK version.
     if (manifest->target_sdk[0] != '\0') {
         Version target_sdk;
         Version firmware;
-        if (!parse_version(manifest->target_sdk, target_sdk) || !parse_version(TT_VERSION, firmware) || is_newer(target_sdk, firmware)) {
+        if (!parse_version(manifest->target_sdk, target_sdk) || !parse_version(TT_VERSION, firmware) ||
+            !is_same_compatibility_line(target_sdk, firmware) || is_newer(target_sdk, firmware)) {
             return false;
         }
     }

@@ -36,3 +36,5 @@ __pycache__
 .cache
 .ccache/
 .ccache-stats.txt
+build-version.txt
+build-source.txt

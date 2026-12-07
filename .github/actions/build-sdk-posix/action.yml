@@ -13,6 +13,10 @@ runs:
       with:
         submodules: recursive
         persist-credentials: false
+    # The version of the build, see Buildscripts/ci-version.py
+    - name: 'Version'
+      shell: bash
+      run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
     - name: 'Detect platform'
       id: arch
       shell: bash

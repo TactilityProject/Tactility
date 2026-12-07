@@ -39,8 +39,8 @@ msgstr "Installer"
 msgid "Update channel"
 msgstr "Canal de mise à jour"
 
-msgid "Main"
-msgstr "Principal"
+msgid "Stable"
+msgstr "Stable"
 
 msgid "Beta"
 msgstr "Bêta"
@@ -65,6 +65,9 @@ msgstr "Redémarrer"
 
 msgid "Develop"
 msgstr "Développement"
+
+msgid "Snapshot"
+msgstr "Snapshot"
 
 msgid "Up to date"
 msgstr "À jour"
@@ -99,15 +102,6 @@ msgstr "Préparation de la mise à jour..."
 msgid "This update needs a full install with the web flasher."
 msgstr "Cette mise à jour nécessite une installation complète avec le flasheur web."
 
-msgid "Develop channel"
-msgstr "Canal de développement"
-
-msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
-msgstr "Les compilations du canal de développement proviennent de pull requests non terminées ni testées. Elles peuvent être instables ou effacer vos données. Passer au canal de développement ?"
-
-msgid "Switch"
-msgstr "Changer"
-
 msgid "Incompatible update"
 msgstr "Mise à jour incompatible"
 
@@ -117,5 +111,5 @@ msgstr "Installez cette mise à jour depuis install.tactilityproject.org"
 msgid "Not available yet"
 msgstr "Pas encore disponible"
 
-msgid "Main builds arrive with the next official release. Use Beta until then."
-msgstr "Les compilations Principal arrivent avec la prochaine version officielle. Utilisez Bêta d'ici là."
+msgid "This channel has no builds yet. Use Develop until then."
+msgstr "Ce canal n'a pas encore de compilations. Utilisez Développement d'ici là."

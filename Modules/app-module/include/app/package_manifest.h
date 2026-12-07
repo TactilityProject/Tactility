@@ -131,7 +131,7 @@ error_t app_package_manifest_get_localised_name(const char* path, const char* ap
 
 /**
  * @return true if this device can run the package: its platform is listed in target_platforms (or that is empty),
- * target_sdk (when set) isn't newer than this firmware, it is listed in requires_device_id (or that is empty),
+ * target_sdk (when set) has the major version of this firmware (major and minor before 1.0.0) and isn't newer, it is listed in requires_device_id (or that is empty),
  * and its total RAM (internal plus external) is at least requires_ram megabytes
  */
 bool app_package_manifest_is_compatible(const struct PackageManifest* const manifest);

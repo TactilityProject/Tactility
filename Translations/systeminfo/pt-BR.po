@@ -119,3 +119,15 @@ msgstr "Compilação"
 
 msgid "Created"
 msgstr "Criada"
+
+msgid "Source"
+msgstr "Origem"
+
+msgid "Pull request #{}"
+msgstr "Pull request #{}"
+
+msgid "Local build"
+msgstr "Compilação local"
+
+msgid "Branch {}"
+msgstr "Branch {}"
