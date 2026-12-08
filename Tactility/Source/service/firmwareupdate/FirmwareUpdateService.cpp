@@ -49,6 +49,8 @@ constexpr auto* SETTING_LAST_CHECK = "lastCheck";
 constexpr auto* SETTING_CHANNEL = "releaseChannel";
 /** The channel setting of firmware before ADR 0023, with other channel names */
 constexpr auto* SETTING_LEGACY_CHANNEL = "channel";
+/** The channel that the legacy setting was moved to, until the user was told (see takeChannelRename()) */
+constexpr auto* SETTING_RENAMED_CHANNEL = "releaseChannelRenamed";
 constexpr auto* SOFTWARE_APP_ID = "tactility.softwaresettings";
 constexpr int64_t CHECK_INTERVAL_SECONDS = 10 * 60;
 constexpr size_t MANIFEST_MAX_SIZE = 2048;
@@ -91,6 +93,7 @@ struct State {
     Subscription subscriptions[SUBSCRIPTION_CAPACITY] {};
     /** See takeChannelRename() */
     bool channelRenamed = false;
+    Channel renamedChannel = Channel::Stable;
 };
 
 constexpr MemoryPolicy STATE_MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = alignof(State) };
@@ -196,9 +199,10 @@ const char* getChannelSetting(Channel channel) {
 
 /**
  * The channel that the user chose, or else the channel of the build
- * @param[out] outRenamed the chosen channel was moved from the setting of firmware before ADR 0023 and is shown with another name
+ * @param[out] outRenamed the chosen channel was moved from the setting of firmware before ADR 0023 and the user wasn't told yet
+ * @param[out] outRenamedChannel the channel that it was moved to, when @a outRenamed is set
  */
-Channel loadChannel(bool* outRenamed) {
+Channel loadChannel(bool* outRenamed, Channel* outRenamedChannel) {
     *outRenamed = false;
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (!getSettingsPath(path, sizeof(path))) {
@@ -214,8 +218,12 @@ Channel loadChannel(bool* outRenamed) {
         } else if (preferences_opt_string(preferences, SETTING_LEGACY_CHANNEL, value, sizeof(value))) {
             channel = parseLegacyChannel(value, channel);
             // The legacy setting stays for the previous firmware, in case the update is rolled back
-            *outRenamed = true;
             preferences_put_string(preferences, SETTING_CHANNEL, getChannelSetting(channel));
+            preferences_put_string(preferences, SETTING_RENAMED_CHANNEL, getChannelSetting(channel));
+        }
+        if (preferences_opt_string(preferences, SETTING_RENAMED_CHANNEL, value, sizeof(value))) {
+            *outRenamed = true;
+            *outRenamedChannel = parseChannel(value, channel);
         }
         preferences_close(preferences);
     }
@@ -776,7 +784,8 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
         return ERROR_OUT_OF_MEMORY;
     }
     bool channelRenamed = false;
-    const Channel channel = loadChannel(&channelRenamed);
+    Channel renamedChannel = Channel::Stable;
+    const Channel channel = loadChannel(&channelRenamed, &renamedChannel);
     const FirmwareOps* ops = nullptr;
     void* ctx = nullptr;
     const bool installSupported = firmware_get(FIRMWARE_ID_SYSTEM, &ops, &ctx) == ERROR_NONE;
@@ -785,6 +794,7 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     state->snapshot.channel = channel;
     state->snapshot.installSupported = installSupported;
     state->channelRenamed = channelRenamed;
+    state->renamedChannel = renamedChannel;
     unlock();
     return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
 }
@@ -885,8 +895,13 @@ bool takeChannelRename(Channel* outChannel) {
     }
     const bool renamed = state->channelRenamed;
     state->channelRenamed = false;
-    *outChannel = state->snapshot.channel;
+    *outChannel = state->renamedChannel;
     unlock();
+    if (renamed) {
+        writeSettings([](Preferences* preferences) {
+            preferences_remove(preferences, SETTING_RENAMED_CHANNEL);
+        });
+    }
     return renamed;
 }
 

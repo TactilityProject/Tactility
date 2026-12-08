@@ -136,6 +136,15 @@ error_t app_package_manifest_get_localised_name(const char* path, const char* ap
  */
 bool app_package_manifest_is_compatible(const struct PackageManifest* const manifest);
 
+/**
+ * An app built for a newer SDK can use APIs this firmware doesn't have, and one built for an older major version
+ * (minor before 1.0.0) can use APIs that changed (ADR 0023).
+ * @param[in] target_sdk the SDK version that the app was built with, empty when unknown
+ * @return true if @a target_sdk is empty, or has the major version of this firmware (major and minor before 1.0.0)
+ * and isn't newer. The patch version is ignored.
+ */
+bool app_package_manifest_is_sdk_compatible(const char* target_sdk);
+
 #ifdef __cplusplus
 }
 #endif

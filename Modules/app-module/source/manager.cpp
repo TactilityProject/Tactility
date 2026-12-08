@@ -206,7 +206,7 @@ error_t app_manager_add_package(const PackageManifest* package, const char* cons
         LOG_E(TAG, "Package with id '%s' is already registered", package->id);
         return ERROR_INVALID_ARGUMENT;
     }
-    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .app_ids = {} };
+    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .app_ids = {} };
     memcpy(record.package.id, package->id, sizeof(record.package.id));
     memcpy(record.package.version_name, package->version_name, sizeof(record.package.version_name));
     record.package.version_code = package->version_code;
@@ -282,7 +282,7 @@ void app_manager_for_each_package(AppPackageVisitorFn visitor, void* context) {
         for (const auto& app_id : record.app_ids) {
             app_id_ptrs.push_back(app_id.c_str());
         }
-        AppPackage pkg { .package = record.package, .compatible = record.compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data() };
+        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data() };
         visitor(&pkg, context);
     }
     mutex_unlock(&ledger.mutex);

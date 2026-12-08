@@ -56,7 +56,7 @@ struct Operation {
 struct InstalledPackage {
     PackageSummary package;
     AppId first_app_id;
-    bool compatible;
+    bool sdk_compatible;
 };
 
 using AppList = tt::std::vector<AppHubApp>;
@@ -191,7 +191,7 @@ tt::std::vector<InstalledPackage> getInstalledPackages() {
         auto& packages = *static_cast<tt::std::vector<InstalledPackage>*>(context);
         InstalledPackage installed {};
         installed.package = package->package;
-        installed.compatible = package->compatible;
+        installed.sdk_compatible = package->sdk_compatible;
         if (package->app_id_count > 0) {
             copyString(installed.first_app_id, sizeof(installed.first_app_id), package->app_ids[0]);
         }
@@ -286,8 +286,8 @@ AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages, 
         copyString(app->installed_version_name, sizeof(app->installed_version_name), installed.package.version_name);
         app->installed_version_code = installed.package.version_code;
         // The catalog only has builds for the major version of this firmware (ADR 0023). After a switch of
-        // channel, its build replaces an incompatible one, even when that has a higher version code.
-        app->update_available = app->in_catalog && (app->installed_version_code < app->version_code || !installed.compatible);
+        // channel, its build replaces one for another SDK version, even when that has a higher version code.
+        app->update_available = app->in_catalog && (app->installed_version_code < app->version_code || !installed.sdk_compatible);
     }
 
     const Operation* pendingAppOperation = findPendingOperationOfKind(false);

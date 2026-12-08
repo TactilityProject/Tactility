@@ -29,10 +29,11 @@ jobs:
         contains(github.event.comment.body, '- [x] Publish snapshot') &&
         contains(github.event.changes.body.from, '- [ ] Publish snapshot')
       )
-    # One upload at a time, so the files of two pull requests don't mix
+    # One upload at a time to the develop folder, also with PublishFirmwareDevelop of build.yml, so the files of two builds don't mix
     concurrency:
-      group: publish-firmware-snapshot
+      group: publish-firmware-develop-folder
       cancel-in-progress: false
+      queue: max
     steps:
       # GitHub only lets users with write access edit the comment. This also holds when that changes.
       - name: "Check permission"

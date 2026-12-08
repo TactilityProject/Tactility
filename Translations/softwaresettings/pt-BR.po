@@ -111,5 +111,5 @@ msgstr "Instale esta atualização em install.tactilityproject.org"
 msgid "Not available yet"
 msgstr "Ainda não disponível"
 
-msgid "This channel has no builds yet. Use Develop until then."
-msgstr "Este canal ainda não tem compilações. Use Develop até lá."
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "Este canal ainda não tem builds para este dispositivo. Use Develop até lá."

@@ -147,8 +147,9 @@ TEST_CASE("package manifest compatibility: target_sdk can't be newer than the fi
     strcpy(package.target_sdk, make_version(firmware.major, firmware.minor + 1, 0).c_str());
     CHECK_FALSE(app_package_manifest_is_compatible(&package));
 
+    // Patch releases don't change the SDK
     strcpy(package.target_sdk, make_version(firmware.major, firmware.minor, firmware.patch + 1).c_str());
-    CHECK_FALSE(app_package_manifest_is_compatible(&package));
+    CHECK(app_package_manifest_is_compatible(&package));
 
     strcpy(package.target_sdk, "latest");
     CHECK_FALSE(app_package_manifest_is_compatible(&package));

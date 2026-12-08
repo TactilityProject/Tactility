@@ -538,7 +538,7 @@ void explainNotPublished(Context* ctx) {
         ctx->notPublishedExplained = false;
     } else if (!ctx->notPublishedExplained) {
         ctx->notPublishedExplained = true;
-        dialog::alert(ctx->appInstanceId, tr("Not available yet"), tr("This channel has no builds yet. Use Develop until then."));
+        dialog::alert(ctx->appInstanceId, tr("Not available yet"), tr("This channel has no builds for this device yet. Use Develop until then."));
     }
 }
 

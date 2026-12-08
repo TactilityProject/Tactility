@@ -2,7 +2,10 @@
 """
 Writes the identity of the build: the version, the git commit, the build time, the release channel and the source.
 
-Usage: generate-build-info.py <repository-folder> <c-output-folder> <json-output-path>
+Usage: generate-build-info.py <repository-folder> <c-output-folder> <json-output-path> <configured-version>
+
+The configured version is TT_VERSION of the compiler, which CMake reads when it configures. The build fails when it differs
+from the version of the build, e.g. when build-version.txt was created after CMake configured.
 
 The version and the source follow Buildscripts/build_version.py.
 
@@ -48,11 +51,14 @@ def write_if_changed(path: str, content: str):
 
 
 def main():
-    if len(sys.argv) != 4:
-        print(f"Usage: {sys.argv[0]} <repository-folder> <c-output-folder> <json-output-path>")
+    if len(sys.argv) != 5:
+        print(f"Usage: {sys.argv[0]} <repository-folder> <c-output-folder> <json-output-path> <configured-version>")
         sys.exit(1)
-    repository_folder, c_output_folder, json_path = sys.argv[1:]
+    repository_folder, c_output_folder, json_path, configured_version = sys.argv[1:]
     version = read_build_version(repository_folder)
+    if version != configured_version:
+        print(f"The version of the build is {version}, but CMake was configured with {configured_version}: configure again")
+        sys.exit(1)
     source = read_build_source(repository_folder)
     if not SOURCE_PATTERN.match(source):
         print(f"Invalid build source: {source}")

@@ -44,7 +44,7 @@ A fix made on `stable` or `beta` is merged down (`stable` into `beta`, `beta` in
 
 ### Versions
 
-`version.txt` holds the version of the next stable release (e.g. `2.0.0`), without a suffix, so promotions don't conflict on it. Right after a stable release, `main` moves to the next minor version (e.g. `2.1.0`). The first breaking change of a release bumps the major version. Before 1.0.0, minor versions can contain breaking changes, so the bump after a release is enough. Patch versions are only used on `stable`, for fixes. When a fix is merged down, `main` keeps its own `version.txt`.
+`version.txt` holds the version of the next stable release (e.g. `2.0.0`), without a suffix, so promotions don't conflict on it. Right after a stable release, `main` moves to the next minor version (e.g. `2.1.0`). The first breaking change of a release bumps the major version. Before 1.0.0, minor versions can contain breaking changes, so the bump after a release is enough. Patch versions are only used on `stable`, for fixes. They don't change the SDK, so an app built for a later patch release runs on an earlier one, and one catalog build per app serves every patch release. When a fix is merged down, `main` keeps its own `version.txt`.
 
 CI derives the version of each build and SDK from the branch:
 
@@ -68,7 +68,7 @@ An SDK with a beta or stable version is never overwritten, so an app's `target.s
 
 The app hub reads its catalog from `apps/<channel>/<major>/`, where `<major>` is the major version of the firmware. Before 1.0.0 it is the major and minor version (e.g. `0.8`), because minor versions can break compatibility. The firmware picks the catalog by its own version, not by the chosen update channel: releases (`2.0.0`) read the `stable` catalog, and builds with a suffix (`-beta.N`, and `-dev` of the `develop` and `snapshot` channels) read the `beta` catalog. A device that switched channels keeps the catalog of the firmware it runs until it updates. Catalogs of older major versions stay published, so devices that don't update keep a working app hub.
 
-An installed app only runs when its `target.sdk` has the major version of the firmware (major and minor before 1.0.0) and isn't newer, the same line as the catalogs. A switch of channel can move the firmware to another major version, forward or back. The app hub then offers the catalog build of each incompatible app as an update, even when its `version.code` is lower, and the dialog that reports the firmware update tells the user to update the apps in the app hub.
+An installed app only runs when its `target.sdk` has the major version of the firmware (major and minor before 1.0.0) and isn't newer, ignoring the patch version, the same line as the catalogs. A switch of channel can move the firmware to another major version, forward or back. The app hub then offers the catalog build of each app that was built for another SDK version as an update, even when its `version.code` is lower, and the dialog that reports the firmware update tells the user to update the apps in the app hub.
 
 TactilityApps has the same three branches as the firmware, and is promoted together with it:
 

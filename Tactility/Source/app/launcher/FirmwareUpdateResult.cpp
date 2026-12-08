@@ -55,7 +55,7 @@ const char* getChannelRenameMessage() {
 bool hasIncompatibleApps() {
     bool found = false;
     app_manager_for_each_package([](const AppPackage* package, void* context) {
-        if (!package->compatible) {
+        if (!package->sdk_compatible) {
             *static_cast<bool*>(context) = true;
         }
     }, &found);

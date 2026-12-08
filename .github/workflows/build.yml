@@ -14,6 +14,8 @@ permissions: read-all
 concurrency:
   group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable') && github.ref || github.run_id }}
   cancel-in-progress: false
+  # Every push to beta and stable is published, so pending runs wait instead of replacing each other
+  queue: max
 
 jobs:
   # The version, channel and tag of the build (see ADR 0023)
@@ -259,6 +261,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: [ BundleArtifacts, CheckCdnSecrets, Version ]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.CheckCdnSecrets.outputs.available == 'true')
+    # The develop folder also takes the snapshots of publish-snapshot.yml during the transition (ADR 0023)
+    concurrency:
+      group: publish-firmware-develop-folder
+      cancel-in-progress: false
+      queue: max
     env:
       TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
       TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}

@@ -100,6 +100,7 @@ Snapshot getSnapshot();
 
 /**
  * Reports once that the channel which the user chose on firmware before ADR 0023 was moved to a channel with another name
+ * until this is called, also after a reboot. It writes the settings, so it must not be called on the LVGL thread.
  * @param[out] outChannel the channel that it was moved to
  * @return false when no channel was renamed
  */

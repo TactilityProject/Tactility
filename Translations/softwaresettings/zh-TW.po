@@ -111,5 +111,5 @@ msgstr "請從 install.tactilityproject.org 安裝此更新"
 msgid "Not available yet"
 msgstr "尚未提供"
 
-msgid "This channel has no builds yet. Use Develop until then."
-msgstr "此頻道尚無組建。在此之前請使用開發版。"
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "此頻道還沒有適用於此裝置的組建。在此之前請使用開發版。"

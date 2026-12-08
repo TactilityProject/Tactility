@@ -88,9 +88,9 @@ runs:
       run: python Buildscripts/release-sdk-esp32.py release/TactilitySDK
     - name: 'Test Integration Prep'
       shell: bash
-      # The manifest.properties of our integration test uses version 0.0.0 to indicate that it is not using a normal SDK
-      # This way, it only works with our custom build. That means we have to create a copy of the SDK with the correct folder structure:
+      # The integration test builds against the SDK of this build, staged in the folder structure that tt expects
       run: |
+        sed -i "s/^target\.sdk=.*/target.sdk=$(cat version.txt)/" Tests/SdkIntegration/manifest.properties
         TACTILITY_PLATFORM_PATH="test_sdk/sdk/$(cat version.txt)/platform-${{ inputs.arch }}"
         mkdir -p $TACTILITY_PLATFORM_PATH
         cp -r release/TactilitySDK $TACTILITY_PLATFORM_PATH/TactilitySDK

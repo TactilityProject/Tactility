@@ -12,4 +12,5 @@ runs:
       with:
         name: 'all-artifacts'
         path: artifacts/
-        retention-days: 3
+        # A stable build waits for an approval until the apps are published (ADR 0023)
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 3 }}

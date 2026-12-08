@@ -94,6 +94,7 @@ class TtTest(unittest.TestCase):
         extra_environment = environment or {}
         environment = dict(os.environ)
         environment.pop("TACTILITY_SDK_PATH", None)
+        environment.pop("TT_SDK_CHANNEL", None)
         environment.update(extra_environment)
         environment["HOME"] = self.home
         environment["TT_CDN"] = f"http://127.0.0.1:{self.server.server_address[1]}"

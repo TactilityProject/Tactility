@@ -6,6 +6,8 @@
 
 ## Medium Priority
 
+- Remove work-around after https://github.com/espressif/esp-iot-solution/issues/854 changes are released.
+- App signing. Sign app content, not just its container. It must not be possible to add/remove files either. Signing crypto must be upgradeable in the future.
 - Clean up TactilitySDK.*.cmake to not included so many modules by default? Or add them all?
 - Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?

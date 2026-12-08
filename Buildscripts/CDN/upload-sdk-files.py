@@ -69,12 +69,33 @@ def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: 
             counter += 1
     upload_newest_beta(s3, version)
 
+def read_newest_beta_number(s3, object_path):
+    """@return the beta number that object_path names, or 0 when it doesn't exist"""
+    try:
+        body = s3.get_object(Bucket="tactility", Key=object_path)["Body"].read()
+    except s3.exceptions.NoSuchKey:
+        return 0
+    except Exception as e:
+        exit_with_error(f"Failed to read {object_path}: {str(e)}")
+    try:
+        match = re.match(r"^[0-9]+\.[0-9]+\.[0-9]+-beta\.([0-9]+)$", json.loads(body)["version"])
+    except (ValueError, KeyError, TypeError):
+        match = None
+    if match is None:
+        exit_with_error(f"Invalid {object_path}: {body!r}")
+    return int(match.group(1))
+
 def upload_newest_beta(s3, version):
     """tt builds the beta branch of an app project against the newest beta SDK of its version, which sdk/<version>-beta.json names"""
-    match = re.match(r"^([0-9]+\.[0-9]+\.[0-9]+)-beta\.[0-9]+$", version)
+    match = re.match(r"^([0-9]+\.[0-9]+\.[0-9]+)-beta\.([0-9]+)$", version)
     if match is None:
         return
     object_path = f"sdk/{match.group(1)}-beta.json"
+    # A retry of an older upload doesn't move it back. CI publishes the builds of beta one at a time.
+    newest = read_newest_beta_number(s3, object_path)
+    if newest > int(match.group(2)):
+        print(f"Keeping {object_path}: it names beta {newest}")
+        return
     print(f"Uploading {object_path}")
     try:
         # Last, so it never names an SDK that isn't uploaded yet

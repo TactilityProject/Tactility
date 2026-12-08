@@ -111,5 +111,5 @@ msgstr "このアップデートは install.tactilityproject.org からインス
 msgid "Not available yet"
 msgstr "まだ利用できません"
 
-msgid "This channel has no builds yet. Use Develop until then."
-msgstr "このチャンネルにはまだビルドがありません。それまでは開発版を使用してください。"
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "このチャンネルには、まだこのデバイス向けのビルドがありません。それまでは開発版を使ってください。"
