@@ -119,3 +119,15 @@ msgstr "빌드"
 
 msgid "Created"
 msgstr "생성됨"
+
+msgid "Source"
+msgstr "출처"
+
+msgid "Pull request #{}"
+msgstr "풀 리퀘스트 #{}"
+
+msgid "Local build"
+msgstr "로컬 빌드"
+
+msgid "Branch {}"
+msgstr "브랜치 {}"

@@ -76,6 +76,7 @@ def main():
         shared.map_copy([{'src': f'{toolchain_path}/*', 'dst': 'Toolchain/'}], target_path)
 
     # Final scripts - copied verbatim
+    shared.write_version_file(target_path)
     shared.generate_tactility_sdk_cmake(target_path, 'posix')
     shared.generate_tactility_sdk_top_cmakelists(target_path)
 

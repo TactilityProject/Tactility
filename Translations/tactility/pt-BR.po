@@ -224,3 +224,24 @@ msgstr "Não foi possível abrir o app Fontes."
 
 msgid "The settings could not be saved."
 msgstr "Não foi possível salvar as configurações."
+
+msgid "Firmware update"
+msgstr "Atualização de firmware"
+
+msgid "The firmware was updated successfully."
+msgstr "O firmware foi atualizado."
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "O novo firmware não iniciou, então o firmware anterior foi restaurado."
+
+msgid "The update channel Main is now called Stable."
+msgstr "O canal de atualização Main agora se chama Estável."
+
+msgid "The update channel Beta is now called Develop."
+msgstr "O canal de atualização Beta agora se chama Develop."
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "O canal de atualização Develop agora se chama Snapshot."
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "Alguns apps não funcionam com este firmware. Atualize-os no App Hub."

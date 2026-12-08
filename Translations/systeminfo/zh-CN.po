@@ -119,3 +119,15 @@ msgstr "构建"
 
 msgid "Created"
 msgstr "创建时间"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Pull request #{}"
+msgstr "拉取请求 #{}"
+
+msgid "Local build"
+msgstr "本地构建"
+
+msgid "Branch {}"
+msgstr "分支 {}"

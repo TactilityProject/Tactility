@@ -7,6 +7,9 @@ When TACTILITY_SDK_PATH is set, its SDK and tools are used instead of downloadin
 Both ~/.tactility and TACTILITY_SDK_PATH hold sdk/<version>/tools/ and sdk/<version>/platform-<platform>/TactilitySDK/.
 The tt (Linux, macOS) and tt.ps1 (Windows PowerShell) wrappers next to this script run it.
 The SDK version is read from ./manifest.properties, or else from the first Apps/*/manifest.properties or apps/*/manifest.properties.
+A manifest without target.sdk takes sdk.version from tactility.properties in its folder or a parent folder, with the suffix of the branch:
+-dev on main and other branches, the newest published beta SDK of that version on "beta", none on "stable".
+TT_SDK_CHANNEL (develop, beta or stable) overrides the branch.
 Without a manifest, the SDK version that was chosen before is used (.tactility/sdk_version in the current folder),
 else the version of the device that "tt host" stored, else it asks for one.
 "tt host" and "tt sdk" are built in, because they need no SDK: they show or store the device host (.tactility/device_host) and the SDK version (.tactility/sdk_version).
@@ -25,13 +28,16 @@ import time
 import urllib.request
 import zipfile
 
-TT_VERSION = "1.4.0"
+TT_VERSION = "1.5.0"
 CDN_URL = os.environ.get("TT_CDN", "https://cdn.tactilityproject.org")
 HOME_DIRECTORY = os.path.join(os.path.expanduser("~"), ".tactility")
 INDEX_VALIDITY_SECONDS = 3600
 DEVICE_PORT = 6667
 DEVICE_HOST_PATH = os.path.join(".tactility", "device_host")
 SDK_VERSION_PATH = os.path.join(".tactility", "sdk_version")
+PROJECT_FILE_NAME = "tactility.properties"
+PROJECT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+SDK_CHANNELS = ("develop", "beta", "stable")
 DEVICE_TIMEOUT_SECONDS = 5
 DEVICE_REPLY_MAX_BYTES = 1024
 COMMAND_PATTERN = re.compile(r"^[a-z0-9-]+$")
@@ -208,13 +214,78 @@ def host_command(arguments):
         fail("usage: tt host [hostname]")
 
 
+def find_project_file(directory):
+    """Returns tactility.properties of directory or its closest parent that has one, or None"""
+    directory = os.path.abspath(directory)
+    while True:
+        path = os.path.join(directory, PROJECT_FILE_NAME)
+        if os.path.isfile(path):
+            return path
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return None
+        directory = parent
+
+
+def get_sdk_channel(directory):
+    """The channel of the SDK: TT_SDK_CHANNEL, or else the git branch of directory when it is beta or stable, or else develop"""
+    channel = os.environ.get("TT_SDK_CHANNEL")
+    if channel:
+        if channel not in SDK_CHANNELS:
+            fail(f"invalid TT_SDK_CHANNEL: {channel}, expected one of {', '.join(SDK_CHANNELS)}")
+        return channel
+    try:
+        result = subprocess.run(["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=directory, capture_output=True, text=True, timeout=10)
+        branch = result.stdout.strip() if result.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        branch = ""
+    return branch if branch in ("beta", "stable") else "develop"
+
+
+def get_newest_beta_sdk_version(version):
+    """The newest published beta SDK of version (e.g. 1.2.0-beta.3), which the CDN names in sdk/<version>-beta.json"""
+    directory = os.path.join(HOME_DIRECTORY, "sdk")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, f"{version}-beta.json")
+    is_fresh = os.path.isfile(path) and time.time() - os.path.getmtime(path) < INDEX_VALIDITY_SECONDS
+    if not is_fresh and not download(f"{CDN_URL}/sdk/{version}-beta.json", path):
+        if not os.path.isfile(path):
+            fail(f"no beta SDK of {version} is available: check your internet connection and that a beta of this version is published")
+        warn(f"using the cached newest beta SDK of {version}")
+    try:
+        with open(path) as file:
+            beta_version = json.load(file).get("version", "")
+    except (OSError, ValueError, AttributeError):
+        beta_version = ""
+    if not re.match(rf"^{re.escape(version)}-beta\.[0-9]+$", beta_version):
+        os.remove(path)
+        fail(f"invalid newest beta SDK of {version}: {beta_version}")
+    return beta_version
+
+
+def read_project_sdk_version(manifest_path):
+    """The SDK version of tactility.properties, with the suffix of the channel. Fails when there is none or it is invalid."""
+    project_path = find_project_file(os.path.dirname(os.path.abspath(manifest_path)))
+    if project_path is None:
+        fail(f"target.sdk not found in {manifest_path}, and no {PROJECT_FILE_NAME} found")
+    version = read_properties(project_path).get("sdk.version")
+    if not version or not PROJECT_VERSION_PATTERN.match(version):
+        fail(f"invalid sdk.version in {project_path}: {version}, expected a version without a suffix (e.g. 1.2.0)")
+    channel = get_sdk_channel(os.path.dirname(project_path))
+    if channel == "stable":
+        return version
+    if channel == "beta":
+        return get_newest_beta_sdk_version(version)
+    return f"{version}-dev"
+
+
 def read_project_properties(manifest_path):
     """Returns the properties of the manifest and its SDK version. Fails when the version is missing or invalid."""
     manifest = read_properties(manifest_path)
     version = manifest.get("target.sdk")
     if not version:
-        fail(f"target.sdk not found in {manifest_path}")
-    if not is_valid_version(version):
+        version = read_project_sdk_version(manifest_path)
+    elif not is_valid_version(version):
         fail(f"invalid target.sdk in {manifest_path}: {version}")
     return manifest, version
 
@@ -231,8 +302,9 @@ def sdk_command(arguments):
         stored_version = read_stored_sdk_version()
         manifest_path = find_manifest()
         if manifest_path:
-            project_version = read_project_properties(manifest_path)[1]
-            print(f"{project_version} (from project {manifest_path})")
+            manifest, project_version = read_project_properties(manifest_path)
+            source = manifest_path if manifest.get("target.sdk") else find_project_file(os.path.dirname(os.path.abspath(manifest_path)))
+            print(f"{project_version} (from project {source})")
             if stored_version:
                 print(f"{stored_version} in {SDK_VERSION_PATH} is not used while a project is found")
         elif stored_version:

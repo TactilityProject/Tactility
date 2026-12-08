@@ -230,3 +230,24 @@ msgstr "无法打开“字体”应用。"
 
 msgid "The settings could not be saved."
 msgstr "无法保存设置。"
+
+msgid "Firmware update"
+msgstr "固件更新"
+
+msgid "The firmware was updated successfully."
+msgstr "固件已更新。"
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "新固件无法启动，已恢复为之前的固件。"
+
+msgid "The update channel Main is now called Stable."
+msgstr "更新渠道“正式版”现在叫“稳定版”。"
+
+msgid "The update channel Beta is now called Develop."
+msgstr "更新渠道“测试版”现在叫“开发版”。"
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "更新渠道“开发版”现在叫“快照版”。"
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "部分应用无法在此固件上运行。请在 App Hub 中更新它们。"

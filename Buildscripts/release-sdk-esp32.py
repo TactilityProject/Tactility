@@ -110,6 +110,7 @@ def main():
         add_module(target_path, module_name)
 
     # Final scripts - copied verbatim
+    shared.write_version_file(target_path)
     shared.generate_tactility_sdk_cmake(target_path, 'esp32')
     shared.generate_tactility_sdk_top_cmakelists(target_path)
     add_app_sdkconfig(target_path)

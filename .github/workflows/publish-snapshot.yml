@@ -1,6 +1,6 @@
-name: Publish Firmware Develop
-# Publishes the firmware of a pull request to the develop channel. Started by ticking the checkbox of the comment that
-# publish-develop-comment.yml posts on the pull request, or by hand from the Actions tab.
+name: Publish Firmware Snapshot
+# Publishes the firmware of a pull request into main as a snapshot (ADR 0023). Started by ticking the checkbox of the comment that
+# publish-snapshot-comment.yml posts on the pull request, or by hand from the Actions tab.
 on:
   issue_comment:
     types: [ edited ]
@@ -18,21 +18,22 @@ permissions:
   pull-requests: write
 
 jobs:
-  PublishFirmwareDevelop:
+  PublishFirmwareSnapshot:
     runs-on: ubuntu-latest
     # Only the checkbox of the bot's own comment, when it changes from unticked to ticked
     if: |
       github.event_name == 'workflow_dispatch' || (
         github.event.issue.pull_request &&
         github.event.comment.user.login == 'github-actions[bot]' &&
-        startsWith(github.event.comment.body, '<!-- publish-develop -->') &&
-        contains(github.event.comment.body, '- [x] Publish to develop') &&
-        contains(github.event.changes.body.from, '- [ ] Publish to develop')
+        startsWith(github.event.comment.body, '<!-- publish-snapshot -->') &&
+        contains(github.event.comment.body, '- [x] Publish snapshot') &&
+        contains(github.event.changes.body.from, '- [ ] Publish snapshot')
       )
-    # One upload at a time, so the files of two pull requests don't mix
+    # One upload at a time to the develop folder, also with PublishFirmwareDevelop of build.yml, so the files of two builds don't mix
     concurrency:
-      group: publish-firmware-develop
+      group: publish-firmware-develop-folder
       cancel-in-progress: false
+      queue: max
     steps:
       # GitHub only lets users with write access edit the comment. This also holds when that changes.
       - name: "Check permission"
@@ -59,6 +60,12 @@ jobs:
         run: |
           head_repository=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.repo.full_name')
           head_sha=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.sha')
+          base_ref=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.base.ref')
+          # Only pull requests into main are published (ADR 0023)
+          if [ "$base_ref" != "main" ]; then
+            echo "::error::Pull request #$PULL_REQUEST targets $base_ref: only pull requests into main are published"
+            exit 1
+          fi
           # The publish scripts of the pull request run with the CDN secrets
           if [ "$head_repository" != "$REPOSITORY" ]; then
             echo "::error::Pull requests from forks are not published"
@@ -75,7 +82,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ steps.build.outputs.sha }}
-      - name: "Publish Firmware Develop"
+      # The version of the pull request's build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: |
+          version=$(python3 Buildscripts/ci-version.py pull_request "" | sed -n 's/^version=//p')
+          printf '%s' "${version:?}" > version.txt
+      - name: "Publish Firmware Snapshot"
         env:
           CDN_ID: ${{ secrets.CDN_ID }}
           CDN_TOKEN_NAME: ${{ secrets.CDN_TOKEN_NAME }}
@@ -84,6 +96,7 @@ jobs:
           CLOUDFLARE_PURGE_CACHE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_CACHE_TOKEN }}
         uses: ./.github/actions/publish-firmware
         with:
+          # The develop folder, where firmware before ADR 0023 finds snapshots, until the transition ends
           cdn_version: develop
           run_id: ${{ steps.build.outputs.run_id }}
           github_token: ${{ github.token }}
@@ -100,9 +113,9 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           body=$(gh api "repos/$REPOSITORY/issues/comments/$COMMENT_ID" --jq .body)
-          body="${body/- \[x\] Publish to develop/- [ ] Publish to develop}"
+          body="${body/- \[x\] Publish snapshot/- [ ] Publish snapshot}"
           if [ "$STATUS" = "success" ]; then
-            result="Published ${SHA:-the build} to develop, by $SENDER ([run]($RUN_URL))."
+            result="Published ${SHA:-the build} as a snapshot, by $SENDER ([run]($RUN_URL))."
           else
             result="Publishing by $SENDER failed ([run]($RUN_URL))."
           fi

@@ -277,7 +277,8 @@ def scan_apps(repo: Path) -> list[AppEntry]:
             name=props.get("app.0.name") or props.get("name") or path.name,
             app_id=props.get("id") or props.get("app.0.id") or "",
             version=props.get("version.name") or "",
-            sdk=props.get("target.sdk") or "",
+            # Without target.sdk, tt chose the SDK from tactility.properties of the project
+            sdk=props.get("target.sdk") or os.environ.get("TACTILITY_SDK_VERSION", ""),
             platforms=[p.strip() for p in props.get("target.platforms", "").split(",") if p.strip()],
         ))
     return apps

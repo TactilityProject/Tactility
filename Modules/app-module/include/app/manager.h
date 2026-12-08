@@ -112,6 +112,8 @@ struct AppPackage {
     struct PackageSummary package;
     /** The result of app_package_manifest_is_compatible() when the package was registered. */
     bool compatible;
+    /** The result of app_package_manifest_is_sdk_compatible() when the package was registered. */
+    bool sdk_compatible;
     /** How many entries @a app_ids points to. */
     size_t app_id_count;
     /** Valid only for the duration of the app_manager_for_each_package() call that produced

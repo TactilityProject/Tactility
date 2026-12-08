@@ -3,13 +3,13 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_ASM_COMPILE_OBJECT "${CMAKE_CXX_COMPILER_TARGET}")
 
+include("Buildscripts/version.cmake")
 include("Buildscripts/logo.cmake")
 
 string(ASCII 27 Esc)
 set(ColorReset "${Esc}[m")
 set(Cyan "${Esc}[36m")
 
-file(READ version.txt TACTILITY_VERSION)
 add_compile_definitions(TT_VERSION="${TACTILITY_VERSION}")
 
 # tactility_add_module() macro

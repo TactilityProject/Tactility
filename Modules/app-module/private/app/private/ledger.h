@@ -92,6 +92,8 @@ struct AppPackageRecord {
     struct PackageSummary package;
     /** The result of app_package_manifest_is_compatible() when the package was registered. */
     bool compatible;
+    /** The result of app_package_manifest_is_sdk_compatible() when the package was registered. */
+    bool sdk_compatible;
     // OptExternalAllocator: matches AppLedger::packages, not on the app start/stop hot path.
     std::vector<std::string, tt::OptExternalAllocator<std::string>> app_ids;
 };

@@ -39,8 +39,8 @@ msgstr "설치"
 msgid "Update channel"
 msgstr "업데이트 채널"
 
-msgid "Main"
-msgstr "메인"
+msgid "Stable"
+msgstr "안정"
 
 msgid "Beta"
 msgstr "베타"
@@ -65,6 +65,9 @@ msgstr "다시 시작"
 
 msgid "Develop"
 msgstr "개발"
+
+msgid "Snapshot"
+msgstr "스냅샷"
 
 msgid "Up to date"
 msgstr "최신 상태"
@@ -99,15 +102,6 @@ msgstr "업데이트 준비 중..."
 msgid "This update needs a full install with the web flasher."
 msgstr "이 업데이트는 웹 플래셔로 전체 설치해야 합니다."
 
-msgid "Develop channel"
-msgstr "개발 채널"
-
-msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
-msgstr "개발 채널의 빌드는 완료되거나 테스트되지 않은 풀 리퀘스트로 만들어집니다. 불안정하거나 데이터가 손실될 수 있습니다. 개발 채널로 전환할까요?"
-
-msgid "Switch"
-msgstr "전환"
-
 msgid "Incompatible update"
 msgstr "호환되지 않는 업데이트"
 
@@ -117,5 +111,5 @@ msgstr "이 업데이트는 install.tactilityproject.org에서 설치하세요"
 msgid "Not available yet"
 msgstr "아직 사용할 수 없음"
 
-msgid "Main builds arrive with the next official release. Use Beta until then."
-msgstr "메인 빌드는 다음 공식 릴리스와 함께 제공됩니다. 그때까지는 베타를 사용하세요."
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "이 채널에는 아직 이 기기용 빌드가 없습니다. 그때까지는 개발 채널을 사용하세요."

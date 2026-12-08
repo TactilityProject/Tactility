@@ -119,3 +119,15 @@ msgstr "Build"
 
 msgid "Created"
 msgstr "Aangemaakt"
+
+msgid "Source"
+msgstr "Bron"
+
+msgid "Pull request #{}"
+msgstr "Pull request #{}"
+
+msgid "Local build"
+msgstr "Lokale build"
+
+msgid "Branch {}"
+msgstr "Branch {}"

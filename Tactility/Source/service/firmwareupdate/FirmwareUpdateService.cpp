@@ -46,7 +46,11 @@ constexpr auto* SERVICE_ID = "tactility.firmwareupdate";
 constexpr auto* BASE_URL = "https://cdn.tactilityproject.org/firmware";
 constexpr auto* SETTINGS_FILE_NAME = "settings.properties";
 constexpr auto* SETTING_LAST_CHECK = "lastCheck";
-constexpr auto* SETTING_CHANNEL = "channel";
+constexpr auto* SETTING_CHANNEL = "releaseChannel";
+/** The channel setting of firmware before ADR 0023, with other channel names */
+constexpr auto* SETTING_LEGACY_CHANNEL = "channel";
+/** The channel that the legacy setting was moved to, until the user was told (see takeChannelRename()) */
+constexpr auto* SETTING_RENAMED_CHANNEL = "releaseChannelRenamed";
 constexpr auto* SOFTWARE_APP_ID = "tactility.softwaresettings";
 constexpr int64_t CHECK_INTERVAL_SECONDS = 10 * 60;
 constexpr size_t MANIFEST_MAX_SIZE = 2048;
@@ -87,6 +91,9 @@ struct State {
     /** The commit of the release that the user confirmed, which is the only one that an install request installs */
     char installCommit[sizeof(Release::gitCommit)] {};
     Subscription subscriptions[SUBSCRIPTION_CAPACITY] {};
+    /** See takeChannelRename() */
+    bool channelRenamed = false;
+    Channel renamedChannel = Channel::Stable;
 };
 
 constexpr MemoryPolicy STATE_MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = alignof(State) };
@@ -146,35 +153,82 @@ Channel parseChannel(const char* name, Channel fallback) {
     if (strcmp(name, "stable") == 0) {
         return Channel::Stable;
     }
-    if (strcmp(name, "unstable") == 0) {
-        return Channel::Unstable;
+    if (strcmp(name, "beta") == 0) {
+        return Channel::Beta;
     }
     if (strcmp(name, "develop") == 0) {
         return Channel::Develop;
+    }
+    if (strcmp(name, "snapshot") == 0) {
+        return Channel::Snapshot;
+    }
+    return fallback;
+}
+
+/** @return @a fallback when @a name isn't a channel of firmware before ADR 0023 */
+Channel parseLegacyChannel(const char* name, Channel fallback) {
+    if (strcmp(name, "stable") == 0) {
+        return Channel::Stable;
+    }
+    // The beta channel published builds of main
+    if (strcmp(name, "unstable") == 0) {
+        return Channel::Develop;
+    }
+    // The develop channel published builds of pull requests
+    if (strcmp(name, "develop") == 0) {
+        return Channel::Snapshot;
     }
     return fallback;
 }
 
 /** The channel that this firmware was published to */
 Channel getBuildChannel() {
-    return parseChannel(tt_build_channel, Channel::Develop);
+    return parseChannel(tt_build_channel, Channel::Snapshot);
 }
 
-/** The channel that the user chose, or else the channel of the build */
-Channel loadChannel() {
+/** The name of the channel in the settings */
+const char* getChannelSetting(Channel channel) {
+    switch (channel) {
+        case Channel::Stable: return "stable";
+        case Channel::Beta: return "beta";
+        case Channel::Develop: return "develop";
+        case Channel::Snapshot: return "snapshot";
+    }
+    return "beta";
+}
+
+/**
+ * The channel that the user chose, or else the channel of the build
+ * @param[out] outRenamed the chosen channel was moved from the setting of firmware before ADR 0023 and the user wasn't told yet
+ * @param[out] outRenamedChannel the channel that it was moved to, when @a outRenamed is set
+ */
+Channel loadChannel(bool* outRenamed, Channel* outRenamedChannel) {
+    *outRenamed = false;
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (!getSettingsPath(path, sizeof(path))) {
         return getBuildChannel();
     }
     mutex_lock(&settingsMutex.handle);
     Preferences* preferences = preferences_open(path);
-    char value[16] = "";
+    Channel channel = getBuildChannel();
     if (preferences != nullptr) {
-        preferences_opt_string(preferences, SETTING_CHANNEL, value, sizeof(value));
+        char value[16] = "";
+        if (preferences_opt_string(preferences, SETTING_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
+            channel = parseChannel(value, channel);
+        } else if (preferences_opt_string(preferences, SETTING_LEGACY_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
+            channel = parseLegacyChannel(value, channel);
+            // The legacy setting stays for the previous firmware, in case the update is rolled back
+            preferences_put_string(preferences, SETTING_CHANNEL, getChannelSetting(channel));
+            preferences_put_string(preferences, SETTING_RENAMED_CHANNEL, getChannelSetting(channel));
+        }
+        if (preferences_opt_string(preferences, SETTING_RENAMED_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
+            *outRenamed = true;
+            *outRenamedChannel = parseChannel(value, channel);
+        }
         preferences_close(preferences);
     }
     mutex_unlock(&settingsMutex.handle);
-    return parseChannel(value, getBuildChannel());
+    return channel;
 }
 
 /** @return 0 when no check was stored */
@@ -281,20 +335,11 @@ void dismissNotification() {
 const char* getChannelPath(Channel channel) {
     switch (channel) {
         case Channel::Stable: return "stable";
-        case Channel::Unstable: return "snapshot";
+        case Channel::Beta: return "beta";
         case Channel::Develop: return "develop";
+        case Channel::Snapshot: return "snapshot";
     }
-    return "snapshot";
-}
-
-/** The name of the channel in the settings */
-const char* getChannelSetting(Channel channel) {
-    switch (channel) {
-        case Channel::Stable: return "stable";
-        case Channel::Unstable: return "unstable";
-        case Channel::Develop: return "develop";
-    }
-    return "unstable";
+    return "beta";
 }
 
 ::std::string getUrl(Channel channel, const char* fileName) {
@@ -738,7 +783,9 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     if (data == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
-    const Channel channel = loadChannel();
+    bool channelRenamed = false;
+    Channel renamedChannel = Channel::Stable;
+    const Channel channel = loadChannel(&channelRenamed, &renamedChannel);
     const FirmwareOps* ops = nullptr;
     void* ctx = nullptr;
     const bool installSupported = firmware_get(FIRMWARE_ID_SYSTEM, &ops, &ctx) == ERROR_NONE;
@@ -746,6 +793,8 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     state->stopping = false;
     state->snapshot.channel = channel;
     state->snapshot.installSupported = installSupported;
+    state->channelRenamed = channelRenamed;
+    state->renamedChannel = renamedChannel;
     unlock();
     return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
 }
@@ -838,6 +887,22 @@ Snapshot getSnapshot() {
         unlock();
     }
     return snapshot;
+}
+
+bool takeChannelRename(Channel* outChannel) {
+    if (!lockState()) {
+        return false;
+    }
+    const bool renamed = state->channelRenamed;
+    state->channelRenamed = false;
+    *outChannel = state->renamedChannel;
+    unlock();
+    if (renamed) {
+        writeSettings([](Preferences* preferences) {
+            preferences_remove(preferences, SETTING_RENAMED_CHANNEL);
+        });
+    }
+    return renamed;
 }
 
 void setChannel(Channel channel) {
