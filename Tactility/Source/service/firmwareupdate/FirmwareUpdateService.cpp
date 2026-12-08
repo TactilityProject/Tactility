@@ -213,15 +213,15 @@ Channel loadChannel(bool* outRenamed, Channel* outRenamedChannel) {
     Channel channel = getBuildChannel();
     if (preferences != nullptr) {
         char value[16] = "";
-        if (preferences_opt_string(preferences, SETTING_CHANNEL, value, sizeof(value))) {
+        if (preferences_opt_string(preferences, SETTING_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
             channel = parseChannel(value, channel);
-        } else if (preferences_opt_string(preferences, SETTING_LEGACY_CHANNEL, value, sizeof(value))) {
+        } else if (preferences_opt_string(preferences, SETTING_LEGACY_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
             channel = parseLegacyChannel(value, channel);
             // The legacy setting stays for the previous firmware, in case the update is rolled back
             preferences_put_string(preferences, SETTING_CHANNEL, getChannelSetting(channel));
             preferences_put_string(preferences, SETTING_RENAMED_CHANNEL, getChannelSetting(channel));
         }
-        if (preferences_opt_string(preferences, SETTING_RENAMED_CHANNEL, value, sizeof(value))) {
+        if (preferences_opt_string(preferences, SETTING_RENAMED_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
             *outRenamed = true;
             *outRenamedChannel = parseChannel(value, channel);
         }

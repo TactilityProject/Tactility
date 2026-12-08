@@ -70,7 +70,8 @@ runs:
         TACTILITY_ARCH: ${{ steps.arch.outputs.value }}
       # The integration test builds against the SDK of this build, staged in the folder structure that tt expects
       run: |
-        sed -i "s/^target\.sdk=.*/target.sdk=$(cat version.txt)/" Tests/SdkIntegration/manifest.properties
+        # sed -i with a suffix works with both GNU and BSD (macOS) sed
+        sed -i.bak "s/^target\.sdk=.*/target.sdk=$(cat version.txt)/" Tests/SdkIntegration/manifest.properties && rm Tests/SdkIntegration/manifest.properties.bak
         TACTILITY_PLATFORM_PATH="test_sdk/sdk/$(cat version.txt)/platform-$TACTILITY_ARCH"
         mkdir -p $TACTILITY_PLATFORM_PATH
         cp -r release/TactilitySDK $TACTILITY_PLATFORM_PATH/TactilitySDK
