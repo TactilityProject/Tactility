@@ -59,7 +59,9 @@ runs:
         esp_idf_version: v6.1
         target: ${{ inputs.arch }}
         path: './'
-        command: 'export TT_BUILD_CHANNEL=${{ env.TT_RELEASE_CHANNEL }} IDF_CCACHE_ENABLE=1 CCACHE_DIR="$(pwd)/.ccache" CCACHE_BASEDIR="$(pwd)" CCACHE_MAXSIZE=300M && ccache -z > /dev/null && idf.py build && (ccache -s || true) && (ccache --print-stats > .ccache-stats.txt || true)'
+        # Buildscripts/xtensa-ld.sh swaps in a faster Xtensa linker with byte-identical output. Set the repository variable
+        # TT_XTENSA_LD to 0 to build with the stock linker.
+        command: 'export TT_BUILD_CHANNEL=${{ env.TT_RELEASE_CHANNEL }} IDF_CCACHE_ENABLE=1 CCACHE_DIR="$(pwd)/.ccache" CCACHE_BASEDIR="$(pwd)" CCACHE_MAXSIZE=300M TT_XTENSA_LD=${{ vars.TT_XTENSA_LD }} && bash Buildscripts/xtensa-ld.sh ${{ inputs.arch }} && ccache -z > /dev/null && idf.py build && (ccache -s || true) && (ccache --print-stats > .ccache-stats.txt || true)'
     - name: 'Compiler cache changes'
       id: ccache-changes
       shell: bash
