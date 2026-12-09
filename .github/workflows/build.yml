@@ -18,8 +18,10 @@ concurrency:
   queue: max
 
 jobs:
+  # Promotions (pull requests from main into beta and from beta into stable) are skipped. The push of the head branch already ran them on the same commit, and cancelling them would mark that commit as cancelled.
   # The version, channel and tag of the build (see ADR 0023)
   Version:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -153,6 +155,7 @@ jobs:
         uses: ./.github/actions/build-tools
   # Always runs, so the jobs that depend on it aren't skipped for pushes
   CheckTtVersion:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -218,6 +221,7 @@ jobs:
   # Secrets can't be used in the condition of a job, so this job reports whether the CDN secrets exist.
   # Forks don't have them: the publish jobs are skipped there instead of failing.
   CheckCdnSecrets:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     outputs:
       available: ${{ steps.check.outputs.available }}
