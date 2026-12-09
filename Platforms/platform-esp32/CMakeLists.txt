@@ -2,14 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 
 file(GLOB_RECURSE SOURCES "source/*.c**")
 
-set(PRIV_REQUIRES_LIST TactilityFreeRtos)
+set(PRIV_REQUIRES_LIST TactilityFreeRtos esp_mm)
 if ("${IDF_TARGET}" STREQUAL "esp32s3" OR "${IDF_TARGET}" STREQUAL "esp32p4" OR "${IDF_TARGET}" STREQUAL "esp32s31")
     list(APPEND PRIV_REQUIRES_LIST esp_tinyusb)
 endif ()
 
 if ("${IDF_TARGET}" STREQUAL "esp32p4" OR "${IDF_TARGET}" STREQUAL "esp32s31")
     list(APPEND PRIV_REQUIRES_LIST esp_driver_ppa)
-    list(APPEND PRIV_REQUIRES_LIST esp_mm)
 endif ()
 
 idf_component_register(

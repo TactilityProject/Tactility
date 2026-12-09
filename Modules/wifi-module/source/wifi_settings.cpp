@@ -224,8 +224,11 @@ static error_t save_unlocked(const WifiApSettings* settings) {
 
     char directory[FILE_MAX_PATH_STRING_LENGTH];
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (service_paths_get_user_data_directory(WIFI_SERVICE_ID, directory, sizeof(directory)) != ERROR_NONE ||
-        get_ap_file_path(settings->ssid, path, sizeof(path)) != ERROR_NONE) {
+    if (service_paths_get_user_data_directory(WIFI_SERVICE_ID, directory, sizeof(directory)) != ERROR_NONE) {
+        return ERROR_RESOURCE;
+    }
+    int written = snprintf(path, sizeof(path), "%s/%s%s", directory, settings->ssid, AP_FILE_SUFFIX);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(path)) {
         return ERROR_RESOURCE;
     }
 
