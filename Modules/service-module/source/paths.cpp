@@ -4,17 +4,18 @@
 #include <tactility/paths.h>
 
 #include <cstdio>
+#include <cstring>
 
 extern "C" {
 
 error_t service_paths_get_user_data_directory(const char* service_id, char* out_path, size_t out_path_size) {
-    char root[FILE_MAX_PATH_STRING_LENGTH];
-    error_t error = paths_get_data_path(root, sizeof(root));
+    error_t error = paths_get_data_path(out_path, out_path_size);
     if (error != ERROR_NONE) {
         return error;
     }
-    int written = std::snprintf(out_path, out_path_size, "%s/service/%s", root, service_id);
-    if (written < 0 || (size_t)written >= out_path_size) {
+    size_t length = std::strlen(out_path);
+    int written = std::snprintf(out_path + length, out_path_size - length, "/service/%s", service_id);
+    if (written < 0 || (size_t)written >= out_path_size - length) {
         return ERROR_BUFFER_OVERFLOW;
     }
     return ERROR_NONE;
