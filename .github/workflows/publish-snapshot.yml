@@ -29,9 +29,9 @@ jobs:
         contains(github.event.comment.body, '- [x] Publish snapshot') &&
         contains(github.event.changes.body.from, '- [ ] Publish snapshot')
       )
-    # One upload at a time to the develop folder, also with PublishFirmwareDevelop of build.yml, so the files of two builds don't mix
+    # One upload at a time to the snapshot folder, so the files of two builds don't mix
     concurrency:
-      group: publish-firmware-develop-folder
+      group: publish-firmware-snapshot-folder
       cancel-in-progress: false
       queue: max
     steps:
@@ -96,8 +96,7 @@ jobs:
           CLOUDFLARE_PURGE_CACHE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_CACHE_TOKEN }}
         uses: ./.github/actions/publish-firmware
         with:
-          # The develop folder, where firmware before ADR 0023 finds snapshots, until the transition ends
-          cdn_version: develop
+          cdn_version: snapshot
           run_id: ${{ steps.build.outputs.run_id }}
           github_token: ${{ github.token }}
       # The checkbox is unticked again, so it can publish once more
