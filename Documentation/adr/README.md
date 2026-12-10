@@ -35,4 +35,5 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0020](0020-trusted-root-certificates-in-the-repository.md) | Trusted root certificates in the repository | Accepted |
 | [0021](0021-gps-receivers-are-configured-once.md) | GPS receivers are configured once | Accepted |
 | [0022](0022-terminal-cells-hold-bmp-characters-and-256-colours.md) | Terminal cells hold BMP characters and 256 colours | Accepted |
-| [0023](0023-apps-require-the-sdk-modules-they-use.md) | Apps require the SDK modules they use | Accepted |
+| [0023](0023-release-channels-develop-beta-stable.md) | Release channels develop, beta and stable | Accepted |
+| [0024](0024-apps-require-the-sdk-modules-they-use.md) | Apps require the SDK modules they use | Accepted |

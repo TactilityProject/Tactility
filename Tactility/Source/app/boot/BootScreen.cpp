@@ -95,6 +95,7 @@ std::vector<Device*> getReadyKeyboards() {
 struct BootScreen::Ripple {
     Logo logo;
     std::atomic<bool> cancel = false;
+    std::atomic<bool> firstFrameDrawn = false;
 };
 
 BootScreen::~BootScreen() {
@@ -130,6 +131,10 @@ bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
         ripple = nullptr;
         // Without the thread the logo is shown without animation
         return show(bootLogo, {});
+    }
+    // The backlight turns on after this returns, so the panel must not show stale content
+    while (!ripple->firstFrameDrawn) {
+        delay_millis(1);
     }
     return true;
 }

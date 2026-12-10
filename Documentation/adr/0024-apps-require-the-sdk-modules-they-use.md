@@ -1,7 +1,7 @@
 # 0023. Apps require the SDK modules they use
 
 - Status: Accepted
-- Date: 2026-12-06
+- Date: 2026-12-10
 
 ## Context
 

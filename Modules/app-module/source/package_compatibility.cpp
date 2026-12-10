@@ -33,14 +33,17 @@ bool parse_version(const char* text, Version& version) {
     return text[consumed] == '\0' || text[consumed] == '-';
 }
 
+// Breaking changes bump the major version, or the minor version before 1.0.0 (ADR 0023)
+bool is_same_compatibility_line(const Version& left, const Version& right) {
+    return left.major == right.major && (left.major != 0 || left.minor == right.minor);
+}
+
+// Patch releases don't change the SDK, so an app built for a later patch release runs on an earlier one (ADR 0023)
 bool is_newer(const Version& left, const Version& right) {
     if (left.major != right.major) {
         return left.major > right.major;
     }
-    if (left.minor != right.minor) {
-        return left.minor > right.minor;
-    }
-    return left.patch > right.patch;
+    return left.minor > right.minor;
 }
 
 // Comma-separated list without spaces (see app_package_manifest_is_valid_device_id_list())
@@ -65,19 +68,24 @@ bool is_device_listed(const char* device_ids, const char* device_id) {
 
 extern "C" {
 
+bool app_package_manifest_is_sdk_compatible(const char* target_sdk) {
+    if (target_sdk[0] == '\0') {
+        return true;
+    }
+    Version target;
+    Version firmware;
+    return parse_version(target_sdk, target) && parse_version(TT_VERSION, firmware) &&
+        is_same_compatibility_line(target, firmware) && !is_newer(target, firmware);
+}
+
 bool app_package_manifest_is_compatible(const struct PackageManifest* const manifest) {
     // The SDK templates write "all" for apps that are built for every platform
     if (manifest->target_platforms[0] != '\0' && strcmp(manifest->target_platforms, "all") != 0 &&
         !is_device_listed(manifest->target_platforms, THIS_PLATFORM)) {
         return false;
     }
-    // An app built for a newer SDK can use APIs this firmware doesn't have. Not every caller knows the SDK version.
-    if (manifest->target_sdk[0] != '\0') {
-        Version target_sdk;
-        Version firmware;
-        if (!parse_version(manifest->target_sdk, target_sdk) || !parse_version(TT_VERSION, firmware) || is_newer(target_sdk, firmware)) {
-            return false;
-        }
+    if (!app_package_manifest_is_sdk_compatible(manifest->target_sdk)) {
+        return false;
     }
     if (manifest->requires_device_id[0] != '\0' && !is_device_listed(manifest->requires_device_id, CONFIG_TT_DEVICE_ID)) {
         return false;

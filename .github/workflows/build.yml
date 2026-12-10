@@ -3,15 +3,45 @@ on:
   push:
     branches:
       - main
-    tags:
-      - v*
+      - beta
+      - stable
   pull_request:
     types: [ opened, synchronize, reopened ]
 
 permissions: read-all
 
+# Builds of beta and stable run one at a time, so each sees the tags of the one before (see Buildscripts/ci-version.py)
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable') && github.ref || github.run_id }}
+  cancel-in-progress: false
+  # Every push to beta and stable is published, so pending runs wait instead of replacing each other
+  queue: max
+
 jobs:
+  # Promotions (pull requests from main into beta and from beta into stable) are skipped. The push of the head branch already ran them on the same commit, and cancelling them would mark that commit as cancelled.
+  # The version, channel and tag of the build (see ADR 0023)
+  Version:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+      tag: ${{ steps.version.outputs.tag }}
+      source: ${{ steps.version.outputs.source }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: python3 Buildscripts/ci-version.py "$EVENT_NAME" "$REF" >> "$GITHUB_OUTPUT"
   BuildSdkEsp32:
+    needs: [ Version ]
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     strategy:
       matrix:
         board: [
@@ -31,6 +61,10 @@ jobs:
           board_id: ${{ matrix.board.id }}
           arch: ${{ matrix.board.arch }}
   BuildSdkPosix:
+    needs: [ Version ]
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     strategy:
       matrix:
         target: [
@@ -49,6 +83,10 @@ jobs:
           cross_platform: ${{ matrix.target.cross_platform }}
   # The simulators are published with the SDK of their version (see "tt simulator"), so they are named like the SDK platforms
   BuildSimulator:
+    needs: [ Version ]
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     strategy:
       matrix:
         target: [
@@ -66,6 +104,10 @@ jobs:
           os_name: ${{ matrix.target.os_name }}
           architecture: ${{ matrix.target.architecture }}
   BuildLinuxDesktop:
+    needs: [ Version ]
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     strategy:
       matrix:
         architecture: [ aarch64, x86_64 ]
@@ -75,6 +117,9 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      # The version of the build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
       # The container's sysroot stage runs arm64 packages
       - uses: docker/setup-qemu-action@v3
         if: ${{ matrix.architecture == 'aarch64' }}
@@ -95,14 +140,22 @@ jobs:
           path: release/Tactility-linux-desktop-${{ matrix.architecture }}.tar.gz
   BuildTools:
     runs-on: ubuntu-latest
+    needs: [ Version ]
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # The version of the build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
       - name: "Build Tools"
         uses: ./.github/actions/build-tools
   # Always runs, so the jobs that depend on it aren't skipped for pushes
   CheckTtVersion:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -137,7 +190,13 @@ jobs:
         run: python3 Buildscripts/gh-generate-device-matrix.py
   BuildFirmware:
     runs-on: ubuntu-latest
-    needs: GenerateDeviceMatrix
+    needs: [ GenerateDeviceMatrix, Version ]
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
+      TT_RELEASE_CHANNEL: ${{ needs.Version.outputs.channel }}
+      # Set the repository variable TT_XTENSA_LD to 0 to link with the stock Xtensa linker (see Buildscripts/xtensa-ld.sh)
+      TT_XTENSA_LD: ${{ vars.TT_XTENSA_LD }}
     strategy:
       matrix: ${{ fromJSON(needs.GenerateDeviceMatrix.outputs.matrix) }}
     steps:
@@ -153,8 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [ BuildFirmware, BuildLinuxDesktop, BuildSdkPosix, BuildSimulator, BuildTools, BuildTt ]
     if: |
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable')) ||
       github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v6
@@ -165,6 +223,7 @@ jobs:
   # Secrets can't be used in the condition of a job, so this job reports whether the CDN secrets exist.
   # Forks don't have them: the publish jobs are skipped there instead of failing.
   CheckCdnSecrets:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     outputs:
       available: ${{ steps.check.outputs.available }}
@@ -181,13 +240,25 @@ jobs:
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::notice::The CDN secrets are not available, so nothing is published"
           fi
-  PublishFirmwareSnapshot:
+  # The develop channel (ADR 0023)
+  PublishFirmwareDevelop:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets ]
+    needs: [ BundleArtifacts, CheckCdnSecrets, Version ]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.CheckCdnSecrets.outputs.available == 'true')
+    # One upload at a time to the develop folder, so the files of two builds don't mix
+    concurrency:
+      group: publish-firmware-develop-folder
+      cancel-in-progress: false
+      queue: max
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     steps:
       - uses: actions/checkout@v6
-      - name: "Publish Firmware Snapshot"
+      # The version of the build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
+      - name: "Publish Firmware Develop"
         env:
           CDN_ID: ${{ secrets.CDN_ID }}
           CDN_TOKEN_NAME: ${{ secrets.CDN_TOKEN_NAME }}
@@ -196,13 +267,58 @@ jobs:
           CLOUDFLARE_PURGE_CACHE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_CACHE_TOKEN }}
         uses: ./.github/actions/publish-firmware
         with:
-          cdn_version: snapshot
-  PublishFirmwareStable:
+          cdn_version: develop
+  # Tags the build of beta and stable with its version, before it is published
+  CreateTag:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets ]
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.CheckCdnSecrets.outputs.available == 'true')
+    needs: [ BundleArtifacts, Version ]
+    if: (github.event_name == 'push' && needs.Version.outputs.tag != '')
+    permissions:
+      contents: write
+    steps:
+      - name: "Create tag"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ needs.Version.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: gh api "repos/$REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" > /dev/null
+  PublishFirmwareBeta:
+    runs-on: ubuntu-latest
+    needs: [ BundleArtifacts, CheckCdnSecrets, CreateTag, Version ]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/beta' && needs.CheckCdnSecrets.outputs.available == 'true')
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     steps:
       - uses: actions/checkout@v6
+      # The version of the build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
+      - name: "Publish Firmware Beta"
+        env:
+          CDN_ID: ${{ secrets.CDN_ID }}
+          CDN_TOKEN_NAME: ${{ secrets.CDN_TOKEN_NAME }}
+          CDN_TOKEN_VALUE: ${{ secrets.CDN_TOKEN_VALUE }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_PURGE_CACHE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_CACHE_TOKEN }}
+        uses: ./.github/actions/publish-firmware
+        with:
+          cdn_version: beta
+  # Waits for an approval in the "stable" environment, which is given once the apps of the release are published (see ADR 0023)
+  PublishFirmwareStable:
+    runs-on: ubuntu-latest
+    needs: [ BundleArtifacts, CheckCdnSecrets, CreateTag, Version ]
+    environment: stable
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/stable' && needs.CheckCdnSecrets.outputs.available == 'true')
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
+    steps:
+      - uses: actions/checkout@v6
+      # The version of the build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
       - name: "Publish Firmware Stable"
         env:
           CDN_ID: ${{ secrets.CDN_ID }}
@@ -213,26 +329,23 @@ jobs:
         uses: ./.github/actions/publish-firmware
         with:
           cdn_version: stable
+  # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets ]
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && needs.CheckCdnSecrets.outputs.available == 'true')
+    needs: [ BundleArtifacts, CheckCdnSecrets, CreateTag, Version ]
+    # CreateTag is skipped for main
+    if: |
+      !failure() && !cancelled() && github.event_name == 'push' && needs.CheckCdnSecrets.outputs.available == 'true' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable')
+    env:
+      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
+      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
     steps:
       - uses: actions/checkout@v6
-      # main only publishes -dev SDKs and tags only publish release SDKs, so merges after a release can't overwrite it
-      - name: "Check version"
-        id: version
-        shell: bash
-        run: |
-          version=$(cat version.txt)
-          if [[ "$GITHUB_REF" == refs/tags/v* && "$version" != *-dev ]] || [[ "$GITHUB_REF" == refs/heads/main && "$version" == *-dev ]]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Not publishing SDK $version from $GITHUB_REF"
-          fi
+      # The version of the build, see Buildscripts/ci-version.py
+      - name: "Version"
+        run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
       - name: "Publish SDKs"
-        if: steps.version.outputs.publish == 'true'
         env:
           CDN_ID: ${{ secrets.CDN_ID }}
           CDN_TOKEN_NAME: ${{ secrets.CDN_TOKEN_NAME }}

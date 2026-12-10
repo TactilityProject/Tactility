@@ -9,9 +9,8 @@
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_i8080.h>
-#include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_usbdevice.h>
-#include <tactility/bindings/pwm_backlight.h>
+#include <tactility/bindings/pulse_count_backlight.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <bindings/button_control.h>
 #include <bindings/st7789_i8080.h>
@@ -66,20 +65,13 @@
 		multiplier = <2000>;
 	};
 
-	display_backlight_pwm {
-		compatible = "espressif,esp32-pwm-ledc";
-		pin = <&gpio0 38 GPIO_FLAG_NONE>;
-		period-ns = <33333>;
-		ledc-timer = <0>;
-		ledc-channel = <0>;
-	};
-
+	// Backlight driver IC with 16 levels of pulse dimming
 	display_backlight {
-		compatible = "pwm-backlight";
+		compatible = "pulse-count-backlight";
 		// Off by default so display power-on won't show the screen from before the last power loss.
 		// The display backlight is turned on during the boot process.
 		status = "disabled";
-		pwm = <&display_backlight_pwm>;
+		pin = <&gpio0 38 GPIO_FLAG_NONE>;
 	};
 
 	i8080_0 {

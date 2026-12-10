@@ -105,6 +105,7 @@ static const ModuleSymbol SYMBOLS[] = {
     // app/package_manifest
     DEFINE_MODULE_SYMBOL(app_package_manifest_parse),
     DEFINE_MODULE_SYMBOL(app_package_manifest_is_compatible),
+    DEFINE_MODULE_SYMBOL(app_package_manifest_is_sdk_compatible),
     DEFINE_MODULE_SYMBOL(app_package_manifest_get_localised_name),
     // app/paths
     DEFINE_MODULE_SYMBOL(app_paths_get_user_data_directory),

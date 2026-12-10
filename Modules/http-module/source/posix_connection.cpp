@@ -281,7 +281,10 @@ bool HttpPosixConnection::isStale() {
     }
     // Data on an idle connection is a close or an alert, or an answer to nothing
     pollfd watched { fd, POLLIN, 0 };
-    const int result = poll(&watched, 1, 0);
+    int result;
+    do {
+        result = poll(&watched, 1, 0);
+    } while (result < 0 && errno == EINTR);
     return result != 0;
 }
 

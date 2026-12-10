@@ -3,7 +3,6 @@
 
 #include <Tactility/BuildInfo.h>
 #include <Tactility/i18n/Localisation.h>
-#include <Tactility/network/Ntp.h>
 
 #include <app/manager.h>
 #include <app/start.h>
@@ -21,12 +20,19 @@
 #include <tactility/memory.h>
 #include <tactility/preferences.h>
 #include <tactility/system_event.h>
+#include <tactility/system_time.h>
 
 #include <json/Reader.hpp>
 #include <generated_assets.h>
+#include <psa/crypto.h>
 
 #ifdef ESP_PLATFORM
 #include <sdkconfig.h>
+#endif
+
+// The name of the update manifest on the CDN. Builds for computers add their architecture, e.g. linux-desktop-x86_64.
+#ifndef TT_FIRMWARE_UPDATE_ID
+#define TT_FIRMWARE_UPDATE_ID CONFIG_TT_DEVICE_ID
 #endif
 
 #include <cstdio>
@@ -46,11 +52,17 @@ constexpr auto* SERVICE_ID = "tactility.firmwareupdate";
 constexpr auto* BASE_URL = "https://cdn.tactilityproject.org/firmware";
 constexpr auto* SETTINGS_FILE_NAME = "settings.properties";
 constexpr auto* SETTING_LAST_CHECK = "lastCheck";
-constexpr auto* SETTING_CHANNEL = "channel";
+constexpr auto* SETTING_CHANNEL = "releaseChannel";
+/** The channel setting of firmware before ADR 0023, with other channel names */
+constexpr auto* SETTING_LEGACY_CHANNEL = "channel";
+/** The channel that the legacy setting was moved to, until the user was told (see takeChannelRename()) */
+constexpr auto* SETTING_RENAMED_CHANNEL = "releaseChannelRenamed";
 constexpr auto* SOFTWARE_APP_ID = "tactility.softwaresettings";
 constexpr int64_t CHECK_INTERVAL_SECONDS = 10 * 60;
 constexpr size_t MANIFEST_MAX_SIZE = 2048;
 constexpr size_t DOWNLOAD_CHUNK_SIZE = 4096;
+/** The SHA-256 of an image as hex, plus the terminator */
+constexpr size_t SHA256_HEX_SIZE = 65;
 // The TLS handshake runs on the worker
 constexpr size_t WORKER_STACK_SIZE = 8192;
 constexpr size_t OPEN_APP_STACK_SIZE = 3072;
@@ -82,11 +94,16 @@ struct State {
     char notifiedCommit[sizeof(Release::gitCommit)] {};
     /** The file of the release that was found by the last check, relative to the channel's folder */
     char releaseFile[128] {};
+    /** The SHA-256 of the release file as hex, empty when the manifest has none */
+    char releaseSha256[SHA256_HEX_SIZE] {};
     /** Changes with the channel, so the result of a check or install that started before a change is discarded */
     uint32_t channelGeneration = 0;
     /** The commit of the release that the user confirmed, which is the only one that an install request installs */
     char installCommit[sizeof(Release::gitCommit)] {};
     Subscription subscriptions[SUBSCRIPTION_CAPACITY] {};
+    /** See takeChannelRename() */
+    bool channelRenamed = false;
+    Channel renamedChannel = Channel::Stable;
 };
 
 constexpr MemoryPolicy STATE_MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = alignof(State) };
@@ -146,35 +163,82 @@ Channel parseChannel(const char* name, Channel fallback) {
     if (strcmp(name, "stable") == 0) {
         return Channel::Stable;
     }
-    if (strcmp(name, "unstable") == 0) {
-        return Channel::Unstable;
+    if (strcmp(name, "beta") == 0) {
+        return Channel::Beta;
     }
     if (strcmp(name, "develop") == 0) {
         return Channel::Develop;
+    }
+    if (strcmp(name, "snapshot") == 0) {
+        return Channel::Snapshot;
+    }
+    return fallback;
+}
+
+/** @return @a fallback when @a name isn't a channel of firmware before ADR 0023 */
+Channel parseLegacyChannel(const char* name, Channel fallback) {
+    if (strcmp(name, "stable") == 0) {
+        return Channel::Stable;
+    }
+    // The beta channel published builds of main
+    if (strcmp(name, "unstable") == 0) {
+        return Channel::Develop;
+    }
+    // The develop channel published builds of pull requests
+    if (strcmp(name, "develop") == 0) {
+        return Channel::Snapshot;
     }
     return fallback;
 }
 
 /** The channel that this firmware was published to */
 Channel getBuildChannel() {
-    return parseChannel(tt_build_channel, Channel::Develop);
+    return parseChannel(tt_build_channel, Channel::Snapshot);
 }
 
-/** The channel that the user chose, or else the channel of the build */
-Channel loadChannel() {
+/** The name of the channel in the settings */
+const char* getChannelSetting(Channel channel) {
+    switch (channel) {
+        case Channel::Stable: return "stable";
+        case Channel::Beta: return "beta";
+        case Channel::Develop: return "develop";
+        case Channel::Snapshot: return "snapshot";
+    }
+    return "beta";
+}
+
+/**
+ * The channel that the user chose, or else the channel of the build
+ * @param[out] outRenamed the chosen channel was moved from the setting of firmware before ADR 0023 and the user wasn't told yet
+ * @param[out] outRenamedChannel the channel that it was moved to, when @a outRenamed is set
+ */
+Channel loadChannel(bool* outRenamed, Channel* outRenamedChannel) {
+    *outRenamed = false;
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (!getSettingsPath(path, sizeof(path))) {
         return getBuildChannel();
     }
     mutex_lock(&settingsMutex.handle);
     Preferences* preferences = preferences_open(path);
-    char value[16] = "";
+    Channel channel = getBuildChannel();
     if (preferences != nullptr) {
-        preferences_opt_string(preferences, SETTING_CHANNEL, value, sizeof(value));
+        char value[16] = "";
+        if (preferences_opt_string(preferences, SETTING_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
+            channel = parseChannel(value, channel);
+        } else if (preferences_opt_string(preferences, SETTING_LEGACY_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
+            channel = parseLegacyChannel(value, channel);
+            // The legacy setting stays for the previous firmware, in case the update is rolled back
+            preferences_put_string(preferences, SETTING_CHANNEL, getChannelSetting(channel));
+            preferences_put_string(preferences, SETTING_RENAMED_CHANNEL, getChannelSetting(channel));
+        }
+        if (preferences_opt_string(preferences, SETTING_RENAMED_CHANNEL, value, sizeof(value)) == ERROR_NONE) {
+            *outRenamed = true;
+            *outRenamedChannel = parseChannel(value, channel);
+        }
         preferences_close(preferences);
     }
     mutex_unlock(&settingsMutex.handle);
-    return parseChannel(value, getBuildChannel());
+    return channel;
 }
 
 /** @return 0 when no check was stored */
@@ -281,20 +345,11 @@ void dismissNotification() {
 const char* getChannelPath(Channel channel) {
     switch (channel) {
         case Channel::Stable: return "stable";
-        case Channel::Unstable: return "snapshot";
+        case Channel::Beta: return "beta";
         case Channel::Develop: return "develop";
+        case Channel::Snapshot: return "snapshot";
     }
-    return "snapshot";
-}
-
-/** The name of the channel in the settings */
-const char* getChannelSetting(Channel channel) {
-    switch (channel) {
-        case Channel::Stable: return "stable";
-        case Channel::Unstable: return "unstable";
-        case Channel::Develop: return "develop";
-    }
-    return "unstable";
+    return "beta";
 }
 
 ::std::string getUrl(Channel channel, const char* fileName) {
@@ -338,11 +393,27 @@ HttpClient* openUrl(const ::std::string& url, int* statusCode = nullptr) {
     return client;
 }
 
-/** @param[out] layoutId the partition layout that the release was built for, empty when the manifest doesn't say */
-bool parseManifest(const char* text, Release& release, char* file, size_t fileSize, char* layoutId, size_t layoutIdSize) {
+bool isSha256Hex(const char* text) {
+    if (strlen(text) != SHA256_HEX_SIZE - 1) {
+        return false;
+    }
+    for (const char* character = text; *character != '\0'; character++) {
+        if (!((*character >= '0' && *character <= '9') || (*character >= 'a' && *character <= 'f'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @param[out] layoutId the partition layout that the release was built for, empty when the manifest doesn't say
+ * @param[out] sha256 the SHA-256 of the file as lower case hex, empty when the manifest doesn't say. Has SHA256_HEX_SIZE bytes.
+ */
+bool parseManifest(const char* text, Release& release, char* file, size_t fileSize, char* layoutId, size_t layoutIdSize, char* sha256) {
     release = {};
     file[0] = '\0';
     layoutId[0] = '\0';
+    sha256[0] = '\0';
     bool hasCreated = false;
     bool hasSize = false;
     bool hasFile = false;
@@ -362,10 +433,12 @@ bool parseManifest(const char* text, Release& release, char* file, size_t fileSi
             hasSize = reader.read(release.size);
         } else if (key == "file") {
             hasFile = reader.read(file, fileSize);
+        } else if (key == "sha256") {
+            reader.read(sha256, SHA256_HEX_SIZE);
         }
     }
     const bool valid = reader.finish() && hasCreated && hasSize && release.size > 0 && hasFile &&
-        strchr(file, '/') == nullptr && release.gitCommit[0] != '\0';
+        strchr(file, '/') == nullptr && release.gitCommit[0] != '\0' && (sha256[0] == '\0' || isSha256Hex(sha256));
     if (!valid) {
         file[0] = '\0';
     }
@@ -378,7 +451,7 @@ bool parseManifest(const char* text, Release& release, char* file, size_t fileSi
 
 bool isCheckDue(bool force) {
     // Without a synced clock the time of the last check can't be compared
-    if (force || !network::ntp::isSynced()) {
+    if (force || !system_time_is_synced()) {
         return true;
     }
     const int64_t lastCheck = loadLastCheck();
@@ -435,7 +508,7 @@ void runCheck(bool force) {
     }
 
     setStatus(Status::Checking);
-    const ::std::string url = getUrl(channel, CONFIG_TT_DEVICE_ID "-ota.json");
+    const ::std::string url = getUrl(channel, TT_FIRMWARE_UPDATE_ID "-ota.json");
     int statusCode = 0;
     HttpClient* client = openUrl(url, &statusCode);
     char* text = static_cast<char*>(malloc(MANIFEST_MAX_SIZE + 1));
@@ -461,10 +534,11 @@ void runCheck(bool force) {
     Release release {};
     char file[sizeof(State::releaseFile)] = "";
     char layoutId[sizeof(FirmwareLayout::layout_id)] = "";
+    char sha256[SHA256_HEX_SIZE] = "";
     bool parsed = false;
     if (received) {
         text[length] = '\0';
-        parsed = parseManifest(text, release, file, sizeof(file), layoutId, sizeof(layoutId));
+        parsed = parseManifest(text, release, file, sizeof(file), layoutId, sizeof(layoutId), sha256);
         if (!parsed) {
             LOG_E(TAG, "Invalid manifest at %s", url.c_str());
         }
@@ -482,7 +556,7 @@ void runCheck(bool force) {
         return;
     }
 
-    if (network::ntp::isSynced()) {
+    if (system_time_is_synced()) {
         const int64_t now = time(nullptr);
         writeSettings([now](Preferences* preferences) {
             preferences_put_int64(preferences, SETTING_LAST_CHECK, now);
@@ -499,6 +573,7 @@ void runCheck(bool force) {
         // The failure stays visible when the check after a failed install finds the same release
         const bool failedBefore = status == Status::InstallFailed && strcmp(state->snapshot.release.gitCommit, release.gitCommit) == 0;
         strcpy(state->releaseFile, file);
+        strcpy(state->releaseSha256, sha256);
         state->snapshot.release = release;
         state->snapshot.hasRelease = true;
         state->snapshot.status = !available ? Status::UpToDate : (failedBefore ? Status::InstallFailed : Status::Available);
@@ -526,16 +601,42 @@ void runCheck(bool force) {
 
 // region Install
 
-/** @return the error, and ERROR_NONE when the update is installed and activated */
-error_t writeUpdate(HttpClient* client, const FirmwareOps* ops, void* ctx, uint32_t size) {
+/** @return true when the hash that was computed matches the hex of the manifest */
+bool finishHash(psa_hash_operation_t* operation, const char* expectedHex) {
+    uint8_t hash[32];
+    size_t hashLength = 0;
+    if (psa_hash_finish(operation, hash, sizeof(hash), &hashLength) != PSA_SUCCESS || hashLength != sizeof(hash)) {
+        return false;
+    }
+    char hex[SHA256_HEX_SIZE];
+    for (size_t i = 0; i < sizeof(hash); i++) {
+        snprintf(hex + i * 2, 3, "%02x", hash[i]);
+    }
+    return strcmp(hex, expectedHex) == 0;
+}
+
+/**
+ * @param[in] sha256 the SHA-256 that the image must have as hex, or empty to skip the check
+ * @param[out] hashMismatch set when the image doesn't have the SHA-256 of the manifest
+ * @return the error, and ERROR_NONE when the update is installed and activated
+ */
+error_t writeUpdate(HttpClient* client, const FirmwareOps* ops, void* ctx, uint32_t size, const char* sha256, bool* hashMismatch) {
+    *hashMismatch = false;
+    const bool verify = sha256[0] != '\0';
+    psa_hash_operation_t hashOperation = PSA_HASH_OPERATION_INIT;
+    if (verify && (psa_crypto_init() != PSA_SUCCESS || psa_hash_setup(&hashOperation, PSA_ALG_SHA_256) != PSA_SUCCESS)) {
+        return ERROR_RESOURCE;
+    }
     FirmwareUpdateRequest request { .image_size = size, .flags = 0 };
     FirmwareUpdateHandle* handle = nullptr;
     error_t error = ops->begin(ctx, &request, &handle);
     if (error != ERROR_NONE) {
+        psa_hash_abort(&hashOperation);
         return error;
     }
     auto* buffer = static_cast<uint8_t*>(malloc(DOWNLOAD_CHUNK_SIZE));
     if (buffer == nullptr) {
+        psa_hash_abort(&hashOperation);
         ops->abort(handle);
         return ERROR_OUT_OF_MEMORY;
     }
@@ -552,6 +653,10 @@ error_t writeUpdate(HttpClient* client, const FirmwareOps* ops, void* ctx, uint3
             error = ERROR_BUFFER_OVERFLOW;
             break;
         }
+        if (verify && psa_hash_update(&hashOperation, buffer, read) != PSA_SUCCESS) {
+            error = ERROR_RESOURCE;
+            break;
+        }
         error = ops->write(handle, buffer, read);
         if (error != ERROR_NONE) {
             break;
@@ -564,6 +669,12 @@ error_t writeUpdate(HttpClient* client, const FirmwareOps* ops, void* ctx, uint3
         }
     }
     free(buffer);
+    if (error == ERROR_NONE && verify && !finishHash(&hashOperation, sha256)) {
+        LOG_E(TAG, "The download doesn't have the SHA-256 of the manifest");
+        *hashMismatch = true;
+        error = ERROR_INVALID_STATE;
+    }
+    psa_hash_abort(&hashOperation);
     if (error != ERROR_NONE) {
         ops->abort(handle);
         return error;
@@ -585,6 +696,8 @@ void runInstall() {
     const Channel channel = state->snapshot.channel;
     char file[sizeof(State::releaseFile)];
     strcpy(file, state->releaseFile);
+    char sha256[SHA256_HEX_SIZE];
+    strcpy(sha256, state->releaseSha256);
     if (installable) {
         state->snapshot.status = Status::Installing;
         state->snapshot.progress = 0;
@@ -606,16 +719,18 @@ void runInstall() {
 
     LOG_I(TAG, "Installing %s", file);
     error_t error = ERROR_RESOURCE;
-    bool sizeMismatch = false;
+    bool downloadMismatch = false;
     HttpClient* client = openUrl(getUrl(channel, file));
     if (client != nullptr) {
         const int64_t length = http_client_get_content_length(client);
         if (length >= 0 && length != release.size) {
             LOG_E(TAG, "The download has %lld bytes instead of %lu", static_cast<long long>(length), static_cast<unsigned long>(release.size));
             error = ERROR_INVALID_STATE;
-            sizeMismatch = true;
+            downloadMismatch = true;
         } else {
-            error = writeUpdate(client, ops, ctx, release.size);
+            bool hashMismatch = false;
+            error = writeUpdate(client, ops, ctx, release.size, sha256, &hashMismatch);
+            downloadMismatch = hashMismatch;
         }
         http_client_close(client);
     }
@@ -625,7 +740,7 @@ void runInstall() {
         // An image that doesn't fit the partition can't be installed on this device
         const bool incompatible = error == ERROR_OUT_OF_RANGE;
         // A download that differs from the manifest is usually of a build that was published after the check
-        const bool mismatch = sizeMismatch || error == ERROR_BUFFER_OVERFLOW;
+        const bool mismatch = downloadMismatch || error == ERROR_BUFFER_OVERFLOW;
         lock();
         state->snapshot.installError = incompatible ? InstallError::Incompatible : InstallError::Other;
         // One retry per install request, so a server that keeps sending another image isn't downloaded from in a loop
@@ -738,7 +853,9 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     if (data == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
-    const Channel channel = loadChannel();
+    bool channelRenamed = false;
+    Channel renamedChannel = Channel::Stable;
+    const Channel channel = loadChannel(&channelRenamed, &renamedChannel);
     const FirmwareOps* ops = nullptr;
     void* ctx = nullptr;
     const bool installSupported = firmware_get(FIRMWARE_ID_SYSTEM, &ops, &ctx) == ERROR_NONE;
@@ -746,6 +863,8 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     state->stopping = false;
     state->snapshot.channel = channel;
     state->snapshot.installSupported = installSupported;
+    state->channelRenamed = channelRenamed;
+    state->renamedChannel = renamedChannel;
     unlock();
     return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
 }
@@ -838,6 +957,22 @@ Snapshot getSnapshot() {
         unlock();
     }
     return snapshot;
+}
+
+bool takeChannelRename(Channel* outChannel) {
+    if (!lockState()) {
+        return false;
+    }
+    const bool renamed = state->channelRenamed;
+    state->channelRenamed = false;
+    *outChannel = state->renamedChannel;
+    unlock();
+    if (renamed) {
+        writeSettings([](Preferences* preferences) {
+            preferences_remove(preferences, SETTING_RENAMED_CHANNEL);
+        });
+    }
+    return renamed;
 }
 
 void setChannel(Channel channel) {

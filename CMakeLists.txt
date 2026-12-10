@@ -3,13 +3,13 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_ASM_COMPILE_OBJECT "${CMAKE_CXX_COMPILER_TARGET}")
 
+include("Buildscripts/version.cmake")
 include("Buildscripts/logo.cmake")
 
 string(ASCII 27 Esc)
 set(ColorReset "${Esc}[m")
 set(Cyan "${Esc}[36m")
 
-file(READ version.txt TACTILITY_VERSION)
 add_compile_definitions(TT_VERSION="${TACTILITY_VERSION}")
 
 # tactility_add_module() macro
@@ -164,6 +164,12 @@ else ()
 endif ()
 
 project(Tactility)
+
+# CMAKE_SYSTEM_PROCESSOR is set by project()
+if (NOT DEFINED ENV{ESP_IDF_VERSION} AND TACTILITY_DEVICE_ID STREQUAL "linux-desktop")
+    # The CDN has a build per architecture, see Buildscripts/CDN/generate-firmware-files.py
+    add_compile_definitions(TT_FIRMWARE_UPDATE_ID="${TACTILITY_DEVICE_ID}-${CMAKE_SYSTEM_PROCESSOR}")
+endif ()
 
 if (DEFINED ENV{ESP_IDF_VERSION})
     # PanicHandler.cpp's RISC-V callstack walker requires s0 to stay a frame pointer, which GCC
