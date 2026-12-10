@@ -476,7 +476,7 @@ error_t notification_send(NotificationContext* context, uint32_t* out_id) {
         }
         if (state->count == NOTIFICATION_HISTORY_CAPACITY && state->entries[0].id == evictedId) {
             removeEntry(0);
-            emitEvent(NOTIFICATION_EVENT_DISMISSED, evictedId);
+            emitEvent(NOTIFICATION_EVENT_EVICTED, evictedId);
         }
     }
 
