@@ -1830,4 +1830,5 @@ const MeshBackendApi meshcore_backend_api = {
     .request_telemetry = requestTelemetry,
     .send_raw = sendRaw,
     .get_tx_queue_info = getTxQueueInfo,
+    .get_channel_uri = nullptr,
 };
