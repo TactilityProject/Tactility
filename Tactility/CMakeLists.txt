@@ -194,13 +194,19 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     endif ()
 
     if (NOT DEFINED TACTILITY_SKIP_SPIFFS)
-        # Read-write (only when user data lives on the internal flash partition)
-        if (CONFIG_TT_ROOT_PATH STREQUAL "/data")
-            # The partition starts empty. Data/data is the folder of the simulator and must not end up in the image.
-            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/data_image")
-            fatfs_create_spiflash_image(data "${CMAKE_BINARY_DIR}/data_image" FLASH_IN_PROJECT PRESERVE_TIME)
-        endif ()
+        # Every FAT partition of the partition table starts empty.
+        # Data/data is the folder of the simulator and must not end up in an image.
+        file(STRINGS "${PARTITION_CSV_PATH}" PARTITION_LINES)
+        foreach (partition_line IN LISTS PARTITION_LINES)
+            if (partition_line MATCHES "^[ \t]*([A-Za-z0-9_]+)[ \t]*,[ \t]*data[ \t]*,[ \t]*fat[ \t]*,")
+                set(fat_partition "${CMAKE_MATCH_1}")
+                file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/${fat_partition}_image")
+                fatfs_create_spiflash_image(${fat_partition} "${CMAKE_BINARY_DIR}/${fat_partition}_image" FLASH_IN_PROJECT PRESERVE_TIME)
+            endif ()
+        endforeach ()
     endif ()
+
+    set(DEVICETREE_ARGUMENTS "--partition-table=${PARTITION_CSV_PATH}")
 else ()
     list(APPEND TACTILITY_REQUIRES_LIST
         SDL2::SDL2-static
@@ -230,7 +236,7 @@ endif ()
 # enumerate. BYPRODUCTS still wires a proper dependency for the sources that consume the output.
 add_custom_target(Generated ALL
     COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/DevicetreeCompiler/compile.py"
-        "${DEVICETREE_LOCATION}" "${GENERATED_DIR}"
+        "${DEVICETREE_LOCATION}" "${GENERATED_DIR}" ${DEVICETREE_ARGUMENTS}
     BYPRODUCTS "${GENERATED_DIR}/devicetree.c" "${GENERATED_DIR}/devicetree.h"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Generating devicetree source files..."
