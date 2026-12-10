@@ -195,6 +195,8 @@ jobs:
       TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
       TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
       TT_RELEASE_CHANNEL: ${{ needs.Version.outputs.channel }}
+      # Set the repository variable TT_XTENSA_LD to 0 to link with the stock Xtensa linker (see Buildscripts/xtensa-ld.sh)
+      TT_XTENSA_LD: ${{ vars.TT_XTENSA_LD }}
     strategy:
       matrix: ${{ fromJSON(needs.GenerateDeviceMatrix.outputs.matrix) }}
     steps:
