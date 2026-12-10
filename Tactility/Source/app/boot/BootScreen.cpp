@@ -188,6 +188,7 @@ int32_t BootScreen::rippleMain(void* context) {
             return true;
         }, {}, !first_frame, last_frame);
         if (first_frame) {
+            screen->ripple->firstFrameDrawn = true;
             while (!screen->ripple->cancel && get_millis() - start < RIPPLE_START_DELAY_MS) {
                 delay_millis(10);
             }

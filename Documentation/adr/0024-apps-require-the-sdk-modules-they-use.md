@@ -1,4 +1,4 @@
-# 0023. Apps require the SDK modules they use
+# 0024. Apps require the SDK modules they use
 
 - Status: Accepted
 - Date: 2026-12-10
