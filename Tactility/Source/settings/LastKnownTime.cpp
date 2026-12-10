@@ -5,6 +5,7 @@
 #include <tactility/paths.h>
 #include <tactility/preferences.h>
 #include <tactility/system_event.h>
+#include <tactility/system_time.h>
 
 #include <ctime>
 #include <string>
@@ -62,6 +63,10 @@ static void restoreLastKnownTime() {
 
 // Runs on the thread that emitted the event, which may be the LVGL thread
 static void onTimeChanged(SystemEvent* /*event*/, void* /*context*/) {
+    // An RTC can be behind the stored time, which must not be replaced by it
+    if (!system_time_is_synced()) {
+        return;
+    }
     if (file_ops_queue(storeLastKnownTime, nullptr, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue storing the time");
     }

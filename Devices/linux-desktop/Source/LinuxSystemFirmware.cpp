@@ -199,8 +199,12 @@ error_t activate(void* /*ctx*/) {
         LOG_W(TAG, "Failed to store the update, so its result isn't reported");
         return ERROR_NONE;
     }
-    fprintf(marker, "%llu %llu\n", static_cast<unsigned long long>(installed.st_dev), static_cast<unsigned long long>(installed.st_ino));
-    fclose(marker);
+    const bool written = fprintf(marker, "%llu %llu\n", static_cast<unsigned long long>(installed.st_dev), static_cast<unsigned long long>(installed.st_ino)) > 0;
+    if (fclose(marker) != 0 || !written) {
+        // A partial marker would report the update as failed
+        unlink(state->marker);
+        LOG_W(TAG, "Failed to store the update, so its result isn't reported");
+    }
     return ERROR_NONE;
 }
 

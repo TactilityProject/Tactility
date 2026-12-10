@@ -29,6 +29,7 @@ void system_time_set_function(SystemTimeSetFunction function);
  * @param[in] unix_time_ms milliseconds since the Unix epoch
  * @retval ERROR_NONE the clock was set
  * @retval ERROR_NOT_SUPPORTED the clock is managed elsewhere
+ * @retval ERROR_OUT_OF_MEMORY the clock was set, but the listeners weren't told
  */
 error_t system_time_set(int64_t unix_time_ms);
 

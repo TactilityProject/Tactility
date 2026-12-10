@@ -434,7 +434,7 @@ bool parseManifest(const char* text, Release& release, char* file, size_t fileSi
         } else if (key == "file") {
             hasFile = reader.read(file, fileSize);
         } else if (key == "sha256") {
-            reader.readTruncated(sha256, SHA256_HEX_SIZE);
+            reader.read(sha256, SHA256_HEX_SIZE);
         }
     }
     const bool valid = reader.finish() && hasCreated && hasSize && release.size > 0 && hasFile &&

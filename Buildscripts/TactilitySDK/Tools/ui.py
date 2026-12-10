@@ -650,6 +650,7 @@ class DevicePathDialog:
         self.on_choose = on_choose
         self.current = initial or "/sdcard"
         self.selection = ""
+        self._request = 0
 
         self.path_field = ft.TextField(label="Path", value=self.current, dense=True, expand=True,
                                        on_submit=lambda _e: self._go())
@@ -674,14 +675,16 @@ class DevicePathDialog:
             actions=actions,
         )
         app.page.show_dialog(self.dialog)
-        app.page.run_thread(self._load, self.current)
+        app.page.run_task(self._load, self.current)
 
     def _set_status(self, text: str, error: bool = False) -> None:
         self.status.value = text
         self.status.color = ft.Colors.ERROR if error else ft.Colors.ON_SURFACE_VARIANT
 
-    def _load(self, path: str) -> None:
+    async def _load(self, path: str) -> None:
         path = self.app._normalize_remote(path)
+        self._request += 1
+        request = self._request
         self.path_field.value = path
         self.current = path
         self.selection = ""
@@ -690,10 +693,14 @@ class DevicePathDialog:
         self.dialog.update()
 
         try:
-            result = self.app._remote_run(f"ls -l {shell_quote(path)}",
-                                          self.app._device_host_arguments())
+            result = await asyncio.to_thread(self.app._remote_run, f"ls -l {shell_quote(path)}",
+                                             self.app._device_host_arguments())
         except (OSError, subprocess.SubprocessError) as exc:
-            self._set_status(f"Could not list {path}: {exc}", error=True)
+            result = exc
+        if request != self._request or not self.dialog.open:
+            return
+        if isinstance(result, Exception):
+            self._set_status(f"Could not list {path}: {result}", error=True)
             self.dialog.update()
             return
 
@@ -701,7 +708,7 @@ class DevicePathDialog:
             # A file path is a common starting point (e.g. the current pull path): list its folder.
             parent = posixpath.dirname(path.rstrip("/")) or "/"
             if parent != path:
-                self._load(parent)
+                await self._load(parent)
                 return
             self._set_status((result.stdout or "Cannot read directory").strip(), error=True)
             self.dialog.update()
@@ -722,18 +729,18 @@ class DevicePathDialog:
                 dense=True,
                 selected_tile_color=ft.Colors.SECONDARY_CONTAINER,
                 data=child_path,
-                on_click=(lambda _e, p=child_path: self.app.page.run_thread(self._load, p)) if is_directory
+                on_click=(lambda _e, p=child_path: self.app.page.run_task(self._load, p)) if is_directory
                 else (lambda e, p=child_path: self._select(p, e.control)),
             ))
         self._set_status(f"{len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
         self.dialog.update()
 
     def _go(self) -> None:
-        self.app.page.run_thread(self._load, self.path_field.value or "/")
+        self.app.page.run_task(self._load, self.path_field.value or "/")
 
     def _up(self) -> None:
         parent = posixpath.dirname(self.current.rstrip("/")) or "/"
-        self.app.page.run_thread(self._load, parent)
+        self.app.page.run_task(self._load, parent)
 
     def _select(self, path: str, tile: ft.ListTile) -> None:
         self.selection = path
@@ -1218,10 +1225,11 @@ class DevConsole:
         return chip
 
     def _launcher_state(self, key: str, running: bool) -> None:
-        chip = self._launcher_chips.get(key.split(":", 1)[0])
+        # A chip shared by per host tools stays enabled, because each host has its own process
+        chip = self._launcher_chips.get(key)
         if chip is None:
             return
-        label = self._launcher_labels.get(key.split(":", 1)[0], key)
+        label = self._launcher_labels.get(key, key)
         chip.disabled = running
         chip.label.value = f"{label}…" if running else label
 
@@ -1521,7 +1529,7 @@ class DevConsole:
         self._start_job(command, f"Push {Path(local).name}", str(self.repo))
 
     async def _browse_pull(self, _event=None) -> None:
-        path = await self.file_picker.save_file(dialog_title="Save pulled file as")
+        path = await self.file_picker.get_directory_path(dialog_title="Save pulled file in")
         if not path:
             return
         self.pull_local.value = path
@@ -1642,15 +1650,14 @@ class DevConsole:
         return str(relative / name)
 
     async def _browse_screenshot(self, _event=None) -> None:
-        path = await self.file_picker.save_file(
-            dialog_title="Save screenshot as",
-            file_name=Path((self.screenshot_path.value or "").strip() or "screenshot.png").name,
-            file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["png"])
-        if not path:
+        # A save dialog creates the file empty, so only the folder is picked
+        folder = await self.file_picker.get_directory_path(dialog_title="Save screenshot in")
+        if not folder:
             return
-        if not path.lower().endswith(".png"):
-            path += ".png"
-        self.screenshot_path.value = path
+        name = Path((self.screenshot_path.value or "").strip() or "screenshot.png").name
+        if not name.lower().endswith(".png"):
+            name += ".png"
+        self.screenshot_path.value = str(Path(folder) / name)
         self.page.update()
 
     def _capture(self) -> None:
@@ -2189,12 +2196,16 @@ class DevConsole:
     async def _files_download(self, _event=None) -> None:
         if not self._remote_selected:
             return
+        if self._running:
+            self._system("Another job is already running", "warn")
+            self.page.update()
+            return
         name = self._remote_selected
-        local = await self.file_picker.save_file(dialog_title="Save file from device", file_name=name)
-        if not local:
+        folder = await self.file_picker.get_directory_path(dialog_title="Save file from device in")
+        if not folder:
             return
         remote = posixpath.join(self.remote_path, name)
-        command = [tool_python(), str(self.tt_py), "pull", remote, local,
+        command = [tool_python(), str(self.tt_py), "pull", remote, str(Path(folder) / name),
                    *self._device_host_arguments()]
         self._start_job(command, f"Download {name}", str(self.repo), switch_tab=False)
 
@@ -2524,7 +2535,7 @@ class DevConsole:
             return ()
 
     async def _watch_apps_loop(self) -> None:
-        signature = await asyncio.to_thread(self._apps_signature)
+        signature = tuple(sorted(app.folder for app in self.apps))
         while not self._closed:
             await asyncio.sleep(APPS_SCAN_INTERVAL)
             current = await asyncio.to_thread(self._apps_signature)

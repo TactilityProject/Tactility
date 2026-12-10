@@ -4,7 +4,7 @@
 import importlib.util
 import sys
 
-FLET_INSTALL_HINT = f'Install it for that Python with:  {sys.executable} -m pip install "flet[desktop]"'
+FLET_INSTALL_HINT = f'Install it for that Python with:  {sys.executable} -m pip install "flet[desktop]>=1.0"'
 
 try:
     import flet as ft

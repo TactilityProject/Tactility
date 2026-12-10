@@ -28,8 +28,7 @@ error_t system_time_set(int64_t unix_time_ms) {
         return error;
     }
     synced = true;
-    system_event_emit(KERNEL_EVENT_TIME_CHANGED, nullptr, 0);
-    return ERROR_NONE;
+    return system_event_emit(KERNEL_EVENT_TIME_CHANGED, nullptr, 0);
 }
 
 bool system_time_is_synced(void) {

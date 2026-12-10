@@ -575,7 +575,7 @@ def run_viewer(session, first_state, title, appearance="system"):
             if self.inputs & INPUT_KEYBOARD:
                 # The release must match the press, even when the modifiers changed in between
                 if pressed:
-                    codepoint = key_codepoint(key, bool(self.modifiers & set(SHIFT_KEYS)))
+                    codepoint = self.held_keys.get(key) or key_codepoint(key, bool(self.modifiers & set(SHIFT_KEYS)))
                     if codepoint:
                         self.held_keys[key] = codepoint
                 else:

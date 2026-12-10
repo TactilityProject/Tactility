@@ -34,7 +34,7 @@ void GpsTimeSyncService::onLocationTime(int64_t timeMs) {
 
     const error_t error = system_time_set(timeMs);
     if (error != ERROR_NONE) {
-        LOG_W(TAG, "Not setting the system time to %lld: %s", static_cast<long long>(timeMs), error_to_string(error));
+        LOG_W(TAG, "Failed to set the system time to %lld: %s", static_cast<long long>(timeMs), error_to_string(error));
         return;
     }
     LOG_I(TAG, "System time set from GPS (%lld)", static_cast<long long>(timeMs / 1000));

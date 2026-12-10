@@ -283,7 +283,7 @@ def parse_color(value: str | None, current: str = "black") -> RGBA | None:
     match = re.match(r"rgba?\(([^)]*)\)", text)
     if match:
         parts = [part for part in re.split(r"[,\s/]+", match.group(1).strip()) if part]
-        if len(parts) >= 3:
+        if len(parts) >= 3 and all(math.isfinite(as_float(part.rstrip("%"))) for part in parts):
             def channel(part: str) -> int:
                 return round(as_float(part[:-1]) * 255 / 100) if part.endswith("%") else round(as_float(part))
             alpha = 255
@@ -297,7 +297,7 @@ def parse_color(value: str | None, current: str = "black") -> RGBA | None:
         import colorsys
 
         parts = [part for part in re.split(r"[,\s/]+", match.group(1).strip()) if part]
-        if len(parts) >= 3:
+        if len(parts) >= 3 and all(math.isfinite(as_float(part.rstrip("%deg"))) for part in parts):
             hue = as_float(parts[0].rstrip("deg")) / 360.0
             saturation = as_float(parts[1].rstrip("%")) / 100.0
             lightness = as_float(parts[2].rstrip("%")) / 100.0
@@ -3577,6 +3577,7 @@ class IconStudio:
     # ---- render ----
     def _schedule_refresh(self, immediate: bool = False) -> None:
         self._refresh_pending = True
+        self._refresh_token += 1
         self._debounce.call("refresh", 0 if immediate else 0.09, self._refresh)
 
     def _icon_options(self) -> IconOptions:
