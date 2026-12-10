@@ -2,13 +2,13 @@
 
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
-#include <Tactility/network/Ntp.h>
 #include <Tactility/settings/Time.h>
 
 #include <gps/gps.h>
 #include <tactility/device.h>
 #include <tactility/log.h>
 #include <tactility/system_event.h>
+#include <tactility/system_time.h>
 
 #include <cstring>
 #include <ctime>
@@ -19,24 +19,6 @@ namespace tt::service::gpstime {
 constexpr auto* TAG = "GpsTimeSync";
 constexpr TickType_t TIMER_INTERVAL_TICKS = 2000 / portTICK_PERIOD_MS;
 
-bool GpsTimeSyncService::setSystemTime(int64_t timeMs) {
-#ifdef ESP_PLATFORM
-    const timeval gps = {
-        .tv_sec = static_cast<time_t>(timeMs / 1000),
-        .tv_usec = static_cast<suseconds_t>((timeMs % 1000) * 1000)
-    };
-    if (settimeofday(&gps, nullptr) != 0) {
-        LOG_E(TAG, "settimeofday failed");
-        return false;
-    }
-    return true;
-#else
-    // The simulator must not change the clock of the host
-    LOG_W(TAG, "Not setting the system time to %lld on this platform", static_cast<long long>(timeMs));
-    return false;
-#endif
-}
-
 void GpsTimeSyncService::onLocationTime(int64_t timeMs) {
     if (done.exchange(true)) {
         return;
@@ -45,17 +27,17 @@ void GpsTimeSyncService::onLocationTime(int64_t timeMs) {
     timeval now = {};
     gettimeofday(&now, nullptr);
     const int64_t systemTimeMs = static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_usec / 1000;
-    if (!shouldApplyGpsTime(timeMs, systemTimeMs, network::ntp::isSynced())) {
+    if (!shouldApplyGpsTime(timeMs, systemTimeMs, system_time_is_synced())) {
         LOG_I(TAG, "System time is within %lld ms of GPS time", static_cast<long long>(MAX_DRIFT_MS));
         return;
     }
 
-    if (!setSystemTime(timeMs)) {
+    const error_t error = system_time_set(timeMs);
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Not setting the system time to %lld: %s", static_cast<long long>(timeMs), error_to_string(error));
         return;
     }
     LOG_I(TAG, "System time set from GPS (%lld)", static_cast<long long>(timeMs / 1000));
-    network::ntp::storeTimeInNvs();
-    system_event_emit(KERNEL_EVENT_TIME_CHANGED, nullptr, 0);
 }
 
 void GpsTimeSyncService::onTimer() {

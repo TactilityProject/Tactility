@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include "Tactility/network/NtpPrivate.h"
+#include "Tactility/settings/LastKnownTime.h"
 #include "Tactility/settings/TimePrivate.h"
 
 #include <tactility/check.h>
@@ -471,6 +472,9 @@ bool bootInit(TickType_t startTime) {
 
     LOG_I(TAG, "Init timezone");
     settings::initTimeZone();
+
+    LOG_I(TAG, "Init last known time");
+    settings::initLastKnownTime();
 
     LOG_I(TAG, "Init NTP");
     network::ntp::init();

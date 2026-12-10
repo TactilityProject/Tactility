@@ -21,6 +21,7 @@
 #include <esp_vfs_eventfd.h>
 #include <nvs_flash.h>
 #include <sys/errno.h>
+#include <sys/time.h>
 
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S31)
 #include <driver/ppa.h>
@@ -32,6 +33,7 @@ extern "C" long long __fixsfdi(float value);
 #include <tactility/log.h>
 #include <tactility/module.h>
 #include <tactility/system_restart.h>
+#include <tactility/system_time.h>
 
 #include <soc/soc_caps.h>
 
@@ -156,9 +158,18 @@ static esp_err_t initNvsFlashSafely() {
     return result;
 }
 
+static error_t setSystemTime(int64_t unixTimeMs) {
+    const timeval time = {
+        .tv_sec = static_cast<time_t>(unixTimeMs / 1000),
+        .tv_usec = static_cast<suseconds_t>((unixTimeMs % 1000) * 1000)
+    };
+    return settimeofday(&time, nullptr) == 0 ? ERROR_NONE : ERROR_UNDEFINED;
+}
+
 static error_t platform_esp32_start() {
     ESP_ERROR_CHECK(initNvsFlashSafely());
     system_restart_set_function(esp_restart);
+    system_time_set_function(setSystemTime);
     // Partition tables without OTA app partitions have no updatable system firmware
     const error_t firmware_error = esp32_system_firmware_register();
     if (firmware_error != ERROR_NONE && firmware_error != ERROR_NOT_SUPPORTED) {

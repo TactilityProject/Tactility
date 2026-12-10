@@ -3,7 +3,6 @@
 
 #include <Tactility/BuildInfo.h>
 #include <Tactility/i18n/Localisation.h>
-#include <Tactility/network/Ntp.h>
 
 #include <app/manager.h>
 #include <app/start.h>
@@ -21,6 +20,7 @@
 #include <tactility/memory.h>
 #include <tactility/preferences.h>
 #include <tactility/system_event.h>
+#include <tactility/system_time.h>
 
 #include <json/Reader.hpp>
 #include <generated_assets.h>
@@ -451,7 +451,7 @@ bool parseManifest(const char* text, Release& release, char* file, size_t fileSi
 
 bool isCheckDue(bool force) {
     // Without a synced clock the time of the last check can't be compared
-    if (force || !network::ntp::isSynced()) {
+    if (force || !system_time_is_synced()) {
         return true;
     }
     const int64_t lastCheck = loadLastCheck();
@@ -556,7 +556,7 @@ void runCheck(bool force) {
         return;
     }
 
-    if (network::ntp::isSynced()) {
+    if (system_time_is_synced()) {
         const int64_t now = time(nullptr);
         writeSettings([now](Preferences* preferences) {
             preferences_put_int64(preferences, SETTING_LAST_CHECK, now);
