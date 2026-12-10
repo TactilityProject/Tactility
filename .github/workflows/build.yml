@@ -15,8 +15,9 @@ permissions: read-all
 concurrency:
   group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable') && github.ref || (github.event_name == 'pull_request' && !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))) && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable')) }}
-  # Every push to beta and stable is published, so pending runs wait instead of replacing each other
-  queue: max
+  # Every push to beta and stable is published, so pending runs wait instead of replacing each other.
+  # queue: max can't be combined with cancel-in-progress, so pull requests use the default (single).
+  queue: ${{ (github.event_name == 'pull_request' && !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))) && 'single' || 'max' }}
 
 jobs:
   # Promotions (pull requests from main into beta and from beta into stable) are skipped. The push of the head branch already ran them on the same commit, and cancelling them would mark that commit as cancelled.
