@@ -3,14 +3,18 @@ from source.exception import DevicetreeException
 
 FLASH_FATFS_COMPATIBLE = "espressif,esp32-flash-fatfs"
 
+# ESP-IDF accepts a type and subtype by name or by number
+DATA_TYPES = ("data", "1", "0x1", "0x01")
+FAT_SUBTYPES = ("fat", "129", "0x81")
+
 def read_fat_partition_labels(csv_path: str) -> list[str]:
     labels = []
     with open(csv_path, "r") as file:
         for line in file:
-            if line.startswith("#") or not line.strip():
+            if line.strip().startswith("#") or not line.strip():
                 continue
             columns = [column.strip() for column in line.split(",")]
-            if len(columns) >= 3 and columns[1] == "data" and columns[2] == "fat":
+            if len(columns) >= 3 and columns[1].lower() in DATA_TYPES and columns[2].lower() in FAT_SUBTYPES:
                 labels.append(columns[0])
     return labels
 

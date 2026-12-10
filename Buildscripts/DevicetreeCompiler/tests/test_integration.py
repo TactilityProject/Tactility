@@ -453,6 +453,15 @@ def test_partition_table_matching_succeeds():
     print("PASSED")
     return True
 
+def test_partition_table_numeric_type_succeeds():
+    print("Running test_partition_table_numeric_type_succeeds...")
+    result = run_partition_table_case(FATFS_NODE, "data, 0x01, 0x81, , 1000k,\n")
+    if result.returncode != 0:
+        print(f"FAILED: Compilation should have succeeded: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
 def test_partition_table_missing_partition_fails():
     print("Running test_partition_table_missing_partition_fails...")
     result = run_partition_table_case(FATFS_NODE, "")
@@ -495,6 +504,7 @@ if __name__ == "__main__":
         test_reg_is_address_without_unit_address,
         test_unit_address_mismatch_warns,
         test_partition_table_matching_succeeds,
+        test_partition_table_numeric_type_succeeds,
         test_partition_table_missing_partition_fails,
         test_partition_table_unused_partition_fails,
         test_partition_table_ignores_disabled_node

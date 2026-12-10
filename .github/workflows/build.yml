@@ -332,9 +332,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ needs.Version.outputs.tag }}
-        # The previous stable release, so the notes don't start at the last beta
+        # The previous published stable release, so the notes don't start at the last beta or at a tag whose release was never approved
         run: |
-          previous=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | sort -V | tail -n 1)
+          previous=$(gh api --paginate "repos/$REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | sort -V | tail -n 1)
           if [ -n "$previous" ]; then
             gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -f previous_tag_name="$previous" --jq .body > release-notes.md
           else
