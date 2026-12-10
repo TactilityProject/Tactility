@@ -17,6 +17,13 @@
 #include <termios.h>
 #include <unistd.h>
 
+// glibc has strlcpy since 2.38
+#if !defined(__GLIBC__)
+#define POSIX_SYMBOLS_HAS_STRLCPY 1
+#elif __GLIBC_PREREQ(2, 38)
+#define POSIX_SYMBOLS_HAS_STRLCPY 1
+#endif
+
 #if __has_include(<getopt.h>)
 #include <getopt.h>
 #define POSIX_SYMBOLS_HAS_GETOPT_LONG 1
@@ -62,7 +69,9 @@ static const ModuleSymbol SYMBOLS[] = {
     // string.h
     DEFINE_MODULE_SYMBOL(strdup),
     DEFINE_MODULE_SYMBOL(stpcpy),
+#ifdef POSIX_SYMBOLS_HAS_STRLCPY
     DEFINE_MODULE_SYMBOL(strlcpy),
+#endif
     DEFINE_MODULE_SYMBOL(strnlen),
     // time.h
     DEFINE_MODULE_SYMBOL(clock_gettime),
