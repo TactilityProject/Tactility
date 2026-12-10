@@ -10,11 +10,8 @@ inputs:
 
 runs:
   using: "composite"
+  # Expects a checkout with submodules
   steps:
-    - name: "Checkout repo"
-      uses: actions/checkout@v6
-      with:
-        submodules: recursive
     # The version of the build, see Buildscripts/ci-version.py
     - name: 'Version'
       shell: bash

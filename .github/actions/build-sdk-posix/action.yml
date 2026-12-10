@@ -8,11 +8,8 @@ inputs:
 
 runs:
   using: "composite"
+  # Expects a checkout with submodules
   steps:
-    - uses: actions/checkout@v6
-      with:
-        submodules: recursive
-        persist-credentials: false
     # The version of the build, see Buildscripts/ci-version.py
     - name: 'Version'
       shell: bash
