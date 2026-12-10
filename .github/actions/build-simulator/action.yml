@@ -22,11 +22,14 @@ runs:
     - name: Install Linux Dependencies for SDL
       if: ${{ runner.os == 'Linux' }}
       shell: bash
-      # See Libraries/SDL/docs/README-linux.md
+      # See Libraries/SDL/docs/README-linux.md, without gnome-desktop-testing, which only runs SDL's own tests.
+      # The packages only provide headers and libraries to build against, so recommended packages aren't needed.
+      # Without the man-db database update, which runs after every install and takes minutes on the runners.
       run: >
-        sudo apt-get update && 
-        sudo apt-get install build-essential git make
-        pkg-config cmake ninja-build gnome-desktop-testing libasound2-dev libpulse-dev
+        sudo rm -f /var/lib/man-db/auto-update &&
+        sudo apt-get update &&
+        sudo apt-get install --no-install-recommends build-essential git make
+        pkg-config cmake ninja-build libasound2-dev libpulse-dev
         libaudio-dev libjack-dev libsndio-dev libx11-dev libxext-dev
         libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev
         libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev
