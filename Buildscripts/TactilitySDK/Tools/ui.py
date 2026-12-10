@@ -1543,7 +1543,10 @@ class DevConsole:
         local = (self.pull_local.value or "").strip() or "."
         command = [tool_python(), str(self.tt_py), "pull", remote, local,
                    *self._device_host_arguments()]
-        self._start_job(command, f"Pull {Path(remote).name}", str(self.repo))
+        destination = self.repo / local
+        if destination.is_dir():
+            destination /= posixpath.basename(remote)
+        self._start_job_replacing(destination, command, f"Pull {Path(remote).name}")
 
     def _browse_remote_push(self) -> None:
         if not self._host():
@@ -1665,7 +1668,7 @@ class DevConsole:
         self._screenshot_target = path
         command = [tool_python(), str(self.tt_py), "screenshot", path,
                    *self._device_host_arguments()]
-        self._start_job(command, "Screenshot", str(self.repo))
+        self._start_job_replacing(self.repo / path, command, "Screenshot")
 
     def _launch_icon_studio(self) -> None:
         self._launch_tool("icon-studio", "Icon Studio",
@@ -2205,9 +2208,10 @@ class DevConsole:
         if not folder:
             return
         remote = posixpath.join(self.remote_path, name)
-        command = [tool_python(), str(self.tt_py), "pull", remote, str(Path(folder) / name),
+        destination = Path(folder) / name
+        command = [tool_python(), str(self.tt_py), "pull", remote, str(destination),
                    *self._device_host_arguments()]
-        self._start_job(command, f"Download {name}", str(self.repo), switch_tab=False)
+        self._start_job_replacing(destination, command, f"Download {name}", switch_tab=False)
 
     async def _files_upload(self, _event=None) -> None:
         local = await self._pick_file("Upload file to device")
@@ -2388,6 +2392,14 @@ class DevConsole:
         if command == "app" and self.selected_app is not None:
             return str(self.selected_app.path)
         return str(self.repo)
+
+    def _start_job_replacing(self, destination: Path, command: list[str], label: str, **options) -> None:
+        """Start a job that writes destination, after the user confirmed replacing an existing file."""
+        if not destination.exists():
+            self._start_job(command, label, str(self.repo), **options)
+            return
+        self._confirm("Replace file", f"{destination} already exists. Replace it?",
+                      lambda: self._start_job(command, label, str(self.repo), **options))
 
     def _start_job(self, command: list[str], label: str, cwd: str,
                    switch_tab: bool = True, refresh_files: bool = False) -> None:
