@@ -530,6 +530,11 @@ void lvgl_display_remove(lv_display_t* display) {
     }
 
     struct LvglDeviceContext* wrapper = (struct LvglDeviceContext*)lv_display_get_driver_data(display);
+    // Return the device to its baseline orientation, so the next owner draws in native coordinates
+    // and a later lvgl_display_add() reads the real baseline.
+    if (wrapper != NULL) {
+        lvgl_display_apply_rotation(wrapper, LV_DISPLAY_ROTATION_0);
+    }
     lv_display_delete(display);
 
     if (wrapper != NULL) {

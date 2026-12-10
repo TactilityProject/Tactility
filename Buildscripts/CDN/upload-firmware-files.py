@@ -96,12 +96,18 @@ def list_objects(s3, folder: str) -> list:
     return objects
 
 def get_current_files(path: str, device_id: str) -> set:
-    """The files that the new manifests of a device refer to: a single archive, or the OTA manifest and installer manifest of a firmware"""
+    """The files that the new manifests of a device refer to: an archive with the executable of its OTA manifest if it has one,
+    or the OTA manifest and installer manifest of a firmware"""
     with open(os.path.join(path, f"{device_id}.json")) as manifest_file:
         manifest = json.load(manifest_file)
+    ota_manifest_path = os.path.join(path, f"{device_id}-ota.json")
     if "file" in manifest:
-        return {manifest["file"]}
-    with open(os.path.join(path, f"{device_id}-ota.json")) as ota_manifest_file:
+        files = {manifest["file"]}
+        if os.path.exists(ota_manifest_path):
+            with open(ota_manifest_path) as ota_manifest_file:
+                files.add(json.load(ota_manifest_file)["file"])
+        return files
+    with open(ota_manifest_path) as ota_manifest_file:
         files = {json.load(ota_manifest_file)["file"]}
     for build in manifest["builds"]:
         files.update(part["path"] for part in build["parts"])

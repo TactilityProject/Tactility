@@ -88,6 +88,7 @@ public:
 
     /**
      * Shows a logo that lights up with a ripple moving upwards, on a background thread.
+     * Returns once the first frame is on the display.
      * The next show() or showQrCode() cancels it. end() waits for it to finish.
      * @param[in] logo a PNG image
      * @return false when the logo couldn't be decoded, which shows nothing

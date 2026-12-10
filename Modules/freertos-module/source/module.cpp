@@ -116,6 +116,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(xQueueGenericSendFromISR),
     DEFINE_MODULE_SYMBOL(xQueueSemaphoreTake),
     DEFINE_MODULE_SYMBOL(xQueueReceive),
+    DEFINE_MODULE_SYMBOL(xQueuePeek),
     // Timer
     DEFINE_MODULE_SYMBOL(pvTimerGetTimerID),
     DEFINE_MODULE_SYMBOL(xTimerCreate),

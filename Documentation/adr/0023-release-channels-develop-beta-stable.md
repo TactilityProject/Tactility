@@ -96,6 +96,8 @@ Existing devices are moved to the new channels by an intermediate build, publish
 
 The firmware and its settings use the channel names `stable`, `beta`, `develop` and `snapshot`, and each channel has a CDN folder of the same name. The firmware moves the channel that a user chose to the new names without asking (`unstable` becomes `develop`, `develop` becomes `snapshot`), and keeps the old setting for a rollback. When the name in the Software app changes (Main becomes Stable, Beta becomes Develop, Develop becomes Snapshot), the dialog that reports the successful update says so. Until devices with older firmware on the `beta` channel have updated, the `snapshot` folder keeps serving them the builds of `main`, so builds of the `snapshot` channel can only be published there after that. Until then, ad-hoc builds stay in the `develop` folder, where devices with older firmware on the `develop` channel find them. Devices on the new `develop` channel are offered those ad-hoc builds too, until the next merge into `main` replaces them.
 
+The transition ended on 2026-12-10: ad-hoc builds are published to the `snapshot` folder, and builds of `main` only to the `develop` folder.
+
 ## Consequences
 
 - `stable` becomes a regular release with a version tag.

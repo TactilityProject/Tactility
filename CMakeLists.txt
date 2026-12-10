@@ -165,6 +165,12 @@ endif ()
 
 project(Tactility)
 
+# CMAKE_SYSTEM_PROCESSOR is set by project()
+if (NOT DEFINED ENV{ESP_IDF_VERSION} AND TACTILITY_DEVICE_ID STREQUAL "linux-desktop")
+    # The CDN has a build per architecture, see Buildscripts/CDN/generate-firmware-files.py
+    add_compile_definitions(TT_FIRMWARE_UPDATE_ID="${TACTILITY_DEVICE_ID}-${CMAKE_SYSTEM_PROCESSOR}")
+endif ()
+
 if (DEFINED ENV{ESP_IDF_VERSION})
     # PanicHandler.cpp's RISC-V callstack walker requires s0 to stay a frame pointer, which GCC
     # does not guarantee without this flag. CONFIG_ESP_SYSTEM_USE_FRAME_POINTER does not add it

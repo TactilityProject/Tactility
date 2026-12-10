@@ -8,6 +8,7 @@
 #include <SDL2/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -49,20 +50,28 @@ constexpr int REFERENCE_FONT_SIZE = 14;
 /** Written to end Tactility in kiosk mode, read by the main thread */
 static int exit_event_fd = -1;
 
+/** The path of the executable, empty when unknown */
+static char executable_path[PATH_MAX] = "";
+/** The arguments that Tactility was started with, for a restart */
+static char** start_arguments = nullptr;
+static std::atomic<bool> restart_requested { false };
+
 /** The console state that kiosk mode changes, restored on exit */
 static int saved_keyboard_mode = -1;
 static bool console_in_graphics_mode = false;
 
 /** The data folder is next to the executable, so the app works from any working directory */
 static void prepareDataFolder() {
-    char executable_path[PATH_MAX];
     const ssize_t length = readlink("/proc/self/exe", executable_path, sizeof(executable_path) - 1);
     if (length <= 0) {
+        executable_path[0] = '\0';
         LOG_E(TAG, "Failed to resolve the executable path, using the working directory");
     } else {
         executable_path[length] = '\0';
-        if (chdir(dirname(executable_path)) != 0) {
-            LOG_E(TAG, "Failed to change the working directory to %s", executable_path);
+        char folder[PATH_MAX];
+        strcpy(folder, executable_path);
+        if (chdir(dirname(folder)) != 0) {
+            LOG_E(TAG, "Failed to change the working directory to %s", folder);
         }
     }
 
@@ -178,7 +187,26 @@ static void requireDesktop() {
     }
 }
 
+/**
+ * Runs as the last exit handler, after the console was restored. The path is executed again rather than /proc/self/exe,
+ * which still refers to the old executable after an update replaced it.
+ */
+static void restartIfRequested() {
+    if (!restart_requested || executable_path[0] == '\0') {
+        return;
+    }
+    // The log of the kernel may be gone during exit
+    fprintf(stderr, "Restarting\n");
+    // The new process must not inherit e.g. the screen of kiosk mode, which only one process can drive
+    closefrom(STDERR_FILENO + 1);
+    execv(executable_path, start_arguments);
+    fprintf(stderr, "Failed to restart %s: %s\n", executable_path, strerror(errno));
+}
+
 void prepare(int argc, char** argv) {
+    start_arguments = argv;
+    // Registered first, so it runs after the other exit handlers
+    atexit(restartIfRequested);
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--windowed") == 0) {
             fullscreen = false;
@@ -212,6 +240,7 @@ bool isFullscreen() { return fullscreen; }
 uint16_t getDpi() { return dpi; }
 uint16_t getFontSize() { return font_size; }
 DrmDisplay* getDrmDisplay() { return drm_display; }
+const char* getExecutablePath() { return executable_path; }
 
 static void signalExit() {
     const uint64_t value = 1;
@@ -261,6 +290,11 @@ void requestExit() {
     }
 }
 
+void requestRestart() {
+    restart_requested = true;
+    requestExit();
+}
+
 /** The screen stays lit with the last frame after Linux halts, unless the backlight is off */
 static void turnOffScreen() {
     if (drm_display != nullptr && drm_display->pixels != nullptr) {
@@ -285,23 +319,35 @@ static void turnOffScreen() {
     closedir(directory);
 }
 
+/** @param[in] action e.g. "poweroff" or "reboot". logind allows it to the user of the active console session. */
+static bool runSystemctl(const char* action) {
+    char systemctl[] = "systemctl";
+    char* arguments[] = { systemctl, const_cast<char*>(action), nullptr };
+    pid_t pid;
+    int status = 0;
+    if (posix_spawnp(&pid, "systemctl", nullptr, nullptr, arguments, environ) == 0 &&
+        waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        return true;
+    }
+    LOG_E(TAG, "systemctl %s failed (only the user of the active console session may)", action);
+    return false;
+}
+
 bool requestPowerOff() {
-    if (mode == Mode::Kiosk) {
-        // logind allows the user of the active console session to shut down
-        char systemctl[] = "systemctl";
-        char poweroff[] = "poweroff";
-        char* arguments[] = { systemctl, poweroff, nullptr };
-        pid_t pid;
-        int status = 0;
-        if (posix_spawnp(&pid, "systemctl", nullptr, nullptr, arguments, environ) == 0 &&
-            waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-            turnOffScreen();
-            return true;
-        }
-        LOG_E(TAG, "systemctl poweroff failed (only the user of the active console session may), exiting instead");
+    if (mode == Mode::Kiosk && runSystemctl("poweroff")) {
+        turnOffScreen();
+        return true;
     }
     requestExit();
     return true;
+}
+
+void requestReboot() {
+    if (mode == Mode::Kiosk && runSystemctl("reboot")) {
+        turnOffScreen();
+        return;
+    }
+    requestRestart();
 }
 
 } // namespace linux_desktop

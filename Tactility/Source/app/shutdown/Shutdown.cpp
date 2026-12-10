@@ -19,10 +19,8 @@
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/sleep_controller.h>
 #include <tactility/log.h>
+#include <tactility/system_restart.h>
 
-#ifdef ESP_PLATFORM
-#include <esp_system.h>
-#endif
 
 #include <atomic>
 #include <cstdio>
@@ -98,12 +96,7 @@ bool suspend() {
 }
 
 bool rebootDevice() {
-#ifdef ESP_PLATFORM
-    esp_restart();
-    return true;
-#else
-    return false;
-#endif
+    return system_restart() == ERROR_NONE;
 }
 
 /** Only one operation owns the screen at a time, until its recovery is done */
@@ -213,11 +206,7 @@ bool supportsPowerOff() {
 }
 
 bool supportsReboot() {
-#ifdef ESP_PLATFORM
-    return true;
-#else
-    return false;
-#endif
+    return system_restart_is_supported();
 }
 
 bool supportsSuspend() {
