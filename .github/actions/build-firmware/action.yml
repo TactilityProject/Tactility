@@ -11,9 +11,18 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - uses: actions/checkout@v6
-      with:
-        submodules: recursive
+    # The workflow has checked out the repository already (it must, to find this action). The firmware doesn't use the submodules
+    # below: ESP-IDF provides FreeRTOS and mbedtls, LVGL comes from the component registry (see Tactility/idf_component.yml),
+    # SDL is for the simulator, and meshtastic-protobufs and lss are only used by code generators whose output is committed.
+    # Skipping them saves about half a minute per build. A new submodule is fetched unless it's added here.
+    - name: 'Submodules'
+      shell: bash
+      run: |
+        skip=""
+        for name in Libraries/FreeRTOS-Kernel Libraries/mbedtls Libraries/SDL Libraries/lvgl Libraries/meshtastic-protobufs Modules/lvgl-module/lss; do
+          skip="$skip -c submodule.$name.update=none"
+        done
+        git $skip submodule update --init --recursive --depth 1 --jobs 8
     # The version of the build, see Buildscripts/ci-version.py
     - name: 'Version'
       shell: bash
