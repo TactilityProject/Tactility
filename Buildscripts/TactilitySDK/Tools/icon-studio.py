@@ -8,8 +8,9 @@ app folder.
 
 The whole pipeline is self contained: the SVG is parsed and rendered by this
 file, so the preview shows exactly the geometry that ends up in the two output
-files. Previews need Pillow (already part of Custom2kinter); the Material Icons
-browser turns font outlines into SVG with fontTools (`pip install fonttools`).
+files. The window needs Flet (`pip install "flet[desktop]"`), previews need Pillow
+(`pip install pillow`), and the Material Icons browser turns font outlines into
+SVG with fontTools (`pip install fonttools`).
 
 Run it with:
     python Scripts/icon-studio.py
@@ -21,15 +22,16 @@ Headless use (handy for CI or a quick one-off):
 from __future__ import annotations
 
 import argparse
+import asyncio
 import copy
+import io
 import json
 import math
 import os
-import queue
 import re
 import sys
 import tempfile
-import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,7 +42,7 @@ from pathlib import Path
 
 try:
     from PIL import Image, ImageChops, ImageDraw, ImageFont
-except ImportError:  # pragma: no cover - covered by the Custom2kinter install hint
+except ImportError:  # pragma: no cover
     Image = ImageChops = ImageDraw = ImageFont = None
 
 try:
@@ -51,17 +53,12 @@ except ImportError:  # pragma: no cover - only the Material Icons browser needs 
     BoundsPen = SVGPathPen = TTFont = None
 
 try:
-    import tkinter as tk
-    from tkinter import colorchooser, filedialog, messagebox
-except ImportError:  # pragma: no cover - Linux without python3-tk
-    tk = colorchooser = filedialog = messagebox = None
-
-try:
-    # The maintained fork is published on PyPI as "custom2kinter"; it still
-    # provides the drop-in `customtkinter` module name.
-    import customtkinter as ctk
-except ImportError:  # pragma: no cover - dependency hint, reported on launch
-    ctk = None
+    from _flet_theme import APPEARANCE_MODES, apply_theme, ft, set_appearance
+    FLET_ERROR = ""
+except SystemExit as _flet_error:
+    APPEARANCE_MODES = {}
+    apply_theme = set_appearance = ft = None
+    FLET_ERROR = str(_flet_error)
 
 
 APP_NAME = "Tactility Icon Studio"
@@ -2450,55 +2447,183 @@ def render_material_glyph(font_path: Path, codepoint: int, size: int, colour: st
     return image
 
 
+def png_bytes(image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def render_previews(result: BuildResult) -> dict[str, bytes]:
+    """PNG images for every preview card, keyed by card."""
+    colour_icon = parse_document(result.colour_svg, strip_background=False)
+    mono_icon = parse_document(result.mono_svg, strip_background=False)
+    colour_big = render_parsed(colour_icon, PREVIEW_RENDER)
+    mono_big = render_parsed(mono_icon, PREVIEW_RENDER)
+    colour_small = render_parsed(colour_icon, SMALL_SIZE)
+    mono_small = render_parsed(mono_icon, SMALL_SIZE)
+    small = colour_small.resize((SMALL_SIZE * 4, SMALL_SIZE * 4), Image.NEAREST)
+    small_mono = mono_small.resize((SMALL_SIZE * 4, SMALL_SIZE * 4), Image.NEAREST)
+    return {
+        "colour_dark": png_bytes(flatten_preview(colour_big, DARK_CARD)),
+        "colour_light": png_bytes(flatten_preview(colour_big, LIGHT_CARD)),
+        "mono_dark": png_bytes(flatten_preview(mono_big, DARK_CARD, DARK_INK)),
+        "mono_light": png_bytes(flatten_preview(mono_big, LIGHT_CARD, LIGHT_INK)),
+        "small_colour_dark": png_bytes(flatten_preview(small, DARK_CARD)),
+        "small_colour_light": png_bytes(flatten_preview(small, LIGHT_CARD)),
+        "small_mono_dark": png_bytes(flatten_preview(small_mono, DARK_CARD, DARK_INK)),
+        "small_mono_light": png_bytes(flatten_preview(small_mono, LIGHT_CARD, LIGHT_INK)),
+    }
+
+
+class Debouncer:
+    """Runs a function on the page's event loop once calls stop for a while."""
+
+    def __init__(self, page: "ft.Page") -> None:
+        self.page = page
+        self.tokens: dict[str, int] = {}
+
+    def call(self, name: str, delay: float, function) -> None:
+        token = self.tokens.get(name, 0) + 1
+        self.tokens[name] = token
+        self.page.run_task(self._run, name, token, delay, function)
+
+    def cancel(self, name: str) -> None:
+        self.tokens[name] = self.tokens.get(name, 0) + 1
+
+    async def _run(self, name: str, token: int, delay: float, function) -> None:
+        if delay:
+            await asyncio.sleep(delay)
+        if self.tokens.get(name) != token:
+            return
+        result = function()
+        if asyncio.iscoroutine(result):
+            await result
+
+
+def hint_text(text: str, **kwargs) -> "ft.Text":
+    return ft.Text(text, size=11, color=ft.Colors.ON_SURFACE_VARIANT, **kwargs)
+
+
+def compact(**kwargs) -> dict:
+    """Arguments of a compact TextField or Dropdown."""
+    return {"dense": True, "text_size": 13, "content_padding": ft.Padding.symmetric(horizontal=10, vertical=10),
+            "border": ft.OutlineInputBorder(border_radius=8), **kwargs}
+
+
+# ---------------------------------------------------------------------------
+# Colour picker
+# ---------------------------------------------------------------------------
+class ColourDialog:
+    def __init__(self, page: "ft.Page", title: str, initial: str, on_choose) -> None:
+        self.page = page
+        self.on_choose = on_choose
+        rgba = parse_color(initial) or RGBA(255, 255, 255)
+
+        self.preview = ft.Container(width=64, height=64, border_radius=10, bgcolor=rgba.hex,
+                                    border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT))
+        self.field = ft.TextField(label="Hex", value=rgba.hex, width=150, dense=True,
+                                  border=ft.OutlineInputBorder(border_radius=8),
+                                  on_change=lambda _e: self._typed(),
+                                  on_submit=lambda _e: self._accept())
+        self.sliders: list[ft.Slider] = []
+        self.values: list[ft.Text] = []
+        rows = []
+        for name, value in (("R", rgba.r), ("G", rgba.g), ("B", rgba.b)):
+            slider = ft.Slider(min=0, max=255, divisions=255, value=value, expand=True,
+                               on_change=lambda _e: self._slid())
+            label = ft.Text(str(value), width=32, size=12, text_align=ft.TextAlign.RIGHT,
+                            color=ft.Colors.ON_SURFACE_VARIANT)
+            self.sliders.append(slider)
+            self.values.append(label)
+            rows.append(ft.Row([ft.Text(name, width=16, color=ft.Colors.ON_SURFACE_VARIANT), slider, label],
+                               spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+        swatches = ft.Row(wrap=True, spacing=6, run_spacing=6, controls=[
+            ft.Container(width=26, height=26, border_radius=5, bgcolor=colour,
+                         border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT), tooltip=colour,
+                         on_click=lambda _e, value=colour: self._set(value))
+            for colour in BG_PALETTE
+        ])
+        self.dialog = ft.AlertDialog(
+            title=ft.Text(title),
+            content=ft.Container(width=380, content=ft.Column([
+                ft.Row([self.preview, self.field], spacing=16,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                *rows,
+                swatches,
+            ], tight=True, spacing=8)),
+            actions=[
+                ft.TextButton("Cancel", on_click=lambda _e: self.page.pop_dialog()),
+                ft.FilledButton("OK", on_click=lambda _e: self._accept()),
+            ],
+        )
+        page.show_dialog(self.dialog)
+
+    def _show(self, rgba: RGBA, update_field: bool) -> None:
+        self.preview.bgcolor = rgba.hex
+        for slider, label, value in zip(self.sliders, self.values, (rgba.r, rgba.g, rgba.b)):
+            slider.value = value
+            label.value = str(value)
+        if update_field:
+            self.field.value = rgba.hex
+        self.field.error = None
+        self.page.update()
+
+    def _set(self, colour: str) -> None:
+        self._show(parse_color(colour) or RGBA(255, 255, 255), True)
+
+    def _typed(self) -> None:
+        parsed = parse_color(self.field.value)
+        if parsed is not None:
+            self._show(parsed, False)
+
+    def _slid(self) -> None:
+        red, green, blue = (int(round(slider.value or 0)) for slider in self.sliders)
+        self._show(RGBA(red, green, blue), True)
+
+    def _accept(self) -> None:
+        parsed = parse_color(self.field.value)
+        if parsed is None:
+            self.field.error = "Not a colour"
+            self.page.update()
+            return
+        self.page.pop_dialog()
+        self.on_choose(parsed.hex)
+
+
 # ---------------------------------------------------------------------------
 # Material Icons picker
 # ---------------------------------------------------------------------------
-class MaterialBrowser(ctk.CTkToplevel if ctk is not None else object):
+class MaterialBrowser:
     COLUMNS = 8
     ROWS = 4
     CELL_WIDTH = 84
     CELL_HEIGHT = 76
     MARGIN = 10
     PAGE_SIZE = COLUMNS * ROWS
+    GLYPH_SIZE = 42
+    DOUBLE_CLICK = 0.4
 
-    def __init__(self, app, cache: Path, on_choose, initial_style: str = "Filled") -> None:
-        super().__init__(app)
-        self.app = app
+    def __init__(self, studio: "IconStudio", cache: Path, on_choose, initial_style: str = "Filled") -> None:
+        self.studio = studio
+        self.page = studio.page
         self.cache = cache
         self.on_choose = on_choose
         self.entries: list[tuple[str, int]] = []
         self.filtered: list[tuple[str, int]] = []
         self.page_entries: list[tuple[str, int]] = []
-        self.page = 0
+        self.page_index = 0
         self.selected: tuple[str, int] | None = None
         self.hover_index = -1
         self.font_path: Path | None = None
-        self._pil_fonts: dict = {}
-        self._grid_photo = None
-        self._preview_photo = None
-        self._filter_job = None
-        self._load_job = None
-        self._load_results: queue.Queue = queue.Queue()
+        self.closed = False
+        self._glyphs: dict[int, bytes | None] = {}
         self._style_load_id = 0
-        self._loading_style: str | None = None
-        self._style_poll_job = None
+        self._last_click: tuple[tuple[str, int] | None, float] = (None, 0.0)
+        self._debounce = Debouncer(self.page)
 
-        self.style_var = tk.StringVar(
-            value=initial_style if initial_style in MATERIAL_STYLES else "Filled")
-        self.search_var = tk.StringVar()
-
-        self.title("Material Icons")
-        self.geometry("788x690")
-        self.minsize(748, 640)
-        self.transient(app)
-        self.grab_set()
-        self.protocol("WM_DELETE_WINDOW", self._close)
-        self.bind("<Escape>", lambda _event: self._close())
-        self.bind("<Control-f>", lambda _event: self.search_entry.focus_set())
-
-        self._build_ui()
-        self._center_on_parent()
-        self._load_job = self.after(40, lambda: self._load_style(self.style_var.get()))
+        self._build_ui(initial_style if initial_style in MATERIAL_STYLES else "Filled")
+        self.page.show_dialog(self.dialog)
+        self._load_style(self.style_menu.value)
 
     @property
     def grid_width(self) -> int:
@@ -2509,210 +2634,149 @@ class MaterialBrowser(ctk.CTkToplevel if ctk is not None else object):
         return self.MARGIN * 2 + self.ROWS * self.CELL_HEIGHT
 
     # ---- layout ----
-    def _build_ui(self) -> None:
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(2, weight=1)
+    def _build_ui(self, style: str) -> None:
+        self.style_menu = ft.Dropdown(
+            value=style, width=150, dense=True,
+            options=[ft.DropdownOption(key=name) for name in MATERIAL_STYLES],
+            on_select=lambda event: self._load_style(event.control.value))
+        header = ft.Row([
+            ft.Column([
+                ft.Text("Material Icons", size=20, weight=ft.FontWeight.W_600),
+                ft.Text("Pick a glyph to drop into the editor.", size=12, color=ft.Colors.ON_SURFACE_VARIANT),
+            ], spacing=0, expand=True),
+            self.style_menu,
+            ft.OutlinedButton("Reload", on_click=lambda _e: self._load_style(self.style_menu.value)),
+        ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=18, pady=(16, 6))
-        header.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(header, text="Material Icons",
-                     font=ctk.CTkFont(size=20, weight="bold"), anchor="w").grid(
-            row=0, column=0, sticky="w")
-        ctk.CTkLabel(header, text="Pick a glyph to drop into the editor.",
-                     font=ctk.CTkFont(size=12), text_color=("gray40", "gray60"),
-                     anchor="w").grid(row=1, column=0, sticky="w")
-        ctk.CTkOptionMenu(header, values=list(MATERIAL_STYLES), variable=self.style_var,
-                          width=140, command=self._load_style).grid(
-            row=0, column=1, rowspan=2, sticky="e")
-        ctk.CTkButton(header, text="Reload", width=66, height=28, fg_color="transparent",
-                      border_width=1, text_color=("gray10", "gray90"),
-                      border_color=("gray60", "gray40"),
-                      command=lambda: self._load_style(self.style_var.get())).grid(
-            row=0, column=2, rowspan=2, sticky="e", padx=(6, 0))
+        self.search = ft.TextField(
+            hint_text="Search icons…", prefix_icon=ft.Icons.SEARCH, dense=True, expand=True, autofocus=True,
+            border=ft.OutlineInputBorder(border_radius=24),
+            on_change=lambda _e: self._debounce.call("filter", 0.14, self._apply_filter))
+        self.prev_button = ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Previous page", disabled=True,
+                                         on_click=lambda _e: self._previous_page())
+        self.next_button = ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Next page", disabled=True,
+                                         on_click=lambda _e: self._next_page())
+        self.page_label = ft.Text("Page 1 / 1", size=12, width=90, text_align=ft.TextAlign.RIGHT,
+                                  color=ft.Colors.ON_SURFACE_VARIANT)
+        search_row = ft.Row([self.search, self.prev_button, self.next_button, self.page_label], spacing=4,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        search = ctk.CTkFrame(self, fg_color="transparent")
-        search.grid(row=1, column=0, sticky="ew", padx=18, pady=(2, 6))
-        search.grid_columnconfigure(0, weight=1)
-        self.search_entry = ctk.CTkEntry(search, placeholder_text="Search icons…",
-                                         textvariable=self.search_var, height=32,
-                                         text_color=("gray10", "gray90"))
-        self.search_entry.grid(row=0, column=0, sticky="ew")
-        self.search_entry.bind("<KeyRelease>", self._schedule_filter)
-        self.search_var.trace_add("write", lambda *_args: self._schedule_filter())
-        self.prev_button = ctk.CTkButton(search, text="‹", width=34,
-                                         command=self._previous_page)
-        self.prev_button.grid(row=0, column=1, padx=(8, 0))
-        self.next_button = ctk.CTkButton(search, text="›", width=34,
-                                         command=self._next_page)
-        self.next_button.grid(row=0, column=2, padx=(4, 0))
-        self.page_label = ctk.CTkLabel(search, text="Page 1 / 1", width=90, anchor="e",
-                                       font=ctk.CTkFont(size=11),
-                                       text_color=("gray40", "gray60"))
-        self.page_label.grid(row=0, column=3, padx=(8, 0))
+        self.cells: list[tuple[ft.Container, ft.Container, ft.Text]] = []
+        rows = []
+        for row in range(self.ROWS):
+            controls = []
+            for column in range(self.COLUMNS):
+                index = row * self.COLUMNS + column
+                glyph = ft.Container(width=self.GLYPH_SIZE, height=self.GLYPH_SIZE)
+                name = ft.Text("", size=10, no_wrap=True, text_align=ft.TextAlign.CENTER)
+                cell = ft.Container(
+                    width=self.CELL_WIDTH - 4, height=self.CELL_HEIGHT - 4, border_radius=8,
+                    margin=ft.Margin.all(2), padding=ft.Padding.only(top=6),
+                    content=ft.Column([glyph, name], spacing=4, tight=True,
+                                      horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                    on_click=lambda _e, i=index: self._on_click(i),
+                    on_hover=lambda event, i=index: self._on_hover(i, event.data in (True, "true")))
+                controls.append(cell)
+                self.cells.append((cell, glyph, name))
+            rows.append(ft.Row(controls, spacing=0))
+        self.grid_message = ft.Text("Loading…", color=ft.Colors.ON_SURFACE_VARIANT)
+        # Hidden while glyphs are shown, because it lies on top of the grid and would take its clicks
+        self.grid_message_box = ft.Container(content=self.grid_message, alignment=ft.Alignment.CENTER,
+                                             left=0, top=0, right=0, bottom=0)
+        grid = ft.Container(
+            width=self.grid_width, height=self.grid_height, padding=self.MARGIN, border_radius=10,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOWEST,
+            content=ft.Stack([
+                ft.Column(rows, spacing=0),
+                self.grid_message_box,
+            ], expand=True))
 
-        content = ctk.CTkFrame(self, fg_color="transparent")
-        content.grid(row=2, column=0, sticky="nsew", padx=18, pady=4)
-        content.grid_columnconfigure(0, weight=1)
-        content.grid_rowconfigure(0, weight=1)
-        self.grid_label = ctk.CTkLabel(content, text="Loading…", width=self.grid_width,
-                                       height=self.grid_height, fg_color="transparent",
-                                       corner_radius=10)
-        self.grid_label.grid(row=0, column=0)
-        self.grid_label.bind("<Button-1>", self._on_click)
-        self.grid_label.bind("<Double-Button-1>", self._on_double_click)
-        self.grid_label.bind("<Motion>", self._on_motion)
-        self.grid_label.bind("<Leave>", self._on_leave)
+        self.preview = ft.Container(width=104, height=104, border_radius=10, padding=4,
+                                    bgcolor=ft.Colors.SURFACE_CONTAINER_LOWEST)
+        self.selected_label = ft.Text("Pick a glyph", size=13, weight=ft.FontWeight.BOLD)
+        self.status = ft.Text("", size=11, color=ft.Colors.ON_SURFACE_VARIANT)
+        self.use_button = ft.FilledButton("Use glyph", disabled=True, on_click=lambda _e: self._use_selected())
+        footer = ft.Row([
+            self.preview,
+            ft.Column([self.selected_label, self.status], spacing=2, expand=True),
+            self.use_button,
+            ft.OutlinedButton("Cancel", on_click=lambda _e: self._close()),
+        ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        footer = ctk.CTkFrame(self)
-        footer.grid(row=3, column=0, sticky="ew", padx=18, pady=(8, 10))
-        footer.grid_columnconfigure(2, weight=1)
-        preview_card = ctk.CTkFrame(footer, width=104, height=104, corner_radius=10,
-                                    fg_color=("#FFFFFF", "#181820"))
-        preview_card.grid(row=0, column=0, rowspan=2, sticky="w")
-        preview_card.grid_propagate(False)
-        self.preview_label = ctk.CTkLabel(preview_card, text="", width=96, height=96,
-                                          fg_color="transparent")
-        self.preview_label.pack(padx=4, pady=4)
-        self.selected_label = ctk.CTkLabel(footer, text="Pick a glyph", anchor="w",
-                                           font=ctk.CTkFont(size=13, weight="bold"))
-        self.selected_label.grid(row=0, column=1, columnspan=2, sticky="w",
-                                 padx=(12, 8), pady=(6, 0))
-        self.status = ctk.CTkLabel(footer, text="", anchor="w", justify="left",
-                                   wraplength=420, font=ctk.CTkFont(size=11),
-                                   text_color=("gray45", "gray60"))
-        self.status.grid(row=1, column=1, columnspan=2, sticky="w", padx=(12, 8))
-        self.use_button = ctk.CTkButton(footer, text="Use glyph", width=100,
-                                        command=self._use_selected, state="disabled")
-        self.use_button.grid(row=0, column=3, rowspan=2, padx=(8, 0))
-        ctk.CTkButton(footer, text="Cancel", width=72, fg_color="transparent",
-                      border_width=1, text_color=("gray10", "gray90"),
-                      border_color=("gray60", "gray40"),
-                      command=self._close).grid(row=0, column=4, rowspan=2, padx=(8, 0))
+        license_row = ft.Row([
+            ft.TextButton("Material Icons by Google · Apache 2.0",
+                          on_click=lambda _e: webbrowser.open(MATERIAL_LICENSE_URL)),
+            ft.TextButton("Browse online ↗", on_click=lambda _e: webbrowser.open(MATERIAL_SITE_URL)),
+        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
 
-        license_row = ctk.CTkFrame(self, fg_color="transparent")
-        license_row.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 10))
-        ctk.CTkButton(license_row, text="Material Icons by Google · Apache 2.0", height=22,
-                      fg_color="transparent", border_width=0, hover_color=("gray85", "gray20"),
-                      text_color=("gray45", "gray60"),
-                      command=lambda: webbrowser.open(MATERIAL_LICENSE_URL)).pack(side="left")
-        ctk.CTkButton(license_row, text="Browse online ↗", height=22,
-                      fg_color="transparent", border_width=0, hover_color=("gray85", "gray20"),
-                      text_color=("gray45", "gray60"),
-                      command=lambda: webbrowser.open(MATERIAL_SITE_URL)).pack(side="right")
-
-    def _center_on_parent(self) -> None:
-        self.update_idletasks()
-        width, height = 788, 690
-        parent = self.app.winfo_toplevel()
-        x = parent.winfo_rootx() + max(0, (parent.winfo_width() - width) // 2)
-        y = parent.winfo_rooty() + max(0, (parent.winfo_height() - height) // 2)
-        self.geometry(f"{width}x{height}+{x}+{y}")
-        self.lift()
-        self.focus_force()
+        self.dialog = ft.AlertDialog(
+            content_padding=ft.Padding.all(20),
+            content=ft.Container(width=self.grid_width, content=ft.Column(
+                [header, search_row, grid, footer, license_row], tight=True, spacing=10)),
+            on_dismiss=lambda _e: self._dismissed(),
+        )
 
     # ---- data ----
-    def _load_style(self, style: str) -> None:
-        if not self.winfo_exists():
+    def _load_style(self, style: str | None) -> None:
+        if self.closed:
             return
-        if self._load_job is not None:
-            try:
-                self.after_cancel(self._load_job)
-            except tk.TclError:
-                pass
-            self._load_job = None
-        self.style_var.set(style)
+        style = style if style in MATERIAL_STYLES else "Filled"
+        self.style_menu.value = style
         self.selected = None
         self.hover_index = -1
         self.font_path = None
         self.entries = []
         self.filtered = []
         self.page_entries = []
-        self.page = 0
-        self._pil_fonts.clear()
-        self._grid_photo = None
-        self.grid_label.configure(image=None, text="Loading…",
-                                  width=self.grid_width, height=self.grid_height)
-        self.grid_label.image = None
-        self.page_label.configure(text="Loading…")
-        self.prev_button.configure(state="disabled")
-        self.next_button.configure(state="disabled")
-        self.use_button.configure(state="disabled")
-        self.selected_label.configure(text="Pick a glyph")
-        self.preview_label.configure(image=None, text="")
+        self.page_index = 0
+        self._glyphs.clear()
+        self._render_grid("Loading…")
+        self.page_label.value = "Loading…"
+        self.prev_button.disabled = True
+        self.next_button.disabled = True
+        self.use_button.disabled = True
+        self.selected_label.value = "Pick a glyph"
+        self.preview.content = None
         font_name, codepoints_name = MATERIAL_STYLES[style]
         needs_download = (not (self.cache / font_name).is_file()
                           or not (self.cache / codepoints_name).is_file())
         self._status(f"Downloading {style} icons…" if needs_download else f"Loading {style}…")
-        self.update_idletasks()
-
         self._style_load_id += 1
-        token = self._style_load_id
-        self._loading_style = style
-        if self._style_poll_job is not None:
-            try:
-                self.after_cancel(self._style_poll_job)
-            except tk.TclError:
-                pass
-        threading.Thread(target=self._load_style_worker, args=(style, token),
-                         daemon=True).start()
-        self._style_poll_job = self.after(60, self._poll_style_load)
+        self.page.update()
+        self.page.run_task(self._load_style_task, style, self._style_load_id)
 
-    def _load_style_worker(self, style: str, token: int) -> None:
+    async def _load_style_task(self, style: str, token: int) -> None:
         try:
-            font_path, entries = ensure_material_assets(self.cache, style)
+            font_path, entries = await asyncio.to_thread(ensure_material_assets, self.cache, style)
             error = None
-        except Exception as exc:  # noqa: BLE001 - report any loader failure to the UI
+        except Exception as exc:  # noqa: BLE001
             font_path, entries, error = None, [], exc
-        self._load_results.put((token, style, font_path, entries, error))
-
-    def _poll_style_load(self) -> None:
-        self._style_poll_job = None
-        if not self.winfo_exists():
+        if self.closed or token != self._style_load_id or style != self.style_menu.value:
             return
-        try:
-            while True:
-                token, style, font_path, entries, error = self._load_results.get_nowait()
-                if token != self._style_load_id or style != self.style_var.get():
-                    continue
-                self._loading_style = None
-                if error is not None:
-                    self.font_path = None
-                    self.entries = []
-                    self.filtered = []
-                    self.page_entries = []
-                    self.page = 0
-                    self._render_page()
-                    self._status(str(error), error=True)
-                    break
-                self.font_path = font_path
-                self.entries = entries
-                self._pil_fonts.clear()
-                self.page = 0
-                self._apply_filter()
-                suffix = "" if TTFont is not None else " · fontTools missing (pip install fonttools)"
-                self._status(f"{len(entries)} icons · {style} · cached{suffix}", error=TTFont is None)
-                if hasattr(self.app, "material_style"):
-                    self.app.material_style = style
-                    self.app.settings["material_style"] = style
-                    self.app._save_later()
-                break
-        except queue.Empty:
-            pass
-        if self._loading_style is not None:
-            self._style_poll_job = self.after(60, self._poll_style_load)
-
-    def _schedule_filter(self, _event=None) -> None:
-        if self._filter_job is not None:
-            try:
-                self.after_cancel(self._filter_job)
-            except tk.TclError:
-                pass
-        self._filter_job = self.after(140, self._apply_filter)
+        if error is not None:
+            self.font_path = None
+            self.entries = []
+            self.filtered = []
+            self.page_index = 0
+            self._render_page()
+            self._status(str(error), error=True)
+            self.page.update()
+            return
+        self.font_path = font_path
+        self.entries = entries
+        self._glyphs.clear()
+        self._apply_filter()
+        suffix = "" if TTFont is not None else " · fontTools missing (pip install fonttools)"
+        self._status(f"{len(entries)} icons · {style} · cached{suffix}", error=TTFont is None)
+        self.studio.material_style = style
+        self.studio.settings["material_style"] = style
+        self.studio._save_later()
+        self.page.update()
 
     def _apply_filter(self) -> None:
-        self._filter_job = None
-        query = self.search_var.get().strip().lower().replace("_", " ").replace("-", " ")
+        if self.closed:
+            return
+        query = (self.search.value or "").strip().lower().replace("_", " ").replace("-", " ")
         tokens = [token for token in query.split() if token]
         if tokens:
             self.filtered = [
@@ -2722,181 +2786,127 @@ class MaterialBrowser(ctk.CTkToplevel if ctk is not None else object):
             ]
         else:
             self.filtered = list(self.entries)
-        self.page = 0
+        self.page_index = 0
         self._render_page()
+        self.page.update()
 
     def _page_count(self) -> int:
         return max(1, math.ceil(len(self.filtered) / self.PAGE_SIZE))
 
     def _render_page(self) -> None:
-        self.page = clamp(self.page, 0, self._page_count() - 1)
-        start = self.page * self.PAGE_SIZE
+        self.page_index = int(clamp(self.page_index, 0, self._page_count() - 1))
+        start = self.page_index * self.PAGE_SIZE
         self.page_entries = self.filtered[start:start + self.PAGE_SIZE]
-        self.page_label.configure(text=f"Page {self.page + 1} / {self._page_count()}")
-        self.prev_button.configure(state="normal" if self.page > 0 else "disabled")
-        self.next_button.configure(state="normal" if self.page + 1 < self._page_count() else "disabled")
+        self.page_label.value = f"Page {self.page_index + 1} / {self._page_count()}"
+        self.prev_button.disabled = self.page_index <= 0
+        self.next_button.disabled = self.page_index + 1 >= self._page_count()
         self.hover_index = -1
         self._render_grid()
 
     def _previous_page(self) -> None:
-        if self.page > 0:
-            self.page -= 1
+        if self.page_index > 0:
+            self.page_index -= 1
             self._render_page()
+            self.page.update()
 
     def _next_page(self) -> None:
-        if self.page + 1 < self._page_count():
-            self.page += 1
+        if self.page_index + 1 < self._page_count():
+            self.page_index += 1
             self._render_page()
+            self.page.update()
 
     # ---- rendering ----
-    def _palette(self) -> dict[str, str]:
-        mode = ctk.get_appearance_mode().lower()
-        if mode == "system":
+    def _glyph_png(self, codepoint: int) -> bytes | None:
+        if codepoint not in self._glyphs:
             try:
-                import darkdetect
+                image = render_material_glyph(self.font_path, codepoint, self.GLYPH_SIZE * 2, INK)
+                self._glyphs[codepoint] = png_bytes(image)
+            except (IconError, OSError, ValueError):
+                self._glyphs[codepoint] = None
+        return self._glyphs[codepoint]
 
-                dark = bool(darkdetect.isDark())
-            except Exception:
-                dark = True
-        else:
-            dark = mode != "light"
-        if not dark:
-            return {
-                "background": "#F4F5F8", "hover": "#E4EAF4", "selected": "#3B82F6",
-                "glyph": "#1A1A22", "selected_glyph": "#FFFFFF",
-                "name": "#5B5F6B", "selected_name": "#FFFFFF", "preview": "#FFFFFF",
-            }
-        return {
-            "background": "#111118", "hover": "#242430", "selected": "#2563EB",
-            "glyph": "#E8E8F0", "selected_glyph": "#FFFFFF",
-            "name": "#9DA0AE", "selected_name": "#FFFFFF", "preview": "#181820",
-        }
-
-    def _glyph_font(self, size: int):
-        key = (str(self.font_path), size)
-        if key not in self._pil_fonts:
-            self._pil_fonts[key] = ImageFont.truetype(str(self.font_path), size)
-        return self._pil_fonts[key]
-
-    def _name_font(self):
-        if "name" not in self._pil_fonts:
-            try:
-                self._pil_fonts["name"] = ImageFont.load_default(size=10)
-            except TypeError:  # older Pillow
-                self._pil_fonts["name"] = ImageFont.load_default()
-        return self._pil_fonts["name"]
-
-    def _render_grid(self) -> None:
-        colors = self._palette()
-        if Image is None:
-            self.grid_label.configure(image=None, text="Pillow is required for previews",
-                                      width=self.grid_width, height=self.grid_height)
-            return
-
-        image = Image.new("RGB", (self.grid_width, self.grid_height), colors["background"])
-        draw = ImageDraw.Draw(image)
-
-        if not self.page_entries:
-            draw.text((self.grid_width / 2.0, self.grid_height / 2.0),
-                      "No icons match" if self.entries else "No icons loaded",
-                      font=self._name_font(), fill=colors["name"], anchor="mm")
-        elif self.font_path is not None:
-            try:
-                glyph_font = self._glyph_font(36)
-                name_font = self._name_font()
-            except (OSError, ValueError) as error:
-                self._status(f"Could not load the icon font: {error}", error=True)
-                return
-            for index, (name, codepoint) in enumerate(self.page_entries):
-                column = index % self.COLUMNS
-                row = index // self.COLUMNS
-                x = self.MARGIN + column * self.CELL_WIDTH
-                y = self.MARGIN + row * self.CELL_HEIGHT
-                is_selected = self.selected == (name, codepoint)
-                is_hovered = index == self.hover_index
-
-                if is_selected or is_hovered:
-                    draw.rounded_rectangle(
-                        (x + 2, y + 2, x + self.CELL_WIDTH - 2, y + self.CELL_HEIGHT - 2),
-                        radius=8,
-                        fill=colors["selected"] if is_selected else colors["hover"],
-                    )
-
-                glyph_colour = colors["selected_glyph"] if is_selected else colors["glyph"]
-                try:
-                    draw.text((x + self.CELL_WIDTH / 2.0, y + 27),
-                              chr(codepoint), font=glyph_font, fill=glyph_colour, anchor="mm")
-                except (OSError, ValueError):
-                    pass
-
-                label = name.replace("_", " ")
+    def _render_grid(self, message: str | None = None) -> None:
+        for index, (cell, glyph, name) in enumerate(self.cells):
+            if index < len(self.page_entries) and self.font_path is not None:
+                entry_name, codepoint = self.page_entries[index]
+                data = self._glyph_png(codepoint)
+                glyph.content = None if data is None else ft.Image(
+                    src=data, width=self.GLYPH_SIZE, height=self.GLYPH_SIZE,
+                    color_blend_mode=ft.BlendMode.SRC_IN)
+                label = entry_name.replace("_", " ")
                 if len(label) > 15:
                     label = label[:14].rstrip() + "…"
-                name_colour = colors["selected_name"] if is_selected else colors["name"]
-                draw.text((x + self.CELL_WIDTH / 2.0, y + 57),
-                          label, font=name_font, fill=name_colour, anchor="mm")
+                name.value = label
+                cell.tooltip = entry_name
+            else:
+                glyph.content = None
+                name.value = ""
+                cell.tooltip = None
+            self._style_cell(index)
+        if message is None:
+            message = "No icons match" if self.entries else "No icons loaded"
+        self.grid_message.value = message
+        self.grid_message_box.visible = not self.page_entries
 
-        photo = ctk.CTkImage(light_image=image, dark_image=image,
-                             size=(self.grid_width, self.grid_height))
-        self.grid_label.configure(image=photo, text="",
-                                  width=self.grid_width, height=self.grid_height)
-        self.grid_label.image = photo
-        self._grid_photo = photo
+    def _style_cell(self, index: int) -> None:
+        if index < 0 or index >= len(self.cells):
+            return
+        cell, glyph, name = self.cells[index]
+        entry = self.page_entries[index] if index < len(self.page_entries) else None
+        is_selected = entry is not None and entry == self.selected
+        is_hovered = entry is not None and index == self.hover_index
+        if is_selected:
+            cell.bgcolor = ft.Colors.PRIMARY
+        elif is_hovered:
+            cell.bgcolor = ft.Colors.SURFACE_CONTAINER_HIGHEST
+        else:
+            cell.bgcolor = None
+        if isinstance(glyph.content, ft.Image):
+            glyph.content.color = ft.Colors.ON_PRIMARY if is_selected else ft.Colors.ON_SURFACE
+        name.color = ft.Colors.ON_PRIMARY if is_selected else ft.Colors.ON_SURFACE_VARIANT
 
-    def _cell_index(self, x: int, y: int) -> int | None:
-        x -= self.MARGIN
-        y -= self.MARGIN
-        if x < 0 or y < 0:
-            return None
-        column = int(x // self.CELL_WIDTH)
-        row = int(y // self.CELL_HEIGHT)
-        if column >= self.COLUMNS or row >= self.ROWS:
-            return None
-        index = row * self.COLUMNS + column
+    def _on_click(self, index: int) -> None:
         if index >= len(self.page_entries):
-            return None
-        return index
-
-    def _on_click(self, event) -> None:
-        index = self._cell_index(event.x, event.y)
-        if index is not None:
-            self._select(self.page_entries[index])
-
-    def _on_double_click(self, event) -> None:
-        index = self._cell_index(event.x, event.y)
-        if index is not None:
-            self._select(self.page_entries[index])
+            return
+        entry = self.page_entries[index]
+        now = time.monotonic()
+        last_entry, last_time = self._last_click
+        self._last_click = (entry, now)
+        self._select(entry)
+        if last_entry == entry and now - last_time < self.DOUBLE_CLICK:
             self._use_selected()
 
-    def _on_motion(self, event) -> None:
-        index = self._cell_index(event.x, event.y)
-        if index != self.hover_index:
-            self.hover_index = index
-            self._render_grid()
-
-    def _on_leave(self, _event=None) -> None:
-        if self.hover_index != -1:
+    def _on_hover(self, index: int, entering: bool) -> None:
+        if entering:
+            if index == self.hover_index:
+                return
+            previous, self.hover_index = self.hover_index, index
+            self._style_cell(previous)
+        elif self.hover_index == index:
             self.hover_index = -1
-            self._render_grid()
+        else:
+            return
+        self._style_cell(index)
+        self.page.update()
 
     def _select(self, entry: tuple[str, int]) -> None:
+        previous = self.selected
         self.selected = entry
         name, codepoint = entry
-        self.selected_label.configure(text=f"{name}  ·  U+{codepoint:04X}")
-        self.use_button.configure(
-            state="normal" if self.font_path is not None and TTFont is not None else "disabled")
+        self.selected_label.value = f"{name}  ·  U+{codepoint:04X}"
+        self.use_button.disabled = not (self.font_path is not None and TTFont is not None)
         if self.font_path is not None:
             try:
-                colors = self._palette()
-                image = render_material_glyph(self.font_path, codepoint, 96,
-                                              colors["glyph"], colors["preview"])
-                photo = ctk.CTkImage(light_image=image, dark_image=image, size=(96, 96))
-                self.preview_label.configure(image=photo, text="")
-                self.preview_label.image = photo
-                self._preview_photo = photo
+                image = render_material_glyph(self.font_path, codepoint, 96, INK)
+                self.preview.content = ft.Image(src=png_bytes(image), width=96, height=96,
+                                                color=ft.Colors.ON_SURFACE,
+                                                color_blend_mode=ft.BlendMode.SRC_IN)
             except (IconError, OSError, ValueError) as error:
                 self._status(str(error), error=True)
-        self._render_grid()
+        for index, page_entry in enumerate(self.page_entries):
+            if page_entry in (previous, entry):
+                self._style_cell(index)
+        self.page.update()
 
     def _use_selected(self) -> None:
         if self.selected is None or self.font_path is None:
@@ -2906,46 +2916,32 @@ class MaterialBrowser(ctk.CTkToplevel if ctk is not None else object):
             svg = glyph_to_svg(self.font_path, codepoint)
         except IconError as error:
             self._status(str(error), error=True)
+            self.page.update()
             return
         self._close()
         self.on_choose(svg, name)
 
     def _status(self, text: str, error: bool = False) -> None:
-        self.status.configure(text=text,
-                              text_color=("#b23", "#ff8787") if error else ("gray45", "gray60"))
+        self.status.value = text
+        self.status.color = ft.Colors.ERROR if error else ft.Colors.ON_SURFACE_VARIANT
+
+    def _dismissed(self) -> None:
+        self.closed = True
+        self._debounce.cancel("filter")
 
     def _close(self) -> None:
-        if self._filter_job is not None:
-            try:
-                self.after_cancel(self._filter_job)
-            except tk.TclError:
-                pass
-            self._filter_job = None
-        if self._load_job is not None:
-            try:
-                self.after_cancel(self._load_job)
-            except tk.TclError:
-                pass
-            self._load_job = None
-        if self._style_poll_job is not None:
-            try:
-                self.after_cancel(self._style_poll_job)
-            except tk.TclError:
-                pass
-            self._style_poll_job = None
-        try:
-            self.grab_release()
-        except tk.TclError:
-            pass
-        self.destroy()
+        if self.closed:
+            return
+        self._dismissed()
+        self.page.pop_dialog()
 
 
 # ---------------------------------------------------------------------------
 # GUI
 # ---------------------------------------------------------------------------
-class IconStudio(ctk.CTk if ctk is not None else object):
-    def __init__(self, repo: Path | None) -> None:
-        super().__init__()
+class IconStudio:
+    def __init__(self, page: "ft.Page", repo: Path | None) -> None:
+        self.page = page
         self.repo = repo
         self.settings_file = ((repo / ".tactility" / "icon-studio.json") if repo
                               else Path.home() / ".tactility" / "icon-studio.json")
@@ -2959,42 +2955,65 @@ class IconStudio(ctk.CTk if ctk is not None else object):
         self.source_text = ""
         self.source_name = ""
         self.result: BuildResult | None = None
-        self._refresh_job = None
-        self._save_job = None
+        self.browser: MaterialBrowser | None = None
         self._auto_switched = False
-        self._image_refs: dict[str, object] = {}
-        self._swatches: dict[str, ctk.CTkButton] = {}
-        self._preview_labels: dict[str, ctk.CTkLabel] = {}
+        self._refresh_pending = False
+        self._refresh_token = 0
+        self._closed = False
+        self._swatches: dict[str, tuple[ft.Container, ft.TextField, ft.Control]] = {}
+        self._sliders: dict[str, ft.Slider] = {}
+        self._value_labels: dict[str, ft.Text] = {}
+        self._previews: dict[str, tuple[ft.Container, int]] = {}
+        self.mono = self._mono_font()
+        self._debounce = Debouncer(page)
+        self.file_picker = ft.FilePicker()
+        self.clipboard = ft.Clipboard()
 
-        ctk.set_appearance_mode(self.settings.get("appearance", "Dark"))
-        ctk.set_default_color_theme("blue")
-
-        self.title(APP_NAME)
-        self.geometry(self._initial_geometry())
-        self.minsize(1120, 720)
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
-
-        self.bg_var = tk.StringVar(value=self.settings.get("background", DEFAULT_BG))
-        self.glyph_mode_var = tk.StringVar(
-            value=GLYPH_MODE_LABELS.get(self.settings.get("glyph_mode", "auto"), "Auto contrast"))
-        self.glyph_var = tk.StringVar(value=self.settings.get("glyph_colour", DEFAULT_GLYPH))
-        self.colour_size_var = tk.DoubleVar(value=float(self.settings.get("colour_size", DEFAULT_COLOUR_SIZE)))
-        self.mono_size_var = tk.DoubleVar(value=float(self.settings.get("mono_size", DEFAULT_MONO_SIZE)))
-        self.min_stroke_var = tk.DoubleVar(value=float(self.settings.get("min_stroke", DEFAULT_MIN_STROKE)))
-        self.keep_layout_var = tk.BooleanVar(value=bool(self.settings.get("keep_layout", False)))
-        self.backup_var = tk.BooleanVar(value=bool(self.settings.get("backup", True)))
-        self.folder_var = tk.StringVar(value=self.settings.get("folder", ""))
-        self.app_var = tk.StringVar(value="")
-        self.appearance_var = tk.StringVar(value=self.settings.get("appearance", "Dark"))
-
+        self._setup_page()
         self._build_ui()
         self._populate_apps()
         self._restore_last_source()
-        self.bind("<Control-s>", lambda _event: self._save_both())
-        self.bind("<Control-o>", lambda _event: self._browse_source())
-        self.bind("<Control-m>", lambda _event: self._browse_material_icons())
-        self.bind("<F5>", lambda _event: self._schedule_refresh(immediate=True))
-        self.after(200, self._schedule_refresh)
+        self.page.update()
+        self._debounce.call("startup", 0.2, self._schedule_refresh)
+
+    # ---- window ----
+    def _setup_page(self) -> None:
+        page = self.page
+        page.title = APP_NAME
+        apply_theme(page, APPEARANCE_MODES.get(str(self.settings.get("appearance")), ft.ThemeMode.DARK))
+        page.padding = 0
+        page.spacing = 0
+        page.bgcolor = ft.Colors.SURFACE
+        width, height, left, top = self._initial_geometry()
+        page.window.width = width
+        page.window.height = height
+        if left is not None and top is not None:
+            page.window.left = left
+            page.window.top = top
+        page.window.min_width = 1120
+        page.window.min_height = 720
+        page.window.prevent_close = True
+        page.window.on_event = self._on_window_event
+        page.on_keyboard_event = self._on_key
+
+    def _on_key(self, event: "ft.KeyboardEvent") -> None:
+        key = (event.key or "").upper()
+        if self.browser is not None and not self.browser.closed:
+            if event.ctrl and key == "F":
+                self.page.run_task(self.browser.search.focus)
+            return
+        if event.ctrl and key == "S":
+            self._save_both()
+        elif event.ctrl and key == "O":
+            self.page.run_task(self._browse_source)
+        elif event.ctrl and key == "M":
+            self._browse_material_icons()
+        elif key == "F5":
+            self._schedule_refresh(immediate=True)
+
+    def _on_window_event(self, event: "ft.WindowEvent") -> None:
+        if event.type == ft.WindowEventType.CLOSE:
+            self._on_close()
 
     # ---- settings ----
     def _load_settings(self) -> dict:
@@ -3021,34 +3040,39 @@ class IconStudio(ctk.CTk if ctk is not None else object):
             defaults.update({key: data[key] for key in defaults if key in data})
         return defaults
 
-    def _initial_geometry(self) -> str:
+    def _initial_geometry(self) -> tuple[int, int, int | None, int | None]:
         saved = str(self.settings.get("geometry") or "")
         match = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", saved)
         if match and int(match.group(1)) >= 1000 and int(match.group(2)) >= 640:
-            return saved
-        return "1280x820"
+            return int(match.group(1)), int(match.group(2)), int(match.group(3)), int(match.group(4))
+        return 1280, 820, None, None
+
+    def _current_geometry(self) -> str:
+        window = self.page.window
+        try:
+            width, height = int(window.width or 0), int(window.height or 0)
+            left, top = int(window.left or 0), int(window.top or 0)
+        except (TypeError, ValueError):
+            return str(self.settings.get("geometry") or "")
+        if width >= 1000 and height >= 640:
+            return f"{width}x{height}+{left}+{top}"
+        return str(self.settings.get("geometry") or "")
 
     def _save_settings(self) -> None:
-        self._save_job = None
-        geometry = str(self.settings.get("geometry") or "")
-        try:
-            if self.winfo_ismapped() and self.winfo_width() >= 1000 and self.winfo_height() >= 640:
-                geometry = self.geometry()
-        except tk.TclError:
-            pass
+        self._debounce.cancel("settings")
         self.settings.update({
-            "appearance": self.appearance_var.get(),
-            "geometry": geometry,
-            "background": normalize_hex(self.bg_var.get(), DEFAULT_BG),
-            "glyph_mode": GLYPH_MODES.get(self.glyph_mode_var.get(), "auto"),
-            "glyph_colour": normalize_hex(self.glyph_var.get(), DEFAULT_GLYPH),
-            "colour_size": float(self.colour_size_var.get()),
-            "mono_size": float(self.mono_size_var.get()),
-            "min_stroke": float(self.min_stroke_var.get()),
-            "keep_layout": bool(self.keep_layout_var.get()),
+            "appearance": self.appearance_menu.value or "Dark",
+            "geometry": self._current_geometry(),
+            "background": normalize_hex(self._colour_value("bg"), DEFAULT_BG),
+            "glyph_mode": self._glyph_mode(),
+            "glyph_colour": normalize_hex(self._colour_value("glyph"), DEFAULT_GLYPH),
+            "colour_size": self._slider_value("colour_size"),
+            "mono_size": self._slider_value("mono_size"),
+            "min_stroke": self._slider_value("min_stroke"),
+            "keep_layout": bool(self.layout_switch.value),
             "material_style": self.material_style,
-            "backup": bool(self.backup_var.get()),
-            "folder": self.folder_var.get().strip(),
+            "backup": bool(self.backup_switch.value),
+            "folder": (self.folder_field.value or "").strip(),
             "last_svg": self.source_name if self.source_name.lower().endswith(".svg") else "",
         })
         try:
@@ -3060,309 +3084,256 @@ class IconStudio(ctk.CTk if ctk is not None else object):
             pass
 
     def _save_later(self) -> None:
-        if self._save_job is not None:
-            self.after_cancel(self._save_job)
-        self._save_job = self.after(500, self._save_settings)
+        self._debounce.call("settings", 0.5, self._save_settings)
 
     # ---- layout ----
     def _build_ui(self) -> None:
-        self.grid_columnconfigure(0, minsize=452, weight=0)
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
-
-        self.controls = ctk.CTkScrollableFrame(self, width=436, corner_radius=0,
-                                               fg_color=("gray90", "gray13"))
-        self.controls.grid(row=0, column=0, sticky="nsew")
-        self.controls.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(self.controls, text=APP_NAME,
-                     font=ctk.CTkFont(size=22, weight="bold"), anchor="w").pack(
-            fill="x", padx=18, pady=(18, 0))
+        self.status = ft.Text("Paste an SVG to begin.", size=13, color=ft.Colors.ON_SURFACE_VARIANT,
+                              selectable=True)
         subtitle = self.repo.name if self.repo else "no checkout found"
-        ctk.CTkLabel(self.controls, text=subtitle, font=ctk.CTkFont(size=12),
-                     text_color=("gray40", "gray60"), anchor="w").pack(
-            fill="x", padx=18, pady=(0, 14))
+        cards = ft.Column([
+            ft.Container(padding=ft.Padding.only(left=4, bottom=4), content=ft.Column([
+                ft.Text(APP_NAME, size=22, weight=ft.FontWeight.W_600),
+                ft.Text(subtitle, size=12, color=ft.Colors.ON_SURFACE_VARIANT),
+            ], spacing=0)),
+            self._source_card(),
+            self._colour_card(),
+            self._mono_card(),
+            self._output_card(),
+        ], spacing=10, expand=True, scroll=ft.ScrollMode.AUTO)
+        controls = ft.Container(
+            width=452,
+            margin=ft.Margin.only(left=8, top=8, bottom=8),
+            padding=ft.Padding.only(left=14, right=6, top=16, bottom=12),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border_radius=16,
+            content=ft.Column([
+                cards,
+                ft.Container(padding=ft.Padding.only(left=4, right=8, top=4), content=self.status),
+            ], spacing=6),
+        )
+        self.page.add(ft.Row([controls, self._build_previews()], expand=True, spacing=0,
+                             vertical_alignment=ft.CrossAxisAlignment.STRETCH))
 
-        self._source_card()
-        self._colour_card()
-        self._mono_card()
-        self._output_card()
+    @staticmethod
+    def _card(title: str, *controls: "ft.Control") -> "ft.Container":
+        return ft.Container(
+            bgcolor=ft.Colors.SURFACE_CONTAINER,
+            border_radius=12,
+            padding=16,
+            margin=ft.Margin.only(right=8),
+            content=ft.Column([ft.Text(title, size=14, weight=ft.FontWeight.W_600), *controls], spacing=8,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+        )
 
-        self.status = ctk.CTkLabel(self.controls, text="Paste an SVG to begin.", anchor="w",
-                                   justify="left", wraplength=390,
-                                   text_color=("gray35", "gray65"))
-        self.status.pack(fill="x", padx=18, pady=(2, 18))
+    @staticmethod
+    def _field_row(label: str, *controls: "ft.Control") -> "ft.Row":
+        return ft.Row([ft.Text(label, width=96, size=13, color=ft.Colors.ON_SURFACE_VARIANT), *controls],
+                      spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        self._build_previews()
+    def _source_card(self) -> "ft.Container":
+        self.path_entry = ft.TextField(**compact(hint_text="SVG file…", expand=True,
+                                                 on_submit=lambda _e: self._load_path_entry()))
+        self.source_box = ft.TextField(
+            **compact(multiline=True, min_lines=6, max_lines=6, hint_text="<svg …> or path data",
+                      text_size=11, text_style=ft.TextStyle(font_family=self.mono, size=11)))
+        self.source_info = hint_text("Paste an SVG, or browse the Material Icons library.", expand=True)
+        return self._card(
+            "Source glyph",
+            ft.Row([
+                self.path_entry,
+                ft.OutlinedButton("Browse", on_click=self._browse_source),
+                ft.OutlinedButton("Load", on_click=lambda _e: self._load_path_entry()),
+            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            self.source_box,
+            ft.Row([
+                ft.FilledButton("Use pasted SVG", on_click=lambda _e: self._use_pasted()),
+                ft.FilledTonalButton("Browse icons", icon=ft.Icons.GRID_VIEW,
+                                     on_click=lambda _e: self._browse_material_icons()),
+                ft.TextButton("Clear", on_click=lambda _e: self._clear_source_box()),
+            ], spacing=8),
+            ft.Row([
+                self.source_info,
+                ft.TextButton("SVGViewer ↗", on_click=lambda _e: webbrowser.open("https://www.svgviewer.dev")),
+            ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        )
 
-    def _card(self, title: str):
-        card = ctk.CTkFrame(self.controls)
-        card.pack(fill="x", padx=14, pady=(0, 10))
-        header = ctk.CTkFrame(card, fg_color="transparent")
-        header.pack(fill="x", padx=16, pady=(12, 2))
-        ctk.CTkLabel(header, text=title, font=ctk.CTkFont(size=13, weight="bold"),
-                     anchor="w").pack(side="left")
-        body = ctk.CTkFrame(card, fg_color="transparent")
-        body.pack(fill="x", padx=16, pady=(4, 14))
-        body.grid_columnconfigure(1, weight=1)
-        return body
+    def _colour_card(self) -> "ft.Container":
+        background = self._colour_row("bg", "Background", self.settings.get("background", DEFAULT_BG))
+        palette = ft.Row(spacing=4, run_spacing=4, wrap=True, controls=[
+            ft.Container(width=20, height=20, border_radius=4, bgcolor=colour, tooltip=colour,
+                         border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                         on_click=lambda _e, value=colour: self._set_colour("bg", value))
+            for colour in BG_PALETTE
+        ])
+        self.glyph_mode_menu = ft.Dropdown(
+            value=GLYPH_MODE_LABELS.get(self.settings.get("glyph_mode", "auto"), "Auto contrast"),
+            **compact(width=230),
+            options=[ft.DropdownOption(key=label) for label in GLYPH_MODES],
+            on_select=lambda _e: self._on_glyph_mode())
+        glyph_colour = self._colour_row("glyph", "Glyph colour", self.settings.get("glyph_colour", DEFAULT_GLYPH))
+        size = self._slider_row("colour_size", "Glyph size", self.settings.get("colour_size", DEFAULT_COLOUR_SIZE),
+                                40, 92, "% of canvas")
+        self.layout_switch = ft.Switch(label="Keep source layout (full-bleed)",
+                                       value=bool(self.settings.get("keep_layout", False)), disabled=True,
+                                       on_change=lambda _e: self._layout_changed())
+        card = self._card(
+            "Colour icon",
+            background,
+            palette,
+            self._field_row("Glyph", self.glyph_mode_menu),
+            glyph_colour,
+            size,
+            self.layout_switch,
+        )
+        self._apply_glyph_widgets()
+        return card
 
-    def _source_card(self) -> None:
-        body = self._card("Source glyph")
+    def _mono_card(self) -> "ft.Container":
+        return self._card(
+            "Mono icon",
+            self._slider_row("mono_size", "Glyph size", self.settings.get("mono_size", DEFAULT_MONO_SIZE),
+                             40, 92, "% of canvas"),
+            self._slider_row("min_stroke", "Min stroke", self.settings.get("min_stroke", DEFAULT_MIN_STROKE),
+                             0, 8, "units at 96 px", resolution=0.5),
+            hint_text("Pure black on transparent. The launcher tints it."),
+        )
 
-        row = ctk.CTkFrame(body, fg_color="transparent")
-        row.grid(row=0, column=0, columnspan=3, sticky="ew")
-        row.grid_columnconfigure(0, weight=1)
-        self.path_entry = ctk.CTkEntry(row, placeholder_text="SVG file…", height=30)
-        self.path_entry.grid(row=0, column=0, sticky="ew")
-        ctk.CTkButton(row, text="Browse", width=72, command=self._browse_source).grid(
-            row=0, column=1, padx=(8, 0))
-        ctk.CTkButton(row, text="Load", width=58, command=self._load_path_entry).grid(
-            row=0, column=2, padx=(6, 0))
+    def _output_card(self) -> "ft.Container":
+        self.app_menu = ft.Dropdown(value="(none)", **compact(width=200),
+                                    options=[ft.DropdownOption(key="(none)")],
+                                    on_select=lambda event: self._on_app_selected(event.control.value))
+        self.folder_field = ft.TextField(**compact(value=self.settings.get("folder", ""), expand=True))
+        self.backup_switch = ft.Switch(label="Back up existing icons (.bak)",
+                                       value=bool(self.settings.get("backup", True)),
+                                       on_change=lambda _e: self._save_later())
+        return self._card(
+            "Output",
+            self._field_row("App", self.app_menu, ft.Container(expand=True),
+                            ft.OutlinedButton("Refresh", on_click=lambda _e: self._reload_apps())),
+            self._field_row("Folder", self.folder_field,
+                            ft.IconButton(ft.Icons.FOLDER_OPEN, tooltip="Choose folder",
+                                          on_click=self._browse_output)),
+            self.backup_switch,
+            ft.Row([ft.FilledButton("Save both", icon=ft.Icons.SAVE, expand=True, tooltip="Ctrl+S",
+                                    on_click=lambda _e: self._save_both())]),
+            ft.Row([
+                ft.OutlinedButton("Save colour", expand=True, on_click=lambda _e: self._save_one("colour")),
+                ft.OutlinedButton("Save mono", expand=True, on_click=lambda _e: self._save_one("mono")),
+            ], spacing=8),
+            ft.Row([
+                ft.TextButton("Copy colour SVG", icon=ft.Icons.CONTENT_COPY, expand=True,
+                              on_click=lambda _e: self.page.run_task(self._copy, "colour")),
+                ft.TextButton("Copy mono SVG", icon=ft.Icons.CONTENT_COPY, expand=True,
+                              on_click=lambda _e: self.page.run_task(self._copy, "mono")),
+            ], spacing=8),
+        )
 
-        self.source_box = ctk.CTkTextbox(body, height=104, wrap="none",
-                                         font=ctk.CTkFont(family=self._mono_font(), size=11))
-        self.source_box.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(8, 6))
+    def _colour_row(self, key: str, label: str, value: str) -> "ft.Row":
+        colour = normalize_hex(value, DEFAULT_BG)
+        swatch = ft.Container(width=28, height=28, border_radius=5, bgcolor=colour,
+                              border=ft.Border.all(1, ft.Colors.OUTLINE),
+                              on_click=lambda _e: self._pick_colour(key))
+        field = ft.TextField(**compact(value=value, width=110, text_style=ft.TextStyle(font_family=self.mono),
+                                       on_change=lambda _e: self._colour_typed(key)))
+        pick = ft.OutlinedButton("Pick…", on_click=lambda _e: self._pick_colour(key))
+        self._swatches[key] = (swatch, field, pick)
+        return self._field_row(label, swatch, field, pick)
 
-        actions = ctk.CTkFrame(body, fg_color="transparent")
-        actions.grid(row=2, column=0, columnspan=3, sticky="ew")
-        ctk.CTkButton(actions, text="Use pasted SVG", width=132,
-                      command=self._use_pasted).pack(side="left")
-        ctk.CTkButton(actions, text="Browse icons", width=110,
-                      command=self._browse_material_icons).pack(side="left", padx=(8, 0))
-        ctk.CTkButton(actions, text="Clear", width=64, fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), border_color=("gray60", "gray40"),
-                      command=lambda: self.source_box.delete("1.0", "end")).pack(
-            side="left", padx=(8, 0))
+    def _slider_row(self, key: str, label: str, value, low: float, high: float, suffix: str,
+                    resolution: float = 1.0) -> "ft.Row":
+        value_label = ft.Text("", width=104, size=11, text_align=ft.TextAlign.RIGHT,
+                              color=ft.Colors.ON_SURFACE_VARIANT)
+        try:
+            value = float(clamp(float(value), low, high))
+        except (TypeError, ValueError):
+            value = low
+        slider = ft.Slider(min=low, max=high, divisions=int((high - low) / resolution), value=value,
+                           expand=True, padding=ft.Padding.symmetric(horizontal=8),
+                           on_change=lambda _e: self._slider_changed(key, suffix))
+        self._sliders[key] = slider
+        self._value_labels[key] = value_label
+        value_label.value = f"{value:g} {suffix}"
+        return ft.Row([ft.Text(label, width=88, size=13, color=ft.Colors.ON_SURFACE_VARIANT), slider, value_label],
+                      spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        info_row = ctk.CTkFrame(body, fg_color="transparent")
-        info_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        info_row.grid_columnconfigure(0, weight=1)
-        self.source_info = ctk.CTkLabel(info_row, text="Paste an SVG, or browse the Material Icons library.",
-                                        anchor="w", justify="left", wraplength=282,
-                                        font=ctk.CTkFont(size=11),
-                                        text_color=("gray45", "gray60"))
-        self.source_info.grid(row=0, column=0, sticky="w")
-        ctk.CTkButton(info_row, text="SVGViewer ↗", width=94, height=24,
-                      fg_color="transparent", border_width=0, hover_color=("gray85", "gray20"),
-                      text_color=("gray45", "gray60"),
-                      command=lambda: webbrowser.open("https://www.svgviewer.dev")).grid(
-            row=0, column=1, sticky="e")
-
-    def _colour_card(self) -> None:
-        body = self._card("Colour icon")
-
-        self._colour_row(body, 0, "Background", self.bg_var)
-        palette = ctk.CTkFrame(body, fg_color="transparent")
-        palette.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 4))
-        for colour in BG_PALETTE:
-            ctk.CTkButton(palette, text="", width=20, height=20, corner_radius=4,
-                          fg_color=colour, hover_color=colour, border_width=1,
-                          border_color=("gray65", "gray45"),
-                          command=lambda value=colour: self._set_colour(self.bg_var, value)).pack(
-                side="left", padx=(0, 4))
-
-        ctk.CTkLabel(body, text="Glyph", font=ctk.CTkFont(size=12),
-                     text_color=("gray30", "gray70"), anchor="w").grid(
-            row=2, column=0, sticky="w", pady=(8, 4))
-        ctk.CTkOptionMenu(body, values=list(GLYPH_MODES), variable=self.glyph_mode_var,
-                          width=170, command=lambda _value: self._on_glyph_mode()).grid(
-            row=2, column=1, columnspan=2, sticky="w", pady=(8, 4))
-
-        self._glyph_widgets = self._colour_row(body, 3, "Glyph colour", self.glyph_var)
-        self.colour_size_slider = self._slider_row(body, 4, "Glyph size", self.colour_size_var,
-                                                   40, 92, "colour_size_label", "% of canvas")
-        self.layout_switch = ctk.CTkSwitch(body, text="Keep source layout (full-bleed)",
-                                           variable=self.keep_layout_var,
-                                           command=self._layout_changed)
-        self.layout_switch.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        self.layout_switch.configure(state="disabled")
-        self._on_glyph_mode()
-    def _mono_card(self) -> None:
-        body = self._card("Mono icon")
-        self._slider_row(body, 0, "Glyph size", self.mono_size_var, 40, 92,
-                         "mono_size_label", "% of canvas")
-        self._slider_row(body, 1, "Min stroke", self.min_stroke_var, 0, 8,
-                         "min_stroke_label", "units at 96 px", resolution=0.5)
-        ctk.CTkLabel(body, text="Pure black on transparent. The launcher tints it.",
-                     anchor="w", font=ctk.CTkFont(size=11),
-                     text_color=("gray45", "gray60")).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
-
-    def _output_card(self) -> None:
-        body = self._card("Output")
-
-        ctk.CTkLabel(body, text="App", font=ctk.CTkFont(size=12),
-                     text_color=("gray30", "gray70"), anchor="w").grid(
-            row=0, column=0, sticky="w", pady=4)
-        self.app_menu = ctk.CTkOptionMenu(body, values=["(none)"], width=150,
-                                          command=self._on_app_selected)
-        self.app_menu.grid(row=0, column=1, sticky="w", pady=4)
-        ctk.CTkButton(body, text="Refresh", width=70, height=26, fg_color="transparent",
-                      border_width=1, text_color=("gray10", "gray90"),
-                      border_color=("gray60", "gray40"),
-                      command=self._reload_apps).grid(row=0, column=2, sticky="e", pady=4)
-
-        ctk.CTkLabel(body, text="Folder", font=ctk.CTkFont(size=12),
-                     text_color=("gray30", "gray70"), anchor="w").grid(
-            row=1, column=0, sticky="w", pady=4)
-        folder_row = ctk.CTkFrame(body, fg_color="transparent")
-        folder_row.grid(row=1, column=1, columnspan=2, sticky="ew", pady=4)
-        folder_row.grid_columnconfigure(0, weight=1)
-        ctk.CTkEntry(folder_row, textvariable=self.folder_var, height=30).grid(
-            row=0, column=0, sticky="ew")
-        ctk.CTkButton(folder_row, text="…", width=32, command=self._browse_output).grid(
-            row=0, column=1, padx=(6, 0))
-
-        ctk.CTkSwitch(body, text="Back up existing icons (.bak)", variable=self.backup_var,
-                      command=self._save_later).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(6, 8))
-
-        buttons = ctk.CTkFrame(body, fg_color="transparent")
-        buttons.grid(row=3, column=0, columnspan=3, sticky="ew")
-        buttons.grid_columnconfigure(0, weight=1)
-        buttons.grid_columnconfigure(1, weight=1)
-        ctk.CTkButton(buttons, text="Save both", command=self._save_both).grid(
-            row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        ctk.CTkButton(buttons, text="Save colour", fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), border_color=("gray60", "gray40"),
-                      command=lambda: self._save_one("colour")).grid(
-            row=1, column=0, sticky="ew", padx=(0, 4))
-        ctk.CTkButton(buttons, text="Save mono", fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), border_color=("gray60", "gray40"),
-                      command=lambda: self._save_one("mono")).grid(
-            row=1, column=1, sticky="ew", padx=(4, 0))
-        ctk.CTkButton(buttons, text="Copy colour SVG", height=26, fg_color="transparent",
-                      border_width=1, text_color=("gray10", "gray90"),
-                      border_color=("gray60", "gray40"),
-                      command=lambda: self._copy("colour")).grid(
-            row=2, column=0, sticky="ew", padx=(0, 4), pady=(6, 0))
-        ctk.CTkButton(buttons, text="Copy mono SVG", height=26, fg_color="transparent",
-                      border_width=1, text_color=("gray10", "gray90"),
-                      border_color=("gray60", "gray40"),
-                      command=lambda: self._copy("mono")).grid(
-            row=2, column=1, sticky="ew", padx=(4, 0), pady=(6, 0))
-
-    def _colour_row(self, body, row: int, label: str, variable) -> tuple:
-        ctk.CTkLabel(body, text=label, font=ctk.CTkFont(size=12),
-                     text_color=("gray30", "gray70"), anchor="w").grid(
-            row=row, column=0, sticky="w", pady=4)
-        holder = ctk.CTkFrame(body, fg_color="transparent")
-        holder.grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
-        holder.grid_columnconfigure(1, weight=1)
-
-        swatch = ctk.CTkButton(holder, text="", width=28, height=28, corner_radius=5,
-                               fg_color=normalize_hex(variable.get(), DEFAULT_BG),
-                               border_width=1, border_color=("gray60", "gray45"),
-                               hover_color=normalize_hex(variable.get(), DEFAULT_BG),
-                               command=lambda: self._pick_colour(variable))
-        swatch.grid(row=0, column=0, padx=(0, 6))
-        entry = ctk.CTkEntry(holder, textvariable=variable, width=100, height=28)
-        entry.grid(row=0, column=1, sticky="w")
-        entry.bind("<KeyRelease>", lambda _event: self._colour_typed(variable))
-        pick = ctk.CTkButton(holder, text="Pick…", width=58, height=28, fg_color="transparent",
-                             border_width=1, text_color=("gray10", "gray90"),
-                             border_color=("gray60", "gray40"),
-                             command=lambda: self._pick_colour(variable))
-        pick.grid(row=0, column=2, padx=(6, 0))
-        self._swatches[str(variable)] = swatch
-        return swatch, entry, pick
-
-    def _slider_row(self, body, row: int, label: str, variable, low: float, high: float,
-                    label_key: str, suffix: str, resolution: float = 1.0):
-        ctk.CTkLabel(body, text=label, font=ctk.CTkFont(size=12),
-                     text_color=("gray30", "gray70"), anchor="w").grid(
-            row=row, column=0, sticky="w", pady=4)
-        value_label = ctk.CTkLabel(body, text="", width=92, anchor="e",
-                                   font=ctk.CTkFont(size=11),
-                                   text_color=("gray35", "gray65"))
-        value_label.grid(row=row, column=2, sticky="e", pady=4)
-        self._image_refs[label_key] = value_label
-
-        slider = ctk.CTkSlider(body, from_=low, to=high, number_of_steps=int((high - low) / resolution),
-                               command=lambda value, var=variable, key=label_key, text=suffix:
-                               self._slider_changed(var, value, key, text))
-        slider.grid(row=row, column=1, sticky="ew", padx=(8, 8), pady=4)
-        slider.set(float(variable.get()))
-        self._slider_changed(variable, variable.get(), label_key, suffix)
-        return slider
-
-    def _slider_changed(self, variable, value, label_key: str, suffix: str) -> None:
-        variable.set(float(value))
-        label = self._image_refs.get(label_key)
-        if isinstance(label, ctk.CTkLabel):
-            label.configure(text=f"{float(value):g} {suffix}")
+    def _slider_changed(self, key: str, suffix: str) -> None:
+        self._value_labels[key].value = f"{self._slider_value(key):g} {suffix}"
+        if key == "colour_size":
+            self._apply_layout_state()
         self._schedule_refresh()
         self._save_later()
+        self.page.update()
 
-    def _build_previews(self) -> None:
-        panel = ctk.CTkFrame(self, fg_color="transparent")
-        panel.grid(row=0, column=1, sticky="nsew", padx=18, pady=16)
-        panel.grid_columnconfigure(0, weight=1)
-        panel.grid_rowconfigure(1, weight=1)
+    def _slider_value(self, key: str) -> float:
+        return float(self._sliders[key].value or 0.0)
 
-        header = ctk.CTkFrame(panel, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew")
-        header.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(header, text="Preview", font=ctk.CTkFont(size=20, weight="bold"),
-                     anchor="w").grid(row=0, column=0, sticky="w")
-        ctk.CTkOptionMenu(header, values=["Dark", "Light", "System"], width=110,
-                          variable=self.appearance_var,
-                          command=self._appearance_changed).grid(row=0, column=1, sticky="e")
+    def _build_previews(self) -> "ft.Container":
+        self.appearance_menu = ft.Dropdown(
+            value=self.settings.get("appearance", "Dark") if self.settings.get("appearance") in APPEARANCE_MODES
+            else "Dark",
+            width=130, dense=True,
+            options=[ft.DropdownOption(key=name) for name in ("Dark", "Light", "System")],
+            on_select=lambda event: self._appearance_changed(event.control.value))
+        header = ft.Row([
+            ft.Text("Preview", size=20, weight=ft.FontWeight.W_600, expand=True),
+            self.appearance_menu,
+        ], vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        tabs = ctk.CTkTabview(panel)
-        tabs.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
-        self.preview_tabs = tabs
-        tabs.add("Colour")
-        tabs.add("Mono")
-        tabs.add("At 24 px")
-
-        colour_tab = tabs.tab("Colour")
-        self._preview_row(colour_tab, [
+        colour_view = self._preview_row([
             ("colour_dark", "Colour · dark background", DARK_CARD, PREVIEW_SIZE, DARK_INK),
             ("colour_light", "Colour · light background", LIGHT_CARD, PREVIEW_SIZE, LIGHT_INK),
         ])
-
-        mono_tab = tabs.tab("Mono")
-        self._preview_row(mono_tab, [
+        mono_view = self._preview_row([
             ("mono_dark", "Mono · dark theme (tinted)", DARK_CARD, PREVIEW_SIZE, DARK_INK),
             ("mono_light", "Mono · light theme (tinted)", LIGHT_CARD, PREVIEW_SIZE, LIGHT_INK),
         ])
+        small_view = self._preview_row([
+            ("small_colour_dark", "Colour 24 px · dark", DARK_CARD, 96, DARK_INK),
+            ("small_colour_light", "Colour 24 px · light", LIGHT_CARD, 96, LIGHT_INK),
+            ("small_mono_dark", "Mono 24 px · dark", DARK_CARD, 96, DARK_INK),
+            ("small_mono_light", "Mono 24 px · light", LIGHT_CARD, 96, LIGHT_INK),
+        ], width=132)
+        self.preview_tabs = ft.Tabs(
+            length=3, selected_index=0, expand=True,
+            content=ft.Column([
+                ft.Container(width=360, content=ft.TabBar(
+                    tabs=[ft.Tab(label="Colour"), ft.Tab(label="Mono"), ft.Tab(label="At 24 px")],
+                    divider_height=0)),
+                ft.TabBarView(controls=[colour_view, mono_view, small_view], expand=True),
+            ], expand=True, spacing=8),
+        )
+        self.diagnostics = ft.Text("", size=11, font_family=self.mono, selectable=True,
+                                   color=ft.Colors.ON_SURFACE_VARIANT)
+        return ft.Container(
+            expand=True,
+            margin=ft.Margin.all(8),
+            padding=ft.Padding.only(left=20, right=20, top=16, bottom=16),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW,
+            border_radius=16,
+            content=ft.Column([
+                header,
+                self.preview_tabs,
+                ft.Row([ft.Container(content=self.diagnostics, bgcolor=ft.Colors.SURFACE_CONTAINER, border_radius=12,
+                                     padding=ft.Padding.symmetric(horizontal=14, vertical=10), expand=True)]),
+            ], expand=True, spacing=12),
+        )
 
-        small_tab = tabs.tab("At 24 px")
-        self._preview_row(small_tab, [
-            ("small_colour_dark", "Colour 24 px · dark", DARK_CARD, 132, DARK_INK),
-            ("small_colour_light", "Colour 24 px · light", LIGHT_CARD, 132, LIGHT_INK),
-            ("small_mono_dark", "Mono 24 px · dark", DARK_CARD, 132, DARK_INK),
-            ("small_mono_light", "Mono 24 px · light", LIGHT_CARD, 132, LIGHT_INK),
-        ], columns=4)
-
-        diagnostics = ctk.CTkFrame(panel, fg_color=("gray88", "gray15"), corner_radius=8)
-        diagnostics.grid(row=2, column=0, sticky="ew", pady=(12, 0))
-        self.diagnostics = ctk.CTkLabel(
-            diagnostics, text="", anchor="w", justify="left", wraplength=600,
-            font=ctk.CTkFont(family=self._mono_font(), size=11),
-            text_color=("gray30", "gray70"))
-        self.diagnostics.pack(fill="x", padx=14, pady=10)
-
-    def _preview_row(self, parent, entries, columns: int | None = None) -> None:
-        row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="both", expand=True, pady=4)
-        columns = columns or len(entries)
-        for column in range(columns):
-            row.grid_columnconfigure(column, weight=1)
-        row.grid_rowconfigure(0, weight=1)
-
-        for index, (key, title, background, size, ink) in enumerate(entries):
-            card = ctk.CTkFrame(row, fg_color=background, corner_radius=10)
-            card.grid(row=0, column=index, padx=6, pady=4)
-            ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=11),
-                         text_color=ink, fg_color="transparent").pack(padx=10, pady=(8, 2))
-            label = ctk.CTkLabel(card, text="", width=size, height=size,
-                                 fg_color="transparent")
-            label.pack(padx=10, pady=(0, 4))
-            self._preview_labels[key] = label
-            self._image_refs[key] = label
+    def _preview_row(self, entries, width: int | None = None) -> "ft.Container":
+        cards = []
+        for key, title, background, size, ink in entries:
+            holder = ft.Container(width=width or size, height=width or size, alignment=ft.Alignment.CENTER)
+            self._previews[key] = (holder, size)
+            cards.append(ft.Container(
+                bgcolor=background, border_radius=10, border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                padding=ft.Padding.only(left=10, right=10, top=8, bottom=10),
+                content=ft.Column([ft.Text(title, size=11, color=ink), holder], spacing=4, tight=True,
+                                  horizontal_alignment=ft.CrossAxisAlignment.CENTER)))
+        return ft.Container(
+            alignment=ft.Alignment.CENTER,
+            content=ft.Row(cards, wrap=True, spacing=12, run_spacing=12,
+                           alignment=ft.MainAxisAlignment.CENTER),
+        )
 
     # ---- source handling ----
     @staticmethod
@@ -3373,23 +3344,26 @@ class IconStudio(ctk.CTk if ctk is not None else object):
             return "Consolas"
         return "DejaVu Sans Mono"
 
-    def _browse_source(self) -> None:
-        path = filedialog.askopenfilename(
-            title="Choose an SVG glyph",
-            filetypes=[("SVG files", "*.svg"), ("All files", "*.*")],
+    async def _browse_source(self, _event=None) -> None:
+        files = await self.file_picker.pick_files(
+            dialog_title="Choose an SVG glyph",
+            file_type=ft.FilePickerFileType.CUSTOM,
+            allowed_extensions=["svg"],
         )
+        path = files[0].path if files and files[0].path else ""
         if not path:
             return
-        self.path_entry.delete(0, "end")
-        self.path_entry.insert(0, path)
+        self.path_entry.value = path
         self._load_source_file(Path(path))
+        self.page.update()
 
     def _load_path_entry(self) -> None:
-        text = self.path_entry.get().strip().strip('"')
+        text = (self.path_entry.value or "").strip().strip('"')
         if not text:
-            self._browse_source()
+            self.page.run_task(self._browse_source)
             return
         self._load_source_file(Path(text))
+        self.page.update()
 
     def _load_source_file(self, path: Path) -> None:
         try:
@@ -3400,37 +3374,38 @@ class IconStudio(ctk.CTk if ctk is not None else object):
         self._set_source(text, str(path))
 
     def _use_pasted(self) -> None:
-        text = self.source_box.get("1.0", "end").strip()
+        text = (self.source_box.value or "").strip()
         if not text:
             self._status("Paste an SVG document or path data first.", error=True)
-            return
-        self._set_source(text, "")
+        else:
+            self._set_source(text, "")
+        self.page.update()
+
+    def _clear_source_box(self) -> None:
+        self.source_box.value = ""
+        self.page.update()
 
     def _browse_material_icons(self) -> None:
-        if ctk is None:
-            return
         if Image is None or ImageFont is None:
             self._status("Pillow is required for the Material Icons browser.", error=True)
+            self.page.update()
             return
-        for child in self.winfo_children():
-            if isinstance(child, MaterialBrowser) and child.winfo_exists():
-                child.lift()
-                child.focus_force()
-                return
-        MaterialBrowser(self, self.material_cache, self._use_material_glyph,
-                        initial_style=self.material_style)
+        if self.browser is not None and not self.browser.closed:
+            return
+        self.browser = MaterialBrowser(self, self.material_cache, self._use_material_glyph,
+                                       initial_style=self.material_style)
 
     def _use_material_glyph(self, svg: str, name: str) -> None:
         # A font glyph is a single-colour shape, so auto contrast is the
         # sensible default unless the user deliberately picked a solid colour.
-        if GLYPH_MODES.get(self.glyph_mode_var.get()) in ("auto", "source"):
-            self.glyph_mode_var.set(GLYPH_MODE_LABELS["auto"])
+        if self._glyph_mode() in ("auto", "source"):
+            self.glyph_mode_menu.value = GLYPH_MODE_LABELS["auto"]
             self._on_glyph_mode()
         self._set_source(svg, f"material:{name}")
         if self.source_name == f"material:{name}":
-            info = self.source_info.cget("text")
-            self.source_info.configure(text=f"Material Icons / {name} · {info}")
+            self.source_info.value = f"Material Icons / {name} · {self.source_info.value}"
             self._status(f"Loaded Material icon '{name}'")
+        self.page.update()
 
     def _set_source(self, text: str, name: str) -> None:
         try:
@@ -3440,27 +3415,27 @@ class IconStudio(ctk.CTk if ctk is not None else object):
             return
 
         multi_colour = len({paint.lower() for paint in icon.paints}) > 1 or icon.uses_gradient
-        mode = GLYPH_MODES.get(self.glyph_mode_var.get())
+        mode = self._glyph_mode()
         if multi_colour and mode == "auto":
-            self.glyph_mode_var.set(GLYPH_MODE_LABELS["source"])
+            self.glyph_mode_menu.value = GLYPH_MODE_LABELS["source"]
             self._auto_switched = True
         elif not multi_colour and self._auto_switched:
-            self.glyph_mode_var.set(GLYPH_MODE_LABELS["auto"])
+            self.glyph_mode_menu.value = GLYPH_MODE_LABELS["auto"]
             self._auto_switched = False
+        self._apply_glyph_widgets()
 
         self.icon = icon
         self.result = None
         self.source_text = text
         self.source_name = name
-        self.source_box.delete("1.0", "end")
-        self.source_box.insert("1.0", text)
+        self.source_box.value = text
 
         if icon.background:
-            self.bg_var.set(icon.background)
-            self._colour_typed(self.bg_var)
-            self.keep_layout_var.set(True)
+            self._swatches["bg"][1].value = icon.background
+            self._colour_typed("bg")
+            self.layout_switch.value = True
         else:
-            self.keep_layout_var.set(False)
+            self.layout_switch.value = False
 
         self._apply_layout_state()
 
@@ -3470,7 +3445,7 @@ class IconStudio(ctk.CTk if ctk is not None else object):
             info.append(f"background {icon.background}")
         if icon.unsupported:
             info.append("dropped: " + ", ".join(sorted(icon.unsupported)))
-        self.source_info.configure(text=" · ".join(info))
+        self.source_info.value = " · ".join(info)
         self._status("Loaded " + (Path(name).name if name else "pasted SVG"))
         self._schedule_refresh(immediate=True)
         self._save_later()
@@ -3478,96 +3453,99 @@ class IconStudio(ctk.CTk if ctk is not None else object):
     def _restore_last_source(self) -> None:
         last = str(self.settings.get("last_svg") or "")
         if last and Path(last).is_file():
-            self.path_entry.insert(0, last)
+            self.path_entry.value = last
             self._load_source_file(Path(last))
-        if not self.folder_var.get() and self.apps:
-            self.folder_var.set(str(self.apps[0][2]))
-            self.app_var.set(self.apps[0][0])
+        if not (self.folder_field.value or "") and self.apps:
+            self.folder_field.value = str(self.apps[0][2])
+            self.app_menu.value = self.apps[0][0]
         self._sync_app_menu()
+
+    def _glyph_mode(self) -> str:
+        return GLYPH_MODES.get(self.glyph_mode_menu.value or "", "auto")
+
+    def _apply_glyph_widgets(self) -> None:
+        enabled = self._glyph_mode() == "solid"
+        for control in self._swatches.get("glyph", ()):
+            control.disabled = not enabled
+        swatch = self._swatches.get("glyph", (None,))[0]
+        if swatch is not None:
+            swatch.opacity = 1.0 if enabled else 0.4
 
     def _on_glyph_mode(self) -> None:
         self._auto_switched = False
-        enabled = GLYPH_MODES.get(self.glyph_mode_var.get()) == "solid"
-        for widget in getattr(self, "_glyph_widgets", ()):
-            widget.configure(state="normal" if enabled else "disabled")
+        self._apply_glyph_widgets()
         self._schedule_refresh()
         self._save_later()
+        self.page.update()
 
     def _layout_changed(self) -> None:
         self._apply_layout_state()
         self._schedule_refresh()
         self._save_later()
+        self.page.update()
 
     def _apply_layout_state(self) -> None:
         available = bool(self.icon and self.icon.background)
-        keep = available and bool(self.keep_layout_var.get())
-        switch = getattr(self, "layout_switch", None)
-        if switch is not None:
-            switch.configure(state="normal" if available else "disabled")
-        slider = getattr(self, "colour_size_slider", None)
-        if slider is not None:
-            slider.configure(state="disabled" if keep else "normal")
-        label = self._image_refs.get("colour_size_label")
-        if isinstance(label, ctk.CTkLabel):
-            label.configure(text="full canvas" if keep else f"{float(self.colour_size_var.get()):g} % of canvas")
+        keep = available and bool(self.layout_switch.value)
+        self.layout_switch.disabled = not available
+        self._sliders["colour_size"].disabled = keep
+        self._value_labels["colour_size"].value = (
+            "full canvas" if keep else f"{self._slider_value('colour_size'):g} % of canvas")
 
     # ---- colours ----
-    def _set_colour(self, variable, colour: str) -> None:
-        variable.set(normalize_hex(colour))
-        swatch = self._swatches.get(str(variable))
-        if swatch is not None:
-            swatch.configure(fg_color=normalize_hex(colour), hover_color=normalize_hex(colour))
+    def _colour_value(self, key: str) -> str:
+        return self._swatches[key][1].value or ""
+
+    def _set_colour(self, key: str, colour: str) -> None:
+        swatch, field, _pick = self._swatches[key]
+        field.value = normalize_hex(colour)
+        swatch.bgcolor = normalize_hex(colour)
         self._schedule_refresh()
         self._save_later()
+        self.page.update()
 
-    def _pick_colour(self, variable) -> None:
-        _rgb, value = colorchooser.askcolor(color=normalize_hex(variable.get()),
-                                            parent=self, title="Choose colour")
-        if value:
-            self._set_colour(variable, value)
+    def _pick_colour(self, key: str) -> None:
+        ColourDialog(self.page, "Choose colour", normalize_hex(self._colour_value(key)),
+                     lambda value: self._set_colour(key, value))
 
-    def _colour_typed(self, variable) -> None:
-        parsed = parse_color(variable.get())
+    def _colour_typed(self, key: str) -> None:
+        parsed = parse_color(self._colour_value(key))
         if parsed is None:
             self._save_later()
             return
-        swatch = self._swatches.get(str(variable))
-        if swatch is not None:
-            swatch.configure(fg_color=parsed.hex, hover_color=parsed.hex)
+        self._swatches[key][0].bgcolor = parsed.hex
         self._schedule_refresh()
         self._save_later()
+        self.page.update()
 
     # ---- apps / output ----
     def _populate_apps(self) -> None:
         folders = [folder for folder, _name, _path in self.apps]
         labels = ["(none)"] + folders
-        self.app_menu.configure(values=labels)
-        current = self.app_var.get()
-        if current in labels:
-            self.app_menu.set(current)
-        else:
-            self.app_menu.set(labels[0])
-            self.app_var.set(labels[0])
-            if self.apps and not self.folder_var.get():
-                self.folder_var.set(str(self.apps[0][2]))
+        self.app_menu.options = [ft.DropdownOption(key=label) for label in labels]
+        if self.app_menu.value not in labels:
+            self.app_menu.value = labels[0]
+            if self.apps and not (self.folder_field.value or ""):
+                self.folder_field.value = str(self.apps[0][2])
 
     def _reload_apps(self) -> None:
         self.apps = scan_apps(self.repo)
         self._populate_apps()
         self._status(f"Found {len(self.apps)} app(s)")
+        self.page.update()
 
-    def _on_app_selected(self, value: str) -> None:
+    def _on_app_selected(self, value: str | None) -> None:
         for folder, _name, path in self.apps:
             if folder == value:
-                self.folder_var.set(str(path))
+                self.folder_field.value = str(path)
                 break
         self._save_later()
+        self.page.update()
 
     def _sync_app_menu(self) -> None:
-        text = self.folder_var.get().strip().strip('"')
+        text = (self.folder_field.value or "").strip().strip('"')
         if not text:
-            self.app_var.set("(none)")
-            self.app_menu.set("(none)")
+            self.app_menu.value = "(none)"
             return
         try:
             folder = Path(text).expanduser().resolve()
@@ -3575,22 +3553,22 @@ class IconStudio(ctk.CTk if ctk is not None else object):
             return
         for name, _label, path in self.apps:
             if path == folder:
-                self.app_var.set(name)
-                self.app_menu.set(name)
+                self.app_menu.value = name
                 return
-        self.app_var.set("(none)")
-        self.app_menu.set("(none)")
+        self.app_menu.value = "(none)"
 
-    def _browse_output(self) -> None:
-        initial = self.folder_var.get().strip() or (str(self.repo) if self.repo else "")
-        path = filedialog.askdirectory(title="Icon output folder", initialdir=initial or None)
+    async def _browse_output(self, _event=None) -> None:
+        initial = (self.folder_field.value or "").strip() or (str(self.repo) if self.repo else "")
+        path = await self.file_picker.get_directory_path(dialog_title="Icon output folder",
+                                                         initial_directory=initial or None)
         if path:
-            self.folder_var.set(path)
+            self.folder_field.value = path
             self._sync_app_menu()
             self._save_later()
+            self.page.update()
 
     def _output_folder(self) -> Path | None:
-        text = self.folder_var.get().strip().strip('"')
+        text = (self.folder_field.value or "").strip().strip('"')
         if not text:
             self._status("Choose an output folder first.", error=True)
             return None
@@ -3598,94 +3576,87 @@ class IconStudio(ctk.CTk if ctk is not None else object):
 
     # ---- render ----
     def _schedule_refresh(self, immediate: bool = False) -> None:
-        if self._refresh_job is not None:
-            try:
-                self.after_cancel(self._refresh_job)
-            except tk.TclError:
-                pass
-            self._refresh_job = None
-        self._refresh_job = self.after(0 if immediate else 90, self._refresh)
+        self._refresh_pending = True
+        self._debounce.call("refresh", 0 if immediate else 0.09, self._refresh)
 
     def _icon_options(self) -> IconOptions:
         return IconOptions(
-            background=normalize_hex(self.bg_var.get(), DEFAULT_BG),
-            glyph_mode=GLYPH_MODES.get(self.glyph_mode_var.get(), "auto"),
-            glyph_colour=normalize_hex(self.glyph_var.get(), DEFAULT_GLYPH),
-            colour_size=float(self.colour_size_var.get()),
-            mono_size=float(self.mono_size_var.get()),
-            min_stroke=float(self.min_stroke_var.get()),
-            keep_layout=bool(self.keep_layout_var.get()),
+            background=normalize_hex(self._colour_value("bg"), DEFAULT_BG),
+            glyph_mode=self._glyph_mode(),
+            glyph_colour=normalize_hex(self._colour_value("glyph"), DEFAULT_GLYPH),
+            colour_size=self._slider_value("colour_size"),
+            mono_size=self._slider_value("mono_size"),
+            min_stroke=self._slider_value("min_stroke"),
+            keep_layout=bool(self.layout_switch.value),
         )
 
-    def _ensure_current(self) -> bool:
+    def _ensure_current(self) -> BuildResult | None:
         """Regenerate synchronously before saving/copying, cancelling the debounce."""
         if self.icon is None:
             self.result = None
-            return False
-        if self._refresh_job is not None:
-            try:
-                self.after_cancel(self._refresh_job)
-            except tk.TclError:
-                pass
-            self._refresh_job = None
-        self._refresh()
-        return self.result is not None
-
-    def _refresh(self) -> None:
-        self._refresh_job = None
-        self.result = None
-        if self.icon is None:
-            self._set_diagnostics("Load an SVG to build the two icons.")
-            return
-
+            return None
+        if self._refresh_pending:
+            self._debounce.cancel("refresh")
+            self.page.run_task(self._refresh, False)
         try:
             self.result = build_outputs(self.icon, self._icon_options())
         except IconError as error:
+            self.result = None
             self._status(str(error), error=True)
-            return
+        return self.result
 
-        if Image is None:
-            self._set_diagnostics("Pillow is missing, so previews are unavailable.")
+    async def _refresh(self, announce: bool = True) -> None:
+        self._refresh_pending = False
+        self._refresh_token += 1
+        token = self._refresh_token
+        self.result = None
+        if self.icon is None:
+            self._set_diagnostics("Load an SVG to build the two icons.")
+            self.page.update()
             return
 
         try:
-            colour_icon = parse_document(self.result.colour_svg, strip_background=False)
-            mono_icon = parse_document(self.result.mono_svg, strip_background=False)
-            colour_big = render_parsed(colour_icon, PREVIEW_RENDER)
-            mono_big = render_parsed(mono_icon, PREVIEW_RENDER)
-            colour_small = render_parsed(colour_icon, SMALL_SIZE)
-            mono_small = render_parsed(mono_icon, SMALL_SIZE)
+            result = build_outputs(self.icon, self._icon_options())
+        except IconError as error:
+            self._status(str(error), error=True)
+            self.page.update()
+            return
+        self.result = result
+
+        if Image is None:
+            self._set_diagnostics("Pillow is missing, so previews are unavailable.")
+            self.page.update()
+            return
+
+        try:
+            previews = await asyncio.to_thread(render_previews, result)
         except (IconError, ValueError) as error:
-            self._status(f"Preview failed: {error}", error=True)
+            if token == self._refresh_token:
+                self._status(f"Preview failed: {error}", error=True)
+                self.page.update()
+            return
+        if token != self._refresh_token or self._closed:
             return
 
-        self._show("colour_dark", flatten_preview(colour_big, DARK_CARD), PREVIEW_SIZE)
-        self._show("colour_light", flatten_preview(colour_big, LIGHT_CARD), PREVIEW_SIZE)
-        self._show("mono_dark", flatten_preview(mono_big, DARK_CARD, DARK_INK), PREVIEW_SIZE)
-        self._show("mono_light", flatten_preview(mono_big, LIGHT_CARD, LIGHT_INK), PREVIEW_SIZE)
+        for key, data in previews.items():
+            self._show(key, data)
+        self._set_diagnostics(self._diagnostic_text(result))
+        if announce:
+            self._status("Ready")
+        self.page.update()
 
-        small = colour_small.resize((SMALL_SIZE * 4, SMALL_SIZE * 4), Image.NEAREST)
-        small_mono = mono_small.resize((SMALL_SIZE * 4, SMALL_SIZE * 4), Image.NEAREST)
-        display = 96
-        self._show("small_colour_dark", flatten_preview(small, DARK_CARD), display)
-        self._show("small_colour_light", flatten_preview(small, LIGHT_CARD), display)
-        self._show("small_mono_dark", flatten_preview(small_mono, DARK_CARD, DARK_INK), display)
-        self._show("small_mono_light", flatten_preview(small_mono, LIGHT_CARD, LIGHT_INK), display)
-
-        self._set_diagnostics(self._diagnostic_text(self.result))
-        self._status("Ready")
-
-    def _show(self, key: str, image, size: int) -> None:
-        label = self._preview_labels.get(key)
-        if label is None:
-            return
-        ctk_image = ctk.CTkImage(light_image=image, dark_image=image, size=(size, size))
-        label.configure(image=ctk_image, text="")
-        label.image = ctk_image
-        self._image_refs[key] = ctk_image
+    def _show(self, key: str, data: bytes) -> None:
+        holder, size = self._previews[key]
+        if isinstance(holder.content, ft.Image):
+            holder.content.src = data
+        else:
+            holder.content = ft.Image(src=data, width=size, height=size, fit=ft.BoxFit.CONTAIN,
+                                      gapless_playback=True,
+                                      filter_quality=ft.FilterQuality.NONE if size < PREVIEW_SIZE
+                                      else ft.FilterQuality.MEDIUM)
 
     def _set_diagnostics(self, text: str) -> None:
-        self.diagnostics.configure(text=text)
+        self.diagnostics.value = text
 
     def _diagnostic_text(self, result: BuildResult) -> str:
         lines = []
@@ -3700,7 +3671,7 @@ class IconStudio(ctk.CTk if ctk is not None else object):
                      f"{colour_pct:.0f}% · scale {colour.scale:.3f}")
         lines.append(f"mono     glyph {mono.glyph_width:.1f}×{mono.glyph_height:.1f} px · "
                      f"{mono_pct:.0f}% · scale {mono.scale:.3f}")
-        if self.keep_layout_var.get() and self.icon is not None and self.icon.background:
+        if self.layout_switch.value and self.icon is not None and self.icon.background:
             lines.append("layout   full-bleed (source canvas kept for the colour icon)")
         if result.warnings:
             for warning in result.warnings[:6]:
@@ -3710,50 +3681,61 @@ class IconStudio(ctk.CTk if ctk is not None else object):
         return "\n".join(lines)
 
     def _status(self, text: str, error: bool = False) -> None:
-        self.status.configure(text=text,
-                              text_color=("#b23", "#ff8787") if error else ("gray35", "gray65"))
+        self.status.value = text
+        self.status.color = ft.Colors.ERROR if error else ft.Colors.ON_SURFACE_VARIANT
 
     # ---- actions ----
-    def _copy(self, which: str) -> None:
-        if not self._ensure_current():
+    async def _copy(self, which: str) -> None:
+        result = self._ensure_current()
+        if result is None:
             if self.icon is None:
                 self._status("Load an SVG first.", error=True)
+            self.page.update()
             return
-        text = self.result.colour_svg if which == "colour" else self.result.mono_svg
-        self.clipboard_clear()
-        self.clipboard_append(text)
+        await self.clipboard.set(result.colour_svg if which == "colour" else result.mono_svg)
         self._status(f"Copied {'icon.svg' if which == 'colour' else 'icon_mono.svg'} to the clipboard")
+        self.page.update()
 
     def _save_both(self) -> None:
+        self._save_both_now()
+        self.page.update()
+
+    def _save_both_now(self) -> None:
         folder = self._output_folder()
         if folder is None:
             return
-        if not self._ensure_current():
+        result = self._ensure_current()
+        if result is None:
             if self.icon is None:
                 self._status("Load an SVG first.", error=True)
             return
         try:
-            written = write_icon_pair(folder, self.result.colour_svg, self.result.mono_svg,
-                                      backup=bool(self.backup_var.get()))
+            written = write_icon_pair(folder, result.colour_svg, result.mono_svg,
+                                      backup=bool(self.backup_switch.value))
         except (OSError, ET.ParseError) as error:
             self._status(f"Could not save: {error}", error=True)
             return
         self._after_save(folder, written)
 
     def _save_one(self, which: str) -> None:
+        self._save_one_now(which)
+        self.page.update()
+
+    def _save_one_now(self, which: str) -> None:
         folder = self._output_folder()
         if folder is None:
             return
-        if not self._ensure_current():
+        result = self._ensure_current()
+        if result is None:
             if self.icon is None:
                 self._status("Load an SVG first.", error=True)
             return
         name = "icon.svg" if which == "colour" else "icon_mono.svg"
-        text = self.result.colour_svg if which == "colour" else self.result.mono_svg
+        text = result.colour_svg if which == "colour" else result.mono_svg
         try:
             folder.mkdir(parents=True, exist_ok=True)
             target = folder / name
-            if target.exists() and self.backup_var.get():
+            if target.exists() and self.backup_switch.value:
                 target.with_suffix(target.suffix + ".bak").write_bytes(target.read_bytes())
             ET.fromstring(text)
             target.write_text(text, encoding="utf-8", newline="")
@@ -3769,13 +3751,23 @@ class IconStudio(ctk.CTk if ctk is not None else object):
         if not (folder / "manifest.properties").is_file():
             self._status(f"Saved {names} → {folder} (no manifest.properties here)")
 
-    def _appearance_changed(self, value: str) -> None:
-        ctk.set_appearance_mode(value)
+    def _appearance_changed(self, value: str | None) -> None:
+        set_appearance(self.page, APPEARANCE_MODES.get(value or "", ft.ThemeMode.DARK))
         self._save_later()
+        self.page.update()
 
     def _on_close(self) -> None:
+        if self._closed:
+            return
         self._save_settings()
-        self.destroy()
+        self._closed = True
+        self.page.run_task(self._destroy_window)
+
+    async def _destroy_window(self) -> None:
+        try:
+            await self.page.window.destroy()
+        except RuntimeError:  # The session closes before destroy() gets its reply.
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -3865,42 +3857,31 @@ def main() -> int:
             print("warning: Pillow is not installed, so preview PNGs were not written")
         return 0
 
-    if ctk is None or tk is None:
-        message = (
-            "Custom2kinter or Tkinter is missing for this Python.\n\n"
-            "Install Custom2kinter: python -m pip install custom2kinter\n"
-            "Linux Tk support:       sudo apt install python3-tk\n"
-            "Fedora Tk support:      sudo dnf install python3-tkinter"
-        )
-        if tk is not None:
-            root = tk.Tk()
-            root.withdraw()
-            messagebox.showerror(APP_NAME, message)
-            root.destroy()
-        else:
-            print(message, file=sys.stderr)
+    if ft is None:
+        print(FLET_ERROR, file=sys.stderr)
         return 1
 
-    try:
-        studio = IconStudio(find_repo())
-    except Exception as error:  # pragma: no cover - startup failures are environment specific
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(APP_NAME, f"Could not open the window:\n\n{error}")
-        root.destroy()
-        return 1
+    def start(page: ft.Page) -> None:
+        try:
+            studio = IconStudio(page, find_repo())
+        except Exception as error:  # noqa: BLE001
+            page.controls.clear()
+            page.add(ft.Text(f"Could not open the window:\n\n{error}", selectable=True))
+            return
 
-    if args.svg:
-        path = Path(args.svg).expanduser()
-        if path.is_file():
-            studio.path_entry.insert(0, str(path))
-            studio._load_source_file(path)
-        else:
-            studio._set_source(args.svg, "")
-    if args.out:
-        studio.folder_var.set(str(Path(args.out).expanduser()))
-        studio._sync_app_menu()
-    studio.mainloop()
+        if args.svg:
+            path = Path(args.svg).expanduser()
+            if path.is_file():
+                studio.path_entry.value = str(path)
+                studio._load_source_file(path)
+            else:
+                studio._set_source(args.svg, "")
+        if args.out:
+            studio.folder_field.value = str(Path(args.out).expanduser())
+            studio._sync_app_menu()
+        page.update()
+
+    ft.run(start)
     return 0
 
 

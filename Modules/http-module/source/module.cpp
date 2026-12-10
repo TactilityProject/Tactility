@@ -13,8 +13,18 @@
 #ifdef ESP_PLATFORM
 #include <sdkconfig.h>
 #include <lwip/sockets.h>
+#include <lwip/ip_addr.h>
+#include <lwip/mem.h>
 #include <lwip/netdb.h>
+#include <lwip/netif.h>
+#include <lwip/pbuf.h>
+#include <lwip/priv/tcpip_priv.h>
+#include <lwip/sys.h>
+#include <lwip/tcpip.h>
+#include <lwip/timeouts.h>
+#include <lwip/udp.h>
 #include <esp_sntp.h>
+#include <esp_crt_bundle.h>
 #include <esp_netif.h>
 #endif
 
@@ -83,6 +93,13 @@ static const ModuleSymbol SYMBOLS[] = {
     // esp_netif.h
     DEFINE_MODULE_SYMBOL(esp_netif_get_ip_info),
     DEFINE_MODULE_SYMBOL(esp_netif_get_handle_from_ifkey),
+    DEFINE_MODULE_SYMBOL(esp_netif_get_default_netif),
+    DEFINE_MODULE_SYMBOL(esp_netif_find_if),
+    DEFINE_MODULE_SYMBOL(esp_netif_get_flags),
+    DEFINE_MODULE_SYMBOL(esp_netif_get_ifkey),
+    DEFINE_MODULE_SYMBOL(esp_netif_is_netif_up),
+    // esp_crt_bundle.h
+    DEFINE_MODULE_SYMBOL(esp_crt_bundle_attach),
     // lwip/sockets.h
     DEFINE_MODULE_SYMBOL(lwip_setsockopt),
     DEFINE_MODULE_SYMBOL(lwip_socket),
@@ -100,6 +117,8 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(lwip_recvfrom),
     DEFINE_MODULE_SYMBOL(lwip_sendto),
     DEFINE_MODULE_SYMBOL(lwip_shutdown),
+    DEFINE_MODULE_SYMBOL(lwip_inet_pton),
+    DEFINE_MODULE_SYMBOL(lwip_inet_ntop),
     // lwip/netdb.h
     DEFINE_MODULE_SYMBOL(lwip_getaddrinfo),
     DEFINE_MODULE_SYMBOL(lwip_freeaddrinfo),
@@ -107,6 +126,50 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(lwip_htonl),
     DEFINE_MODULE_SYMBOL(lwip_htons),
     DEFINE_MODULE_SYMBOL(ipaddr_addr),
+    // lwip/ip_addr.h
+#if LWIP_IPV4 && LWIP_IPV6
+    DEFINE_MODULE_SYMBOL(ipaddr_ntoa),
+#endif
+#if LWIP_IPV4
+    DEFINE_MODULE_SYMBOL(ip_addr_any),
+#endif
+#if LWIP_IPV6
+    DEFINE_MODULE_SYMBOL(ip6addr_aton),
+#endif
+    // lwip/mem.h
+    DEFINE_MODULE_SYMBOL(mem_malloc),
+    DEFINE_MODULE_SYMBOL(mem_calloc),
+    DEFINE_MODULE_SYMBOL(mem_free),
+    // lwip/netif.h
+    DEFINE_MODULE_SYMBOL(netif_list),
+    DEFINE_MODULE_SYMBOL(netif_remove),
+    DEFINE_MODULE_SYMBOL(netif_set_up),
+    DEFINE_MODULE_SYMBOL(netif_set_down),
+    DEFINE_MODULE_SYMBOL(netif_set_link_up),
+    DEFINE_MODULE_SYMBOL(netif_set_link_down),
+    // lwip/pbuf.h
+    DEFINE_MODULE_SYMBOL(pbuf_alloc),
+    DEFINE_MODULE_SYMBOL(pbuf_free),
+    DEFINE_MODULE_SYMBOL(pbuf_take),
+    DEFINE_MODULE_SYMBOL(pbuf_copy_partial),
+    // lwip/sys.h
+    DEFINE_MODULE_SYMBOL(sys_now),
+    DEFINE_MODULE_SYMBOL(sys_thread_tcpip),
+    // lwip/timeouts.h
+    DEFINE_MODULE_SYMBOL(sys_timeout),
+    DEFINE_MODULE_SYMBOL(sys_untimeout),
+    // lwip/tcpip.h
+    DEFINE_MODULE_SYMBOL(tcpip_api_call),
+    DEFINE_MODULE_SYMBOL(tcpip_callback),
+    DEFINE_MODULE_SYMBOL(tcpip_try_callback),
+    DEFINE_MODULE_SYMBOL(tcpip_input),
+    // lwip/udp.h
+    DEFINE_MODULE_SYMBOL(udp_new),
+    DEFINE_MODULE_SYMBOL(udp_remove),
+    DEFINE_MODULE_SYMBOL(udp_bind),
+    DEFINE_MODULE_SYMBOL(udp_bind_netif),
+    DEFINE_MODULE_SYMBOL(udp_recv),
+    DEFINE_MODULE_SYMBOL(udp_sendto),
     // esp_sntp.h
     DEFINE_MODULE_SYMBOL(sntp_get_sync_status),
 #endif

@@ -69,6 +69,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(localtime_r),
     // sys/time.h
     DEFINE_MODULE_SYMBOL(gettimeofday),
+    DEFINE_MODULE_SYMBOL(settimeofday),
     // setjmp.h
     DEFINE_MODULE_SYMBOL(longjmp),
     DEFINE_MODULE_SYMBOL(setjmp),
