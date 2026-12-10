@@ -97,6 +97,15 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(lwip_connect),
     DEFINE_MODULE_SYMBOL(lwip_select),
     DEFINE_MODULE_SYMBOL(lwip_gethostbyname),
+    DEFINE_MODULE_SYMBOL(lwip_recvfrom),
+    DEFINE_MODULE_SYMBOL(lwip_sendto),
+    DEFINE_MODULE_SYMBOL(lwip_shutdown),
+    // lwip/netdb.h
+    DEFINE_MODULE_SYMBOL(lwip_getaddrinfo),
+    DEFINE_MODULE_SYMBOL(lwip_freeaddrinfo),
+    // lwip/def.h
+    DEFINE_MODULE_SYMBOL(lwip_htonl),
+    DEFINE_MODULE_SYMBOL(lwip_htons),
     DEFINE_MODULE_SYMBOL(ipaddr_addr),
     // esp_sntp.h
     DEFINE_MODULE_SYMBOL(sntp_get_sync_status),

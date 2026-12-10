@@ -13,6 +13,7 @@
 #include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -61,9 +62,13 @@ static const ModuleSymbol SYMBOLS[] = {
     // string.h
     DEFINE_MODULE_SYMBOL(strdup),
     DEFINE_MODULE_SYMBOL(stpcpy),
+    DEFINE_MODULE_SYMBOL(strlcpy),
+    DEFINE_MODULE_SYMBOL(strnlen),
     // time.h
     DEFINE_MODULE_SYMBOL(clock_gettime),
     DEFINE_MODULE_SYMBOL(localtime_r),
+    // sys/time.h
+    DEFINE_MODULE_SYMBOL(gettimeofday),
     // setjmp.h
     DEFINE_MODULE_SYMBOL(longjmp),
     DEFINE_MODULE_SYMBOL(setjmp),
