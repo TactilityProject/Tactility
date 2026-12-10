@@ -329,6 +329,34 @@ jobs:
         uses: ./.github/actions/publish-firmware
         with:
           cdn_version: stable
+  # A GitHub release with the changes since the previous stable release, once the stable firmware is published
+  CreateReleaseGithub:
+    runs-on: ubuntu-latest
+    needs: [ PublishFirmwareStable, Version ]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/stable')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: "Release notes"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ needs.Version.outputs.tag }}
+        # The previous stable release, so the notes don't start at the last beta
+        run: |
+          previous=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | sort -V | tail -n 1)
+          if [ -n "$previous" ]; then
+            gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -f previous_tag_name="$previous" --jq .body > release-notes.md
+          else
+            gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > release-notes.md
+          fi
+      - name: "Create release"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.Version.outputs.tag }}
+          body_path: release-notes.md
+          make_latest: true
   # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:
     runs-on: ubuntu-latest
