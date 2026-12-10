@@ -1,4 +1,5 @@
 #include "LinuxDesktop.h"
+#include "LinuxSystemFirmware.h"
 #include "drivers/DrmDisplay.h"
 #include "drivers/EvdevInput.h"
 
@@ -14,6 +15,8 @@
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
+#include <tactility/system_event.h>
+#include <tactility/system_restart.h>
 
 #include <cstring>
 
@@ -168,10 +171,26 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     construct_add_start(&power_supply_device, device, "power0", nullptr, "tactility,linux-power-supply");
 }
 
+/** The computer manages its own network, so the services that wait for a connection start once the system booted */
+static void on_boot_completed(SystemEvent* /*event*/, void* /*context*/) {
+    NetworkConnectedEvent connected {};
+    system_event_emit(KERNEL_EVENT_NETWORK_CONNECTED, &connected, sizeof(connected));
+}
+
+static void restart() {
+    linux_desktop::requestReboot();
+}
+
 extern "C" {
 
 static error_t start() {
     mutex_construct(&input_mutex);
+    system_restart_set_function(restart);
+    const error_t firmware_error = linux_desktop::systemFirmwareRegister();
+    if (firmware_error != ERROR_NONE && firmware_error != ERROR_NOT_SUPPORTED) {
+        LOG_W(TAG, "Failed to register the system firmware: %s", error_to_string(firmware_error));
+    }
+    system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed, nullptr);
     lvgl_theme_set_default_density(100, 100);
     lvgl_display_set_default_dpi(linux_desktop::getDpi());
     lvgl_theme_set_default_font_size(linux_desktop::getFontSize());
@@ -181,6 +200,9 @@ static error_t start() {
 
 static error_t stop() {
     device_listener_remove(on_root_started, nullptr);
+    system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
+    linux_desktop::systemFirmwareUnregister();
+    system_restart_set_function(nullptr);
     return ERROR_NONE;
 }
 

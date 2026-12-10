@@ -27,6 +27,8 @@ namespace tt::app::boot {
 constexpr auto* TAG = "BootScreen";
 constexpr int BAND_HEIGHT = 16;
 constexpr uint32_t RIPPLE_DURATION_MS = 1000;
+/** How long the muted logo is shown before the ripple starts moving */
+constexpr uint32_t RIPPLE_START_DELAY_MS = 250;
 /** How much the crest of the ripple blends the logo towards white, in percent */
 constexpr int RIPPLE_PEAK_PERCENT = 75;
 /** Colour saturation and brightness of the logo before the ripple reveals it, in percent */
@@ -93,6 +95,7 @@ std::vector<Device*> getReadyKeyboards() {
 struct BootScreen::Ripple {
     Logo logo;
     std::atomic<bool> cancel = false;
+    std::atomic<bool> firstFrameDrawn = false;
 };
 
 BootScreen::~BootScreen() {
@@ -129,6 +132,10 @@ bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
         // Without the thread the logo is shown without animation
         return show(bootLogo, {});
     }
+    // The backlight turns on after this returns, so the panel must not show stale content
+    while (!ripple->firstFrameDrawn) {
+        delay_millis(1);
+    }
     return true;
 }
 
@@ -143,7 +150,7 @@ int32_t BootScreen::rippleMain(void* context) {
     constexpr float PI = 3.14159265f;
     std::vector<int> row_gain(height);
     std::vector<int> row_reveal(height);
-    const auto start = get_millis();
+    auto start = get_millis();
     bool first_frame = true;
     bool last_frame = false;
 
@@ -180,6 +187,11 @@ int32_t BootScreen::rippleMain(void* context) {
             );
             return true;
         }, {}, !first_frame, last_frame);
+        if (first_frame) {
+            screen->ripple->firstFrameDrawn = true;
+            delay_millis(RIPPLE_START_DELAY_MS);
+            start = get_millis();
+        }
         first_frame = false;
     }
     return 0;

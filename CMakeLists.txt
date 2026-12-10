@@ -135,6 +135,10 @@ else ()
     message("Building for sim target")
     # eps-idf generates these from Kconfig, but posix build isn't set up with Kconfig.
     add_compile_definitions(CONFIG_TT_DEVICE_ID="${TACTILITY_DEVICE_ID}")
+    if (TACTILITY_DEVICE_ID STREQUAL "linux-desktop")
+        # The CDN has a build per architecture, see Buildscripts/CDN/generate-firmware-files.py
+        add_compile_definitions(TT_FIRMWARE_UPDATE_ID="${TACTILITY_DEVICE_ID}-${CMAKE_SYSTEM_PROCESSOR}")
+    endif ()
     if (TACTILITY_DEVICE_ID STREQUAL "simulator")
         add_compile_definitions(CONFIG_TT_DEVICE_NAME="Simulator")
         add_compile_definitions(CONFIG_TT_DEVICE_VENDOR="")

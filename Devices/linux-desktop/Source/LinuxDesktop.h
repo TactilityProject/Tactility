@@ -31,13 +31,22 @@ uint16_t getFontSize();
 /** @return the screen in kiosk mode, or nullptr */
 DrmDisplay* getDrmDisplay();
 
+/** @return the absolute path of the executable, empty when unknown */
+const char* getExecutablePath();
+
 /** Runs main_function in FreeRTOS and waits on the main thread until Tactility exits. Never returns. */
 [[noreturn]] void runKiosk(void (*main_function)());
 
 /** Ends Tactility */
 void requestExit();
 
+/** Ends Tactility and starts the executable again with the same arguments, e.g. to run an update */
+void requestRestart();
+
 /** Shuts down the computer in kiosk mode, and ends Tactility otherwise */
 bool requestPowerOff();
+
+/** Reboots the computer in kiosk mode, and restarts Tactility otherwise or when the reboot isn't allowed */
+void requestReboot();
 
 } // namespace linux_desktop

@@ -16,7 +16,9 @@
 #include <esp_random.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_rom_crc.h>
 #include <esp_vfs.h>
+#include <esp_vfs_eventfd.h>
 #include <nvs_flash.h>
 #include <sys/errno.h>
 
@@ -29,6 +31,7 @@ extern "C" long long __fixsfdi(float value);
 #include <tactility/firmware/esp32_system_firmware.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
+#include <tactility/system_restart.h>
 
 #include <soc/soc_caps.h>
 
@@ -132,6 +135,11 @@ extern "C" {
     void (__atomic_store_8)(volatile void*, unsigned long long, int);
     unsigned long long (__atomic_exchange_8)(volatile void*, unsigned long long, int);
 #endif
+    // Byte swap, shift and bit counting helpers for all targets
+    unsigned int __bswapsi2(unsigned int x);
+    unsigned long long __bswapdi2(unsigned long long x);
+    long long __lshrdi3(long long a, int b);
+    int __popcountsi2(unsigned int x);
 }
 
 #if defined(CONFIG_SOC_WIFI_SUPPORTED) || defined(CONFIG_ESP_HOSTED_ENABLED)
@@ -150,6 +158,7 @@ static esp_err_t initNvsFlashSafely() {
 
 static error_t platform_esp32_start() {
     ESP_ERROR_CHECK(initNvsFlashSafely());
+    system_restart_set_function(esp_restart);
     // Partition tables without OTA app partitions have no updatable system firmware
     const error_t firmware_error = esp32_system_firmware_register();
     if (firmware_error != ERROR_NONE && firmware_error != ERROR_NOT_SUPPORTED) {
@@ -205,6 +214,11 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     // esp_vfs.h
     DEFINE_MODULE_SYMBOL(esp_vfs_register),
     DEFINE_MODULE_SYMBOL(esp_vfs_unregister),
+    // esp_vfs_eventfd.h
+    DEFINE_MODULE_SYMBOL(esp_vfs_eventfd_register),
+    DEFINE_MODULE_SYMBOL(eventfd),
+    // esp_rom_crc.h
+    DEFINE_MODULE_SYMBOL(esp_rom_crc32_le),
     // driver/gpio.h
     DEFINE_MODULE_SYMBOL(gpio_config),
     DEFINE_MODULE_SYMBOL(gpio_get_level),
@@ -364,6 +378,11 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(__atomic_store_8),
     DEFINE_MODULE_SYMBOL(__atomic_exchange_8),
 #endif
+    // byte swap, shift and bit counting
+    DEFINE_MODULE_SYMBOL(__bswapsi2),
+    DEFINE_MODULE_SYMBOL(__bswapdi2),
+    DEFINE_MODULE_SYMBOL(__lshrdi3),
+    DEFINE_MODULE_SYMBOL(__popcountsi2),
     MODULE_SYMBOL_TERMINATOR,
 };
 

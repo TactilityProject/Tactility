@@ -20,6 +20,7 @@
 #include <tactility/check.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/log.h>
+#include <tactility/system_restart.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
@@ -28,10 +29,6 @@
 #include <lvgl/widgets/focus_container.h>
 #include <lvgl/widgets/spinner.h>
 #include <lvgl/widgets/toolbar.h>
-
-#ifdef ESP_PLATFORM
-#include <esp_system.h>
-#endif
 
 #include <atomic>
 #include <cstring>
@@ -661,9 +658,7 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.restartDialogBit) {
             // The second button restarts
             if (ctx.dialogResult == 1) {
-#ifdef ESP_PLATFORM
-                esp_restart();
-#endif
+                system_restart();
             }
         }
 

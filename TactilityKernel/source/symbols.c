@@ -68,6 +68,7 @@
 #include <tactility/preferences.h>
 #include <tactility/properties_file.h>
 #include <tactility/radio_settings.h>
+#include <tactility/system_restart.h>
 #include <tactility/wifi_auto_scan.h>
 
 #ifndef ESP_PLATFORM
@@ -538,6 +539,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(firmware_unregister),
     DEFINE_MODULE_SYMBOL(firmware_get),
     DEFINE_MODULE_SYMBOL(firmware_for_each),
+    // system_restart
+    DEFINE_MODULE_SYMBOL(system_restart_set_function),
+    DEFINE_MODULE_SYMBOL(system_restart_is_supported),
+    DEFINE_MODULE_SYMBOL(system_restart),
     // network
     DEFINE_MODULE_SYMBOL(network_is_available),
     // wifi_auto_scan
