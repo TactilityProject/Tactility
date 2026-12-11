@@ -1,0 +1,133 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid " · largest block {}"
+msgstr " · maior bloco {}"
+
+msgid "(unnamed)"
+msgstr "(sem nome)"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "All"
+msgstr "Todas"
+
+msgid "Chip"
+msgstr "Chip"
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "Display"
+msgstr "Tela"
+
+msgid "Flash"
+msgstr "Flash"
+
+msgid "Internal"
+msgstr "Interna"
+
+msgid "External"
+msgstr "Externa"
+
+msgid "RAM"
+msgstr "RAM"
+
+msgid "Low stack first"
+msgstr "Menor pilha primeiro"
+
+msgid "Memory"
+msgstr "Memória"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "Paused"
+msgstr "Pausadas"
+
+msgid "Paused tasks"
+msgstr "Tarefas pausadas"
+
+msgid "Priority"
+msgstr "Prioridade"
+
+msgid "Ready"
+msgstr "Pronta"
+
+msgid "Ready to run"
+msgstr "Pronta para executar"
+
+msgid "Running"
+msgstr "Executando"
+
+msgid "Running now"
+msgstr "Executando agora"
+
+msgid "SD card"
+msgstr "Cartão SD"
+
+msgid "Software"
+msgstr "Software"
+
+msgid "Stack minimum"
+msgstr "Mínimo da pilha"
+
+msgid "State"
+msgstr "Estado"
+
+msgid "Storage"
+msgstr "Armazenamento"
+
+msgid "Tasks"
+msgstr "Tarefas"
+
+msgid "Uptime"
+msgstr "Tempo ativo"
+
+msgid "Vendor"
+msgstr "Fabricante"
+
+msgid "Version {}"
+msgstr "Versão {}"
+
+msgid "Waiting"
+msgstr "Aguardando"
+
+msgid "Waiting for something"
+msgstr "Aguardando algo"
+
+msgid "{} d {} h"
+msgstr "{} d {} h"
+
+msgid "{} free of {}"
+msgstr "{} livres de {}"
+
+msgid "{} h {} min"
+msgstr "{} h {} min"
+
+msgid "{} min"
+msgstr "{} min"
+
+msgid "{} · {} cores"
+msgstr "{} · {} núcleos"
+
+msgid "Build"
+msgstr "Compilação"
+
+msgid "Created"
+msgstr "Criada"
+
+msgid "Source"
+msgstr "Origem"
+
+msgid "Pull request #{}"
+msgstr "Pull request #{}"
+
+msgid "Local build"
+msgstr "Compilação local"
+
+msgid "Branch {}"
+msgstr "Branch {}"

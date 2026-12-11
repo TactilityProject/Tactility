@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "Liczba znaków: {}. Tworzenie czcionek może trwać długo i zużyć dużo pamięci."
+
+msgid "Default"
+msgstr "Domyślna"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "Nie udało się utworzyć czcionek. Sprawdź, czy wybrane pliki są czcionkami TrueType."
+
+msgid "Font size"
+msgstr "Rozmiar czcionki"
+
+msgid "Fonts"
+msgstr "Czcionki"
+
+msgid "Monospace font"
+msgstr "Czcionka o stałej szerokości"
+
+msgid "Regular font"
+msgstr "Czcionka zwykła"
+
+msgid "System font"
+msgstr "Czcionka systemowa"
+
+msgid "Custom fonts"
+msgstr "Własne czcionki"
+
+msgid "Downloads"
+msgstr "Do pobrania"
+
+msgid "In use"
+msgstr "W użyciu"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "Pobierz poniższe czcionki systemowe, aby zmienić rozmiar czcionki."
+
+msgid "The file could not be deleted."
+msgstr "Nie udało się usunąć pliku."
+
+msgid "The downloaded file is damaged."
+msgstr "Pobrany plik jest uszkodzony."
+
+msgid "The file could not be downloaded."
+msgstr "Nie udało się pobrać pliku."

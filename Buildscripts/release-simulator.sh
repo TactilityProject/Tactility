@@ -11,6 +11,6 @@ target_path=$2
 
 mkdir -p "$target_path"
 
-cp version.txt "$target_path"
+python3 Buildscripts/build_version.py > "$target_path/version.txt"
 cp "$build_path/Tactility/Tactility" "$target_path/"
 mkdir -p "$target_path/data"

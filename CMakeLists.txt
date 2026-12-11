@@ -3,13 +3,13 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_ASM_COMPILE_OBJECT "${CMAKE_CXX_COMPILER_TARGET}")
 
+include("Buildscripts/version.cmake")
 include("Buildscripts/logo.cmake")
 
 string(ASCII 27 Esc)
 set(ColorReset "${Esc}[m")
 set(Cyan "${Esc}[36m")
 
-file(READ version.txt TACTILITY_VERSION)
 add_compile_definitions(TT_VERSION="${TACTILITY_VERSION}")
 
 # tactility_add_module() macro
@@ -226,6 +226,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Modules/http-module)
     add_subdirectory(Modules/json-stream-module)
     add_subdirectory(Modules/localisation-module)
+    add_subdirectory(Modules/miniz-module)
     add_subdirectory(Modules/location-module)
     add_subdirectory(Modules/mbedtls-module)
     add_subdirectory(Modules/mesh-module)

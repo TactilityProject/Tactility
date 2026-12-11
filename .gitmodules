@@ -28,3 +28,6 @@
 [submodule "Libraries/json-stream"]
 	path = Libraries/json-stream
 	url = https://github.com/ByteWelder/json-stream.git
+[submodule "Libraries/miniz/miniz"]
+	path = Libraries/miniz/miniz
+	url = https://github.com/richgel999/miniz.git

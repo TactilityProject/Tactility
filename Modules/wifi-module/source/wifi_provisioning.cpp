@@ -39,7 +39,7 @@ static void import_ap(const char* path) {
         .ssid = {},
         .password = {},
         .auto_connect = true,
-        .channel = 0
+        .channel = 0,
     };
     char value[16];
     bool auto_remove = false;
@@ -86,15 +86,15 @@ static void import_ap(const char* path) {
 extern "C" {
 
 static void import_files() {
-    char data_path[FILE_MAX_PATH_STRING_LENGTH];
-    if (paths_get_data_path(data_path, sizeof(data_path)) != ERROR_NONE) {
+    char provisioning_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_data_path(provisioning_path, sizeof(provisioning_path)) != ERROR_NONE) {
         LOG_I(TAG, "Skip provisioning: no data path");
         return;
     }
 
-    char provisioning_path[FILE_MAX_PATH_STRING_LENGTH];
-    int written = snprintf(provisioning_path, sizeof(provisioning_path), "%s/provisioning", data_path);
-    if (written < 0 || static_cast<size_t>(written) >= sizeof(provisioning_path)) {
+    size_t length = strlen(provisioning_path);
+    int written = snprintf(provisioning_path + length, sizeof(provisioning_path) - length, "/provisioning");
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(provisioning_path) - length) {
         return;
     }
 

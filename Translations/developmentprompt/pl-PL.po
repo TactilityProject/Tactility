@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Accept"
+msgstr "Akceptuj"
+
+msgid "Fingerprint"
+msgstr "Odcisk"
+
+msgid "Fingerprint: {}"
+msgstr "Odcisk: {}"
+
+msgid "Reject"
+msgstr "Odrzuć"
+
+msgid "Remote access"
+msgstr "Dostęp zdalny"
+
+msgid "{} at {} requests {} access."
+msgstr "{} pod {} prosi o dostęp {}."

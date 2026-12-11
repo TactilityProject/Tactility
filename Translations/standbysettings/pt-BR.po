@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Standby"
+msgstr "Espera"
+
+msgid "Keep awake"
+msgstr "Manter ativo"
+
+msgid "Wake on"
+msgstr "Despertar com"
+
+msgid "Standby now"
+msgstr "Entrar em espera agora"
+
+msgid "Standby..."
+msgstr "Entrando em espera..."
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Keyboard"
+msgstr "Teclado"
+
+msgid "Touch"
+msgstr "Toque"
+
+msgid "Encoder"
+msgstr "Encoder"
+
+msgid "Button"
+msgstr "Botão"
+
+msgid "Display"
+msgstr "Tela"

@@ -1,0 +1,115 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Software"
+msgstr "Software"
+
+msgid "App Hub Repositories"
+msgstr "Repositórios do App Hub"
+
+msgid "{} repository"
+msgstr "{} repositório"
+
+msgid "{} repositories"
+msgstr "{} repositórios"
+
+msgid "{} from {}"
+msgstr "{} de {}"
+
+msgid "Couldn't check for updates."
+msgstr "Não foi possível verificar atualizações."
+
+msgid "Installing: {}%"
+msgstr "Instalando: {}%"
+
+msgid "The update couldn't be installed."
+msgstr "Não foi possível instalar a atualização."
+
+msgid "Restart to use update"
+msgstr "Reinicie para usar a atualização"
+
+msgid "Install"
+msgstr "Instalar"
+
+msgid "Update channel"
+msgstr "Canal de atualização"
+
+msgid "Stable"
+msgstr "Estável"
+
+msgid "Beta"
+msgstr "Beta"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "Baixar e instalar a versão {}? Mantenha o dispositivo ligado até a atualização ser instalada."
+
+msgid "Install update"
+msgstr "Instalar atualização"
+
+msgid "Update installed"
+msgstr "Atualização instalada"
+
+msgid "Restart now to use the new version?"
+msgstr "Reiniciar agora para usar a nova versão?"
+
+msgid "Later"
+msgstr "Depois"
+
+msgid "Restart"
+msgstr "Reiniciar"
+
+msgid "Develop"
+msgstr "Develop"
+
+msgid "Snapshot"
+msgstr "Snapshot"
+
+msgid "Up to date"
+msgstr "Atualizado"
+
+msgid "Update available"
+msgstr "Atualização disponível"
+
+msgid "Check"
+msgstr "Verificar"
+
+msgid "Update"
+msgstr "Atualizar"
+
+msgid "Checking..."
+msgstr "Verificando..."
+
+msgid "Updating..."
+msgstr "Atualizando..."
+
+msgid "Version {}, built on {}"
+msgstr "Versão {}, compilada em {}"
+
+msgid "Force update"
+msgstr "Forçar atualização"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "Baixar e instalar a compilação mais recente do canal {}, mesmo que não seja mais nova? Mantenha o dispositivo ligado até a atualização ser instalada."
+
+msgid "Preparing update..."
+msgstr "Preparando a atualização..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "Esta atualização precisa de uma instalação completa com o instalador web."
+
+msgid "Incompatible update"
+msgstr "Atualização incompatível"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "Instale esta atualização em install.tactilityproject.org"
+
+msgid "Not available yet"
+msgstr "Ainda não disponível"
+
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "Este canal ainda não tem builds para este dispositivo. Use Develop até lá."

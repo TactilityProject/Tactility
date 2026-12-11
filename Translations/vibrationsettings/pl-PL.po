@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Duration (ms)"
+msgstr "Czas trwania (ms)"
+
+msgid "No vibration motor available"
+msgstr "Brak silnika wibracji"
+
+msgid "Strength"
+msgstr "Siła"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Vibration"
+msgstr "Wibracje"

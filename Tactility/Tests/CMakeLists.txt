@@ -33,7 +33,7 @@ add_custom_target(TestsGeneratedFonts
 )
 add_custom_target(TestsGeneratedBuildInfo
     COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/generate-build-info.py"
-        "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/version.txt" "${GENERATED_DIR}" "${GENERATED_DIR}/build_info.json"
+        "${CMAKE_SOURCE_DIR}" "${GENERATED_DIR}" "${GENERATED_DIR}/build_info.json" "${TACTILITY_VERSION}"
     BYPRODUCTS "${GENERATED_DIR}/build_info.c" "${GENERATED_DIR}/build_info.json"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
@@ -89,6 +89,7 @@ target_link_libraries(TactilityTests PRIVATE
     json-stream-module
     localisation-module
     location-module
+    miniz-module
     mbedtls-module
     mesh-module
     notification-module

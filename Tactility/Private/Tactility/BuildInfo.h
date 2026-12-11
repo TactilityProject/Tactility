@@ -6,6 +6,8 @@ extern "C" {
 extern const char tt_build_git_commit[];
 /** When the firmware was built, in seconds since the Unix epoch (UTC) */
 extern const long long tt_build_timestamp;
-/** The release channel that the firmware was published to: "stable", "unstable" or "develop" */
+/** The release channel that the firmware was published to: "stable", "beta", "develop" or "snapshot" (ADR 0023) */
 extern const char tt_build_channel[];
+/** Where the firmware was built: "main", "beta" or "stable" for those branches, "pr/<number>" for a pull request, or "local" */
+extern const char tt_build_source[];
 }

@@ -13,7 +13,7 @@ target_path=$2
 
 mkdir -p "$target_path/data"
 
-cp version.txt "$target_path"
+python3 Buildscripts/build_version.py > "$target_path/version.txt"
 cp "$build_path/Tactility/Tactility" "$target_path/"
 cp Devices/linux-desktop/install/install.sh "$target_path/"
 cp Data/system/boot/logo_medium.png "$target_path/icon.png"

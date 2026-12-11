@@ -2,6 +2,8 @@
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/app/meshchat/MeshChatCommon.h>
 
+#include <app/manager.h>
+#include <app/manifest.h>
 #include <app/start.h>
 
 #include <lvgl/widgets/card.h>
@@ -27,6 +29,144 @@ void startApp(const char* id, int argc, const char* const argv[]) {
     if (app_start_with_context(&context, &instanceId) != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s", id);
     }
+}
+
+namespace {
+
+/** The Maps app (TactilityApps): it opens at --lat, --lon and --zoom, with a pin there */
+constexpr auto* MAPS_APP_ID = "tactility.maps";
+constexpr auto* MAPS_ZOOM = "16";
+/** Coordinates in a text need this many decimals, so that other numbers aren't taken for them */
+constexpr int MIN_COORDINATE_DECIMALS = 3;
+
+bool isDigit(char c) { return c >= '0' && c <= '9'; }
+
+/**
+ * Reads a decimal number at text: an optional minus, 1-3 digits, a dot and at least minDecimals
+ * decimals (0: the dot and decimals are optional).
+ * @return the length read, 0 when there isn't such a number
+ */
+size_t readDecimal(const char* text, int minDecimals, double& value) {
+    size_t i = 0;
+    const bool negative = text[i] == '-';
+    if (negative) {
+        i++;
+    }
+    const size_t integerStart = i;
+    while (isDigit(text[i]) && i - integerStart < 4) {
+        i++;
+    }
+    const size_t integerDigits = i - integerStart;
+    if (integerDigits == 0 || integerDigits > 3 || isDigit(text[i])) {
+        return 0;
+    }
+    int decimals = 0;
+    if (text[i] == '.') {
+        i++;
+        while (isDigit(text[i])) {
+            i++;
+            decimals++;
+        }
+        if (decimals == 0) {
+            i--;   // a dot that ends a sentence
+        }
+    }
+    if (decimals < minDecimals) {
+        return 0;
+    }
+    value = strtod(::std::string(text, i).c_str(), nullptr);
+    return i;
+}
+
+bool isValidCoordinate(double latitude, double longitude) {
+    return latitude >= -90.0 && latitude <= 90.0 && longitude >= -180.0 && longitude <= 180.0;
+}
+
+/** Reads "<lat>, <lon>" at text, with any spaces around the comma */
+size_t readCoordinates(const char* text, int minDecimals, double& latitude, double& longitude) {
+    size_t i = readDecimal(text, minDecimals, latitude);
+    if (i == 0) {
+        return 0;
+    }
+    while (text[i] == ' ') {
+        i++;
+    }
+    if (text[i] != ',') {
+        return 0;
+    }
+    i++;
+    while (text[i] == ' ') {
+        i++;
+    }
+    const size_t length = readDecimal(text + i, minDecimals, longitude);
+    if (length == 0 || !isValidCoordinate(latitude, longitude)) {
+        return 0;
+    }
+    return i + length;
+}
+
+} // namespace
+
+bool findChatLocation(const char* text, ChatLocation& location) {
+    if (text == nullptr) {
+        return false;
+    }
+    location = {};
+    if (strncmp(text, "m:", 2) == 0) {
+        const size_t length = readCoordinates(text + 2, 0, location.latitude, location.longitude);
+        const char* rest = text + 2 + length;
+        if (length > 0 && (*rest == '|' || *rest == '\0')) {
+            if (*rest == '|') {
+                const char* end = strchr(rest + 1, '|');
+                location.label.assign(rest + 1, end != nullptr ? static_cast<size_t>(end - rest - 1) : strlen(rest + 1));
+            }
+            location.isPin = true;
+            return true;
+        }
+    }
+    for (size_t i = 0; text[i] != '\0'; i++) {
+        // A number starts here, not in the middle of a word or another number
+        const char previous = i > 0 ? text[i - 1] : ' ';
+        if (isDigit(previous) || previous == '.' || previous == '-' || ((previous | 0x20) >= 'a' && (previous | 0x20) <= 'z')) {
+            continue;
+        }
+        if (readCoordinates(text + i, MIN_COORDINATE_DECIMALS, location.latitude, location.longitude) > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+::std::string formatCoordinates(double latitude, double longitude) {
+    char text[40];
+    snprintf(text, sizeof(text), "%.5f, %.5f", latitude, longitude);
+    return text;
+}
+
+::std::string formatChatLocationPin(double latitude, double longitude, const char* label) {
+    char text[48];
+    snprintf(text, sizeof(text), "m:%.5f,%.5f|", latitude, longitude);
+    ::std::string pin = text;
+    // The separator can't be in the label
+    for (const char* c = label; c != nullptr && *c != '\0'; c++) {
+        pin += *c == '|' ? '/' : *c;
+    }
+    pin += "|";
+    return pin;
+}
+
+bool isMapsInstalled() {
+    AppManifest manifest {};
+    return app_manager_find_manifest(MAPS_APP_ID, &manifest) == ERROR_NONE;
+}
+
+void showOnMap(double latitude, double longitude) {
+    char lat[24];
+    char lon[24];
+    snprintf(lat, sizeof(lat), "%.7f", latitude);
+    snprintf(lon, sizeof(lon), "%.7f", longitude);
+    const char* const argv[] = { "--lat", lat, "--lon", lon, "--zoom", MAPS_ZOOM };
+    startApp(MAPS_APP_ID, sizeof(argv) / sizeof(argv[0]), argv);
 }
 
 static const char* getNetworkLabel(const char* id) {

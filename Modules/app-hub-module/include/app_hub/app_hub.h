@@ -49,7 +49,7 @@ struct AppHubApp {
     uint64_t installed_version_code;
     bool in_catalog;
     bool installed;
-    /** The catalog has a newer version than the installed one */
+    /** The catalog has a newer version than the installed one, or the installed one was built for another SDK version */
     bool update_available;
     /** An install or remove operation for this app is queued or running */
     bool operation_pending;

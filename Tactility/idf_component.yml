@@ -134,4 +134,10 @@ dependencies:
     version: "7.7.1"
     rules:
       - if: "target in [esp32, esp32s3, esp32p4]"
+  # WARNING: When changing the ESP-IDF version, check Buildscripts/xtensa-ld.sh: CI replaces the Xtensa linker of toolchain
+  # esp-15.2.0_20251204 (binutils 2.45) with a faster build of that same linker. Another toolchain with binutils 2.45 still gets it,
+  # but it may lose linker fixes of the newer toolchain. A toolchain with another binutils version keeps the stock linker and links
+  # slowly again. Both cases print a warning in the build log. Then either build and upload a new linker for the new toolchain, or
+  # remove the script if the new toolchain already contains the fix (https://github.com/espressif/binutils-gdb/pull/5).
+  # Also update the ESP-IDF version in .github/actions/build-firmware/action.yml (esp_idf_version and the compiler cache keys).
   idf: '6.1.0'

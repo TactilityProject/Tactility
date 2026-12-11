@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Available at {}\nFingerprint: {}"
+msgstr "Dostępne pod {}\nOdcisk: {}"
+
+msgid "Development"
+msgstr "Programowanie"
+
+msgid "Service disabled"
+msgstr "Usługa wyłączona"
+
+msgid "Trusted"
+msgstr "Zaufane"
+
+msgid "Unknown"
+msgstr "Nieznane"
+
+msgid "Waiting for IP..."
+msgstr "Oczekiwanie na IP..."
+
+msgid "Waiting for connection..."
+msgstr "Oczekiwanie na połączenie..."

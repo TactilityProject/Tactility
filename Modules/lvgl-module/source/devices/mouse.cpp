@@ -45,7 +45,7 @@ static void lvgl_mouse_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
         }
         ctx->used = true;
         if (ctx->cursor != nullptr) {
-            lv_obj_remove_flag(ctx->cursor, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(ctx->cursor, false);
         }
     }
 
@@ -127,7 +127,7 @@ error_t lvgl_mouse_add(struct Device* device, lv_display_t* display, lv_indev_t*
     ctx->cursor = lv_image_create(lv_layer_sys());
     if (ctx->cursor != nullptr) {
         lv_obj_set_clickable(ctx->cursor, false);
-        lv_obj_add_flag(ctx->cursor, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(ctx->cursor, true);
         lv_image_set_src(ctx->cursor, lvgl_get_cursor_image());
         lv_indev_set_cursor(indev, ctx->cursor);
     }

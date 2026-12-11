@@ -3,8 +3,10 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
+#include <tactility/time.h>
 
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <new>
@@ -75,23 +77,40 @@ static void drain(Ring* ring) {
         if (length == 0) {
             break;
         }
-        fwrite(chunk, 1, length, stdout);
+        if (fwrite(chunk, 1, length, stdout) != length) {
+            // stdout is gone (the session that read it closed): nobody reads the log any more
+            stopRequested = 1;
+            return;
+        }
         written += length;
     }
     fflush(stdout);
 }
 
-/** Returns true when any key was typed or stdin was closed */
+/**
+ * Returns true when any key was typed or stdin is gone (closed, hung up, or no longer valid after the shell that
+ * started this went away). Waits up to POLL_INTERVAL_MS otherwise, also when poll() returns early without an answer:
+ * the main loop must never spin, or this task starves the idle task (task watchdog).
+ */
 static bool waitForInput() {
     pollfd descriptor = { .fd = STDIN_FILENO, .events = POLLIN, .revents = 0 };
+    const size_t start = get_millis();
     const int result = poll(&descriptor, 1, POLL_INTERVAL_MS);
+    if (result < 0 && errno != EINTR) {
+        return true;
+    }
     if (result <= 0) {
+        const size_t elapsed = get_millis() - start;
+        if (elapsed < static_cast<size_t>(POLL_INTERVAL_MS)) {
+            usleep(static_cast<useconds_t>((POLL_INTERVAL_MS - elapsed) * 1000));
+        }
         return false;
     }
-    if (descriptor.revents & (POLLHUP | POLLERR)) {
+    if (descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)) {
         return true;
     }
     char input[16];
+    // 0 (end of file) or an error: stdin is gone
     read(STDIN_FILENO, input, sizeof(input));
     return true;
 }

@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 
+from build_version import read_build_version
+
 def get_idf_target():
     try:
         with open("sdkconfig", "r") as f:
@@ -19,12 +21,7 @@ def get_idf_target():
     return None
 
 def get_version():
-    try:
-        with open("version.txt", "r") as f:
-            return f.read().strip()
-    except FileNotFoundError:
-        print("version.txt not found")
-        sys.exit(1)
+    return read_build_version()
 
 def run_release_script(script_name, sdk_path):
     # Cleanup sdk_path

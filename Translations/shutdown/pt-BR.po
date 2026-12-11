@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Powered off"
+msgstr "Desligado"
+
+msgid "Rebooting"
+msgstr "Reiniciando"
+
+msgid "Suspended"
+msgstr "Suspenso"

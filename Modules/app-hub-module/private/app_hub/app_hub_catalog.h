@@ -97,6 +97,15 @@ bool app_hub_catalog_is_compatible(const AppHubCatalogDetails& details);
 /** @return the PEM text of the certificate that verifies the official repository's server, or an empty string when it isn't configured */
 const char* app_hub_catalog_get_certificate();
 
+/**
+ * The folder of the catalog for a firmware version, relative to the base URL of a repository (see ADR 0023).
+ * Releases read the stable catalog, and beta, develop and snapshot builds the beta catalog.
+ * The folder is named after the major version, or the major and minor version before 1.0.0, because those break compatibility.
+ * @param[in] version e.g. 2.1.0, 0.8.0-beta.2 or 0.8.0-dev
+ * @return e.g. "stable/2" or "beta/0.8"
+ */
+std::string app_hub_catalog_get_catalog_folder(const std::string& version);
+
 /** @return the base URL of the official repository */
 const char* app_hub_catalog_get_official_url();
 

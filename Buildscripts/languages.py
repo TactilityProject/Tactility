@@ -53,6 +53,8 @@ LANGUAGES = {
     "es-ES": {"name": "Español"},
     "fr-FR": {"name": "Français"},
     "nl-NL": {"name": "Nederlands"},
+    "pl-PL": {"name": "Polski"},
+    "pt-BR": {"name": "Português (Brasil)"},
     "zh-CN": {
         "name": "简体中文",
         "font": "NotoSansSC.ttf",

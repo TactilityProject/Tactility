@@ -226,6 +226,11 @@ void lvgl_grid_navigation_focus_without_touch(lv_obj_t* container, lv_obj_t* chi
 }
 
 void lvgl_grid_navigation_step(lv_group_t* group, bool next) {
+    // A widget that is being edited, e.g. a list the user entered to select its items, gets the steps as keys
+    if (lv_group_get_editing(group) && lv_group_get_focused(group) != nullptr) {
+        lv_group_send_data(group, next ? LV_KEY_DOWN : LV_KEY_UP);
+        return;
+    }
     lv_obj_t* focused = lv_group_get_focused(group);
     if (lvgl_grid_navigation_is_container(focused)) {
         lv_obj_t* focused_child = lvgl_grid_navigation_get_focused(focused);

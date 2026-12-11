@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "\"{}\" can't be selected."
+msgstr "\"{}\" não pode ser selecionado."
+
+msgid "\"{}\" doesn't exist."
+msgstr "\"{}\" não existe."
+
+msgid "Can't select"
+msgstr "Não é possível selecionar"
+
+msgid "Selection too long"
+msgstr "Seleção muito longa"
+
+msgid "The paths are too long to return. Select fewer items."
+msgstr "Os caminhos são longos demais para retornar. Selecione menos itens."
+
+msgid "Enter filename"
+msgstr "Digite o nome do arquivo"
+
+msgid "Failed to open the folder"
+msgstr "Falha ao abrir a pasta"

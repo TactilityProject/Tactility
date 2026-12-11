@@ -39,8 +39,8 @@ msgstr "インストール"
 msgid "Update channel"
 msgstr "アップデートチャンネル"
 
-msgid "Main"
-msgstr "メイン"
+msgid "Stable"
+msgstr "安定版"
 
 msgid "Beta"
 msgstr "ベータ"
@@ -65,6 +65,9 @@ msgstr "再起動"
 
 msgid "Develop"
 msgstr "開発版"
+
+msgid "Snapshot"
+msgstr "スナップショット"
 
 msgid "Up to date"
 msgstr "最新です"
@@ -99,15 +102,6 @@ msgstr "アップデートを準備中..."
 msgid "This update needs a full install with the web flasher."
 msgstr "このアップデートにはウェブフラッシャーでの完全インストールが必要です。"
 
-msgid "Develop channel"
-msgstr "開発版チャンネル"
-
-msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
-msgstr "開発版チャンネルのビルドは、完成していない、またはテストされていないプルリクエストから作成されます。不安定な場合や、データが失われる場合があります。開発版チャンネルに切り替えますか?"
-
-msgid "Switch"
-msgstr "切り替える"
-
 msgid "Incompatible update"
 msgstr "互換性のないアップデート"
 
@@ -117,5 +111,5 @@ msgstr "このアップデートは install.tactilityproject.org からインス
 msgid "Not available yet"
 msgstr "まだ利用できません"
 
-msgid "Main builds arrive with the next official release. Use Beta until then."
-msgstr "メインのビルドは次の公式リリースで提供されます。それまではベータを使用してください。"
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "このチャンネルには、まだこのデバイス向けのビルドがありません。それまでは開発版を使ってください。"

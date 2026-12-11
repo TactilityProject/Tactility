@@ -1,37 +1,30 @@
 # TODOs
 
-## Before release
-- Enable "Main" channel for OTA
-
 ## Higher Priority
 
 - Notification sounds and vibration
 
 ## Medium Priority
 
-- Track application and kernel module alloc via wrapping
-- Support Polish and Portuguese languages
-- web installer should offer manual download links (to zip distribution package and to merged bin package)
-- Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
-- Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
-- Files app deletion/paste/etc should use the new progress dialog.
-- Management for certificates (e.g. local/self-signed certificates)
-- Support for screenshots for apps. Ideally automated screenshot taking when apps update.
-- When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
-- Build P4 firmware flasher into main OS. Support firmware updates from Software app. Offer several versions/variants of the Wi-Fi firmware.
-- Do system update check in Setup to see if OTA firmware update is available. Ask user if they want to update if available.
-- Delete fileselection app
-- Apps should be able to register compatible file extensions that they can open.
+- Remove work-around after https://github.com/espressif/esp-iot-solution/issues/854 changes are released.
+- App signing. Sign app content, not just its container. It must not be possible to add/remove files either. Signing crypto must be upgradeable in the future.
+- Clean up TactilitySDK.*.cmake to not included so many modules by default? Or add them all?
 - Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
-- saveBacklightDuty() and similar settings should be bound to a device
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?
+- saveBacklightDuty() and similar settings should be bound to a device
+- Build P4 firmware flasher into main OS. Support firmware updates from Software app. Offer several versions/variants of the Wi-Fi firmware.
+- Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
+- web installer should offer manual download links (to zip distribution package and to merged bin package)
+- Track application and kernel module alloc via wrapping
+- Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
+- Files app deletion/paste/etc should use the new progress dialog?
+- Management for certificates (e.g. local/self-signed certificates)
+- When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
+- Apps should be able to register compatible file extensions that they can open.
 - Copy/paste buffer
 - Add "Downloading Apps" step in Setup that downloads useful apps.
   It's an optional step at the end that only shows if wifi is connected.
-- Update timezones.csv wrt 2026e, write tests for related code
 - Try https://github.com/bootdsc/Fastwave-Eink-Driver with CL-32 e-paper.
-- Pick different font to improve monochrome screen readability (or change the weight).
-- Inspect code for memory improvements: replace `std::*` with `tt::std::*`
 - ImageViewer: Support SVG files
 - ImageViewer: Limit memory used to open an image.
   loadFile() now resizes fileData to the entire file size before displaying the image. start accepts a file path without a size limit, so opening a large image can exhaust memory on an embedded device before LVGL decodes it. Reject files above a supported limit or retain a bounded file-backed decoding path.
@@ -65,17 +58,11 @@
 - lvgl-module has a keyboard.cpp that creates a `keyboard_group`. This group is set as the default group, so it can also work with trackball(= LVGL "encoder").
   Make a separate group that is the default group. The keyboard can then use it (or use its own).
   The basic idea is to invert the ownership: now the keyboard group is made the default group, but it's probably more logical to have the default group used by the keyboard.
-- Explore LVGL9's FreeRTOS functionality
-- Fix system time to not be 1980 (use build year january 1st as a minimum).
 - Use std::span or string_view in StringUtils https://youtu.be/FRkJCvHWdwQ?t=2754 
 - Mutex: Implement give/take from ISR support (works only for non-recursive ones)
 - Show a warning screen if firmware encryption or secure boot are off when saving WiFi credentials.
-- Calculator app should show regular text input field on non-touch devices that have a keyboard (Cardputer, T-Lora Pager)
-- Make WiFi setup app that starts an access point and hosts a webpage to set up the device.
-  This will be useful for devices without a screen, a small screen or a non-touch screen.
 
 # App Ideas
 
 - Weather app
 - IR transceiver
-

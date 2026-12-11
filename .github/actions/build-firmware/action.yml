@@ -11,9 +11,22 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - uses: actions/checkout@v6
-      with:
-        submodules: recursive
+    # The workflow has checked out the repository already (it must, to find this action). The firmware doesn't use the submodules
+    # below: ESP-IDF provides FreeRTOS and mbedtls, LVGL comes from the component registry (see Tactility/idf_component.yml),
+    # SDL is for the simulator, and meshtastic-protobufs and lss are only used by code generators whose output is committed.
+    # Skipping them saves about half a minute per build. A new submodule is fetched unless it's added here.
+    - name: 'Submodules'
+      shell: bash
+      run: |
+        skip=""
+        for name in Libraries/FreeRTOS-Kernel Libraries/mbedtls Libraries/SDL Libraries/lvgl Libraries/meshtastic-protobufs Modules/lvgl-module/lss; do
+          skip="$skip -c submodule.$name.update=none"
+        done
+        git $skip submodule update --init --recursive --depth 1 --jobs 8
+    # The version of the build, see Buildscripts/ci-version.py
+    - name: 'Version'
+      shell: bash
+      run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt
     - name: 'Board select'
       shell: bash
       run: python device.py ${{ inputs.board_id }}
@@ -22,8 +35,11 @@ runs:
     # pull request or branch is the start of the key, and restoring takes the newest entry with that start:
     # 1. the same configuration of this pull request or branch, 2. the same configuration anywhere that can be read
     # (a pull request can read its base branch, e.g. main), 3. the same chip.
-    # To keep the cache storage small, a build only saves when it had to compile many files that the restored cache didn't have,
-    # and the cache is limited in size.
+    # Only builds of main save, and pull requests and the other branches restore from main: a pull request can read the caches of
+    # main but not those of beta, stable or other pull requests, and the cache storage is limited (10 GB), so entries that pull
+    # requests can't use would push main's entries out.
+    # A build of main saves when its configuration has no entry of its own yet (it restored another configuration's or none), or
+    # when it had to compile many files that the restored cache didn't have. The cache is limited in size.
     # NOTE: Update the ESP-IDF version in the keys with the version of the build step!
     - name: 'Compiler cache key'
       id: ccache
@@ -40,6 +56,7 @@ runs:
           echo "scope=${REF_NAME//[^A-Za-z0-9._]/-}" >> "$GITHUB_OUTPUT"
         fi
     - name: 'Restore compiler cache'
+      id: ccache-restore
       uses: actions/cache/restore@v4
       with:
         path: .ccache
@@ -48,21 +65,6 @@ runs:
           ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-${{ steps.ccache.outputs.scope }}-
           ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-
           ccache-idf-v6.1-${{ inputs.arch }}-
-    # The channel that the build is published to, which is the default update channel of the firmware
-    - name: 'Release channel'
-      id: channel
-      shell: bash
-      env:
-        EVENT_NAME: ${{ github.event_name }}
-        REF: ${{ github.ref }}
-      run: |
-        if [ "$EVENT_NAME" = "push" ] && [[ "$REF" == refs/tags/v* ]]; then
-          echo "name=stable" >> "$GITHUB_OUTPUT"
-        elif [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
-          echo "name=unstable" >> "$GITHUB_OUTPUT"
-        else
-          echo "name=develop" >> "$GITHUB_OUTPUT"
-        fi
     - name: 'Build'
       uses: espressif/esp-idf-ci-action@v1
       with:
@@ -70,14 +72,26 @@ runs:
         esp_idf_version: v6.1
         target: ${{ inputs.arch }}
         path: './'
-        command: 'export TT_BUILD_CHANNEL=${{ steps.channel.outputs.name }} IDF_CCACHE_ENABLE=1 CCACHE_DIR="$(pwd)/.ccache" CCACHE_BASEDIR="$(pwd)" CCACHE_MAXSIZE=300M && ccache -z > /dev/null && idf.py build && (ccache -s || true) && (ccache --print-stats > .ccache-stats.txt || true)'
+        # Buildscripts/xtensa-ld.sh swaps in a faster Xtensa linker with byte-identical output. TT_XTENSA_LD comes from the
+        # workflow (composite actions can't read the vars context): set the repository variable TT_XTENSA_LD to 0 to build with the
+        # stock linker.
+        command: 'export TT_BUILD_CHANNEL=${{ env.TT_RELEASE_CHANNEL }} IDF_CCACHE_ENABLE=1 CCACHE_DIR="$(pwd)/.ccache" CCACHE_BASEDIR="$(pwd)" CCACHE_MAXSIZE=300M TT_XTENSA_LD=${{ env.TT_XTENSA_LD }} && bash Buildscripts/xtensa-ld.sh ${{ inputs.arch }} && ccache -z > /dev/null && idf.py build && (ccache -s || true) && (ccache --print-stats > .ccache-stats.txt || true)'
     - name: 'Compiler cache changes'
       id: ccache-changes
       shell: bash
-      # Saves when more than 5% or more than 100 of the compiled files were not in the cache, or when the numbers are unknown
+      # Only on main. Saves when the restored entry is of another configuration or there was none, when more than 5% or more than 100
+      # of the compiled files were not in the cache, or when the numbers are unknown
+      env:
+        IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        MATCHED_KEY: ${{ steps.ccache-restore.outputs.cache-matched-key }}
+        OWN_PREFIX: ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-
       run: |
         save=true
-        if [ -f .ccache-stats.txt ]; then
+        if [ "$IS_MAIN" != "true" ]; then
+          save=false
+        elif [ "${MATCHED_KEY#"$OWN_PREFIX"}" = "$MATCHED_KEY" ]; then
+          echo "The restored cache entry '$MATCHED_KEY' is not of this configuration"
+        elif [ -f .ccache-stats.txt ]; then
           save=$(awk -F'\t' '
             $1 == "cache_miss" { miss = $2 }
             $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hit += $2 }

@@ -26,13 +26,16 @@ enum class Status {
     Installed,
 };
 
+/** See ADR 0023 */
 enum class Channel {
     /** Releases */
     Stable,
-    /** Builds of the main branch */
-    Unstable,
-    /** Builds of pull requests */
+    /** Builds that are promoted from the develop channel */
+    Beta,
+    /** Builds of all merged work */
     Develop,
+    /** Builds of any branch, published by hand */
+    Snapshot,
 };
 
 enum class InstallError {
@@ -94,6 +97,14 @@ error_t requestInstall(const char* gitCommit);
 error_t requestForcedUpdate();
 
 Snapshot getSnapshot();
+
+/**
+ * Reports once that the channel which the user chose on firmware before ADR 0023 was moved to a channel with another name
+ * until this is called, also after a reboot. It writes the settings, so it must not be called on the LVGL thread.
+ * @param[out] outChannel the channel that it was moved to
+ * @return false when no channel was renamed
+ */
+bool takeChannelRename(Channel* outChannel);
 
 /** Writes storage, so it must not be called on the LVGL thread. A change discards the found update and checks again. */
 void setChannel(Channel channel);

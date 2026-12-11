@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Alternating"
+msgstr "Alternado"
+
+msgid "Black"
+msgstr "Preto"
+
+msgid "Blue"
+msgstr "Azul"
+
+msgid "Choose color"
+msgstr "Escolher cor"
+
+msgid "Choose mode"
+msgstr "Escolher modo"
+
+msgid "Choose second color"
+msgstr "Escolher segunda cor"
+
+msgid "Color"
+msgstr "Cor"
+
+msgid "Custom color"
+msgstr "Cor personalizada"
+
+msgid "Custom second color"
+msgstr "Segunda cor personalizada"
+
+msgid "Cyan"
+msgstr "Ciano"
+
+msgid "Gradient"
+msgstr "Gradiente"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "LED Strip"
+msgstr "Fita de LED"
+
+msgid "Magenta"
+msgstr "Magenta"
+
+msgid "Orange"
+msgstr "Laranja"
+
+msgid "Output"
+msgstr "Saída"
+
+msgid "Pink"
+msgstr "Rosa"
+
+msgid "Purple"
+msgstr "Roxo"
+
+msgid "Red"
+msgstr "Vermelho"
+
+msgid "Red / Green / Blue"
+msgstr "Vermelho / Verde / Azul"
+
+msgid "Second color"
+msgstr "Segunda cor"
+
+msgid "Solid"
+msgstr "Sólido"
+
+msgid "Teal"
+msgstr "Verde-azulado"
+
+msgid "White"
+msgstr "Branco"
+
+msgid "Yellow"
+msgstr "Amarelo"

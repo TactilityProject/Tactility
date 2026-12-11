@@ -667,6 +667,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(thread_free),
     DEFINE_MODULE_SYMBOL(thread_set_name),
     DEFINE_MODULE_SYMBOL(thread_set_stack_size),
+    DEFINE_MODULE_SYMBOL(thread_set_stack_external),
     DEFINE_MODULE_SYMBOL(thread_set_affinity),
     DEFINE_MODULE_SYMBOL(thread_set_main_function),
     DEFINE_MODULE_SYMBOL(thread_set_priority),

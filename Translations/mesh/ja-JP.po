@@ -329,3 +329,15 @@ msgstr "現在"
 
 msgid "Mark all as read"
 msgstr "すべて既読にする"
+
+msgid "Show on map"
+msgstr "地図で表示"
+
+msgid "Share location"
+msgstr "位置情報を共有"
+
+msgid "The location isn't known yet."
+msgstr "位置情報はまだ分かりません。"
+
+msgid "Couldn't send"
+msgstr "送信できませんでした"

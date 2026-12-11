@@ -4,6 +4,7 @@
 #include <driver/i2s_common.h>
 #include <driver/i2s_std.h>
 #include <driver/ledc.h>
+#include <esp_cache.h>
 #include <esp_err.h>
 #include <esp_event.h>
 #include <esp_heap_caps.h>
@@ -16,12 +17,10 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_vfs.h>
-#include <miniz.h>
 #include <nvs_flash.h>
 #include <sys/errno.h>
 
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S31)
-#include <esp_cache.h>
 #include <driver/ppa.h>
 // libgcc provides this float-to-int64 helper, but the toolchain headers don't declare it.
 extern "C" long long __fixsfdi(float value);
@@ -227,17 +226,6 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(i2s_channel_reconfig_std_clock),
     DEFINE_MODULE_SYMBOL(i2s_channel_reconfig_std_slot),
     DEFINE_MODULE_SYMBOL(i2s_channel_reconfig_std_gpio),
-    // miniz.h
-    DEFINE_MODULE_SYMBOL(tinfl_decompress),
-    DEFINE_MODULE_SYMBOL(tinfl_decompress_mem_to_callback),
-    DEFINE_MODULE_SYMBOL(tinfl_decompress_mem_to_mem),
-    DEFINE_MODULE_SYMBOL(tdefl_init),
-    DEFINE_MODULE_SYMBOL(tdefl_compress),
-    DEFINE_MODULE_SYMBOL(tdefl_compress_buffer),
-    DEFINE_MODULE_SYMBOL(tdefl_compress_mem_to_mem),
-    DEFINE_MODULE_SYMBOL(tdefl_compress_mem_to_output),
-    DEFINE_MODULE_SYMBOL(tdefl_get_adler32),
-    DEFINE_MODULE_SYMBOL(tdefl_get_prev_return_status),
     // ledc
     DEFINE_MODULE_SYMBOL(ledc_update_duty),
     DEFINE_MODULE_SYMBOL(ledc_set_freq),
@@ -262,6 +250,8 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(heap_caps_malloc),
     DEFINE_MODULE_SYMBOL(heap_caps_calloc),
     DEFINE_MODULE_SYMBOL(heap_caps_free),
+    // esp_cache.h
+    DEFINE_MODULE_SYMBOL(esp_cache_get_line_size_by_addr),
     // esp_timer.h
     DEFINE_MODULE_SYMBOL(esp_timer_create),
     DEFINE_MODULE_SYMBOL(esp_timer_stop),
@@ -274,6 +264,10 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(ppa_register_client),
     DEFINE_MODULE_SYMBOL(ppa_unregister_client),
     DEFINE_MODULE_SYMBOL(ppa_do_scale_rotate_mirror),
+    DEFINE_MODULE_SYMBOL(ppa_do_blend),
+    DEFINE_MODULE_SYMBOL(ppa_do_fill),
+    DEFINE_MODULE_SYMBOL(ppa_client_register_event_callbacks),
+    DEFINE_MODULE_SYMBOL(ppa_set_rgb2gray_formula),
     // esp_cache.h
     DEFINE_MODULE_SYMBOL(esp_cache_msync),
 #endif

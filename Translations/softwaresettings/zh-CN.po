@@ -39,8 +39,8 @@ msgstr "安装"
 msgid "Update channel"
 msgstr "更新通道"
 
-msgid "Main"
-msgstr "正式版"
+msgid "Stable"
+msgstr "稳定版"
 
 msgid "Beta"
 msgstr "测试版"
@@ -65,6 +65,9 @@ msgstr "重启"
 
 msgid "Develop"
 msgstr "开发版"
+
+msgid "Snapshot"
+msgstr "快照版"
 
 msgid "Up to date"
 msgstr "已是最新版本"
@@ -99,15 +102,6 @@ msgstr "正在准备更新…"
 msgid "This update needs a full install with the web flasher."
 msgstr "此更新需要使用网页刷机工具完整安装。"
 
-msgid "Develop channel"
-msgstr "开发版通道"
-
-msgid "Builds of the develop channel are made from pull requests that aren't finished or tested. They can be unstable or lose your data. Switch to the develop channel?"
-msgstr "开发版通道的构建来自尚未完成或未经测试的拉取请求，可能不稳定或导致数据丢失。要切换到开发版通道吗？"
-
-msgid "Switch"
-msgstr "切换"
-
 msgid "Incompatible update"
 msgstr "不兼容的更新"
 
@@ -117,5 +111,5 @@ msgstr "请从 install.tactilityproject.org 安装此更新"
 msgid "Not available yet"
 msgstr "暂未提供"
 
-msgid "Main builds arrive with the next official release. Use Beta until then."
-msgstr "正式版构建将随下一个正式发布提供。在此之前请使用测试版。"
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "此渠道还没有适用于此设备的构建。在此之前请使用开发版。"

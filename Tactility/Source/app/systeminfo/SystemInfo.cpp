@@ -437,6 +437,17 @@ tt::std::string formatUptime(uint64_t seconds) {
 }
 
 /** A card of rows with a name on the left and the value on the right. It can be selected, so the keys can scroll to it on small displays. */
+/** Where the firmware was built, see tt_build_source */
+::std::string getBuildSource() {
+    if (strncmp(tt_build_source, "pr/", 3) == 0) {
+        return i18n::format(tr("Pull request #{}"), { tt_build_source + 3 });
+    }
+    if (strcmp(tt_build_source, "local") == 0) {
+        return tr("Local build");
+    }
+    return i18n::format(tr("Branch {}"), { tt_build_source });
+}
+
 lv_obj_t* createInfoCard(lv_obj_t* parent, const char* title) {
     auto* titleLabel = lv_label_create(parent);
     lv_label_set_text(titleLabel, title);
@@ -974,6 +985,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         const ::std::string commit(tt_build_git_commit, strnlen(tt_build_git_commit, 7));
         addInfoRow(software_card, tr("Build"), commit.c_str());
     }
+    addInfoRow(software_card, tr("Source"), getBuildSource().c_str());
     {
         const time_t buildTime = static_cast<time_t>(tt_build_timestamp);
         tm local {};

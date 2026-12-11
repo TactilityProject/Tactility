@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Key speed"
+msgstr "Szybkość klawiszy"
+
+msgid "Keys"
+msgstr "Klawisze"
+
+msgid "No trackball device found."
+msgstr "Nie znaleziono trackballa."
+
+msgid "Pointer"
+msgstr "Wskaźnik"
+
+msgid "Pointer speed"
+msgstr "Szybkość wskaźnika"
+
+msgid "Trackball"
+msgstr "Trackball"

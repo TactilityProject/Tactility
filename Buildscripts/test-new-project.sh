@@ -6,7 +6,7 @@ set -euo pipefail
 
 platform="$1"
 root="$(pwd)"
-version="$(cat version.txt)"
+version="$(python3 Buildscripts/build_version.py)"
 project="$root/new-project-module"
 
 rm -rf "$project"
