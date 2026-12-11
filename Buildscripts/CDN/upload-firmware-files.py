@@ -2,10 +2,13 @@ import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import boto3
+from botocore.config import Config
 
 BUCKET = "tactility"
 DEFAULT_KEEP_BUILDS = 2
+UPLOAD_THREADS = 16
 
 SHELL_COLOR_RED = "\033[91m"
 SHELL_COLOR_ORANGE = "\033[93m"
@@ -140,6 +143,9 @@ def clean_up(s3, path: str, version: str, keep: int):
     except Exception as e:
         print_warning(f"Failed to delete the files of older builds: {str(e)}")
 
+def upload_file(s3, path: str, version: str, file_name: str):
+    s3.upload_file(os.path.join(path, file_name), BUCKET, f"firmware/{version}/{file_name}", ExtraArgs=get_upload_args(file_name))
+
 def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: str, cloudflare_token_value: str, index_only: bool, keep_builds: int, cleanup: bool):
     if not os.path.exists(path):
         exit_with_error(f"Path not found: {path}")
@@ -148,31 +154,42 @@ def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: 
         endpoint_url=f"https://{cloudflare_account_id}.r2.cloudflarestorage.com",
         aws_access_key_id=cloudflare_token_name,
         aws_secret_access_key=cloudflare_token_value,
-        region_name="auto"
+        region_name="auto",
+        config=Config(max_pool_connections=UPLOAD_THREADS)
     )
-    # The manifests go last, so a device never finds a manifest that refers to a binary that isn't uploaded yet
-    files_to_upload = sorted(os.listdir(path), key=lambda name: name.endswith(".json"))
+    file_names = sorted(os.listdir(path))
+    if index_only:
+        file_names = [name for name in file_names if name == "index.json"]
     # Only the manifests are replaced. The other files have the build in their name, so an existing file is from the same build.
     try:
         existing = {key for key, _ in list_objects(s3, f"firmware/{version}/")} if not index_only else set()
     except Exception as e:
         exit_with_error(f"Failed to list the existing files: {str(e)}")
-    counter = 1
-    total = len(files_to_upload)
-    for file_name in files_to_upload:
-        if not index_only or file_name == 'index.json':
-            object_path = f"firmware/{version}/{file_name}"
-            if not file_name.endswith(".json") and file_name in existing:
-                print(f"[{counter}/{total}] Skipping {file_name}: {object_path} exists already")
-                counter += 1
-                continue
-            print(f"[{counter}/{total}] Uploading {file_name} to {object_path}")
-            file_path = os.path.join(path, file_name)
-            try:
-                s3.upload_file(file_path, BUCKET, object_path, ExtraArgs=get_upload_args(file_name))
-            except Exception as e:
-                exit_with_error(f"Failed to upload {file_name}: {str(e)}")
+    counter = 0
+    total = len(file_names)
+    binaries = []
+    for file_name in file_names:
+        if file_name.endswith(".json"):
+            continue
+        if file_name in existing:
             counter += 1
+            print(f"[{counter}/{total}] Skipping {file_name}: firmware/{version}/{file_name} exists already")
+        else:
+            binaries.append(file_name)
+    manifests = [name for name in file_names if name.endswith(".json")]
+    # The manifests go after all binaries, so a device never finds a manifest that refers to a binary that isn't uploaded yet
+    for group in (binaries, manifests):
+        with ThreadPoolExecutor(max_workers=UPLOAD_THREADS) as executor:
+            futures = {executor.submit(upload_file, s3, path, version, name): name for name in group}
+            for future in as_completed(futures):
+                file_name = futures[future]
+                try:
+                    future.result()
+                except Exception as e:
+                    executor.shutdown(cancel_futures=True)
+                    exit_with_error(f"Failed to upload {file_name}: {str(e)}")
+                counter += 1
+                print(f"[{counter}/{total}] Uploaded {file_name} to firmware/{version}/{file_name}")
     if cleanup and not index_only:
         clean_up(s3, path, version, keep_builds)
 

@@ -76,6 +76,12 @@ jobs:
             echo "::error::No successful Build Firmware run for $head_sha, the latest commit of pull request #$PULL_REQUEST"
             exit 1
           fi
+          # Firmware artifacts expire sooner than the others: an incomplete set must not replace the published index
+          expired=$(gh api --paginate "repos/$REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts[] | select(.name | startswith("Tactility-")) | select(.expired) | .name')
+          if [ -n "$expired" ]; then
+            echo "::error::The firmware artifacts of run $run_id have expired: push a commit to build pull request #$PULL_REQUEST again"
+            exit 1
+          fi
           echo "Publishing run $run_id of $head_sha"
           echo "sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
@@ -97,6 +103,7 @@ jobs:
         uses: ./.github/actions/publish-firmware
         with:
           cdn_version: snapshot
+          firmware_artifacts_only: true
           run_id: ${{ steps.build.outputs.run_id }}
           github_token: ${{ github.token }}
       # The checkbox is unticked again, so it can publish once more
