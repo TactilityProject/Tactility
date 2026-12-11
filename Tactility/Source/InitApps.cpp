@@ -48,6 +48,7 @@ namespace app {
     namespace appearancesettings { extern const ::AppManifest manifest; }
     namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
+    namespace appdetails { extern const ::AppManifest manifest; }
     namespace soundsettings { extern const ::AppManifest manifest; }
     namespace boot { extern const ::AppManifest manifest; }
     namespace development { extern const ::AppManifest manifest; }
@@ -143,6 +144,7 @@ static void registerInternalApps() {
     app_manager_add(&app::alertdialog::manifest);
     app_manager_add(&app::apphub::manifest);
     app_manager_add(&app::apphubdetails::manifest);
+    app_manager_add(&app::appdetails::manifest);
     if (service::sound::isAvailable()) {
         app_manager_add(&app::soundsettings::manifest);
     }
