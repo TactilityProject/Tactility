@@ -40,6 +40,7 @@ list(APPEND REQUIRES_LIST
     gps-module
     graphics-module
     http-module
+    jpeg-module
     json-stream-module
     localisation-module
     location-module

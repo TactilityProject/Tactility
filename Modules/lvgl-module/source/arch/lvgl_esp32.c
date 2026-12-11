@@ -8,6 +8,7 @@
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
 #include <lvgl/devices/keyboard_private.h>
+#include <jpeg_decoder.h>
 #include <png_decoder.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
@@ -96,6 +97,7 @@ error_t lvgl_arch_start() {
 
     lvgl_lock();
     lvgl_png_decoder_init();
+    lvgl_jpeg_decoder_init();
     lvgl_unlock();
 
     // Must exist before devices/services are attached below, since those can

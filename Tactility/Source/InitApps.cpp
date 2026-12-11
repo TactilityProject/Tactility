@@ -121,8 +121,7 @@ static void setFileExtensions(const char* appId, const char* extensions) {
 
 /** The apps that open files of other apps, such as the Files app, find them by these extensions */
 static void registerFileExtensions() {
-    // Currently only the PNG library is built into Tactility
-    setFileExtensions(app::imageviewer::manifest.id, "png");
+    setFileExtensions(app::imageviewer::manifest.id, "png,jpg,jpeg,svg");
     setFileExtensions(app::terminal::manifest.id, "sh");
     setFileExtensions(app::notes::manifest.id,
         "txt,md,rst,adoc,csv,tsv,log,diff,patch,"

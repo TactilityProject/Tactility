@@ -95,6 +95,14 @@ struct PixelBuffer* pixel_buffer_wrap(void* data, enum DisplayColorFormat format
     return buffer;
 }
 
+struct PixelBuffer* pixel_buffer_adopt(void* data, enum DisplayColorFormat format, int width, int height, size_t stride_bytes) {
+    struct PixelBuffer* buffer = pixel_buffer_wrap(data, format, width, height, stride_bytes);
+    if (buffer != NULL) {
+        buffer->owns_data = true;
+    }
+    return buffer;
+}
+
 void pixel_buffer_free(struct PixelBuffer* buffer) {
     if (buffer == NULL) {
         return;

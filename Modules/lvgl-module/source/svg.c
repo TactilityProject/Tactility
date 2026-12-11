@@ -70,24 +70,89 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
     return draw_buf;
 }
 
-lv_draw_buf_t* lvgl_svg_rasterize_file(const char* path, uint32_t size) {
+/** Reads a whole file, terminated with a zero byte. Free the result with free(). */
+static char* read_file(const char* path, size_t* out_length) {
     FILE* file = fopen(path, "rb");
     if (file == NULL) return NULL;
 
-    lv_draw_buf_t* draw_buf = NULL;
+    char* data = NULL;
     if (fseek(file, 0, SEEK_END) == 0) {
         const long length = ftell(file);
         if (length > 0 && fseek(file, 0, SEEK_SET) == 0) {
-            char* data = malloc((size_t)length);
-            if (data != NULL) {
-                if (fread(data, 1, (size_t)length, file) == (size_t)length) {
-                    draw_buf = lvgl_svg_rasterize_data(data, (size_t)length, size);
-                }
+            data = malloc((size_t)length + 1);
+            if (data != NULL && fread(data, 1, (size_t)length, file) == (size_t)length) {
+                data[length] = '\0';
+                *out_length = (size_t)length;
+            } else {
                 free(data);
+                data = NULL;
             }
         }
     }
     fclose(file);
+    return data;
+}
+
+lv_draw_buf_t* lvgl_svg_rasterize_file(const char* path, uint32_t size) {
+    size_t length = 0;
+    char* data = read_file(path, &length);
+    if (data == NULL) return NULL;
+    lv_draw_buf_t* draw_buf = lvgl_svg_rasterize_data(data, length, size);
+    free(data);
+    return draw_buf;
+}
+
+lv_draw_buf_t* lvgl_svg_rasterize_file_fit(const char* path, uint32_t max_width, uint32_t max_height, float* out_width, float* out_height) {
+    if (max_width == 0 || max_height == 0 || max_width > SVG_MAX_SIZE || max_height > SVG_MAX_SIZE) return NULL;
+
+    size_t length = 0;
+    char* text = read_file(path, &length);
+    if (text == NULL) return NULL;
+    // nanosvg modifies the text it parses
+    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
+    free(text);
+    if (image == NULL) return NULL;
+    if (image->width <= 0.0f || image->height <= 0.0f) {
+        nsvgDelete(image);
+        return NULL;
+    }
+
+    const float scale_x = (float)max_width / image->width;
+    const float scale_y = (float)max_height / image->height;
+    const float scale = scale_x < scale_y ? scale_x : scale_y;
+    uint32_t width = (uint32_t)lroundf(image->width * scale);
+    uint32_t height = (uint32_t)lroundf(image->height * scale);
+    if (width == 0) width = 1;
+    if (height == 0) height = 1;
+
+    NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+    lv_draw_buf_t* draw_buf = lv_draw_buf_create(width, height, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+    if (rasterizer == NULL || draw_buf == NULL) {
+        if (draw_buf != NULL) lv_draw_buf_destroy(draw_buf);
+        if (rasterizer != NULL) nsvgDeleteRasterizer(rasterizer);
+        nsvgDelete(image);
+        return NULL;
+    }
+
+    // Rasterized straight into the draw buffer, which saves a second buffer of the same size
+    const uint32_t stride = draw_buf->header.stride;
+    memset(draw_buf->data, 0, (size_t)stride * height);
+    nsvgRasterize(rasterizer, image, 0.0f, 0.0f, scale, draw_buf->data, (int)width, (int)height, (int)stride);
+
+    // nanosvg outputs RGBA bytes, LVGL's ARGB8888 is BGRA in memory
+    for (uint32_t y = 0; y < height; y++) {
+        uint8_t* pixel = draw_buf->data + (size_t)y * stride;
+        for (uint32_t x = 0; x < width; x++, pixel += 4) {
+            const uint8_t red = pixel[0];
+            pixel[0] = pixel[2];
+            pixel[2] = red;
+        }
+    }
+
+    if (out_width != NULL) *out_width = image->width;
+    if (out_height != NULL) *out_height = image->height;
+    nsvgDeleteRasterizer(rasterizer);
+    nsvgDelete(image);
     return draw_buf;
 }
 

@@ -30,6 +30,18 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
 lv_draw_buf_t* lvgl_svg_rasterize_file(const char* path, uint32_t size);
 
 /**
+ * Rasterizes an SVG file into an ARGB8888 draw buffer with the aspect ratio of the document, as large as fits in max_width x max_height.
+ * Reads the file, so it must not be called on the LVGL thread.
+ * @param[in] path a file system path (not an LVGL drive path)
+ * @param[in] max_width the maximum width in pixels, from 1 to 32767
+ * @param[in] max_height the maximum height in pixels, from 1 to 32767
+ * @param[out] out_width the width of the document in pixels, or NULL
+ * @param[out] out_height the height of the document in pixels, or NULL
+ * @return the draw buffer, to be freed with lv_draw_buf_destroy(), or NULL when the file can't be read or parsed
+ */
+lv_draw_buf_t* lvgl_svg_rasterize_file_fit(const char* path, uint32_t max_width, uint32_t max_height, float* out_width, float* out_height);
+
+/**
  * Rasterizes a colour or a mono variant of an icon, from SVG text.
  * The preferred variant is used when it can be parsed, otherwise the other one.
  * @param[in] colour_data the colour variant, or NULL

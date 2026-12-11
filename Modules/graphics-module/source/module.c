@@ -7,6 +7,7 @@ static const struct ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(pixel_buffer_create),
     DEFINE_MODULE_SYMBOL(pixel_buffer_create_with_policy),
     DEFINE_MODULE_SYMBOL(pixel_buffer_wrap),
+    DEFINE_MODULE_SYMBOL(pixel_buffer_adopt),
     DEFINE_MODULE_SYMBOL(pixel_buffer_free),
     DEFINE_MODULE_SYMBOL(pixel_buffer_get_format),
     DEFINE_MODULE_SYMBOL(pixel_buffer_get_width),
