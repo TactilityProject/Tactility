@@ -19,18 +19,18 @@ Because official releases were rare, everyone was advised to use `beta`. There w
 
 ## Decision
 
-Code moves down through three branches, each published on its own channel. A fourth channel takes builds of pull requests into `main`:
+Code moves down through three branches, each published on its own channel. A fourth channel takes builds of pull requests:
 
 | Branch   | Channel    | Content                                                    |
 |----------|------------|------------------------------------------------------------|
-| (any)    | `snapshot` | Ad-hoc builds of pull requests into `main`, published by hand. |
+| (any)    | `snapshot` | Ad-hoc builds of pull requests, published by hand.         |
 | `main`   | `develop`  | All merged work, including breaking changes.               |
 | `beta`   | `beta`     | The content of `main`, promoted every 1 to 2 weeks.        |
 | `stable` | `stable`   | The content of `beta`, promoted every 1 to 2 weeks.        |
 
 The SDK of `beta` lets app developers update their apps before breaking changes reach `stable`.
 
-`snapshot` takes over the ad-hoc builds of the old `develop` channel: builds of pull requests into `main`, published by hand to test changes on devices before they are merged. Pull requests into `beta` or `stable` aren't published there. The Software app always lists it, and labels it "Snapshot".
+`snapshot` takes over the ad-hoc builds of the old `develop` channel: builds of pull requests into any branch, published by hand to test changes on devices before they are merged. Pull requests from forks aren't published, because the publish scripts of the pull request run with the CDN secrets. The Software app always lists it, and labels it "Snapshot".
 
 Branches are promoted with merge commits. The maintainer decides when to promote, and how long a breaking change stays on `beta` before it is promoted to `stable`.
 

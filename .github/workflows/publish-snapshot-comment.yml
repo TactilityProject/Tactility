@@ -1,5 +1,5 @@
 name: Publish Firmware Snapshot Comment
-# After a successful build of a pull request into main, a comment on the pull request offers to publish it as a snapshot.
+# After a successful build of a pull request, a comment on the pull request offers to publish it as a snapshot.
 # Ticking its checkbox starts publish-snapshot.yml.
 on:
   workflow_run:
@@ -26,10 +26,9 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          # Only pull requests into main are published (ADR 0023)
-          pull_request=$(gh api "repos/$REPOSITORY/pulls?state=open&base=main&head=${REPOSITORY%%/*}:$HEAD_BRANCH" --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
+          pull_request=$(gh api "repos/$REPOSITORY/pulls?state=open&head=${REPOSITORY%%/*}:$HEAD_BRANCH" --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
           if [ -z "$pull_request" ]; then
-            echo "::notice::No open pull request into main for $HEAD_SHA"
+            echo "::notice::No open pull request for $HEAD_SHA"
             exit 0
           fi
           body=$(printf '%s\n' \

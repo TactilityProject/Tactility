@@ -1,5 +1,5 @@
 name: Publish Firmware Snapshot
-# Publishes the firmware of a pull request into main as a snapshot (ADR 0023). Started by ticking the checkbox of the comment that
+# Publishes the firmware of a pull request as a snapshot (ADR 0023). Started by ticking the checkbox of the comment that
 # publish-snapshot-comment.yml posts on the pull request, or by hand from the Actions tab.
 on:
   issue_comment:
@@ -60,12 +60,6 @@ jobs:
         run: |
           head_repository=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.repo.full_name')
           head_sha=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.sha')
-          base_ref=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.base.ref')
-          # Only pull requests into main are published (ADR 0023)
-          if [ "$base_ref" != "main" ]; then
-            echo "::error::Pull request #$PULL_REQUEST targets $base_ref: only pull requests into main are published"
-            exit 1
-          fi
           # The publish scripts of the pull request run with the CDN secrets
           if [ "$head_repository" != "$REPOSITORY" ]; then
             echo "::error::Pull requests from forks are not published"
