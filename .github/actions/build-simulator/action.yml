@@ -50,7 +50,8 @@ runs:
       run: pip install -r Libraries/mbedtls/scripts/driver.requirements.txt
     - name: "Prepare Project"
       shell: bash
-      run: cmake -S ./ -B buildsim
+      # The released simulator keeps its data next to the executable, see "tt simulator"
+      run: cmake -S ./ -B buildsim -DTT_SIM_ROOT_PATH=
     - name: "Build Tests"
       shell: bash
       run: cmake --build buildsim --target Tactility
