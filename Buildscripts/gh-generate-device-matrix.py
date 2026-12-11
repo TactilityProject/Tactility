@@ -8,8 +8,10 @@ DEVICES_DIRECTORY = os.path.join(os.path.dirname(__file__), "..", "Devices")
 IGNORE_LIST = {
     "simulator",
     "linux-desktop",
-    "generic-*",
 }
+
+# The generic devices build the SDKs
+SDK_DEVICE_PATTERN = "generic-*"
 
 
 def is_ignored(device_id):
@@ -41,8 +43,10 @@ def get_board_entries():
         target = properties.get("hardware.target")
         if not target:
             sys.exit(f"ERROR: {properties_path} has no hardware.target property")
-        boards.append({"id": device_id, "arch": target.lower()})
-    return boards
+        kind = "sdk" if fnmatch.fnmatch(device_id, SDK_DEVICE_PATTERN) else "firmware"
+        boards.append({"kind": kind, "id": device_id, "arch": target.lower()})
+    # The SDK builds take longest, so they go first and start in the first wave of jobs
+    return sorted(boards, key=lambda board: board["kind"] != "sdk")
 
 def main():
     matrix_json = json.dumps({"board": get_board_entries()})

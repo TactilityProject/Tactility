@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace simulator {
 
@@ -68,6 +69,9 @@ OrientationOverride loadSelectedOrientation();
 bool saveSelection(size_t profileIndex, OrientationOverride orientation);
 
 void setProcessArguments(char** argv);
+
+/** The absolute path of the executable, or empty when it can't be resolved */
+const std::string& getExecutablePath();
 
 /** Restarts the process. Returns only when that failed. */
 void reboot();

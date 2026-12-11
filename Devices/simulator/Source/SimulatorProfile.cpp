@@ -266,6 +266,10 @@ void setProcessArguments(char** argv) {
     executablePath = resolveExecutablePath(argv[0]);
 }
 
+const std::string& getExecutablePath() {
+    return executablePath;
+}
+
 void reboot() {
     if (processArguments == nullptr) {
         LOG_E(TAG, "Cannot reboot without process arguments");
