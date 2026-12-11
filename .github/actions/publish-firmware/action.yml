@@ -12,21 +12,30 @@ inputs:
     description: A token that can read the artifacts of another run. Needed with run_id.
     required: false
     default: ''
+  firmware_artifacts_only:
+    description: >
+      'true' downloads only the artifacts that are published (the firmwares, simulators and Linux builds) instead of all-artifacts,
+      which is mostly symbols. The separate artifacts are kept for 7 days, so the stable channel, which can wait longer, uses all-artifacts.
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
   steps:
-    - name: 'Download all-artifacts'
+    # With an empty name, download-artifact takes every artifact that matches the pattern
+    - name: 'Download artifacts'
       if: inputs.run_id == ''
       uses: actions/download-artifact@v4
       with:
-        name: 'all-artifacts'
+        name: ${{ inputs.firmware_artifacts_only != 'true' && 'all-artifacts' || '' }}
+        pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
         path: artifacts
-    - name: 'Download all-artifacts of another run'
+    - name: 'Download artifacts of another run'
       if: inputs.run_id != ''
       uses: actions/download-artifact@v4
       with:
-        name: 'all-artifacts'
+        name: ${{ inputs.firmware_artifacts_only != 'true' && 'all-artifacts' || '' }}
+        pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
         path: artifacts
         run-id: ${{ inputs.run_id }}
         github-token: ${{ inputs.github_token }}

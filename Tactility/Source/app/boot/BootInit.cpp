@@ -525,7 +525,13 @@ bool bootInit(TickType_t startTime) {
     }
 
     if (data_storage_missing) {
+#ifdef ESP_PLATFORM
         showMessageAndRebootOrPowerOff(screen, { "Storage not found.", "Insert SD card and reboot." });
+#else
+        char root_path[FILE_MAX_PATH_STRING_LENGTH] = "";
+        paths_get_root_path(root_path, sizeof(root_path));
+        showMessageAndRebootOrPowerOff(screen, { "Storage not found.", std::string("Can't access ") + root_path });
+#endif
         return false;
     }
 

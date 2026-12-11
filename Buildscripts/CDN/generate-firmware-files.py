@@ -384,6 +384,8 @@ def main(in_path: str, out_path: str, version: str):
                 warningMessage=warning_message,
                 infoMessage=info_message
             )))
+    if not device_index.devices:
+        exit_with_error(f"No firmware artifacts found in {in_path}")
     index_file_path = os.path.join(out_path, "index.json")
     with open(index_file_path, "w") as index_file:
         json.dump(asdict(device_index), index_file, indent=2)
