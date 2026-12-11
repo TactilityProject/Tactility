@@ -27,8 +27,8 @@ namespace tt::app::boot {
 constexpr auto* TAG = "BootScreen";
 constexpr int BAND_HEIGHT = 16;
 constexpr uint32_t RIPPLE_DURATION_MS = 1000;
-/** How long the muted logo is shown before the ripple starts moving */
-constexpr uint32_t RIPPLE_START_DELAY_MS = 250;
+/** How long the muted logo is shown before the ripple starts */
+constexpr uint32_t RIPPLE_START_DELAY_MS = 500;
 /** How much the crest of the ripple blends the logo towards white, in percent */
 constexpr int RIPPLE_PEAK_PERCENT = 75;
 /** Colour saturation and brightness of the logo before the ripple reveals it, in percent */
@@ -189,7 +189,10 @@ int32_t BootScreen::rippleMain(void* context) {
         }, {}, !first_frame, last_frame);
         if (first_frame) {
             screen->ripple->firstFrameDrawn = true;
-            delay_millis(RIPPLE_START_DELAY_MS);
+            const auto hold_start = get_millis();
+            while (!screen->ripple->cancel && get_millis() - hold_start < RIPPLE_START_DELAY_MS) {
+                delay_millis(10);
+            }
             start = get_millis();
         }
         first_frame = false;

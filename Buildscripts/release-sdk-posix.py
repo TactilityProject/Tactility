@@ -9,20 +9,27 @@ _shared_spec = importlib.util.spec_from_file_location("release_sdk_shared", os.p
 shared = importlib.util.module_from_spec(_shared_spec)
 _shared_spec.loader.exec_module(shared)
 
-def create_module_cmakelists(module_name):
-    return dedent(f'''
+def create_module_cmakelists(module_name, requires=()):
+    # Headers only: apps resolve the symbols of a module against the Tactility process that loads them
+    content = dedent(f'''
     cmake_minimum_required(VERSION 3.20)
-    add_library({module_name} STATIC IMPORTED)
-    set_target_properties({module_name} PROPERTIES
-        IMPORTED_LOCATION "${{CMAKE_CURRENT_LIST_DIR}}/binary/lib{module_name}.a"
-        INTERFACE_INCLUDE_DIRECTORIES "${{CMAKE_CURRENT_LIST_DIR}}/include"
-    )
+    add_library({module_name} INTERFACE)
+    target_include_directories({module_name} INTERFACE "${{CMAKE_CURRENT_LIST_DIR}}/include")
     ''')
+    if requires:
+        content += f"target_link_libraries({module_name} INTERFACE {' '.join(requires)})\n"
+    # LVGL is only available to apps that require lvgl-module
+    if module_name == 'lvgl-module':
+        content += dedent('''
+        target_include_directories(lvgl-module INTERFACE "${CMAKE_CURRENT_LIST_DIR}/../../Libraries/lvgl/include")
+        target_compile_definitions(lvgl-module INTERFACE LV_LVGL_H_INCLUDE_SIMPLE)
+        ''')
+    return content
 
 def add_module(target_path, module_name, build_path):
     mappings = shared.get_module_mappings(module_name, f'{build_path}/Modules/{module_name}/lib{module_name}.a')
     shared.map_copy(mappings, target_path)
-    cmakelists_content = create_module_cmakelists(module_name)
+    cmakelists_content = create_module_cmakelists(module_name, shared.get_module_sdk_requires(module_name))
     shared.write_module_cmakelists(os.path.join(target_path, f"Modules/{module_name}/CMakeLists.txt"), cmakelists_content)
 
 def main():

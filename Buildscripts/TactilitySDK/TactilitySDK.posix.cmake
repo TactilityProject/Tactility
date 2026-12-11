@@ -19,23 +19,20 @@ macro(tactility_project_post project_name)
     # at compile time - no libraries to link.
     add_library(TactilitySDK INTERFACE)
     target_include_directories(TactilitySDK INTERFACE
-        ${TACTILITY_SDK_PATH}/Modules/app-module/include
-        ${TACTILITY_SDK_PATH}/Modules/binfont-module/include
-        ${TACTILITY_SDK_PATH}/Modules/crypt-module/include
-        ${TACTILITY_SDK_PATH}/Modules/gps-module/include
-        ${TACTILITY_SDK_PATH}/Modules/http-module/include
-        ${TACTILITY_SDK_PATH}/Modules/lvgl-module/include
-        ${TACTILITY_SDK_PATH}/Modules/lvgl-window-manager-module/include
-        ${TACTILITY_SDK_PATH}/Modules/notification-module/include
-        ${TACTILITY_SDK_PATH}/Modules/service-module/include
         ${TACTILITY_SDK_PATH}/Libraries/TactilityKernel/include
         ${TACTILITY_SDK_PATH}/Libraries/TactilityKernel/include-cpp
-        ${TACTILITY_SDK_PATH}/Libraries/lvgl/include
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/include
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix/utils
     )
-    target_compile_definitions(TactilitySDK INTERFACE LV_LVGL_H_INCLUDE_SIMPLE)
+    # Apps require the other modules themselves, see tactility_component_register()
+    target_link_libraries(TactilitySDK INTERFACE app-module)
+    file(GLOB module_cmakelists ${TACTILITY_SDK_PATH}/Modules/*/CMakeLists.txt)
+    foreach(module_cmakelist ${module_cmakelists})
+        get_filename_component(module_dir ${module_cmakelist} DIRECTORY)
+        get_filename_component(module_name ${module_dir} NAME)
+        add_subdirectory(${module_dir} ${CMAKE_BINARY_DIR}/TactilitySDK/${module_name})
+    endforeach()
     # The standard of the firmware. Without it, compilers use their own default: Apple Clang's
     # is C++98, which lacks e.g. std::clamp.
     target_compile_features(TactilitySDK INTERFACE cxx_std_23)
@@ -60,6 +57,12 @@ macro(tactility_component_register)
     # executable"), regardless of whether it has a dynamic-linker segment - verified empirically.
     add_library(${PROJECT_NAME} SHARED ${TT_COMPONENT_SRCS})
     target_link_libraries(${PROJECT_NAME} PRIVATE TactilitySDK)
+    # The ESP-IDF components among them don't exist here
+    foreach(requirement ${TT_COMPONENT_REQUIRES} ${TT_COMPONENT_PRIV_REQUIRES})
+        if (TARGET ${requirement})
+            target_link_libraries(${PROJECT_NAME} PRIVATE ${requirement})
+        endif ()
+    endforeach()
     # The app loader and tt expect ".so", where macOS would name it ".dylib"
     set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON SUFFIX ".so")
     if (TT_COMPONENT_INCLUDE_DIRS)

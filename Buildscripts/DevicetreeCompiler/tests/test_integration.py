@@ -11,9 +11,9 @@ PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 COMPILE_SCRIPT = os.path.join(PROJECT_ROOT, "compile.py")
 TEST_DATA_DIR = os.path.join(SCRIPT_DIR, "data")
 
-def run_compiler(config_path, output_path):
+def run_compiler(config_path, output_path, extra_arguments=()):
     result = subprocess.run(
-        [sys.executable, COMPILE_SCRIPT, config_path, output_path],
+        [sys.executable, COMPILE_SCRIPT, config_path, output_path, *extra_arguments],
         capture_output=True,
         text=True,
         cwd=PROJECT_ROOT,
@@ -391,6 +391,104 @@ def test_compile_missing_config():
         print("PASSED")
         return True
 
+def write_partition_table_config(tmp_dir, fatfs_node, partition_lines):
+    config_dir = os.path.join(tmp_dir, "partition_data")
+    bindings_dir = os.path.join(config_dir, "bindings")
+    os.makedirs(bindings_dir)
+
+    with open(os.path.join(config_dir, "module.yaml"), "w") as f:
+        f.write("dts: test.dts\nbindings: bindings")
+
+    with open(os.path.join(config_dir, "test.dts"), "w") as f:
+        f.write(f"""/dts-v1/;
+
+/ {{
+    compatible = "test,root";
+    model = "Test Model";
+
+    {fatfs_node}
+}};
+""")
+
+    with open(os.path.join(bindings_dir, "test,root.yaml"), "w") as f:
+        f.write("description: Test root binding\ncompatible: \"test,root\"\nproperties:\n  model:\n    type: string\n")
+
+    with open(os.path.join(bindings_dir, "espressif,esp32-flash-fatfs.yaml"), "w") as f:
+        f.write("description: Test flash FAT binding\ncompatible: \"espressif,esp32-flash-fatfs\"\nproperties:\n"
+                "  partition-label:\n    type: string\n  mount-path:\n    type: string\n")
+
+    csv_path = os.path.join(tmp_dir, "partitions.csv")
+    with open(csv_path, "w") as f:
+        f.write("# Name, Type, SubType, Offset, Size, Flags\nnvs, data, nvs, , 0x6000,\nfactory, app, factory, , 0x100000,\n")
+        f.write(partition_lines)
+
+    return config_dir, csv_path
+
+FATFS_NODE = """flash_fatfs0 {
+        compatible = "espressif,esp32-flash-fatfs";
+        partition-label = "data";
+        mount-path = "/data";
+    };"""
+
+DISABLED_FATFS_NODE = """flash_fatfs0 {
+        compatible = "espressif,esp32-flash-fatfs";
+        status = "disabled";
+        partition-label = "data";
+        mount-path = "/data";
+    };"""
+
+def run_partition_table_case(fatfs_node, partition_lines):
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        config_dir, csv_path = write_partition_table_config(tmp_dir, fatfs_node, partition_lines)
+        output_dir = os.path.join(tmp_dir, "output")
+        os.makedirs(output_dir)
+        return run_compiler(config_dir, output_dir, [f"--partition-table={csv_path}"])
+
+def test_partition_table_matching_succeeds():
+    print("Running test_partition_table_matching_succeeds...")
+    result = run_partition_table_case(FATFS_NODE, "data, data, fat, , 1000k,\n")
+    if result.returncode != 0:
+        print(f"FAILED: Compilation should have succeeded: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_partition_table_numeric_type_succeeds():
+    print("Running test_partition_table_numeric_type_succeeds...")
+    result = run_partition_table_case(FATFS_NODE, "data, 0x01, 0x81, , 1000k,\n")
+    if result.returncode != 0:
+        print(f"FAILED: Compilation should have succeeded: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_partition_table_missing_partition_fails():
+    print("Running test_partition_table_missing_partition_fails...")
+    result = run_partition_table_case(FATFS_NODE, "")
+    if result.returncode == 0 or "is not a FAT partition" not in result.stdout:
+        print(f"FAILED: Expected a missing partition error, got: {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_partition_table_unused_partition_fails():
+    print("Running test_partition_table_unused_partition_fails...")
+    result = run_partition_table_case("", "data, data, fat, , 1000k,\n")
+    if result.returncode == 0 or "has no espressif,esp32-flash-fatfs node" not in result.stdout:
+        print(f"FAILED: Expected an unused partition error, got: {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_partition_table_ignores_disabled_node():
+    print("Running test_partition_table_ignores_disabled_node...")
+    result = run_partition_table_case(DISABLED_FATFS_NODE, "")
+    if result.returncode != 0:
+        print(f"FAILED: Compilation should have succeeded: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
 if __name__ == "__main__":
     tests = [
         test_compile_success,
@@ -404,7 +502,12 @@ if __name__ == "__main__":
         test_array_property_generates_static_array_and_length,
         test_array_property_defaults_to_null_when_absent,
         test_reg_is_address_without_unit_address,
-        test_unit_address_mismatch_warns
+        test_unit_address_mismatch_warns,
+        test_partition_table_matching_succeeds,
+        test_partition_table_numeric_type_succeeds,
+        test_partition_table_missing_partition_fails,
+        test_partition_table_unused_partition_fails,
+        test_partition_table_ignores_disabled_node
     ]
     
     failed = 0

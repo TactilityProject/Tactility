@@ -21,7 +21,6 @@ ninja -C buildsim              # build firmware + tests
 
 ```bash
 python device.py <device-id>   # generate sdkconfig for device (e.g. lilygo-tdeck)
-python device.py <device-id> --dev  # dev mode: force 4MB partition table
 idf.py build                   # build firmware
 idf.py flash monitor            # flash and monitor
 ```

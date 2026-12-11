@@ -152,7 +152,7 @@ int32_t radioThread(void* context) {
 
     mutex_lock(&radio->mutex);
     const int32_t channel = radio->channel;
-    const int32_t power = radio->power;
+    [[maybe_unused]] const int32_t power = radio->power;
     mutex_unlock(&radio->mutex);
 
     // The same settings as MeshCore's ESP-NOW transport: a station with the long range protocol, unencrypted broadcasts

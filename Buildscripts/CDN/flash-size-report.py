@@ -32,12 +32,6 @@ def read_properties_file(path: str) -> dict:
                 properties[key.strip()] = value.strip()
     return properties
 
-def uses_data_partition(properties: dict) -> bool:
-    path = properties.get("storage.path")
-    if path is None:
-        return properties.get("storage.userDataLocation") == "Internal"
-    return path == "/data"
-
 def parse_size(text: str) -> int:
     text = text.strip().lower()
     if text.endswith("k"):
@@ -63,8 +57,8 @@ def read_app_partition_size(csv_path: str) -> int:
 
 def get_partition_csv(properties: dict) -> str:
     flash_size = properties["hardware.flashSize"].removesuffix("MB")
-    variant = "no-sd" if uses_data_partition(properties) else "with-sd"
-    return f"partitions-{flash_size}mb-{variant}.csv"
+    layout = properties.get("hardware.partitionLayout", "app")
+    return f"partitions-{flash_size}mb-{layout}.csv"
 
 def format_bytes(value: int) -> str:
     return f"{value:,}"

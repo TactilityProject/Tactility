@@ -194,13 +194,38 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     endif ()
 
     if (NOT DEFINED TACTILITY_SKIP_SPIFFS)
-        # Read-write (only when user data lives on the internal flash partition)
-        if (CONFIG_TT_ROOT_PATH STREQUAL "/data")
-            # The partition starts empty. Data/data is the folder of the simulator and must not end up in the image.
-            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/data_image")
-            fatfs_create_spiflash_image(data "${CMAKE_BINARY_DIR}/data_image" FLASH_IN_PROJECT PRESERVE_TIME)
-        endif ()
+        # Every FAT partition of the partition table starts empty.
+        # Data/data is the folder of the simulator and must not end up in an image.
+        # ESP-IDF accepts a type and subtype by name or by number, as does Buildscripts/DevicetreeCompiler/source/partition_table.py
+        set(TT_DATA_PARTITION_TYPES data 1 0x1 0x01)
+        set(TT_FAT_PARTITION_SUBTYPES fat 129 0x81)
+        file(STRINGS "${PARTITION_CSV_PATH}" PARTITION_LINES)
+        foreach (partition_line IN LISTS PARTITION_LINES)
+            string(STRIP "${partition_line}" partition_line)
+            if (partition_line STREQUAL "" OR partition_line MATCHES "^#")
+                continue ()
+            endif ()
+            string(REPLACE "," ";" partition_columns "${partition_line}")
+            list(LENGTH partition_columns partition_column_count)
+            if (partition_column_count LESS 3)
+                continue ()
+            endif ()
+            list(GET partition_columns 0 fat_partition)
+            list(GET partition_columns 1 partition_type)
+            list(GET partition_columns 2 partition_subtype)
+            string(STRIP "${fat_partition}" fat_partition)
+            string(STRIP "${partition_type}" partition_type)
+            string(STRIP "${partition_subtype}" partition_subtype)
+            string(TOLOWER "${partition_type}" partition_type)
+            string(TOLOWER "${partition_subtype}" partition_subtype)
+            if (partition_type IN_LIST TT_DATA_PARTITION_TYPES AND partition_subtype IN_LIST TT_FAT_PARTITION_SUBTYPES)
+                file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/${fat_partition}_image")
+                fatfs_create_spiflash_image(${fat_partition} "${CMAKE_BINARY_DIR}/${fat_partition}_image" FLASH_IN_PROJECT PRESERVE_TIME)
+            endif ()
+        endforeach ()
     endif ()
+
+    set(DEVICETREE_ARGUMENTS "--partition-table=${PARTITION_CSV_PATH}")
 else ()
     list(APPEND TACTILITY_REQUIRES_LIST
         SDL2::SDL2-static
@@ -230,7 +255,7 @@ endif ()
 # enumerate. BYPRODUCTS still wires a proper dependency for the sources that consume the output.
 add_custom_target(Generated ALL
     COMMAND python "${CMAKE_SOURCE_DIR}/Buildscripts/DevicetreeCompiler/compile.py"
-        "${DEVICETREE_LOCATION}" "${GENERATED_DIR}"
+        "${DEVICETREE_LOCATION}" "${GENERATED_DIR}" ${DEVICETREE_ARGUMENTS}
     BYPRODUCTS "${GENERATED_DIR}/devicetree.c" "${GENERATED_DIR}/devicetree.h"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Generating devicetree source files..."

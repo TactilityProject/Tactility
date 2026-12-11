@@ -11,11 +11,13 @@ on:
 permissions: read-all
 
 # Builds of beta and stable run one at a time, so each sees the tags of the one before (see Buildscripts/ci-version.py)
+# A new push to a pull request cancels its running build. Promotions are left out, so their commits aren't marked as cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable') && github.ref || github.run_id }}
-  cancel-in-progress: false
-  # Every push to beta and stable is published, so pending runs wait instead of replacing each other
-  queue: max
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable') && github.ref || (github.event_name == 'pull_request' && !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))) && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable')) }}
+  # Every push to beta and stable is published, so pending runs wait instead of replacing each other.
+  # queue: max can't be combined with cancel-in-progress, so pull requests use the default (single).
+  queue: ${{ (github.event_name == 'pull_request' && !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))) && 'single' || 'max' }}
 
 jobs:
   # Promotions (pull requests from main into beta and from beta into stable) are skipped. The push of the head branch already ran them on the same commit, and cancelling them would mark that commit as cancelled.
@@ -37,7 +39,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: python3 Buildscripts/ci-version.py "$EVENT_NAME" "$REF" >> "$GITHUB_OUTPUT"
-  BuildSdkPosix:
+  # The SDK and the simulator of a platform share the build folder (buildsim), so the libraries are built once.
+  # The simulators are published with the SDK of their version (see "tt simulator"), so they are named like the SDK platforms.
+  BuildPosix:
     needs: [ Version ]
     env:
       TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
@@ -45,41 +49,27 @@ jobs:
     strategy:
       matrix:
         target: [
-          { runner: ubuntu-latest, cross_platform: '' },
-          { runner: ubuntu-latest, cross_platform: linux-aarch64 },
-          { runner: macos-latest, cross_platform: '' },
+          { runner: ubuntu-24.04, cross_platform: '', simulator: true, os_name: linux, architecture: x86_64 },
+          { runner: ubuntu-latest, cross_platform: linux-aarch64, simulator: false },
+          { runner: macos-latest, cross_platform: '', simulator: true, os_name: macos, architecture: arm64 },
         ]
     runs-on: ${{ matrix.target.runner }}
     steps:
       - uses: actions/checkout@v6
         with:
+          submodules: recursive
           persist-credentials: false
-      - name: "Build SDK"
-        uses: ./.github/actions/build-sdk-posix
-        with:
-          cross_platform: ${{ matrix.target.cross_platform }}
-  # The simulators are published with the SDK of their version (see "tt simulator"), so they are named like the SDK platforms
-  BuildSimulator:
-    needs: [ Version ]
-    env:
-      TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
-      TT_RELEASE_SOURCE: ${{ needs.Version.outputs.source }}
-    strategy:
-      matrix:
-        target: [
-          { runner: ubuntu-24.04, os_name: linux, architecture: x86_64 },
-          { runner: macos-latest, os_name: macos, architecture: arm64 },
-        ]
-    runs-on: ${{ matrix.target.runner }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # Before the SDK: it installs the SDL dependencies, which SDL detects when buildsim is configured
       - name: "Build Simulator"
+        if: ${{ matrix.target.simulator }}
         uses: ./.github/actions/build-simulator
         with:
           os_name: ${{ matrix.target.os_name }}
           architecture: ${{ matrix.target.architecture }}
+      - name: "Build SDK"
+        uses: ./.github/actions/build-sdk-posix
+        with:
+          cross_platform: ${{ matrix.target.cross_platform }}
   BuildLinuxDesktop:
     needs: [ Version ]
     env:
@@ -195,7 +185,7 @@ jobs:
           arch: ${{ matrix.board.arch }}
   BundleArtifacts:
     runs-on: ubuntu-latest
-    needs: [ BuildEsp32, BuildLinuxDesktop, BuildSdkPosix, BuildSimulator, BuildTools, BuildTt ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt ]
     if: |
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable')) ||
       github.event_name == 'pull_request'
@@ -315,6 +305,34 @@ jobs:
         uses: ./.github/actions/publish-firmware
         with:
           cdn_version: stable
+  # A GitHub release with the changes since the previous stable release, once the stable firmware is published
+  CreateReleaseGithub:
+    runs-on: ubuntu-latest
+    needs: [ PublishFirmwareStable, Version ]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/stable')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: "Release notes"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ needs.Version.outputs.tag }}
+        # The previous published stable release, so the notes don't start at the last beta or at a tag whose release was never approved
+        run: |
+          previous=$(gh api --paginate "repos/$REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | sort -V | tail -n 1)
+          if [ -n "$previous" ]; then
+            gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -f previous_tag_name="$previous" --jq .body > release-notes.md
+          else
+            gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > release-notes.md
+          fi
+      - name: "Create release"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.Version.outputs.tag }}
+          body_path: release-notes.md
+          make_latest: true
   # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:
     runs-on: ubuntu-latest
