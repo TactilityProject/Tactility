@@ -122,7 +122,8 @@ runs:
       with:
         name: Tactility-${{ inputs.board_id }}
         path: release/Tactility-${{ inputs.board_id }}
-        retention-days: 7
+        # A stable build waits for an approval until the apps are published (ADR 0023)
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}
     - name: 'Upload Artifact: Release symbols'
       uses: actions/upload-artifact@v4
       with:
