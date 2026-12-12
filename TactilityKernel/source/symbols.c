@@ -72,6 +72,7 @@
 #include <tactility/system_event.h>
 #include <tactility/system_restart.h>
 #include <tactility/system_time.h>
+#include <tactility/utf8.h>
 #include <tactility/wifi_auto_scan.h>
 
 #ifndef ESP_PLATFORM
@@ -779,6 +780,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(radio_settings_load_region),
     DEFINE_MODULE_SYMBOL(radio_settings_save_region),
     DEFINE_MODULE_SYMBOL(radio_settings_apply_region),
+    // utf8
+    DEFINE_MODULE_SYMBOL(utf8_next),
     // terminator
     MODULE_SYMBOL_TERMINATOR,
 };

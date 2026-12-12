@@ -23,7 +23,7 @@ The crash screen itself only shows the QR code and a prompt, so it still fits sm
 - Radios (Wi-Fi, Bluetooth, mesh) aren't enabled automatically. The user can still enable them.
 - Wi-Fi provisioning files aren't imported.
 - The kernel modules of apps aren't loaded, also not when an app is installed.
-- Boot does as little as possible: the default launcher and no auto-start app. Boot scripts and the custom boot logo are already skipped after any crash.
+- Boot does as little as possible: the default launcher, no auto-start app and no boot scripts. Boot scripts and the custom boot logo are also skipped after any crash.
 - A sticky notification tells the user that safe mode is active, until the restart.
 
 Code that enables a radio or loads external code when the system starts checks `safe_mode_is_active()` and skips that work.

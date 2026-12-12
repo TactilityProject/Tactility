@@ -36,9 +36,9 @@ class BootScreen {
     /** Second hardware frame buffer, kept in sync with target */
     PixelBuffer* secondFrameBuffer = nullptr;
     int bandHeight = 0;
-    /** Monospace font, loaded on the first show() with text */
+    /** Text font, loaded on the first show() with text */
     BinFont* textFont = nullptr;
-    /** Font of the language pack, for the characters that the monospace font lacks. Loaded on the first show() with such text. */
+    /** Font of the language pack, for the characters that the text font lacks. Loaded on the first show() with such text. */
     BinFont* languageFont = nullptr;
     bool languageFontLoaded = false;
 
@@ -118,6 +118,12 @@ public:
      */
     void showQrCode(int moduleCount, const std::function<bool(int x, int y)>& isModuleSet, const std::vector<std::string>& lines);
 };
+
+/**
+ * Translates a text of the boot screen, like tr(). Mark the text with tr_noop() for the extraction tool.
+ * @return the translation, or @a text when the boot screen can't show it because the font of the language pack isn't available
+ */
+const char* bootTr(const char* text);
 
 /**
  * @param[in] keyPrompt the prompt when a keyboard is available, e.g. "Press any key to reboot"

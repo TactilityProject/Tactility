@@ -2,6 +2,9 @@
 #include <binfont/render.h>
 
 #include <tactility/memory.h>
+#include <tactility/utf8.h>
+
+#include <cstring>
 
 namespace {
 
@@ -53,37 +56,36 @@ void draw_glyph(PixelBuffer* buffer, int x, int baselineY, BinFont* font, const 
     memory_free(allocated);
 }
 
-/** Decodes one UTF-8 codepoint and advances text. Invalid sequences decode as U+FFFD. */
-uint32_t next_codepoint(const char*& text) {
-    const auto* bytes = reinterpret_cast<const uint8_t*>(text);
-    const uint8_t lead = bytes[0];
-    int length;
-    uint32_t codepoint;
-    if (lead < 0x80) {
-        length = 1;
-        codepoint = lead;
-    } else if ((lead & 0xE0) == 0xC0) {
-        length = 2;
-        codepoint = lead & 0x1FU;
-    } else if ((lead & 0xF0) == 0xE0) {
-        length = 3;
-        codepoint = lead & 0x0FU;
-    } else if ((lead & 0xF8) == 0xF0) {
-        length = 4;
-        codepoint = lead & 0x07U;
-    } else {
-        text++;
-        return 0xFFFD;
-    }
-    for (int i = 1; i < length; i++) {
-        if ((bytes[i] & 0xC0) != 0x80) {
-            text += i;
-            return 0xFFFD;
+/**
+ * Calls @a visit with every glyph of @a text and its pen position in 1/16 pixels, applying kerning.
+ * @return the total advance in 1/16 pixels
+ */
+template <typename Visit>
+int32_t for_each_glyph(BinFont* font, const char* text, Visit visit) {
+    // When the file can't be kept open, every glyph lookup opens it by itself
+    const bool session = binfont_begin(font) == ERROR_NONE;
+    const char* end = text + strlen(text);
+    int32_t pen_x16 = 0;
+    uint32_t previous_glyph_id = 0;
+    while (text < end) {
+        uint32_t codepoint;
+        utf8_next(&text, end, &codepoint);
+        BinFontGlyph glyph;
+        if (!binfont_get_glyph(font, codepoint, &glyph)) {
+            previous_glyph_id = 0;
+            continue;
         }
-        codepoint = (codepoint << 6) | (bytes[i] & 0x3FU);
+        if (previous_glyph_id != 0) {
+            pen_x16 += binfont_get_kerning_x16(font, previous_glyph_id, glyph.glyph_id);
+        }
+        visit(glyph, pen_x16);
+        pen_x16 += static_cast<int32_t>(glyph.advance_x16);
+        previous_glyph_id = glyph.glyph_id;
     }
-    text += length;
-    return codepoint;
+    if (session) {
+        binfont_end(font);
+    }
+    return pen_x16;
 }
 
 } // namespace
@@ -100,27 +102,14 @@ int binfont_draw_glyph_rgb565(PixelBuffer* buffer, int x, int baseline_y, BinFon
 }
 
 int binfont_draw_text_rgb565(PixelBuffer* buffer, int x, int baseline_y, BinFont* font, const char* text, uint16_t color, PixelBufferConversion conversion) {
-    // When the file can't be kept open, every glyph lookup opens it by itself
-    const bool session = binfont_begin(font) == ERROR_NONE;
-    int32_t pen_x16 = 0;
-    uint32_t previous_glyph_id = 0;
-    while (*text != '\0') {
-        BinFontGlyph glyph;
-        if (!binfont_get_glyph(font, next_codepoint(text), &glyph)) {
-            previous_glyph_id = 0;
-            continue;
-        }
-        if (previous_glyph_id != 0) {
-            pen_x16 += binfont_get_kerning_x16(font, previous_glyph_id, glyph.glyph_id);
-        }
+    const int32_t width_x16 = for_each_glyph(font, text, [&](const BinFontGlyph& glyph, int32_t pen_x16) {
         draw_glyph(buffer, x + ((pen_x16 + 8) >> 4), baseline_y, font, glyph, color, conversion);
-        pen_x16 += static_cast<int32_t>(glyph.advance_x16);
-        previous_glyph_id = glyph.glyph_id;
-    }
-    if (session) {
-        binfont_end(font);
-    }
-    return (pen_x16 + 8) >> 4;
+    });
+    return (width_x16 + 8) >> 4;
+}
+
+int32_t binfont_measure_text_x16(BinFont* font, const char* text) {
+    return for_each_glyph(font, text, [](const BinFontGlyph&, int32_t) {});
 }
 
 }

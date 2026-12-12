@@ -368,7 +368,7 @@ void showMessageAndRebootOrPowerOff(BootScreen& screen, const std::vector<std::s
     LOG_I(TAG, "Power off supported: %d", static_cast<int>(power_off_supported));
     if (!power_off_supported) {
         auto with_prompt = lines;
-        with_prompt.push_back(getInputPrompt(tr("Press any key to reboot"), tr("Touch the screen to reboot")));
+        with_prompt.push_back(getInputPrompt(bootTr(tr_noop("Press any key to reboot")), bootTr(tr_noop("Touch the screen to reboot"))));
         screen.show({}, with_prompt);
         waitForInput();
         reboot();
@@ -385,7 +385,7 @@ void showMessageAndRebootOrPowerOff(BootScreen& screen, const std::vector<std::s
         }
         LOG_E(TAG, "Power off failed");
         message = lines;
-        message.push_back(tr("Power off failed."));
+        message.push_back(bootTr(tr_noop("Power off failed.")));
     }
     reboot();
 }
@@ -416,14 +416,14 @@ constexpr size_t BOOT_MENU_INPUT_WINDOW_MS = 1000;
 bool chooseBootMode(BootScreen& screen, bool bootLoop, bool menuRequested, const std::string& culprit) {
     std::vector<std::string> lines;
     if (!culprit.empty()) {
-        lines.push_back(i18n::format(tr("{} crashed"), { culprit }));
+        lines.push_back(i18n::format(bootTr(tr_noop("{} crashed")), { culprit }));
     } else if (bootLoop) {
-        lines.push_back(tr("The system crashed repeatedly"));
+        lines.push_back(bootTr(tr_noop("The system crashed repeatedly")));
     } else if (!menuRequested) {
         return false;
     }
-    lines.push_back(tr("Select boot mode"));
-    if (waitForChoice(screen, {}, lines, { tr("Normal"), tr("Safe mode") }, 0) == 1) {
+    lines.push_back(bootTr(tr_noop("Select boot mode")));
+    if (waitForChoice(screen, {}, lines, { bootTr(tr_noop("Normal")), bootTr(tr_noop("Safe mode")) }, 0) == 1) {
         LOG_W(TAG, "Booting in safe mode");
         safe_mode_set_active(true);
     }
@@ -576,14 +576,14 @@ bool bootInit(TickType_t startTime) {
             break;
         case UsbBootResult::Started:
 #ifdef ESP_PLATFORM
-            screen.show(getUsbLogo(screen), { getInputPrompt(tr("Press any key to return to the OS"), tr("Touch the screen to return to the OS")) });
+            screen.show(getUsbLogo(screen), { getInputPrompt(bootTr(tr_noop("Press any key to return to the OS")), bootTr(tr_noop("Touch the screen to return to the OS"))) });
             waitForInput();
             hal::usb::stop();
             esp_restart();
 #endif
             return false;
         case UsbBootResult::Failed:
-            screen.show({}, { tr("Failed to start USB mass storage:"), hal::usb::getLastError(), getInputPrompt(tr("Press any key to reboot"), tr("Touch the screen to reboot")) });
+            screen.show({}, { bootTr(tr_noop("Failed to start USB mass storage:")), hal::usb::getLastError(), getInputPrompt(bootTr(tr_noop("Press any key to reboot")), bootTr(tr_noop("Touch the screen to reboot"))) });
             waitForInputAndReboot();
             return false;
     }
@@ -598,11 +598,11 @@ bool bootInit(TickType_t startTime) {
 
     if (data_storage_missing) {
 #ifdef ESP_PLATFORM
-        showMessageAndRebootOrPowerOff(screen, { tr("Storage not found."), tr("Insert SD card and reboot.") });
+        showMessageAndRebootOrPowerOff(screen, { bootTr(tr_noop("Storage not found.")), bootTr(tr_noop("Insert SD card and reboot.")) });
 #else
         char root_path[FILE_MAX_PATH_STRING_LENGTH] = "";
         paths_get_root_path(root_path, sizeof(root_path));
-        showMessageAndRebootOrPowerOff(screen, { tr("Storage not found."), i18n::format(tr("Can't access {}"), { root_path }) });
+        showMessageAndRebootOrPowerOff(screen, { bootTr(tr_noop("Storage not found.")), i18n::format(bootTr(tr_noop("Can't access {}")), { root_path }) });
 #endif
         return false;
     }
@@ -615,6 +615,8 @@ bool bootInit(TickType_t startTime) {
 #endif
     if (crashed) {
         LOG_W(TAG, "Skipping boot scripts after a crash");
+    } else if (safe_mode_is_active()) {
+        LOG_W(TAG, "Safe mode: skipping boot scripts");
     } else {
         runBootScripts();
     }

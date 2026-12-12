@@ -94,7 +94,7 @@ static void recordCulprit(const panic_info_t* panicInfo) {
         .next_pc = static_cast<uint32_t>(exc_frame->a0),
         .exc_frame = exc_frame
     };
-    if (findCulprit(esp_cpu_process_stack_pc(frame.pc))) {
+    if (findCulprit(esp_cpu_process_stack_pc(frame.pc)) || !esp_stack_ptr_is_sane(frame.sp)) {
         return;
     }
     for (int i = 0; i < CRASH_DATA_CALLSTACK_LIMIT && frame.next_pc != 0; i++) {

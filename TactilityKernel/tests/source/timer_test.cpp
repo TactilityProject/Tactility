@@ -117,7 +117,10 @@ TEST_CASE("timer_set_interval_from_callback should change the period of a period
 
     CHECK_EQ(timer_start(context.timer), ERROR_NONE);
     delay_millis(100);
-    CHECK_EQ(context.call_count.load(), 1);
+    // A late first callback can be followed by catch-up callbacks before the new period applies.
+    // At the old period of 5 ticks, there would be about 20.
+    CHECK_GE(context.call_count.load(), 1);
+    CHECK_LE(context.call_count.load(), 3);
 
     timer_stop(context.timer);
     timer_free(context.timer);

@@ -123,16 +123,16 @@ void showCrashScreen(boot::BootScreen& screen) {
     const auto& crash_data = getRtcCrashData();
     writeCrashLogFile(crash_data);
 
-    std::string prompt = boot::getInputPrompt(tr("Press any key to continue"), tr("Touch the screen to continue"));
+    std::string prompt = boot::getInputPrompt(boot::bootTr(tr_noop("Press any key to continue")), boot::bootTr(tr_noop("Touch the screen to continue")));
     const bool has_input = !prompt.empty();
     if (!has_input) {
-        prompt = tr("Restart device");
+        prompt = boot::bootTr(tr_noop("Restart device"));
     }
     // Without a callstack, there's nothing worth reporting through the QR code
     if (crash_data.callstackLength == 0) {
-        std::vector<std::string> lines = { tr("Oops! We've crashed ...") };
+        std::vector<std::string> lines = { boot::bootTr(tr_noop("Oops! We've crashed ...")) };
         if (crash_data.cause != CrashCause::Unknown) {
-            lines.push_back(i18n::format(tr("Only the cause is known: {}"), { crashCauseToString(crash_data.cause) }));
+            lines.push_back(i18n::format(boot::bootTr(tr_noop("Only the cause is known: {}")), { crashCauseToString(crash_data.cause) }));
         }
         lines.push_back(prompt);
         screen.show({}, lines);
@@ -140,7 +140,7 @@ void showCrashScreen(boot::BootScreen& screen) {
         return;
     }
 
-    const std::vector<std::string> lines = { tr("Oops! We've crashed ..."), prompt };
+    const std::vector<std::string> lines = { boot::bootTr(tr_noop("Oops! We've crashed ...")), prompt };
 
     // The QR code links to a page that shows the crash details
     const std::string url = getUrlFromCrashData(crash_data);

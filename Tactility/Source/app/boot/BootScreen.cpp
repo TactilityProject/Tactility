@@ -15,6 +15,7 @@
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/log.h>
+#include <tactility/utf8.h>
 #include <tactility/Memory.hpp>
 #include <tactility/time.h>
 
@@ -62,35 +63,28 @@ uint32_t reveal(uint32_t value, uint32_t luma, int percent) {
 /** Decodes UTF-8, with U+FFFD for invalid sequences */
 std::u32string decodeUtf8(const std::string& text) {
     std::u32string output;
-    const auto* bytes = reinterpret_cast<const uint8_t*>(text.data());
-    size_t index = 0;
-    while (index < text.size()) {
-        const uint8_t first = bytes[index];
-        const size_t length = first < 0x80 ? 1 : (first >> 5) == 0x6 ? 2 : (first >> 4) == 0xE ? 3 : (first >> 3) == 0x1E ? 4 : 0;
-        if (length == 0 || index + length > text.size()) {
-            output.push_back(U'\uFFFD');
-            index++;
-            continue;
-        }
-        char32_t codepoint = length == 1 ? first : first & (0xFF >> (length + 1));
-        size_t i = 1;
-        for (; i < length && (bytes[index + i] & 0xC0) == 0x80; i++) {
-            codepoint = (codepoint << 6) | (bytes[index + i] & 0x3F);
-        }
-        output.push_back(i == length ? codepoint : U'\uFFFD');
-        index += i;
+    const char* position = text.data();
+    const char* end = text.data() + text.size();
+    while (position < end) {
+        uint32_t codepoint;
+        utf8_next(&position, end, &codepoint);
+        output.push_back(codepoint);
     }
     return output;
 }
 
-/** Splits text into lines of at most maxCells cells, breaking at spaces where possible */
-void wrapLine(const std::u32string& text, int maxCells, const std::function<int(char32_t)>& getCells, std::vector<std::u32string>& output) {
+/** Splits text into lines of at most maxWidth, breaking at spaces where possible */
+void wrapLine(const std::u32string& text, int maxWidth, const std::function<int(char32_t)>& getWidth, std::vector<std::u32string>& output) {
+    if (text.empty()) {
+        output.emplace_back();
+        return;
+    }
     size_t start = 0;
     while (start < text.size()) {
-        int cells = 0;
+        int width = 0;
         size_t end = start;
-        while (end < text.size() && (end == start || cells + getCells(text[end]) <= maxCells)) {
-            cells += getCells(text[end]);
+        while (end < text.size() && (end == start || width + getWidth(text[end]) <= maxWidth)) {
+            width += getWidth(text[end]);
             end++;
         }
         if (end == text.size()) {
@@ -398,7 +392,7 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
 
     // Layout in logical (rotated) coordinates: the image with text below it, centered as a whole
     if (!lines.empty() && textFont == nullptr) {
-        textFont = lvgl::loadMonoFont();
+        textFont = lvgl::loadBootTextFont();
         if (textFont == nullptr) {
             LOG_E(TAG, "Failed to load font, text is not shown");
         }
@@ -423,24 +417,49 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
         metrics.ascent = std::max(metrics.ascent, language_metrics.ascent);
         metrics.line_height = static_cast<uint16_t>(metrics.ascent + descent);
     }
-    const int character_width = has_font ? std::max(1, static_cast<int>((reference.advance_x16 + 8) >> 4)) : 1;
     const int line_height = has_font ? metrics.line_height : 0;
     const int logical_width = logicalWidth();
     const int logical_height = logicalHeight();
-    // Characters take whole cells of the monospace font, so wide characters (e.g. CJK) take two
-    const auto get_cells = [this, character_width](char32_t codepoint) {
+    // In 1/16 pixels
+    const auto get_advance = [this](char32_t codepoint) {
         BinFontGlyph glyph;
-        if (codepoint < 0x80 || findGlyph(codepoint, glyph) == nullptr) {
-            return 1;
-        }
-        const int advance = static_cast<int>((glyph.advance_x16 + 8) >> 4);
-        return std::max(1, (advance + character_width - 1) / character_width);
+        return findGlyph(codepoint, glyph) != nullptr ? static_cast<int>(glyph.advance_x16) : 0;
     };
     std::vector<std::u32string> wrapped_lines;
     if (has_font) {
-        const int max_cells = std::max(1, logical_width / character_width - 2);
+        // A margin of the width of an M on both sides
+        const int max_width = std::max(1, logical_width - 2 * static_cast<int>((reference.advance_x16 + 8) >> 4)) * 16;
         for (const auto& line : lines) {
-            wrapLine(decodeUtf8(line), max_cells, get_cells, wrapped_lines);
+            wrapLine(decodeUtf8(line), max_width, get_advance, wrapped_lines);
+        }
+    }
+
+    struct PlacedGlyph {
+        BinFont* font;
+        BinFontGlyph glyph;
+        int left;
+        int top;
+    };
+    std::vector<PlacedGlyph> placed_glyphs;
+    for (size_t line_index = 0; line_index < wrapped_lines.size(); line_index++) {
+        const auto& line = wrapped_lines[line_index];
+        int line_width = 0;
+        for (const char32_t codepoint : line) {
+            line_width += get_advance(codepoint);
+        }
+        const int line_left = static_cast<int>((logical_width - ((line_width + 8) >> 4)) * anchorX);
+        const int baseline = static_cast<int>(line_index) * line_height + metrics.ascent;
+        int pen = 0;
+        for (const char32_t codepoint : line) {
+            BinFontGlyph glyph;
+            BinFont* font = findGlyph(codepoint, glyph);
+            if (font == nullptr) {
+                continue;
+            }
+            if (glyph.width != 0 && glyph.height != 0) {
+                placed_glyphs.push_back({ font, glyph, line_left + ((pen + 8) >> 4) + glyph.x, baseline - glyph.y - glyph.height });
+            }
+            pen += glyph.advance_x16;
         }
     }
     const int text_height = static_cast<int>(wrapped_lines.size()) * line_height;
@@ -516,36 +535,18 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
             }
         }
 
-        for (size_t line_index = 0; line_index < wrapped_lines.size(); line_index++) {
-            const auto& line = wrapped_lines[line_index];
-            int line_cells = 0;
-            for (const char32_t codepoint : line) {
-                line_cells += get_cells(codepoint);
+        for (const auto& placed : placed_glyphs) {
+            const auto& glyph = placed.glyph;
+            glyph_bitmap.resize(static_cast<size_t>(glyph.width) * glyph.height);
+            if (binfont_get_glyph_bitmap(placed.font, &glyph, glyph_bitmap.data(), glyph.width) != ERROR_NONE) {
+                continue;
             }
-            const int line_left = static_cast<int>((logical_width - line_cells * character_width) * anchorX);
-            const int baseline = text_top + static_cast<int>(line_index) * line_height + metrics.ascent;
-            int cell = 0;
-            for (const char32_t codepoint : line) {
-                const int cell_left = line_left + cell * character_width;
-                cell += get_cells(codepoint);
-                BinFontGlyph glyph;
-                BinFont* font = findGlyph(codepoint, glyph);
-                if (font == nullptr || glyph.width == 0 || glyph.height == 0) {
-                    continue;
-                }
-                glyph_bitmap.resize(static_cast<size_t>(glyph.width) * glyph.height);
-                if (binfont_get_glyph_bitmap(font, &glyph, glyph_bitmap.data(), glyph.width) != ERROR_NONE) {
-                    continue;
-                }
-                const int glyph_left = cell_left + glyph.x;
-                const int glyph_top = baseline - glyph.y - glyph.height;
-                for (int row = 0; row < glyph.height; row++) {
-                    for (int column = 0; column < glyph.width; column++) {
-                        const uint8_t alpha = glyph_bitmap[row * glyph.width + column];
-                        if (alpha != 0) {
-                            // White blended onto the black background
-                            plot(glyph_left + column, glyph_top + row, toRgb565(alpha, alpha, alpha), PIXEL_BUFFER_CONVERSION_LUMA_THRESHOLD);
-                        }
+            for (int row = 0; row < glyph.height; row++) {
+                for (int column = 0; column < glyph.width; column++) {
+                    const uint8_t alpha = glyph_bitmap[row * glyph.width + column];
+                    if (alpha != 0) {
+                        // White blended onto the black background
+                        plot(placed.left + column, text_top + placed.top + row, toRgb565(alpha, alpha, alpha), PIXEL_BUFFER_CONVERSION_LUMA_THRESHOLD);
                     }
                 }
             }
@@ -564,6 +565,23 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
         pixel_buffer_blit(secondFrameBuffer, 0, 0, target, 0, 0, panelWidth, panelHeight, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
         pixel_buffer_msync(secondFrameBuffer, 0, 0, panelWidth, panelHeight);
     }
+}
+
+const char* bootTr(const char* text) {
+    // The language and its font don't change during the boot
+    static const bool translated = [] {
+        if (!lvgl::isLanguageFontNeeded()) {
+            return true;
+        }
+        BinFont* font = lvgl::loadLanguageFont();
+        if (font == nullptr) {
+            LOG_W(TAG, "Showing English texts, as the font of the language pack isn't available");
+            return false;
+        }
+        binfont_close(font);
+        return true;
+    }();
+    return translated ? tr(text) : text;
 }
 
 std::string getInputPrompt(const char* keyPrompt, const char* touchPrompt) {
@@ -644,10 +662,7 @@ namespace {
 constexpr size_t LONG_PRESS_MS = 800;
 
 std::string getOptionLine(const char* label, bool selected) {
-    // Padded to the same width, so the options line up when the lines are centered
-    char text[24];
-    snprintf(text, sizeof(text), selected ? "[ %-9s ]" : "  %-9s  ", label);
-    return text;
+    return selected ? std::string("[ ") + label + " ]" : std::string(label);
 }
 
 }
@@ -667,10 +682,10 @@ size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector
 
     std::vector<std::string> hints;
     if (!keyboards.empty()) {
-        hints.push_back(tr("Enter to confirm"));
+        hints.push_back(bootTr(tr_noop("Enter to confirm")));
     }
     if (pointer != nullptr) {
-        hints.push_back(tr("Tap to select, hold to confirm"));
+        hints.push_back(bootTr(tr_noop("Tap to select, hold to confirm")));
     }
 
     size_t selected = initial;
@@ -767,7 +782,7 @@ size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector
 }
 
 BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines) {
-    return waitForChoice(screen, logo, lines, { tr("Reboot"), tr("Power off") }, 0) == 0 ? BootChoice::Reboot : BootChoice::PowerOff;
+    return waitForChoice(screen, logo, lines, { bootTr(tr_noop("Reboot")), bootTr(tr_noop("Power off")) }, 0) == 0 ? BootChoice::Reboot : BootChoice::PowerOff;
 }
 
 struct WatchedKeyboard {

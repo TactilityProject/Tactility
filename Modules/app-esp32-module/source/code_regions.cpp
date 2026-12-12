@@ -62,6 +62,11 @@ error_t code_regions_construct() {
     }
     auto* regions = new (memory) CodeRegions();
     mutex_construct(&regions->mutex);
+    if (regions->mutex.handle == nullptr) {
+        regions->~CodeRegions();
+        memory_free(memory);
+        return ERROR_OUT_OF_MEMORY;
+    }
     instance = regions;
     return ERROR_NONE;
 }

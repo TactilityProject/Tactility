@@ -210,8 +210,10 @@ error_t api_get_module(AppRuntime runtime_ptr, Module** out_module) {
 
 void api_unload(AppRuntime runtime_ptr) {
     auto* runtime = static_cast<Esp32AppRuntime*>(runtime_ptr);
-    code_regions_remove(esp_elf_runtime_base(&runtime->elf));
+    // The finalizers run in esp_elf_deinit(), so a crash in them is still attributed to the app
+    const auto runtime_base = esp_elf_runtime_base(&runtime->elf);
     esp_elf_deinit(&runtime->elf);
+    code_regions_remove(runtime_base);
     // Only after the code is gone, because it could still call into the modules before that
     module_refs_release(&runtime->module_refs);
     free(runtime->file_data);
