@@ -301,6 +301,13 @@ def process_archive(in_path: str, out_path: str, artifact_directory: str, artifa
     device_prefix, display_name = ARCHIVE_ARTIFACTS[artifact_prefix]
     platform = artifact_directory.removeprefix(artifact_prefix)
     device_id = f"{device_prefix}{platform}"
+    # The build of a pull request is of a merge commit, which the build info has and the checkout doesn't
+    created = int(datetime.now(UTC).timestamp())
+    build_info_path = os.path.join(in_path, artifact_directory, "build_info.json")
+    if os.path.isfile(build_info_path):
+        build_info = read_build_info(os.path.join(in_path, artifact_directory))
+        git_commit = build_info["gitCommit"]
+        created = build_info["created"]
     # Named like the firmware files, so that the uploader keeps the files of older builds apart and cleans them up
     file_name = f"{device_id}-{git_commit[:12]}-Tactility.zip"
     archive_path = os.path.join(out_path, file_name)
@@ -311,7 +318,7 @@ def process_archive(in_path: str, out_path: str, artifact_directory: str, artifa
         name=f"{display_name} ({platform.replace('-', ' ')})",
         version=version,
         gitCommit=git_commit,
-        created=int(datetime.now(UTC).timestamp()),
+        created=created,
         file=file_name,
         size=os.path.getsize(archive_path),
         sha256=sha256
