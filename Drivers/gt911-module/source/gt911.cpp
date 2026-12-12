@@ -26,6 +26,8 @@ constexpr auto* TAG = "GT911";
 struct Gt911Internal {
     esp_lcd_panel_io_handle_t io_handle;
     esp_lcd_touch_handle_t touch_handle;
+    /** The controller only leaves sleep mode on a pulse of the interrupt pin, which esp_lcd_touch drives when it has the pin */
+    bool can_wake;
 };
 
 static gpio_num_t pin_or_nc(const GpioPinSpec& pin) {
@@ -324,6 +326,7 @@ static error_t start(Device* device) {
         .driver_data = nullptr,
     };
 
+    internal->can_wake = touch_config.int_gpio_num != GPIO_NUM_NC;
     ret = esp_lcd_touch_new_i2c_gt911(internal->io_handle, &touch_config, &internal->touch_handle);
     if (ret != ESP_OK) {
         LOG_E(TAG, "Failed to create touch handle: %s", esp_err_to_name(ret));
@@ -368,11 +371,17 @@ static error_t stop(Device* device) {
 
 static error_t gt911_enter_sleep(Device* device) {
     auto* internal = static_cast<Gt911Internal*>(device_get_driver_data(device));
+    if (!internal->can_wake) {
+        return ERROR_NOT_SUPPORTED;
+    }
     return esp_lcd_touch_enter_sleep(internal->touch_handle) == ESP_OK ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 static error_t gt911_exit_sleep(Device* device) {
     auto* internal = static_cast<Gt911Internal*>(device_get_driver_data(device));
+    if (!internal->can_wake) {
+        return ERROR_NOT_SUPPORTED;
+    }
     return esp_lcd_touch_exit_sleep(internal->touch_handle) == ESP_OK ? ERROR_NONE : ERROR_RESOURCE;
 }
 
