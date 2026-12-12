@@ -5,6 +5,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 
@@ -326,8 +327,8 @@ static error_t ps_set_allowed_to_charge(Device* device, bool allowed) {
 static bool ps_supports_quick_charge(Device*) { return false; }
 static bool ps_is_quick_charge_enabled(Device*) { return false; }
 static error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool ps_supports_power_off(Device*) { return true; }
-static error_t ps_power_off(Device* device) { return axp192_power_off(device_get_parent(device)); }
+static bool ps_supports_power_off(Device*) { return false; }
+static error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi AXP192_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -355,12 +356,48 @@ Driver axp192_power_supply_driver = {
     .internal = nullptr
 };
 
-struct Axp192Internal {
-    Device* power_supply_device = nullptr;
+// endregion
+
+// region Power controller child device
+
+static bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+static error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return axp192_power_off(device_get_parent(device));
+}
+
+static constexpr PowerControllerApi AXP192_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "axp192-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+Driver axp192_power_controller_driver = {
+    .name = "axp192-power-controller",
+    .compatible = (const char*[]) { "axp192-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &AXP192_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr
+};
+
+// endregion
+
+// region Child devices
+
+struct Axp192Internal {
+    Device* power_supply_device = nullptr;
+    Device* power_controller_device = nullptr;
+};
+
+static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
+    auto* child = new(std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
     if (child == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -372,7 +409,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     }
 
     device_set_parent(child, parent);
-    device_set_driver(child, &axp192_power_supply_driver);
+    device_set_driver(child, driver);
 
     error = device_add(child);
     if (error != ERROR_NONE) {
@@ -393,7 +430,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     return ERROR_NONE;
 }
 
-static void destroy_power_supply_child(Device* child) {
+static void destroy_child(Device* child) {
     check(device_stop(child) == ERROR_NONE);
     check(device_remove(child) == ERROR_NONE);
     check(device_destruct(child) == ERROR_NONE);
@@ -474,8 +511,15 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = create_child(device, "axp192-power-supply", &axp192_power_supply_driver, internal->power_supply_device);
     if (error != ERROR_NONE) {
+        delete internal;
+        return error;
+    }
+
+    error = create_child(device, "axp192-power-controller", &axp192_power_controller_driver, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        destroy_child(internal->power_supply_device);
         delete internal;
         return error;
     }
@@ -486,7 +530,8 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Axp192Internal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    destroy_child(internal->power_controller_device);
+    destroy_child(internal->power_supply_device);
     device_set_driver_data(device, nullptr);
     delete internal;
     return ERROR_NONE;

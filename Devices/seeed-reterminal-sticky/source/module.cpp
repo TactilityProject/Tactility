@@ -13,6 +13,7 @@
 extern "C" {
 
 extern Driver sticky_power_driver;
+extern Driver sticky_power_controller_driver;
 
 // The factory firmware contains this RTTTL confirmation motif:
 //   ok:d=16,o=6,b=140:c,e,g
@@ -58,6 +59,7 @@ static error_t start() {
 
 static Driver* const sticky_drivers[] = {
     &sticky_power_driver,
+    &sticky_power_controller_driver,
     nullptr
 };
 

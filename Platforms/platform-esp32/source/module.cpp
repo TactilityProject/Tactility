@@ -1,5 +1,6 @@
 #include <sdkconfig.h>
 #include <assert.h>
+#include <cstring>
 #include <driver/gpio.h>
 #include <driver/i2s_common.h>
 #include <driver/i2s_std.h>
@@ -31,8 +32,10 @@ extern "C" long long __fixsfdi(float value);
 
 #include <tactility/firmware/esp32_system_firmware.h>
 #include <tactility/log.h>
+#include <tactility/device.h>
+#include <tactility/device_listener.h>
+#include <tactility/driver.h>
 #include <tactility/module.h>
-#include <tactility/system_restart.h>
 #include <tactility/system_time.h>
 
 #include <soc/soc_caps.h>
@@ -166,9 +169,35 @@ static error_t setSystemTime(int64_t unixTimeMs) {
     return settimeofday(&time, nullptr) == 0 ? ERROR_NONE : ERROR_UNDEFINED;
 }
 
+static Device power_device {};
+
+/** Adds the power controller that restarts the chip, which every device has */
+static void on_root_started(Device* device, DeviceEvent event, void* /*context*/) {
+    if (event != DEVICE_EVENT_STARTED || strcmp(device->name, "/") != 0 || device_is_constructed(&power_device)) {
+        return;
+    }
+    power_device = { .address = 0, .name = "power-esp32", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+    if (device_construct(&power_device) != ERROR_NONE) {
+        LOG_E("platform-esp32", "Failed to construct the power controller");
+        return;
+    }
+    device_set_parent(&power_device, device);
+    device_set_driver(&power_device, driver_find_compatible("espressif,esp32-power"));
+    if (device_add(&power_device) != ERROR_NONE) {
+        LOG_E("platform-esp32", "Failed to add the power controller");
+        device_destruct(&power_device);
+        return;
+    }
+    if (device_start(&power_device) != ERROR_NONE) {
+        LOG_E("platform-esp32", "Failed to start the power controller");
+        device_remove(&power_device);
+        device_destruct(&power_device);
+    }
+}
+
 static error_t platform_esp32_start() {
     ESP_ERROR_CHECK(initNvsFlashSafely());
-    system_restart_set_function(esp_restart);
+    device_listener_add(on_root_started, nullptr);
     system_time_set_function(setSystemTime);
     // Partition tables without OTA app partitions have no updatable system firmware
     const error_t firmware_error = esp32_system_firmware_register();
@@ -410,6 +439,7 @@ extern Driver esp32_pwm_ledc_driver;
 extern Driver esp32_sdmmc_driver;
 #endif
 extern Driver esp32_sdspi_driver;
+extern Driver esp32_power_driver;
 extern Driver esp32_sleep_driver;
 extern Driver esp32_spi_driver;
 extern Driver esp32_uart_driver;
@@ -464,6 +494,7 @@ static Driver* const platform_esp32_drivers[] = {
     &esp32_sdmmc_driver,
 #endif
     &esp32_sdspi_driver,
+    &esp32_power_driver,
     &esp32_sleep_driver,
     &esp32_spi_driver,
     &esp32_uart_driver,

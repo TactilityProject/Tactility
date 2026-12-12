@@ -5,6 +5,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 
@@ -115,19 +116,8 @@ static bool supports_quick_charge(Device*) { return false; }
 static bool is_quick_charge_enabled(Device*) { return false; }
 static error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 
-static bool supports_power_off(Device*) {
-    return true;
-}
-
-static error_t power_off(Device* device) {
-    // Ship mode: force the charger's BATFET off (REG09 bit5). Mirrors the vendor XPowersLib
-    // PowersSY6970::shutdown(). Note: this only fully powers the board down when running on
-    // battery with USB unplugged.
-    auto* i2c = GET_I2C_BUS(device);
-    const auto* config = GET_PARENT_CONFIG(device);
-    LOG_I(TAG, "Power off (SY6970 BATFET_DIS)");
-    return i2c_controller_register8_set_bits(i2c, config->address, SY6970_REG_09, SY6970_BATFET_DIS, I2C_TIMEOUT);
-}
+static bool supports_power_off(Device*) { return false; }
+static error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi SY6970_POWER_SUPPLY_API = {
     .supports_property = supports_property,
@@ -157,14 +147,52 @@ Driver sy6970_power_supply_driver = {
 
 // endregion
 
+// region PowerControllerApi (power-controller child device)
+
+static bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+static error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    // Ship mode: force the charger's BATFET off (REG09 bit5). Mirrors the vendor XPowersLib
+    // PowersSY6970::shutdown(). Note: this only fully powers the board down when running on
+    // battery with USB unplugged.
+    auto* i2c = GET_I2C_BUS(device);
+    const auto* config = GET_PARENT_CONFIG(device);
+    LOG_I(TAG, "Power off (SY6970 BATFET_DIS)");
+    return i2c_controller_register8_set_bits(i2c, config->address, SY6970_REG_09, SY6970_BATFET_DIS, I2C_TIMEOUT);
+}
+
+static constexpr PowerControllerApi SY6970_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
+};
+
+Driver sy6970_power_controller_driver = {
+    .name = "sy6970-power-controller",
+    .compatible = (const char*[]) { "sy6970-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &SY6970_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr
+};
+
+// endregion
+
 // region Driver lifecycle (sy6970 device itself)
 
 struct Sy6970Internal {
     Device* power_supply_device = nullptr;
+    Device* power_controller_device = nullptr;
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new (std::nothrow) Device { .address = 0, .name = "sy6970-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
+    auto* child = new (std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
     if (child == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -176,7 +204,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     }
 
     device_set_parent(child, parent);
-    device_set_driver(child, &sy6970_power_supply_driver);
+    device_set_driver(child, driver);
 
     error = device_add(child);
     if (error != ERROR_NONE) {
@@ -197,7 +225,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     return ERROR_NONE;
 }
 
-static void destroy_power_supply_child(Device* child) {
+static void destroy_child(Device* child) {
     check(device_stop(child) == ERROR_NONE);
     check(device_remove(child) == ERROR_NONE);
     check(device_destruct(child) == ERROR_NONE);
@@ -216,8 +244,15 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = create_child(device, "sy6970-power-supply", &sy6970_power_supply_driver, internal->power_supply_device);
     if (error != ERROR_NONE) {
+        delete internal;
+        return error;
+    }
+
+    error = create_child(device, "sy6970-power-controller", &sy6970_power_controller_driver, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        destroy_child(internal->power_supply_device);
         delete internal;
         return error;
     }
@@ -228,7 +263,8 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Sy6970Internal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    destroy_child(internal->power_controller_device);
+    destroy_child(internal->power_supply_device);
     device_set_driver_data(device, nullptr);
     delete internal;
     return ERROR_NONE;

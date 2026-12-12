@@ -1,5 +1,8 @@
 #include "doctest.h"
 
+// Tests the deprecated API
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 #include <tactility/system_restart.h>
 
 static int restart_count = 0;

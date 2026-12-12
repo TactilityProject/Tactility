@@ -139,6 +139,20 @@ error_t gpio_controller_get_level(Device* device, gpio_pin_t pin, bool* high) {
     return GPIO_INTERNAL_API(driver)->get_level(desc, high);
 }
 
+error_t gpio_controller_get_flags(Device* device, gpio_pin_t pin, gpio_flags_t* flags) {
+    auto* data = static_cast<struct GpioControllerData*>(device_get_driver_data(device));
+
+    mutex_lock(&data->mutex);
+    if (pin >= data->pin_count) {
+        mutex_unlock(&data->mutex);
+        return ERROR_OUT_OF_RANGE;
+    }
+    const GpioDescriptor* desc = &data->descriptors[pin];
+    *flags = desc->owner_type == GPIO_OWNER_NONE ? 0 : desc->flags;
+    mutex_unlock(&data->mutex);
+    return ERROR_NONE;
+}
+
 error_t gpio_controller_init_descriptors(Device* device, uint32_t pin_count, void* controller_context) {
     auto* data = tt::newObject<GpioControllerData>(pin_count, controller_context);
     if (!data) return ERROR_OUT_OF_MEMORY;
@@ -176,7 +190,15 @@ error_t gpio_descriptor_get_level(GpioDescriptor* descriptor, bool* high) {
 
 error_t gpio_descriptor_set_flags(GpioDescriptor* descriptor, gpio_flags_t flags) {
     const auto* driver = device_get_driver(descriptor->controller);
-    return GPIO_INTERNAL_API(driver)->set_flags(descriptor, flags);
+    const error_t error = GPIO_INTERNAL_API(driver)->set_flags(descriptor, flags);
+    if (error == ERROR_NONE) {
+        // Keeps the interrupt type for gpio_controller_get_flags(). Drivers own the other bits of the descriptor's flags.
+        auto* data = static_cast<struct GpioControllerData*>(device_get_driver_data(descriptor->controller));
+        mutex_lock(&data->mutex);
+        descriptor->flags = (descriptor->flags & ~GPIO_FLAG_INTERRUPT_BITMASK) | (flags & GPIO_FLAG_INTERRUPT_BITMASK);
+        mutex_unlock(&data->mutex);
+    }
+    return error;
 }
 
 error_t gpio_descriptor_get_flags(GpioDescriptor* descriptor, gpio_flags_t* flags) {

@@ -47,6 +47,15 @@ static void createPowerOption(lv_obj_t* parent, const char* icon, const char* te
     lv_label_set_text(text_label, text);
 }
 
+/** Grows to center the options, and shrinks to nothing when they don't fit */
+static void createSpacer(lv_obj_t* parent) {
+    auto* spacer = lv_obj_create(parent);
+    lv_obj_remove_style_all(spacer);
+    lv_obj_set_clickable(spacer, false);
+    lv_obj_set_size(spacer, 1, 0);
+    lv_obj_set_flex_grow(spacer, 1);
+}
+
 /** The options listed vertically and centered in the card */
 lv_obj_t* systemMenuPowerPanelCreate(lv_obj_t* parent) {
     auto* panel = lv_obj_create(parent);
@@ -54,11 +63,13 @@ lv_obj_t* systemMenuPowerPanelCreate(lv_obj_t* parent) {
     lv_obj_set_size(panel, LV_PCT(100), 0);
     lv_obj_set_flex_grow(panel, 1);
     lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    // Centering with the flex alignment would put overflowing options above the top, where scrolling can't reach them
+    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scroll_dir(panel, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_pad_row(panel, lvgl_theme_lerp(8, 16, lvgl_theme_get_spacing()), LV_STATE_DEFAULT);
 
+    createSpacer(panel);
     if (app::shutdown::supportsStandby()) {
         createPowerOption(panel, LVGL_ICON_SHARED_BEDTIME, tr("Standby"), app::shutdown::MODE_STANDBY);
     }
@@ -71,6 +82,7 @@ lv_obj_t* systemMenuPowerPanelCreate(lv_obj_t* parent) {
     if (app::shutdown::supportsPowerOff()) {
         createPowerOption(panel, LVGL_ICON_SHARED_POWER_SETTINGS_NEW, tr("Power off"), app::shutdown::MODE_POWER_OFF);
     }
+    createSpacer(panel);
     // The up and down keys move between the options
     lvgl_grid_navigation_add(panel);
     return panel;
