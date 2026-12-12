@@ -164,6 +164,25 @@ BinFont* loadOrGenerateFont(const std::string& fileName, const TtfSource& ttf, u
     return font;
 }
 
+BinFont* openCachedFont(const std::string& fileName) {
+    BinFont* font = nullptr;
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    if (findGeneratedFont(fileName, data, size)) {
+        return binfont_open_memory(data, size, false, &font) == ERROR_NONE ? font : nullptr;
+    }
+    // Not getCacheDirectory(), which keeps its result: the data path can be unavailable this early in the boot
+    char data_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_data_path(data_path, sizeof(data_path)) != ERROR_NONE) {
+        return nullptr;
+    }
+    const auto cache_path = tt::string::format("%s/cache/fonts/%s", data_path, fileName.c_str());
+    if (!file_exists(cache_path.c_str()) || binfont_open_file(cache_path.c_str(), &font) != ERROR_NONE) {
+        return nullptr;
+    }
+    return font;
+}
+
 bool ensureCachedFont(const std::string& fileName, const TtfSource& ttf, uint16_t size, uint8_t bpp, const std::function<std::vector<uint32_t>()>& getCodepoints) {
     const auto& directory = getCacheDirectory();
     const auto cache_path = directory.empty() ? std::string() : file::getChildPath(directory, fileName);

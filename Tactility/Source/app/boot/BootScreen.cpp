@@ -15,7 +15,11 @@
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/log.h>
+#include <tactility/utf8.h>
+#include <tactility/Memory.hpp>
 #include <tactility/time.h>
+
+#include <localisation/tr.h>
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +31,8 @@ namespace tt::app::boot {
 constexpr auto* TAG = "BootScreen";
 constexpr int BAND_HEIGHT = 16;
 constexpr uint32_t RIPPLE_DURATION_MS = 1000;
+/** How long the muted logo is shown before the ripple starts */
+constexpr uint32_t RIPPLE_START_DELAY_MS = 500;
 /** How much the crest of the ripple blends the logo towards white, in percent */
 constexpr int RIPPLE_PEAK_PERCENT = 75;
 /** Colour saturation and brightness of the logo before the ripple reveals it, in percent */
@@ -54,21 +60,46 @@ uint32_t reveal(uint32_t value, uint32_t luma, int percent) {
     return (muted * (100 - percent) + value * percent) / 100;
 }
 
-/** Splits text into lines of at most maxCharacters, breaking at spaces where possible */
-void wrapLine(const std::string& text, size_t maxCharacters, std::vector<std::string>& output) {
+/** Decodes UTF-8, with U+FFFD for invalid sequences */
+std::u32string decodeUtf8(const std::string& text) {
+    std::u32string output;
+    const char* position = text.data();
+    const char* end = text.data() + text.size();
+    while (position < end) {
+        uint32_t codepoint;
+        utf8_next(&position, end, &codepoint);
+        output.push_back(codepoint);
+    }
+    return output;
+}
+
+/** Splits text into lines of at most maxWidth, breaking at spaces where possible */
+void wrapLine(const std::u32string& text, int maxWidth, const std::function<int(char32_t)>& getWidth, std::vector<std::u32string>& output) {
+    if (text.empty()) {
+        output.emplace_back();
+        return;
+    }
     size_t start = 0;
-    while (text.size() - start > maxCharacters) {
-        size_t end = text.rfind(' ', start + maxCharacters);
-        if (end == std::string::npos || end <= start) {
-            end = start + maxCharacters;
-            output.push_back(text.substr(start, end - start));
-            start = end;
+    while (start < text.size()) {
+        int width = 0;
+        size_t end = start;
+        while (end < text.size() && (end == start || width + getWidth(text[end]) <= maxWidth)) {
+            width += getWidth(text[end]);
+            end++;
+        }
+        if (end == text.size()) {
+            output.push_back(text.substr(start));
+            return;
+        }
+        const size_t space = text.rfind(U' ', end);
+        if (space != std::u32string::npos && space > start) {
+            output.push_back(text.substr(start, space - start));
+            start = space + 1;
         } else {
             output.push_back(text.substr(start, end - start));
-            start = end + 1;
+            start = end;
         }
     }
-    output.push_back(text.substr(start));
 }
 
 uint16_t toRgb565(uint32_t red, uint32_t green, uint32_t blue) {
@@ -93,6 +124,7 @@ std::vector<Device*> getReadyKeyboards() {
 struct BootScreen::Ripple {
     Logo logo;
     std::atomic<bool> cancel = false;
+    std::atomic<bool> firstFrameDrawn = false;
 };
 
 BootScreen::~BootScreen() {
@@ -129,6 +161,10 @@ bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
         // Without the thread the logo is shown without animation
         return show(bootLogo, {});
     }
+    // The backlight turns on after this returns, so the panel must not show stale content
+    while (!ripple->firstFrameDrawn) {
+        delay_millis(1);
+    }
     return true;
 }
 
@@ -143,7 +179,7 @@ int32_t BootScreen::rippleMain(void* context) {
     constexpr float PI = 3.14159265f;
     std::vector<int> row_gain(height);
     std::vector<int> row_reveal(height);
-    const auto start = get_millis();
+    auto start = get_millis();
     bool first_frame = true;
     bool last_frame = false;
 
@@ -180,6 +216,14 @@ int32_t BootScreen::rippleMain(void* context) {
             );
             return true;
         }, {}, !first_frame, last_frame);
+        if (first_frame) {
+            screen->ripple->firstFrameDrawn = true;
+            const auto hold_start = get_millis();
+            while (!screen->ripple->cancel && get_millis() - hold_start < RIPPLE_START_DELAY_MS) {
+                delay_millis(10);
+            }
+            start = get_millis();
+        }
         first_frame = false;
     }
     return 0;
@@ -251,6 +295,11 @@ void BootScreen::end() {
         binfont_close(textFont);
         textFont = nullptr;
     }
+    if (languageFont != nullptr) {
+        binfont_close(languageFont);
+        languageFont = nullptr;
+    }
+    languageFontLoaded = false;
     pixel_buffer_free(target);
     pixel_buffer_free(secondFrameBuffer);
     target = nullptr;
@@ -319,14 +368,31 @@ void BootScreen::showQrCode(int moduleCount, const std::function<bool(int x, int
     }, lines);
 }
 
+BinFont* BootScreen::findGlyph(uint32_t codepoint, BinFontGlyph& glyph) const {
+    if (textFont != nullptr && binfont_get_glyph(textFont, codepoint, &glyph)) {
+        return textFont;
+    }
+    if (languageFont != nullptr && binfont_get_glyph(languageFont, codepoint, &glyph)) {
+        return languageFont;
+    }
+    return nullptr;
+}
+
 void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePixel, const std::vector<std::string>& lines, bool keepContent, bool syncSecondFrameBuffer) {
     if (target == nullptr) {
         return;
     }
 
+    // Clearing a frame buffer that is on screen shows a black frame, so a new frame is composed off screen first
+    PixelBuffer* composed = nullptr;
+    if (targetIsFrameBuffer && !keepContent) {
+        composed = pixel_buffer_create(pixel_buffer_get_format(target), panelWidth, panelHeight);
+    }
+    PixelBuffer* canvas = composed != nullptr ? composed : target;
+
     // Layout in logical (rotated) coordinates: the image with text below it, centered as a whole
     if (!lines.empty() && textFont == nullptr) {
-        textFont = lvgl::loadMonoFont();
+        textFont = lvgl::loadBootTextFont();
         if (textFont == nullptr) {
             LOG_E(TAG, "Failed to load font, text is not shown");
         }
@@ -337,15 +403,63 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
     if (has_font) {
         binfont_get_metrics(textFont, &metrics);
     }
-    const int character_width = has_font ? std::max(1, static_cast<int>((reference.advance_x16 + 8) >> 4)) : 1;
+    const auto has_non_ascii = [](const std::string& line) {
+        return std::ranges::any_of(line, [](char c) { return static_cast<uint8_t>(c) >= 0x80; });
+    };
+    if (has_font && !languageFontLoaded && std::ranges::any_of(lines, has_non_ascii)) {
+        languageFontLoaded = true;
+        languageFont = lvgl::loadLanguageFont();
+    }
+    if (languageFont != nullptr) {
+        BinFontMetrics language_metrics;
+        binfont_get_metrics(languageFont, &language_metrics);
+        const int descent = std::max(metrics.line_height - metrics.ascent, language_metrics.line_height - language_metrics.ascent);
+        metrics.ascent = std::max(metrics.ascent, language_metrics.ascent);
+        metrics.line_height = static_cast<uint16_t>(metrics.ascent + descent);
+    }
     const int line_height = has_font ? metrics.line_height : 0;
     const int logical_width = logicalWidth();
     const int logical_height = logicalHeight();
-    std::vector<std::string> wrapped_lines;
+    // In 1/16 pixels
+    const auto get_advance = [this](char32_t codepoint) {
+        BinFontGlyph glyph;
+        return findGlyph(codepoint, glyph) != nullptr ? static_cast<int>(glyph.advance_x16) : 0;
+    };
+    std::vector<std::u32string> wrapped_lines;
     if (has_font) {
-        const size_t max_characters = std::max(1, logical_width / character_width - 2);
+        // A margin of the width of an M on both sides
+        const int max_width = std::max(1, logical_width - 2 * static_cast<int>((reference.advance_x16 + 8) >> 4)) * 16;
         for (const auto& line : lines) {
-            wrapLine(line, max_characters, wrapped_lines);
+            wrapLine(decodeUtf8(line), max_width, get_advance, wrapped_lines);
+        }
+    }
+
+    struct PlacedGlyph {
+        BinFont* font;
+        BinFontGlyph glyph;
+        int left;
+        int top;
+    };
+    std::vector<PlacedGlyph> placed_glyphs;
+    for (size_t line_index = 0; line_index < wrapped_lines.size(); line_index++) {
+        const auto& line = wrapped_lines[line_index];
+        int line_width = 0;
+        for (const char32_t codepoint : line) {
+            line_width += get_advance(codepoint);
+        }
+        const int line_left = static_cast<int>((logical_width - ((line_width + 8) >> 4)) * anchorX);
+        const int baseline = static_cast<int>(line_index) * line_height + metrics.ascent;
+        int pen = 0;
+        for (const char32_t codepoint : line) {
+            BinFontGlyph glyph;
+            BinFont* font = findGlyph(codepoint, glyph);
+            if (font == nullptr) {
+                continue;
+            }
+            if (glyph.width != 0 && glyph.height != 0) {
+                placed_glyphs.push_back({ font, glyph, line_left + ((pen + 8) >> 4) + glyph.x, baseline - glyph.y - glyph.height });
+            }
+            pen += glyph.advance_x16;
         }
     }
     const int text_height = static_cast<int>(wrapped_lines.size()) * line_height;
@@ -394,7 +508,7 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
         }
 
         if (!(keepContent && targetIsFrameBuffer)) {
-            pixel_buffer_clear(target);
+            pixel_buffer_clear(canvas);
         }
 
         // Maps logical coordinates to the physical panel, like lv_display_rotate_area()
@@ -408,7 +522,7 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
                 default: physical_x = x; physical_y = y; break;
             }
             if (physical_y >= band_top && physical_y < band_top + band_rows) {
-                pixel_buffer_set_pixel_rgb565(target, physical_x, physical_y - band_top, color, conversion);
+                pixel_buffer_set_pixel_rgb565(canvas, physical_x, physical_y - band_top, color, conversion);
             }
         };
 
@@ -421,36 +535,31 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
             }
         }
 
-        for (size_t line_index = 0; line_index < wrapped_lines.size(); line_index++) {
-            const auto& line = wrapped_lines[line_index];
-            const int line_left = static_cast<int>((logical_width - static_cast<int>(line.size()) * character_width) * anchorX);
-            const int baseline = text_top + static_cast<int>(line_index) * line_height + metrics.ascent;
-            for (size_t character_index = 0; character_index < line.size(); character_index++) {
-                BinFontGlyph glyph;
-                if (!binfont_get_glyph(textFont, static_cast<unsigned char>(line[character_index]), &glyph) || glyph.width == 0 || glyph.height == 0) {
-                    continue;
-                }
-                glyph_bitmap.resize(static_cast<size_t>(glyph.width) * glyph.height);
-                if (binfont_get_glyph_bitmap(textFont, &glyph, glyph_bitmap.data(), glyph.width) != ERROR_NONE) {
-                    continue;
-                }
-                const int glyph_left = line_left + static_cast<int>(character_index) * character_width + glyph.x;
-                const int glyph_top = baseline - glyph.y - glyph.height;
-                for (int row = 0; row < glyph.height; row++) {
-                    for (int column = 0; column < glyph.width; column++) {
-                        const uint8_t alpha = glyph_bitmap[row * glyph.width + column];
-                        if (alpha != 0) {
-                            // White blended onto the black background
-                            plot(glyph_left + column, glyph_top + row, toRgb565(alpha, alpha, alpha), PIXEL_BUFFER_CONVERSION_LUMA_THRESHOLD);
-                        }
+        for (const auto& placed : placed_glyphs) {
+            const auto& glyph = placed.glyph;
+            glyph_bitmap.resize(static_cast<size_t>(glyph.width) * glyph.height);
+            if (binfont_get_glyph_bitmap(placed.font, &glyph, glyph_bitmap.data(), glyph.width) != ERROR_NONE) {
+                continue;
+            }
+            for (int row = 0; row < glyph.height; row++) {
+                for (int column = 0; column < glyph.width; column++) {
+                    const uint8_t alpha = glyph_bitmap[row * glyph.width + column];
+                    if (alpha != 0) {
+                        // White blended onto the black background
+                        plot(placed.left + column, text_top + placed.top + row, toRgb565(alpha, alpha, alpha), PIXEL_BUFFER_CONVERSION_LUMA_THRESHOLD);
                     }
                 }
             }
         }
 
+        if (composed != nullptr) {
+            pixel_buffer_blit(target, 0, band_top, composed, 0, 0, panelWidth, band_rows, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
+        }
         pixel_buffer_msync(target, 0, 0, panelWidth, band_rows);
         display_draw_bitmap(display, 0, band_top, panelWidth, band_top + band_rows, pixel_buffer_get_data(target));
     }
+
+    pixel_buffer_free(composed);
 
     if (secondFrameBuffer != nullptr && syncSecondFrameBuffer) {
         pixel_buffer_blit(secondFrameBuffer, 0, 0, target, 0, 0, panelWidth, panelHeight, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
@@ -458,20 +567,37 @@ void BootScreen::draw(int imageWidth, int imageHeight, const ImagePixel& imagePi
     }
 }
 
-std::string getInputPrompt(const std::string& action) {
+const char* bootTr(const char* text) {
+    // The language and its font don't change during the boot
+    static const bool translated = [] {
+        if (!lvgl::isLanguageFontNeeded()) {
+            return true;
+        }
+        BinFont* font = lvgl::loadLanguageFont();
+        if (font == nullptr) {
+            LOG_W(TAG, "Showing English texts, as the font of the language pack isn't available");
+            return false;
+        }
+        binfont_close(font);
+        return true;
+    }();
+    return translated ? tr(text) : text;
+}
+
+std::string getInputPrompt(const char* keyPrompt, const char* touchPrompt) {
     auto keyboards = getReadyKeyboards();
     const bool has_keyboard = !keyboards.empty();
     for (auto* keyboard : keyboards) {
         device_put(keyboard);
     }
     if (has_keyboard) {
-        return "Press any key to " + action;
+        return keyPrompt;
     }
 
     Device* pointer = nullptr;
     if (device_get_first_active_by_type(&TOUCH_TYPE, &pointer) == ERROR_NONE) {
         device_put(pointer);
-        return "Touch the screen to " + action;
+        return touchPrompt;
     }
 
     return "";
@@ -536,15 +662,12 @@ namespace {
 constexpr size_t LONG_PRESS_MS = 800;
 
 std::string getOptionLine(const char* label, bool selected) {
-    // Padded to the same width, so the options line up when the lines are centered
-    char text[24];
-    snprintf(text, sizeof(text), selected ? "[ %-9s ]" : "  %-9s  ", label);
-    return text;
+    return selected ? std::string("[ ") + label + " ]" : std::string(label);
 }
 
 }
 
-BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines) {
+size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines, const std::vector<const char*>& options, size_t initial) {
     auto keyboards = getReadyKeyboards();
     // Subscriptions must stay at the same address while subscribed
     auto subscriptions = std::make_unique<KeyboardEventSubscription[]>(keyboards.size());
@@ -559,13 +682,15 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
 
     std::vector<std::string> hints;
     if (!keyboards.empty()) {
-        hints.push_back("Enter to confirm");
+        hints.push_back(bootTr(tr_noop("Enter to confirm")));
     }
     if (pointer != nullptr) {
-        hints.push_back("Tap to select, hold to confirm");
+        hints.push_back(bootTr(tr_noop("Tap to select, hold to confirm")));
     }
 
-    BootChoice selected = BootChoice::Reboot;
+    size_t selected = initial;
+    const auto select_next = [&selected, &options] { selected = (selected + 1) % options.size(); };
+    const auto select_previous = [&selected, &options] { selected = (selected + options.size() - 1) % options.size(); };
     bool redraw = true;
     bool confirmed = false;
     // A touch only counts when it starts after the screen was seen untouched
@@ -576,8 +701,9 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
         if (redraw) {
             std::vector<std::string> shown = lines;
             shown.push_back("");
-            shown.push_back(getOptionLine("Reboot", selected == BootChoice::Reboot));
-            shown.push_back(getOptionLine("Power off", selected == BootChoice::PowerOff));
+            for (size_t i = 0; i < options.size(); i++) {
+                shown.push_back(getOptionLine(options[i], i == selected));
+            }
             shown.push_back("");
             shown.insert(shown.end(), hints.begin(), hints.end());
             screen.show(logo, shown);
@@ -597,15 +723,17 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
                     case CODEPOINT_ENTER:
                         confirmed = true;
                         break;
-                    case CODEPOINT_ARROW_UP:
                     case CODEPOINT_ARROW_DOWN:
-                    case CODEPOINT_ARROW_LEFT:
                     case CODEPOINT_ARROW_RIGHT:
                     case CODEPOINT_TAB:
                     case CODEPOINT_FOCUS_NEXT:
+                        select_next();
+                        redraw = true;
+                        break;
+                    case CODEPOINT_ARROW_UP:
+                    case CODEPOINT_ARROW_LEFT:
                     case CODEPOINT_FOCUS_PREVIOUS:
-                        // Two options, so every direction toggles
-                        selected = selected == BootChoice::Reboot ? BootChoice::PowerOff : BootChoice::Reboot;
+                        select_previous();
                         redraw = true;
                         break;
                     default:
@@ -624,7 +752,7 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
                         confirmed = true;
                     } else {
                         // A tap
-                        selected = selected == BootChoice::Reboot ? BootChoice::PowerOff : BootChoice::Reboot;
+                        select_next();
                         redraw = true;
                     }
                     pointer_down = false;
@@ -651,6 +779,94 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
         device_put(pointer);
     }
     return selected;
+}
+
+BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines) {
+    return waitForChoice(screen, logo, lines, { bootTr(tr_noop("Reboot")), bootTr(tr_noop("Power off")) }, 0) == 0 ? BootChoice::Reboot : BootChoice::PowerOff;
+}
+
+struct WatchedKeyboard {
+    Device* device = nullptr;
+    /** Must stay at the same address while subscribed */
+    KeyboardEventSubscription subscription {};
+};
+
+struct BootInputWatch::Subscriptions {
+    std::vector<std::unique_ptr<WatchedKeyboard>> keyboards;
+    Device* pointer = nullptr;
+};
+
+/** Devices can start while the boot runs (e.g. a keyboard on a bus that the hotplug poller checks), so this runs on every poll */
+static void watchNewDevices(std::vector<std::unique_ptr<WatchedKeyboard>>& keyboards, Device*& pointer) {
+    for (auto* keyboard : getReadyKeyboards()) {
+        const bool known = std::ranges::any_of(keyboards, [keyboard](const auto& watched) { return watched->device == keyboard; });
+        auto watched = known ? nullptr : std::make_unique<WatchedKeyboard>();
+        if (watched == nullptr) {
+            device_put(keyboard);
+            continue;
+        }
+        watched->device = keyboard;
+        keyboard_subscribe(keyboard, &watched->subscription);
+        keyboards.push_back(std::move(watched));
+    }
+    if (pointer == nullptr && device_get_first_active_by_type(&TOUCH_TYPE, &pointer) != ERROR_NONE) {
+        pointer = nullptr;
+    }
+}
+
+void BootInputWatch::start() {
+    subscriptions = tt::newObject<Subscriptions>();
+    if (subscriptions == nullptr) {
+        return;
+    }
+    watchNewDevices(subscriptions->keyboards, subscriptions->pointer);
+    startTime = get_millis();
+}
+
+bool BootInputWatch::stop(size_t minimumMs) {
+    if (subscriptions == nullptr) {
+        return false;
+    }
+    auto& keyboards = subscriptions->keyboards;
+    bool seen = false;
+    while (!seen) {
+        watchNewDevices(keyboards, subscriptions->pointer);
+        for (size_t i = 0; i < keyboards.size() && !seen; i++) {
+            // Drivers that implement read_key only deliver events to subscribers when polled
+            KeyboardKeyData data;
+            while (keyboard_read_key(keyboards[i]->device, &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
+            while (keyboard_poll(keyboards[i]->device, &keyboards[i]->subscription, &data) == ERROR_NONE) {
+                seen = seen || data.pressed;
+            }
+        }
+        if (!seen && subscriptions->pointer != nullptr && touch_read_data(subscriptions->pointer, 0) == ERROR_NONE) {
+            uint16_t x, y, strength;
+            uint8_t point_count = 0;
+            seen = touch_get_touched_points(subscriptions->pointer, &x, &y, &strength, &point_count, 1) && point_count > 0;
+        }
+        if (seen || get_millis() - startTime >= minimumMs) {
+            break;
+        }
+        delay_millis(20);
+    }
+    LOG_I(TAG, "Boot menu input %s after %u ms, with %u keyboard(s) and %s", seen ? "seen" : "not seen",
+        static_cast<unsigned>(get_millis() - startTime), static_cast<unsigned>(keyboards.size()),
+        subscriptions->pointer != nullptr ? "a touch screen" : "no touch screen");
+
+    for (auto& watched : keyboards) {
+        keyboard_unsubscribe(watched->device, &watched->subscription);
+        device_put(watched->device);
+    }
+    if (subscriptions->pointer != nullptr) {
+        device_put(subscriptions->pointer);
+    }
+    tt::deleteObject(subscriptions);
+    subscriptions = nullptr;
+    return seen;
+}
+
+BootInputWatch::~BootInputWatch() {
+    stop(0);
 }
 
 }

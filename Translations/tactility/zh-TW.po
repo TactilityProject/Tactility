@@ -12,6 +12,9 @@ msgstr "自動連線"
 msgid "Brightness"
 msgstr "亮度"
 
+msgid "Can't access {}"
+msgstr "無法存取 {}"
+
 msgid "Cancel"
 msgstr "取消"
 
@@ -36,14 +39,23 @@ msgstr "斷開連線"
 msgid "Enabled"
 msgstr "已啟用"
 
+msgid "Enter to confirm"
+msgstr "按 Enter 確認"
+
 msgid "Error"
 msgstr "錯誤"
+
+msgid "Failed to start USB mass storage:"
+msgstr "無法啟動 USB 大量儲存："
 
 msgid "File not found"
 msgstr "找不到檔案"
 
 msgid "Forget"
 msgstr "忘記"
+
+msgid "Insert SD card and reboot."
+msgstr "請插入 SD 卡並重啟。"
 
 msgid "Language"
 msgstr "語言"
@@ -69,23 +81,74 @@ msgstr "未找到網路。"
 msgid "None"
 msgstr "無"
 
+msgid "Normal"
+msgstr "正常"
+
 msgid "OK"
 msgstr "確定"
+
+msgid "Only the cause is known: {}"
+msgstr "僅知道原因：{}"
+
+msgid "Oops! We've crashed ..."
+msgstr "糟糕！系統當機了…"
 
 msgid "Open"
 msgstr "開啟"
 
+msgid "Power off failed."
+msgstr "關機失敗。"
+
 msgid "Precise"
 msgstr "精確"
+
+msgid "Press any key to continue"
+msgstr "按任意鍵繼續"
+
+msgid "Press any key to reboot"
+msgstr "按任意鍵重啟"
+
+msgid "Press any key to return to the OS"
+msgstr "按任意鍵返回系統"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "重啟前，無線電、自動啟動和應用模組保持關閉。"
+
+msgid "Restart device"
+msgstr "請重啟裝置"
 
 msgid "Retry"
 msgstr "重試"
 
+msgid "Safe mode"
+msgstr "安全模式"
+
 msgid "Select"
 msgstr "選擇"
 
+msgid "Select boot mode"
+msgstr "選擇開機模式"
+
+msgid "Storage not found."
+msgstr "找不到儲存空間。"
+
+msgid "Tap to select, hold to confirm"
+msgstr "輕點選擇，長按確認"
+
+msgid "The system crashed repeatedly"
+msgstr "系統反覆當機"
+
 msgid "Timeout"
 msgstr "超時"
+
+msgid "Touch the screen to continue"
+msgstr "觸控螢幕繼續"
+
+msgid "Touch the screen to reboot"
+msgstr "觸控螢幕重啟"
+
+msgid "Touch the screen to return to the OS"
+msgstr "觸控螢幕返回系統"
 
 msgid "Yes"
 msgstr "是"
@@ -104,6 +167,9 @@ msgstr "沒有通知"
 
 msgid "now"
 msgstr "剛剛"
+
+msgid "{} crashed"
+msgstr "{} 當機了"
 
 msgid "{} new message"
 msgstr "{} 條新訊息"

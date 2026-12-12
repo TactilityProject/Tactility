@@ -65,8 +65,6 @@ constexpr size_t SETTINGS_ICON_COUNT = sizeof(SETTINGS_ICONS) / sizeof(SETTINGS_
 struct SettingsIcons {
     Mutex mutex;
     lv_draw_buf_t* images[SETTINGS_ICON_COUNT] = {};
-    // Mono icons are painted in the theme's icon colour
-    bool recolor[SETTINGS_ICON_COUNT] = {};
     bool loaded = false;
     bool forMono = false;
     // Replaced images may still be shown by tiles, so they are freed when the grid has deleted its tiles, see releaseRetiredSettingsIcons()
@@ -91,7 +89,8 @@ const lv_image_dsc_t* settingsIcon(const char* appId, bool* recolor) {
         for (size_t i = 0; i < SETTINGS_ICON_COUNT; i++) {
             if (!strcmp(appId, SETTINGS_ICONS[i].id)) {
                 image = reinterpret_cast<const lv_image_dsc_t*>(state.images[i]);
-                *recolor = state.recolor[i];
+                // Both variants are a single colour glyph, so they are painted in the theme's icon colour
+                *recolor = true;
                 break;
             }
         }
@@ -144,13 +143,12 @@ void loadSettingsIcons(void*) {
 
     const auto size = getCardIconSize();
     lv_draw_buf_t* images[SETTINGS_ICON_COUNT] = {};
-    bool recolor[SETTINGS_ICON_COUNT] = {};
     for (size_t i = 0; i < SETTINGS_ICON_COUNT; i++) {
         const auto& asset = SETTINGS_ICONS[i];
         images[i] = lvgl_svg_rasterize_variants(
             reinterpret_cast<const char*>(asset.colour), asset.colourSize,
             reinterpret_cast<const char*>(asset.mono), asset.monoSize,
-            preferMono, size, &recolor[i]
+            preferMono, size, nullptr
         );
     }
 
@@ -160,7 +158,6 @@ void loadSettingsIcons(void*) {
             state.retired.push_back(state.images[i]);
         }
         state.images[i] = images[i];
-        state.recolor[i] = recolor[i];
     }
     state.loaded = true;
     state.forMono = preferMono;

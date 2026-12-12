@@ -284,12 +284,14 @@ error_t notification_set_source_enabled(enum NotificationSourceType type, const 
 enum NotificationEventType {
     /** A notification was sent, see NotificationEvent.id */
     NOTIFICATION_EVENT_POSTED,
-    /** A notification was dismissed, or removed because the history was full, see NotificationEvent.id */
+    /** A notification was dismissed, see NotificationEvent.id */
     NOTIFICATION_EVENT_DISMISSED,
     /** All notifications were dismissed */
     NOTIFICATION_EVENT_CLEARED,
     /** The content of a notification was replaced, see NotificationEvent.id */
     NOTIFICATION_EVENT_UPDATED,
+    /** The oldest notification was removed to make room for a new one, see NotificationEvent.id */
+    NOTIFICATION_EVENT_EVICTED,
 };
 
 struct NotificationEvent {

@@ -1,5 +1,5 @@
 name: Publish Firmware Snapshot Comment
-# After a successful build of a pull request into main, a comment on the pull request offers to publish it as a snapshot.
+# After a successful build of a pull request, a comment on the pull request offers to publish it as a snapshot.
 # Ticking its checkbox starts publish-snapshot.yml.
 on:
   workflow_run:
@@ -24,12 +24,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          # The pull request that the build is for. Pull requests into other branches with the same head have their own builds.
+          PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
         run: |
-          # Only pull requests into main are published (ADR 0023)
-          pull_request=$(gh api "repos/$REPOSITORY/pulls?state=open&base=main&head=${REPOSITORY%%/*}:$HEAD_BRANCH" --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
+          pull_request=""
+          for number in $(printf '%s' "$PULL_REQUESTS" | jq -r '.[].number'); do
+            # An outdated build doesn't get a comment
+            if [ "$(gh api "repos/$REPOSITORY/pulls/$number" --jq 'select(.state == "open") | .head.sha')" = "$HEAD_SHA" ]; then
+              pull_request=$number
+              break
+            fi
+          done
           if [ -z "$pull_request" ]; then
-            echo "::notice::No open pull request into main for $HEAD_SHA"
+            echo "::notice::No open pull request for $HEAD_SHA"
             exit 0
           fi
           body=$(printf '%s\n' \

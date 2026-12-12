@@ -7,11 +7,13 @@ extern "C" {
 
 extern Driver axp192_driver;
 extern Driver axp192_power_supply_driver;
+extern Driver axp192_power_controller_driver;
 extern Driver axp192_backlight_driver;
 
 static Driver* const axp192_drivers[] = {
     &axp192_driver,
     &axp192_power_supply_driver,
+    &axp192_power_controller_driver,
     &axp192_backlight_driver,
     nullptr
 };

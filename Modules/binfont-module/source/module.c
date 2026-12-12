@@ -21,6 +21,7 @@ static const struct ModuleSymbol SYMBOLS[] = {
     // render
     DEFINE_MODULE_SYMBOL(binfont_draw_glyph_rgb565),
     DEFINE_MODULE_SYMBOL(binfont_draw_text_rgb565),
+    DEFINE_MODULE_SYMBOL(binfont_measure_text_x16),
     MODULE_SYMBOL_TERMINATOR,
 };
 

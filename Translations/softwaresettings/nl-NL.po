@@ -113,3 +113,9 @@ msgstr "Nog niet beschikbaar"
 
 msgid "This channel has no builds for this device yet. Use Develop until then."
 msgstr "Dit kanaal heeft nog geen builds voor dit apparaat. Gebruik tot dan Ontwikkeling."
+
+msgid "Restart failed"
+msgstr "Herstarten mislukt"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "Het apparaat kon niet herstarten. Opnieuw proberen?"

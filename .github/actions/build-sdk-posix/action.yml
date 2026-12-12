@@ -8,11 +8,8 @@ inputs:
 
 runs:
   using: "composite"
+  # Expects a checkout with submodules
   steps:
-    - uses: actions/checkout@v6
-      with:
-        submodules: recursive
-        persist-credentials: false
     # The version of the build, see Buildscripts/ci-version.py
     - name: 'Version'
       shell: bash
@@ -103,4 +100,5 @@ runs:
       with:
         name: TactilitySDK-${{ steps.arch.outputs.value }}
         path: release/TactilitySDK
-        retention-days: 7
+        # A stable build waits for an approval until the apps are published (ADR 0023)
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}

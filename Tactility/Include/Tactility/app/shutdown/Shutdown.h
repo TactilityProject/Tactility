@@ -10,13 +10,13 @@ constexpr auto* MODE_REBOOT = "reboot";
 /** Shows the system menu with the power options, or hides the system menu when it is shown */
 constexpr auto* MODE_MENU = "menu";
 
-/** @return true when a power supply can power off the device */
+/** @return true when a power controller can power off the device */
 bool supportsPowerOff();
 
 /** @return true when the device can reboot */
 bool supportsReboot();
 
-/** @return true when a sleep controller can suspend the device */
+/** @return true when a power controller can put the device in deep sleep, which is what the suspend mode does */
 bool supportsSuspend();
 
 /** @return true when there is an input device that can wake the device from standby */

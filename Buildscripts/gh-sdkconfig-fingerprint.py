@@ -37,7 +37,7 @@ def get_config(device_module, device_id: str) -> dict:
     output = io.StringIO()
     # device.py prints progress, which would end up in the output of this script
     with contextlib.redirect_stdout(io.StringIO()):
-        device_module.write_properties(output, properties, device_id, False)
+        device_module.write_properties(output, properties, device_id)
     config = {"target": properties.get("hardware.target", "").lower()}
     for line in output.getvalue().splitlines():
         line = line.strip()

@@ -12,6 +12,7 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
+#include <tactility/safe_mode.h>
 
 #include <cstring>
 #include <unordered_map>
@@ -101,6 +102,11 @@ error_t load_module(const AppLoaderApi& loader, const std::string& path, LoadedM
 
 error_t app_module_loader_load_package(const std::string& package_id, const std::string& install_dir, const std::vector<std::string>& binaries) {
     if (binaries.empty()) {
+        return ERROR_NONE;
+    }
+
+    if (safe_mode_is_active()) {
+        LOG_W(TAG, "Safe mode: not loading the modules of %s", package_id.c_str());
         return ERROR_NONE;
     }
 

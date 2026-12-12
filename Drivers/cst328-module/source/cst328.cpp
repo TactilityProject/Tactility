@@ -151,12 +151,19 @@ static error_t stop(Device* device) {
 static error_t cst328_enter_sleep(Device* device) {
     auto* parent = device_get_parent(device);
     const auto* config = GET_CONFIG(device);
+    // The controller doesn't respond on I2C in deep sleep, so only a reset wakes it
+    if (config->pin_reset.gpio_controller == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
     return write2(parent, config->address, 0xD1, 0x05) ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 static error_t cst328_exit_sleep(Device* device) {
     auto* parent = device_get_parent(device);
     const auto* config = GET_CONFIG(device);
+    if (config->pin_reset.gpio_controller == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
     perform_reset(parent, config->address, config);
     return ERROR_NONE;
 }

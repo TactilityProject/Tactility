@@ -11,6 +11,7 @@ def print_help():
     print("Optional arguments:\n")
     print("\t--help                  prints this help text")
     print("\t--verbose               output debug info")
+    print("\t--partition-table=PATH  check the flash FAT nodes against the FAT partitions of this partition table CSV")
 
 if __name__ == "__main__":
     if "--help" in sys.argv:
@@ -22,8 +23,10 @@ if __name__ == "__main__":
         print_help()
         sys.exit()
     is_verbose = "--verbose" in sys.argv
+    partition_table_prefix = "--partition-table="
+    partition_table_path = next((a[len(partition_table_prefix):] for a in sys.argv if a.startswith(partition_table_prefix)), None)
     devicetree_yaml_config = args[0]
     output_path = args[1]
-    result = main(devicetree_yaml_config, output_path, is_verbose)
+    result = main(devicetree_yaml_config, output_path, is_verbose, partition_table_path)
     sys.exit(result)
 

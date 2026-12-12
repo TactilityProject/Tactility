@@ -13,6 +13,7 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
+#include <tactility/power.h>
 #include <tactility/time.h>
 
 #include <lvgl/lvgl.h>
@@ -166,6 +167,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     ctx->entries.clear();
     ctx->entries.reserve(devices.size());
 
+    const bool power_off_supported = power_is_supported(POWER_ACTION_POWER_OFF);
     for (size_t i = 0; i < devices.size(); i++) {
         ::Device* device = devices[i];
 
@@ -223,7 +225,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
             entry.quickChargeSwitch = qc_switch;
         }
 
-        if (power_supply_supports_power_off(device)) {
+        if (i == 0 && power_off_supported) {
             lv_obj_t* power_off_container = lv_obj_create(card);
             lv_obj_set_width(power_off_container, LV_PCT(100));
             lv_obj_set_height(power_off_container, LV_SIZE_CONTENT);

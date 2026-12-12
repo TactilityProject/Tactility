@@ -13,3 +13,7 @@ Apps can be loaded from:
 - a path pointing to an `.elf` or `.so` file (`APP_LOCATION_PATH`)
 
 Apps can build optional UI via the LVGL window-manager module (see `lvgl.md`).
+
+## Safe mode
+
+The boot menu (shown after a crash in the code of an app or kernel module, a boot loop, or input during the first second of the boot logo) can start safe mode (ADR 0026). Code that enables a radio, imports provisioning files or loads external code when the system starts must check `safe_mode_is_active()` (`<tactility/safe_mode.h>`) and skip that work.

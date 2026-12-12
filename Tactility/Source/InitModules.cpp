@@ -34,6 +34,7 @@
 #include <gps_uart/module.h>
 #include <graphics/module.h>
 #include <http/module.h>
+#include <jpeg/module.h>
 #include <json_stream_module/module.h>
 #include <lodepng/module.h>
 #include <miniz_module/module.h>
@@ -68,6 +69,7 @@ void initModules() {
     check(module_ensure_started(&json_stream_module) == ERROR_NONE);
     check(module_ensure_started(&localisation_module) == ERROR_NONE);
     check(module_ensure_started(&graphics_module) == ERROR_NONE);
+    check(module_ensure_started(&jpeg_module) == ERROR_NONE);
     check(module_ensure_started(&lodepng_module) == ERROR_NONE);
     check(module_ensure_started(&miniz_module) == ERROR_NONE);
     check(module_ensure_started(&nanopb_module) == ERROR_NONE);

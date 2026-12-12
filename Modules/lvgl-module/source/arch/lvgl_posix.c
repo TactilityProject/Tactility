@@ -13,6 +13,7 @@
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
 #include <lvgl/devices/keyboard_private.h>
+#include <jpeg_decoder.h>
 #include <png_decoder.h>
 
 extern struct LvglModuleConfig lvgl_module_config;
@@ -137,6 +138,7 @@ error_t lvgl_arch_start() {
 
     lv_init();
     lvgl_png_decoder_init();
+    lvgl_jpeg_decoder_init();
 
     // Must exist before devices/services are attached from the lvgl task below,
     // since those can immediately try to assign an indev to this group.

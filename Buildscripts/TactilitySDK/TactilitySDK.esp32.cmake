@@ -12,6 +12,8 @@ macro(tactility_project_pre project_name)
     set(CCACHE_ENABLE OFF CACHE BOOL "Enable IDF ccache (disabled: the Tactility SDK has its own launcher)" FORCE)
     include($ENV{IDF_PATH}/tools/cmake/project.cmake)
     set(EXTRA_COMPONENT_DIRS ${TACTILITY_SDK_PATH} ${TACTILITY_SDK_PATH}/Modules)
+    # project() builds only these and the components they require, instead of every ESP-IDF component
+    set(COMPONENTS main TactilitySDK)
 endmacro()
 
 macro(tactility_project_post project_name)
@@ -51,21 +53,6 @@ macro(tactility_project_post project_name)
     if (NOT "${CURRENT_IDF_MAJOR_MINOR}" STREQUAL "${TACTILITY_SDK_IDF_MAJOR_MINOR}")
         message(FATAL_ERROR "ESP-IDF version of Tactility SDK (${TACTILITY_SDK_IDF_VERSION}) does not match current ESP-IDF version ($ENV{ESP_IDF_VERSION})")
     endif()
-
-    set(EXTRA_COMPONENT_DIRS
-        "${TACTILITY_SDK_PATH}/Libraries/TactilityFreeRtos"
-        "${TACTILITY_SDK_PATH}/Modules"
-    )
-
-    set(COMPONENTS
-        TactilityFreeRtos
-        app-module
-        crypt-module
-        gps-module
-        lvgl-module
-        lvgl-window-manager-module
-        service-module
-    )
 
     _tactility_enable_sdk_ccache()
 

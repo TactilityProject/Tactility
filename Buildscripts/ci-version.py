@@ -7,7 +7,7 @@ version.txt holds the version of the next stable release (e.g. 0.8.0), without a
 - stable: 0.8.0, tagged v0.8.0
 - beta: 0.8.0-beta.N, tagged v0.8.0-beta.N, where N is one more than the highest existing beta tag of the version
 - main: 0.8.0-dev
-- anything else (pull requests): 0.8.0-dev
+- anything else (pull requests, published to the snapshot channel): 0.8.0-snapshot
 
 It also prints the source of the build, which the firmware shows: main, beta, stable or pr/<number> for pull requests.
 
@@ -75,7 +75,7 @@ def main():
         build_version = f"{version}-dev"
     else:
         channel = "snapshot"
-        build_version = f"{version}-dev"
+        build_version = f"{version}-snapshot"
 
     print(f"version={build_version}")
     print(f"channel={channel}")

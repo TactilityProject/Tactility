@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <app_esp32/module.h>
 
+#include "code_regions.h"
 #include "module_refs.h"
 
 #include <private/elf_symbol.h>
@@ -88,15 +89,26 @@ uintptr_t app_esp32_symbol_resolver(const char* symbolName) {
 }
 
 static error_t start() {
+    error_t error = code_regions_construct();
+    if (error != ERROR_NONE) {
+        return error;
+    }
     module_refs_construct();
     elf_set_symbol_resolver(app_esp32_symbol_resolver);
-    return service_manager_add(&loader_service_manifest, /*auto_start=*/true);
+    error = service_manager_add(&loader_service_manifest, /*auto_start=*/true);
+    if (error != ERROR_NONE) {
+        elf_set_symbol_resolver(nullptr);
+        module_refs_destruct();
+        code_regions_destruct();
+    }
+    return error;
 }
 
 static error_t stop() {
     elf_set_symbol_resolver(nullptr);
     error_t error = service_manager_remove(loader_service_manifest.id);
     module_refs_destruct();
+    code_regions_destruct();
     return error;
 }
 

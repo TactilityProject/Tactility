@@ -12,6 +12,7 @@
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
+#include <tactility/posix_dbus.h>
 #include <tactility/time.h>
 
 #include <dbus/dbus.h>
@@ -825,7 +826,10 @@ void refresh(NmWifiCtx* ctx) {
 int32_t worker_main(void* context) {
     auto* ctx = static_cast<NmWifiCtx*>(context);
     while (ctx->running.load()) {
-        refresh(ctx);
+        {
+            const PosixDbusLock dbus_lock;
+            refresh(ctx);
+        }
         delay_millis(POLL_INTERVAL_MS);
     }
     return 0;
@@ -838,6 +842,7 @@ int32_t worker_main(void* context) {
 error_t api_set_radio(Device* device, bool enabled) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
 
     DBusMessage* message = dbus_message_new_method_call(NM_SERVICE, NM_PATH, PROPERTIES_INTERFACE, "Set");
     const char* interface = NM_INTERFACE;
@@ -901,6 +906,7 @@ bool api_is_scanning(Device* device) {
 error_t api_scan(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
 
     mutex_lock(&ctx->mutex);
     if (ctx->radio_state != WIFI_RADIO_STATE_ON || ctx->scanning) {
@@ -932,6 +938,7 @@ error_t api_scan(Device* device) {
 error_t api_get_scan_results(Device* device, WifiApRecord* results, size_t* num_results) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || results == nullptr || num_results == nullptr) return ERROR_INVALID_ARGUMENT;
+    const PosixDbusLock dbus_lock;
 
     Message reply = call_no_args(ctx->connection, ctx->device_path, WIRELESS_INTERFACE, "GetAllAccessPoints");
     if (reply == nullptr) {
@@ -1001,6 +1008,7 @@ error_t api_station_get_target_ssid(Device* device, char* ssid) {
 error_t api_station_connect(Device* device, const char* ssid, const char* password, int32_t /*channel*/) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || ssid == nullptr) return ERROR_INVALID_ARGUMENT;
+    const PosixDbusLock dbus_lock;
     if (password == nullptr) {
         password = "";
     }
@@ -1079,6 +1087,7 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
 error_t api_station_disconnect(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     // The profile that a cancelled attempt created is removed, as the attempt can't connect anymore
     char new_connection_path[PATH_LENGTH] = {};
     mutex_lock(&ctx->mutex);
@@ -1192,15 +1201,20 @@ const WifiApi networkmanager_wifi_api = {
 // region Driver lifecycle
 
 // Hosts without NetworkManager or without WiFi have no device
-error_t probe(Device*) {
+error_t probe(Device* device) {
+    const PosixDbusLock dbus_lock;
     dbus_threads_init_default();
-    DBusConnection* connection = open_system_bus();
+    // A started device is checked with its own connection, as connecting for every poll is slow
+    auto* ctx = GET_CTX(device);
+    DBusConnection* connection = ctx != nullptr ? ctx->connection : open_system_bus();
     if (connection == nullptr) {
         return ERROR_NOT_FOUND;
     }
     char device_path[PATH_LENGTH] = {};
     const bool found = find_wifi_device(connection, device_path, nullptr);
-    close_system_bus(connection);
+    if (ctx == nullptr) {
+        close_system_bus(connection);
+    }
     return found ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
@@ -1214,6 +1228,7 @@ void destroy_ctx(NmWifiCtx* ctx) {
 }
 
 error_t start_device(Device* device) {
+    const PosixDbusLock dbus_lock;
     dbus_threads_init_default();
 
     auto* ctx = tt::newObject<NmWifiCtx>();
@@ -1259,6 +1274,9 @@ error_t stop_device(Device* device) {
     ctx->running = false;
     thread_join(ctx->thread, portMAX_DELAY, millis_to_ticks(10));
     thread_free(ctx->thread);
+
+    // Taken after the join, as the worker takes it too
+    const PosixDbusLock dbus_lock;
 
     // Release the subscribers that never unsubscribed
     mutex_lock(&ctx->subscriptions_mutex);

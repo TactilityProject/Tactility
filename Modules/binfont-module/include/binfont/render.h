@@ -52,6 +52,15 @@ int binfont_draw_text_rgb565(
     enum PixelBufferConversion conversion
 );
 
+/**
+ * @brief The width of a UTF-8 string as binfont_draw_text_rgb565() draws it, with kerning.
+ * Characters that the font has no glyph for take no space.
+ * @param[in] font the font
+ * @param[in] text UTF-8 encoded, null-terminated text
+ * @return the total advance in 1/16 pixels
+ */
+int32_t binfont_measure_text_x16(struct BinFont* font, const char* text);
+
 #ifdef __cplusplus
 }
 #endif

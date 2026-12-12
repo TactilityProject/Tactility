@@ -10,8 +10,9 @@ from source.binding_files import find_all_bindings
 from source.binding_parser import parse_binding
 from source.config import *
 from source.exception import DevicetreeException
+from source.partition_table import validate_partition_table
 
-def main(config_path: str, output_path: str, verbose: bool) -> int:
+def main(config_path: str, output_path: str, verbose: bool, partition_table_path: str = None) -> int:
     print(f"Generating devicetree code\n  config: {config_path}\n  output: {output_path}")
     if not os.path.isdir(config_path):
         print(f"Directory not found: {config_path}")
@@ -33,6 +34,8 @@ def main(config_path: str, output_path: str, verbose: bool) -> int:
         transformed = DtsTransformer().transform(parsed)
         if verbose:
             pprint(transformed)
+        if partition_table_path is not None:
+            validate_partition_table(transformed, partition_table_path)
         binding_files = find_all_bindings(config.bindings)
         if verbose:
             print("Bindings found:")

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sticky_power.h"
 
+#include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio_controller.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
@@ -20,6 +22,8 @@
 
 #define TAG "StickyPower"
 #define GET_CONFIG(device) (static_cast<const StickyPowerConfig*>((device)->config))
+
+extern "C" Driver sticky_power_controller_driver;
 
 namespace {
 
@@ -50,6 +54,7 @@ constexpr gpio_num_t POSSIBLY_HELD_PINS[] = {
 struct StickyPowerInternal {
     GpioDescriptor* charge_status_descriptor = nullptr;
     GpioDescriptor* external_power_descriptor = nullptr;
+    Device* power_controller_device = nullptr;
 };
 
 void drive_output(const GpioPinSpec& spec, int level) {
@@ -123,7 +128,10 @@ void prepare_deep_sleep(Device* device) {
     LOG_I(TAG, "Peripheral rails held for deep sleep");
 }
 
-void on_deep_sleep_prepare(SystemEvent*, void* context) {
+void on_power_prepare(SystemEvent* event, void* context) {
+    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+        return;
+    }
     prepare_deep_sleep(static_cast<Device*>(context));
 }
 
@@ -154,8 +162,8 @@ error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 bool ps_supports_quick_charge(Device*) { return false; }
 bool ps_is_quick_charge_enabled(Device*) { return false; }
 error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-bool ps_supports_power_off(Device*) { return true; }
-error_t ps_power_off(Device* device) { return sticky_power_power_off(device); }
+bool ps_supports_power_off(Device*) { return false; }
+error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 constexpr PowerSupplyApi STICKY_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -169,6 +177,67 @@ constexpr PowerSupplyApi STICKY_POWER_SUPPLY_API = {
     .supports_power_off = ps_supports_power_off,
     .power_off = ps_power_off,
 };
+
+// endregion
+
+// region PowerControllerApi (power-controller child device)
+
+bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return sticky_power_power_off(device_get_parent(device));
+}
+
+constexpr PowerControllerApi STICKY_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
+};
+
+error_t create_power_controller_child(Device* parent, Device*& out_child) {
+    auto* child = new(std::nothrow) Device { .address = 0, .name = "sticky-power-controller", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+    if (child == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+
+    error_t error = device_construct(child);
+    if (error != ERROR_NONE) {
+        delete child;
+        return error;
+    }
+
+    device_set_parent(child, parent);
+    device_set_driver(child, &sticky_power_controller_driver);
+
+    error = device_add(child);
+    if (error != ERROR_NONE) {
+        device_destruct(child);
+        delete child;
+        return error;
+    }
+
+    error = device_start(child);
+    if (error != ERROR_NONE) {
+        device_remove(child);
+        device_destruct(child);
+        delete child;
+        return error;
+    }
+
+    out_child = child;
+    return ERROR_NONE;
+}
+
+void destroy_power_controller_child(Device* child) {
+    check(device_stop(child) == ERROR_NONE);
+    check(device_remove(child) == ERROR_NONE);
+    check(device_destruct(child) == ERROR_NONE);
+    delete child;
+}
 
 // endregion
 
@@ -203,12 +272,22 @@ error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_deep_sleep_prepare, device) != ERROR_NONE) {
+    if (system_event_callback_add(KERNEL_EVENT_POWER_PREPARE, on_power_prepare, device) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to deep-sleep events");
         gpio_descriptor_release(internal->external_power_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
         delete internal;
         return ERROR_RESOURCE;
+    }
+
+    error_t error = create_power_controller_child(device, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to create power-controller device");
+        system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+        gpio_descriptor_release(internal->external_power_descriptor);
+        gpio_descriptor_release(internal->charge_status_descriptor);
+        delete internal;
+        return error;
     }
 
     device_set_driver_data(device, internal);
@@ -228,7 +307,8 @@ error_t stop(Device* device) {
         return ERROR_NONE;
     }
 
-    system_event_callback_remove(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_deep_sleep_prepare);
+    destroy_power_controller_child(internal->power_controller_device);
+    system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
     gpio_descriptor_release(internal->external_power_descriptor);
     gpio_descriptor_release(internal->charge_status_descriptor);
     device_set_driver_data(device, nullptr);
@@ -279,10 +359,13 @@ error_t sticky_power_is_charging(Device* device, bool* charging) {
 }
 
 error_t sticky_power_power_off(Device* device) {
-    LOG_W(TAG, "Power-off requested");
-
     const auto* config = GET_CONFIG(device);
     auto* internal = static_cast<StickyPowerInternal*>(device_get_driver_data(device));
+    // The power controller child starts before the driver data of this device is set
+    if (internal == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    LOG_W(TAG, "Power-off requested");
 
     // Remember the rail levels so a failed power-off can put the board back exactly as it was.
     const int touch_enable_level = read_output_level(config->pin_touch_enable);
@@ -342,6 +425,19 @@ Driver sticky_power_driver = {
     .probe = nullptr,
     .api = &STICKY_POWER_SUPPLY_API,
     .device_type = &POWER_SUPPLY_TYPE,
+    .internal = nullptr
+};
+
+// Registered in the board module's driver list so driver_bind() has a valid ->internal, but never
+// matched against a devicetree node: sticky_power_driver wires it up directly by pointer.
+Driver sticky_power_controller_driver = {
+    .name = "reterminal_sticky_power_controller",
+    .compatible = (const char*[]) { "seeed,reterminal-sticky-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &STICKY_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
     .internal = nullptr
 };
 

@@ -272,7 +272,7 @@ TEST_CASE("subscribers get events in order") {
     task_event_group_destruct(&group);
 }
 
-TEST_CASE("removing the oldest notification of a full history is an event, and a full queue drops the newest event") {
+TEST_CASE("removing the oldest notification of a full history is an eviction event, and a full queue drops the newest event") {
     ModuleFixture fixture;
     TaskEventGroup group {};
     task_event_group_construct(&group);
@@ -296,7 +296,7 @@ TEST_CASE("removing the oldest notification of a full history is an event, and a
 
     const uint32_t last = send("one more");
     REQUIRE_EQ(notification_poll(&sub, &event), ERROR_NONE);
-    CHECK_EQ(event.type, NOTIFICATION_EVENT_DISMISSED);
+    CHECK_EQ(event.type, NOTIFICATION_EVENT_EVICTED);
     CHECK_EQ(event.id, first);
     REQUIRE_EQ(notification_poll(&sub, &event), ERROR_NONE);
     CHECK_EQ(event.type, NOTIFICATION_EVENT_POSTED);

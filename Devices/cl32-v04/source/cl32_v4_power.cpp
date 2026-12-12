@@ -6,6 +6,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/drivers/battery.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
@@ -88,13 +89,8 @@ static error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPOR
 static bool ps_supports_quick_charge(Device*) { return false; }
 static bool ps_is_quick_charge_enabled(Device*) { return false; }
 static error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool ps_supports_power_off(Device*) { return true; }
-
-static error_t ps_power_off(Device* device) {
-    auto* chip_device = device_get_parent(device);
-    auto* i2c0 = device_get_parent(chip_device);
-    return i2c_controller_register8_set_bits(i2c0, GET_CONFIG(chip_device)->address, REG_POWER_CONTROL, POWER_CONTROL_CUT_POWER, CL32_V4_CORE_TIMEOUT);
-}
+static bool ps_supports_power_off(Device*) { return false; }
+static error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi CL32_V4_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -122,8 +118,47 @@ Driver cl32_v4_power_supply_driver = {
     .internal = nullptr
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "cl32-v4-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+// ---------------------------------------------------------------------------
+// Power controller
+// ---------------------------------------------------------------------------
+
+static bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+static error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    auto* chip_device = device_get_parent(device);
+    auto* i2c0 = device_get_parent(chip_device);
+    return i2c_controller_register8_set_bits(i2c0, GET_CONFIG(chip_device)->address, REG_POWER_CONTROL, POWER_CONTROL_CUT_POWER, CL32_V4_CORE_TIMEOUT);
+}
+
+static constexpr PowerControllerApi CL32_V4_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
+};
+
+// Registered in cl32_v04_module's driver list so driver_bind() has a valid ->internal, but never
+// matched against a devicetree node: wired up directly by pointer from cl32_v4_power_driver's start().
+Driver cl32_v4_power_controller_driver = {
+    .name = "cl32-v4-power-controller",
+    .compatible = (const char*[]) { "cl32-v4-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &CL32_V4_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr
+};
+
+// ---------------------------------------------------------------------------
+// Child devices
+// ---------------------------------------------------------------------------
+
+static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
+    auto* child = new(std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
     if (child == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -135,7 +170,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     }
 
     device_set_parent(child, parent);
-    device_set_driver(child, &cl32_v4_power_supply_driver);
+    device_set_driver(child, driver);
 
     error = device_add(child);
     if (error != ERROR_NONE) {
@@ -156,7 +191,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     return ERROR_NONE;
 }
 
-static void destroy_power_supply_child(Device* child) {
+static void destroy_child(Device* child) {
     check(device_stop(child) == ERROR_NONE);
     check(device_remove(child) == ERROR_NONE);
     check(device_destruct(child) == ERROR_NONE);
@@ -169,6 +204,7 @@ static void destroy_power_supply_child(Device* child) {
 
 struct Cl32V4PowerInternal {
     Device* power_supply_device = nullptr;
+    Device* power_controller_device = nullptr;
 };
 
 static error_t start(Device* device) {
@@ -182,9 +218,17 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = create_child(device, "cl32-v4-power-supply", &cl32_v4_power_supply_driver, internal->power_supply_device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to create power-supply device");
+        delete internal;
+        return error;
+    }
+
+    error = create_child(device, "cl32-v4-power-controller", &cl32_v4_power_controller_driver, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to create power-controller device");
+        destroy_child(internal->power_supply_device);
         delete internal;
         return error;
     }
@@ -195,7 +239,8 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Cl32V4PowerInternal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    destroy_child(internal->power_controller_device);
+    destroy_child(internal->power_supply_device);
     device_set_driver_data(device, nullptr);
     delete internal;
     return ERROR_NONE;

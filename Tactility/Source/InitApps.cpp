@@ -48,6 +48,7 @@ namespace app {
     namespace appearancesettings { extern const ::AppManifest manifest; }
     namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
+    namespace appdetails { extern const ::AppManifest manifest; }
     namespace soundsettings { extern const ::AppManifest manifest; }
     namespace boot { extern const ::AppManifest manifest; }
     namespace development { extern const ::AppManifest manifest; }
@@ -121,8 +122,7 @@ static void setFileExtensions(const char* appId, const char* extensions) {
 
 /** The apps that open files of other apps, such as the Files app, find them by these extensions */
 static void registerFileExtensions() {
-    // Currently only the PNG library is built into Tactility
-    setFileExtensions(app::imageviewer::manifest.id, "png");
+    setFileExtensions(app::imageviewer::manifest.id, "png,jpg,jpeg,svg");
     setFileExtensions(app::terminal::manifest.id, "sh");
     setFileExtensions(app::notes::manifest.id,
         "txt,md,rst,adoc,csv,tsv,log,diff,patch,"
@@ -144,6 +144,7 @@ static void registerInternalApps() {
     app_manager_add(&app::alertdialog::manifest);
     app_manager_add(&app::apphub::manifest);
     app_manager_add(&app::apphubdetails::manifest);
+    app_manager_add(&app::appdetails::manifest);
     if (service::sound::isAvailable()) {
         app_manager_add(&app::soundsettings::manifest);
     }
