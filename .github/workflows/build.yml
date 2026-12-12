@@ -99,12 +99,16 @@ jobs:
         run: |
           Buildscripts/release-linux-desktop.sh build-linux-${{ matrix.architecture }} release/Tactility-linux-desktop-${{ matrix.architecture }}
           tar -czf release/Tactility-linux-desktop-${{ matrix.architecture }}.tar.gz -C release Tactility-linux-desktop-${{ matrix.architecture }}
+          # The commit and the time that the executable reports, which its OTA manifest must match
+          cp build-linux-${{ matrix.architecture }}/build_info.json release/
       - name: "Upload Artifact"
         uses: actions/upload-artifact@v4
         with:
           # Not named Tactility-<device>: those artifacts are firmwares. The CDN files are made from this one.
           name: LinuxDesktop-${{ matrix.architecture }}
-          path: release/Tactility-linux-desktop-${{ matrix.architecture }}.tar.gz
+          path: |
+            release/Tactility-linux-desktop-${{ matrix.architecture }}.tar.gz
+            release/build_info.json
   BuildTools:
     runs-on: ubuntu-latest
     needs: [ Version ]

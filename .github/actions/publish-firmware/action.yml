@@ -23,14 +23,20 @@ runs:
       with:
         pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
         path: artifacts
+    # download-artifact only lists the first 100 artifacts of another run, so the others would be left out
     - name: 'Download artifacts of another run'
       if: inputs.run_id != ''
-      uses: actions/download-artifact@v4
-      with:
-        pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
-        path: artifacts
-        run-id: ${{ inputs.run_id }}
-        github-token: ${{ inputs.github_token }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ inputs.run_id }}
+      run: |
+        names=$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[].name' |
+          grep -E '^(Tactility-|Simulator-|LinuxDesktop-)' | grep -v -E -e '-symbols$' -e '\.bin$')
+        for name in $names; do
+          gh run download "$RUN_ID" --repo "$REPOSITORY" --name "$name" --dir "artifacts/$name"
+        done
     - name: 'Install boto3 and fonttools'
       shell: bash
       # fonttools makes the language packs, see Buildscripts/language-pack.py
