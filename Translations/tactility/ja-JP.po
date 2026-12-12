@@ -12,6 +12,9 @@ msgstr "自動接続"
 msgid "Brightness"
 msgstr "明るさ"
 
+msgid "Can't access {}"
+msgstr "{} にアクセスできません"
+
 msgid "Cancel"
 msgstr "キャンセル"
 
@@ -36,14 +39,23 @@ msgstr "切断"
 msgid "Enabled"
 msgstr "有効"
 
+msgid "Enter to confirm"
+msgstr "Enter で決定"
+
 msgid "Error"
 msgstr "エラー"
+
+msgid "Failed to start USB mass storage:"
+msgstr "USB マスストレージを開始できませんでした:"
 
 msgid "File not found"
 msgstr "ファイルが見つかりません"
 
 msgid "Forget"
 msgstr "削除"
+
+msgid "Insert SD card and reboot."
+msgstr "SD カードを挿入して再起動してください。"
 
 msgid "Language"
 msgstr "言語"
@@ -69,23 +81,74 @@ msgstr "ネットワークが見つかりません。"
 msgid "None"
 msgstr "なし"
 
+msgid "Normal"
+msgstr "通常"
+
 msgid "OK"
 msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "原因のみ判明しています: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "クラッシュしました ..."
 
 msgid "Open"
 msgstr "開く"
 
+msgid "Power off failed."
+msgstr "電源オフに失敗しました。"
+
 msgid "Precise"
 msgstr "正確"
+
+msgid "Press any key to continue"
+msgstr "任意のキーを押して続行"
+
+msgid "Press any key to reboot"
+msgstr "任意のキーを押して再起動"
+
+msgid "Press any key to return to the OS"
+msgstr "任意のキーを押して OS に戻る"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "再起動するまで無線、自動起動、アプリモジュールはオフのままです。"
+
+msgid "Restart device"
+msgstr "デバイスを再起動してください"
 
 msgid "Retry"
 msgstr "再試行"
 
+msgid "Safe mode"
+msgstr "セーフモード"
+
 msgid "Select"
 msgstr "選択"
 
+msgid "Select boot mode"
+msgstr "起動モードを選択"
+
+msgid "Storage not found."
+msgstr "ストレージが見つかりません。"
+
+msgid "Tap to select, hold to confirm"
+msgstr "タップで選択、長押しで決定"
+
+msgid "The system crashed repeatedly"
+msgstr "システムが繰り返しクラッシュしました"
+
 msgid "Timeout"
 msgstr "タイムアウト"
+
+msgid "Touch the screen to continue"
+msgstr "画面をタッチして続行"
+
+msgid "Touch the screen to reboot"
+msgstr "画面をタッチして再起動"
+
+msgid "Touch the screen to return to the OS"
+msgstr "画面をタッチして OS に戻る"
 
 msgid "Yes"
 msgstr "はい"
@@ -104,6 +167,9 @@ msgstr "通知はありません"
 
 msgid "now"
 msgstr "今"
+
+msgid "{} crashed"
+msgstr "{} がクラッシュしました"
 
 msgid "{} new message"
 msgstr "新着メッセージ {} 件"

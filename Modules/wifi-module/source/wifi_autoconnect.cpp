@@ -10,6 +10,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
+#include <tactility/safe_mode.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 #include <tactility/wifi_auto_scan.h>
@@ -162,6 +163,11 @@ static void on_wifi_event(WifiAutoConnect* data, const WifiEvent& event) {
 }
 
 static void on_boot_completed(WifiAutoConnect* data) {
+    if (safe_mode_is_active()) {
+        LOG_I(TAG, "Safe mode: skipping provisioning and auto-enable");
+        return;
+    }
+
     wifi_provisioning_import();
 
     if (wifi_settings_get_enable()) {

@@ -14,6 +14,7 @@
 #include <tactility/paths.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/vibration.h>
+#include <tactility/safe_mode.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/system_event.h>
@@ -27,12 +28,14 @@
 
 #include <app/manager.h>
 #include <app/scheduler.h>
+#include <localisation/tr.h>
 #include <notification/notification.h>
 #include <app/manifest.h>
 #include <app/start.h>
 
 #include <Tactility/PanicHandler.h>
 #include <Tactility/TactilityPrivate.h>
+#include <Tactility/i18n/Localisation.h>
 #include <Tactility/app/boot/BootScreen.h>
 #include <Tactility/app/boot/BootScripts.h>
 #include <Tactility/app/launcher/FirmwareUpdateResult.h>
@@ -63,6 +66,7 @@ namespace tt::app::boot {
 
 constexpr auto* TAG = "Boot";
 constexpr auto* DEFAULT_LAUNCHER_ID = "tactility.launcher";
+constexpr auto* BOOT_APP_ID = "tactility.boot";
 
 namespace {
 
@@ -299,6 +303,10 @@ void waitForMinimalSplashDuration(TickType_t startTime) {
 }
 
 std::string getLauncherAppId() {
+    if (safe_mode_is_active()) {
+        return DEFAULT_LAUNCHER_ID;
+    }
+
     settings::BootSettings boot_properties;
     // When boot.properties hasn't been overridden, return default
     if (!settings::loadBootSettings(boot_properties)) {
@@ -360,7 +368,7 @@ void showMessageAndRebootOrPowerOff(BootScreen& screen, const std::vector<std::s
     LOG_I(TAG, "Power off supported: %d", static_cast<int>(power_off_supported));
     if (!power_off_supported) {
         auto with_prompt = lines;
-        with_prompt.push_back(getInputPrompt("reboot"));
+        with_prompt.push_back(getInputPrompt(tr("Press any key to reboot"), tr("Touch the screen to reboot")));
         screen.show({}, with_prompt);
         waitForInput();
         reboot();
@@ -377,7 +385,7 @@ void showMessageAndRebootOrPowerOff(BootScreen& screen, const std::vector<std::s
         }
         LOG_E(TAG, "Power off failed");
         message = lines;
-        message.push_back("Power off failed.");
+        message.push_back(tr("Power off failed."));
     }
     reboot();
 }
@@ -393,6 +401,44 @@ void startNextApp() {
     AppStartContext context;
     if (app_start_context_from_id(launcher_app_id.c_str(), &context) == ERROR_NONE) {
         app_start_with_context(&context, &launcher_instance_id);
+    }
+}
+
+/** Input within this time after the logo shows opens the boot menu. It counts towards the minimum splash duration. */
+constexpr size_t BOOT_MENU_INPUT_WINDOW_MS = 1000;
+
+/**
+ * Lets the user pick safe mode, after a crash in the code of an app or kernel module, after a boot loop,
+ * or when input was seen while the logo showed.
+ * @param[in] culprit the app or kernel module that crashed, or empty
+ * @return true when the menu was shown
+ */
+bool chooseBootMode(BootScreen& screen, bool bootLoop, bool menuRequested, const std::string& culprit) {
+    std::vector<std::string> lines;
+    if (!culprit.empty()) {
+        lines.push_back(i18n::format(tr("{} crashed"), { culprit }));
+    } else if (bootLoop) {
+        lines.push_back(tr("The system crashed repeatedly"));
+    } else if (!menuRequested) {
+        return false;
+    }
+    lines.push_back(tr("Select boot mode"));
+    if (waitForChoice(screen, {}, lines, { tr("Normal"), tr("Safe mode") }, 0) == 1) {
+        LOG_W(TAG, "Booting in safe mode");
+        safe_mode_set_active(true);
+    }
+    return true;
+}
+
+void notifySafeMode() {
+    const char* message = tr("Radios, auto-start and app modules stay off until restart.");
+    NotificationContext context = notification_context_for_app(BOOT_APP_ID, message);
+    notification_context_set_title(&context, tr("Safe mode"));
+    notification_context_set_severity(&context, NOTIFICATION_SEVERITY_WARNING);
+    // Safe mode lasts until the restart, which also removes the notification
+    notification_context_set_sticky(&context, true);
+    if (notification_send(&context, nullptr) != ERROR_NONE) {
+        notification_context_destroy(&context);
     }
 }
 
@@ -419,19 +465,29 @@ void playBootVibration() {
 bool bootInit(TickType_t startTime) {
     LOG_I(TAG, "Starting boot sequence");
 
+    bool was_panic = false;
+    bool boot_loop = false;
+    std::string culprit;
 #ifdef ESP_PLATFORM
     // Surface the previous crash (including assert details captured by the panic handler) on the
     // serial console, since the panic output itself is usually lost with a USB CDC console.
     {
-        const bool was_panic = esp_reset_reason() == ESP_RST_PANIC;
+        was_panic = esp_reset_reason() == ESP_RST_PANIC;
         if (was_panic && isRtcCrashDataValid()) {
             const CrashData& crash = getRtcCrashData();
-            LOG_E(TAG, "Previous crash: cause=%d fault=0x%08x reason='%s'",
-                  (int)crash.cause, crash.faultAddress, crash.reason);
+            culprit = crash.culprit;
+            LOG_E(TAG, "Previous crash: cause=%d fault=0x%08x reason='%s' task='%s' culprit='%s'+0x%lx",
+                  (int)crash.cause, crash.faultAddress, crash.reason, crash.taskName, crash.culprit,
+                  static_cast<unsigned long>(crash.culpritOffset));
         } else {
             // Stale data from an earlier panic, or random contents from a full power cycle
             // (e.g. a power-controller shutdown).
             resetRtcCrashData();
+        }
+        if (was_panic) {
+            boot_loop = getRtcEarlyCrashCount() >= 2;
+        } else {
+            resetRtcEarlyCrashCount();
         }
     }
 #endif
@@ -446,13 +502,15 @@ bool bootInit(TickType_t startTime) {
     auto start_time = get_millis();
 
     BootScreen screen;
-    if (screen.begin()) {
+    BootInputWatch input_watch;
+    const bool has_screen = screen.begin();
+    if (has_screen) {
         if (is_usb_boot) {
             screen.show(getUsbLogo(screen), {});
         } else {
             const auto logo_start_time = get_millis();
             auto& lvgl_logo = lvglLogo();
-            const BootLogo custom_logo = loadCustomLogo(lvgl_logo.customData);
+            const BootLogo custom_logo = was_panic ? BootLogo {} : loadCustomLogo(lvgl_logo.customData);
             if (custom_logo.data != nullptr && screen.startLogoRipple(custom_logo)) {
                 lvgl_logo.logo = custom_logo;
             } else {
@@ -464,6 +522,7 @@ bool bootInit(TickType_t startTime) {
             if (custom_logo.data != nullptr && logo_duration > 500) {
                 LOG_W(TAG, "Showing boot.png took %d ms, use a smaller image to boot faster", static_cast<int>(logo_duration));
             }
+            input_watch.start();
         }
     }
 
@@ -483,6 +542,19 @@ bool bootInit(TickType_t startTime) {
     // be on a Grove UART
     LOG_I(TAG, "Restore Grove modes");
     settings::grove::restoreAll();
+
+    const bool menu_requested = input_watch.stop(BOOT_MENU_INPUT_WINDOW_MS);
+#ifdef ESP_PLATFORM
+    if (was_panic) {
+        crashdiagnostics::showCrashScreen(screen);
+        // The record has been rendered; clear it so a later normal restart doesn't report it.
+        resetRtcCrashData();
+    }
+#endif
+    // Before the services start, as they enable the radios
+    if (has_screen && (chooseBootMode(screen, boot_loop, menu_requested, culprit) || was_panic) && !is_usb_boot) {
+        screen.show(lvglLogo().logo, {});
+    }
 
     LOG_I(TAG, "Init Services");
     registerAndStartServices();
@@ -504,14 +576,14 @@ bool bootInit(TickType_t startTime) {
             break;
         case UsbBootResult::Started:
 #ifdef ESP_PLATFORM
-            screen.show(getUsbLogo(screen), { getInputPrompt("return to OS") });
+            screen.show(getUsbLogo(screen), { getInputPrompt(tr("Press any key to return to the OS"), tr("Touch the screen to return to the OS")) });
             waitForInput();
             hal::usb::stop();
             esp_restart();
 #endif
             return false;
         case UsbBootResult::Failed:
-            screen.show({}, { "Failed to start USB mass storage:", hal::usb::getLastError(), getInputPrompt("reboot") });
+            screen.show({}, { tr("Failed to start USB mass storage:"), hal::usb::getLastError(), getInputPrompt(tr("Press any key to reboot"), tr("Touch the screen to reboot")) });
             waitForInputAndReboot();
             return false;
     }
@@ -526,11 +598,11 @@ bool bootInit(TickType_t startTime) {
 
     if (data_storage_missing) {
 #ifdef ESP_PLATFORM
-        showMessageAndRebootOrPowerOff(screen, { "Storage not found.", "Insert SD card and reboot." });
+        showMessageAndRebootOrPowerOff(screen, { tr("Storage not found."), tr("Insert SD card and reboot.") });
 #else
         char root_path[FILE_MAX_PATH_STRING_LENGTH] = "";
         paths_get_root_path(root_path, sizeof(root_path));
-        showMessageAndRebootOrPowerOff(screen, { "Storage not found.", std::string("Can't access ") + root_path });
+        showMessageAndRebootOrPowerOff(screen, { tr("Storage not found."), i18n::format(tr("Can't access {}"), { root_path }) });
 #endif
         return false;
     }
@@ -547,13 +619,6 @@ bool bootInit(TickType_t startTime) {
         runBootScripts();
     }
 
-#ifdef ESP_PLATFORM
-    if (esp_reset_reason() == ESP_RST_PANIC) {
-        crashdiagnostics::showCrashScreen(screen);
-        // The record has been rendered; clear it so a later normal restart doesn't report it.
-        resetRtcCrashData();
-    }
-#endif
 
     LOG_I(TAG, "Loading fonts");
     lvgl::loadFonts(lvgl::loadFontConfiguration());
@@ -588,6 +653,10 @@ bool bootInit(TickType_t startTime) {
 
     // After the event, as a firmware update is only kept once the boot completed
     launcher::setBootCompleted();
+
+    if (safe_mode_is_active()) {
+        notifySafeMode();
+    }
 
     return true;
 }

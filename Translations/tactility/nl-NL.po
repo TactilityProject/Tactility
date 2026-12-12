@@ -12,6 +12,9 @@ msgstr "Automatisch verbinden"
 msgid "Brightness"
 msgstr "Helderheid"
 
+msgid "Can't access {}"
+msgstr "Geen toegang tot {}"
+
 msgid "Cancel"
 msgstr "Annuleren"
 
@@ -36,14 +39,23 @@ msgstr "Verbinding verbreken"
 msgid "Enabled"
 msgstr "Ingeschakeld"
 
+msgid "Enter to confirm"
+msgstr "Enter om te bevestigen"
+
 msgid "Error"
 msgstr "Fout"
+
+msgid "Failed to start USB mass storage:"
+msgstr "USB-massaopslag starten mislukt:"
 
 msgid "File not found"
 msgstr "Bestand niet gevonden"
 
 msgid "Forget"
 msgstr "Vergeten"
+
+msgid "Insert SD card and reboot."
+msgstr "Plaats een SD-kaart en herstart."
 
 msgid "Language"
 msgstr "Taal"
@@ -69,23 +81,74 @@ msgstr "Geen netwerken gevonden."
 msgid "None"
 msgstr "Geen"
 
+msgid "Normal"
+msgstr "Normaal"
+
 msgid "OK"
 msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Alleen de oorzaak is bekend: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Oeps! We zijn gecrasht ..."
 
 msgid "Open"
 msgstr "Openen"
 
+msgid "Power off failed."
+msgstr "Uitschakelen mislukt."
+
 msgid "Precise"
 msgstr "Nauwkeurig"
+
+msgid "Press any key to continue"
+msgstr "Druk op een toets om verder te gaan"
+
+msgid "Press any key to reboot"
+msgstr "Druk op een toets om te herstarten"
+
+msgid "Press any key to return to the OS"
+msgstr "Druk op een toets om terug te gaan naar het systeem"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Radio's, automatisch starten en app-modules blijven uit tot een herstart."
+
+msgid "Restart device"
+msgstr "Herstart het toestel"
 
 msgid "Retry"
 msgstr "Opnieuw"
 
+msgid "Safe mode"
+msgstr "Veilige modus"
+
 msgid "Select"
 msgstr "Kiezen"
 
+msgid "Select boot mode"
+msgstr "Kies de opstartmodus"
+
+msgid "Storage not found."
+msgstr "Opslag niet gevonden."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Tik om te kiezen, houd vast om te bevestigen"
+
+msgid "The system crashed repeatedly"
+msgstr "Het systeem crashte herhaaldelijk"
+
 msgid "Timeout"
 msgstr "Time-out"
+
+msgid "Touch the screen to continue"
+msgstr "Raak het scherm aan om verder te gaan"
+
+msgid "Touch the screen to reboot"
+msgstr "Raak het scherm aan om te herstarten"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Raak het scherm aan om terug te gaan naar het systeem"
 
 msgid "Yes"
 msgstr "Ja"
@@ -105,6 +168,8 @@ msgstr "Geen meldingen"
 msgid "now"
 msgstr "nu"
 
+msgid "{} crashed"
+msgstr "{} is gecrasht"
 
 msgid "{} new message"
 msgstr "{} nieuw bericht"

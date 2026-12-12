@@ -7,6 +7,8 @@
 #define CRASH_DATA_CALLSTACK_LIMIT 64
 #define CRASH_DATA_INCLUDES_SP false
 #define CRASH_DATA_REASON_LENGTH 128
+#define CRASH_DATA_TASK_NAME_LENGTH 16
+#define CRASH_DATA_CULPRIT_LENGTH 32
 
 /** Represents a single frame on the callstack. */
 struct CallstackFrame {
@@ -35,6 +37,11 @@ struct CrashData {
     CrashCause cause = CrashCause::Unknown;
     uint32_t faultAddress = 0;
     char reason[CRASH_DATA_REASON_LENGTH] = { 0 };
+    char taskName[CRASH_DATA_TASK_NAME_LENGTH] = { 0 };
+    /** The package id or file name of the loaded app or kernel module binary in the callstack, empty when there is none */
+    char culprit[CRASH_DATA_CULPRIT_LENGTH] = { 0 };
+    /** The offset of the culprit's frame in its code */
+    uint32_t culpritOffset = 0;
 };
 
 /** @return the crash data */
@@ -51,5 +58,11 @@ bool isRtcCrashDataValid();
 
 /** @brief Clears the RTC crash record. */
 void resetRtcCrashData();
+
+/** @return the number of crashes in a row that each happened less than a minute after boot */
+uint32_t getRtcEarlyCrashCount();
+
+/** @brief Clears the early crash count, after a boot that didn't follow a crash. */
+void resetRtcEarlyCrashCount();
 
 #endif

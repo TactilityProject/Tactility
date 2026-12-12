@@ -38,3 +38,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0023](0023-release-channels-develop-beta-stable.md) | Release channels develop, beta and stable | Accepted |
 | [0024](0024-apps-require-the-sdk-modules-they-use.md) | Apps require the SDK modules they use | Accepted |
 | [0025](0025-devices-name-their-partition-layout.md) | Devices name their partition layout | Accepted |
+| [0026](0026-safe-mode-after-crashes-in-external-code.md) | Safe mode after crashes in external code | Proposed |

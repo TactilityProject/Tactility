@@ -68,6 +68,7 @@
 #include <tactility/preferences.h>
 #include <tactility/properties_file.h>
 #include <tactility/radio_settings.h>
+#include <tactility/safe_mode.h>
 #include <tactility/system_event.h>
 #include <tactility/system_restart.h>
 #include <tactility/system_time.h>
@@ -541,6 +542,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(firmware_unregister),
     DEFINE_MODULE_SYMBOL(firmware_get),
     DEFINE_MODULE_SYMBOL(firmware_for_each),
+    // safe_mode
+    DEFINE_MODULE_SYMBOL(safe_mode_is_active),
     // system_restart
     DEFINE_MODULE_SYMBOL(system_restart_set_function),
     DEFINE_MODULE_SYMBOL(system_restart_is_supported),
@@ -694,6 +697,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(timer_start),
     DEFINE_MODULE_SYMBOL(timer_stop),
     DEFINE_MODULE_SYMBOL(timer_reset_with_interval),
+    DEFINE_MODULE_SYMBOL(timer_set_interval_from_callback),
     DEFINE_MODULE_SYMBOL(timer_reset),
     DEFINE_MODULE_SYMBOL(timer_is_running),
     DEFINE_MODULE_SYMBOL(timer_get_expiry_time),

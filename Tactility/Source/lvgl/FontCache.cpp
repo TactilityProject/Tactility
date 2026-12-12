@@ -164,6 +164,11 @@ BinFont* loadOrGenerateFont(const std::string& fileName, const TtfSource& ttf, u
     return font;
 }
 
+bool isFontCached(const std::string& fileName) {
+    const auto& directory = getCacheDirectory();
+    return !directory.empty() && file_exists(file::getChildPath(directory, fileName).c_str());
+}
+
 bool ensureCachedFont(const std::string& fileName, const TtfSource& ttf, uint16_t size, uint8_t bpp, const std::function<std::vector<uint32_t>()>& getCodepoints) {
     const auto& directory = getCacheDirectory();
     const auto cache_path = directory.empty() ? std::string() : file::getChildPath(directory, fileName);

@@ -7,7 +7,9 @@
 #include <Tactility/app/crashdiagnostics/QrHelpers.h>
 #include <Tactility/app/crashdiagnostics/QrUrl.h>
 #include <Tactility/file/File.h>
+#include <Tactility/i18n/Localisation.h>
 
+#include <localisation/tr.h>
 #include <qrcode.h>
 #include <tactility/delay.h>
 #include <tactility/log.h>
@@ -50,9 +52,20 @@ std::string formatCrashData(const CrashData& crashData) {
     text += crashCauseToString(crashData.cause);
     text += "\nReason: ";
     text += crashData.reason[0] != '\0' ? crashData.reason : "unknown";
+    text += "\nTask: ";
+    text += crashData.taskName;
     text += "\n";
 
     char number[16];
+    if (crashData.culprit[0] != '\0') {
+        snprintf(number, sizeof(number), "%08lx", static_cast<unsigned long>(crashData.culpritOffset));
+        text += "Culprit: ";
+        text += crashData.culprit;
+        text += " at offset ";
+        text += number;
+        text += "\n";
+    }
+
     snprintf(number, sizeof(number), "%08lx", static_cast<unsigned long>(crashData.faultAddress));
     text += "Fault address: ";
     text += number;
@@ -110,16 +123,16 @@ void showCrashScreen(boot::BootScreen& screen) {
     const auto& crash_data = getRtcCrashData();
     writeCrashLogFile(crash_data);
 
-    std::string prompt = boot::getInputPrompt("continue");
+    std::string prompt = boot::getInputPrompt(tr("Press any key to continue"), tr("Touch the screen to continue"));
     const bool has_input = !prompt.empty();
     if (!has_input) {
-        prompt = "Restart device";
+        prompt = tr("Restart device");
     }
     // Without a callstack, there's nothing worth reporting through the QR code
     if (crash_data.callstackLength == 0) {
-        std::vector<std::string> lines = { "Oops! We've crashed ..."};
+        std::vector<std::string> lines = { tr("Oops! We've crashed ...") };
         if (crash_data.cause != CrashCause::Unknown) {
-            lines.push_back(std::string("Only the cause is known: ") + crashCauseToString(crash_data.cause));
+            lines.push_back(i18n::format(tr("Only the cause is known: {}"), { crashCauseToString(crash_data.cause) }));
         }
         lines.push_back(prompt);
         screen.show({}, lines);
@@ -127,7 +140,7 @@ void showCrashScreen(boot::BootScreen& screen) {
         return;
     }
 
-    const std::vector<std::string> lines = { "Oops! We've crashed ...", prompt };
+    const std::vector<std::string> lines = { tr("Oops! We've crashed ..."), prompt };
 
     // The QR code links to a page that shows the crash details
     const std::string url = getUrlFromCrashData(crash_data);

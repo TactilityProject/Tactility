@@ -21,6 +21,7 @@
 #include <tactility/file_ops.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
+#include <tactility/safe_mode.h>
 
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/i18n/AppNames.h>
@@ -244,7 +245,12 @@ void runAutoStart(void* context) {
     Target target = Target::None;
     settings::BootSettings boot_properties;
     AppStartContext context_to_start;
-    if (
+    if (safe_mode_is_active()) {
+        LOG_I(TAG, "Safe mode: no auto-start");
+        if (!setup::isCompleted()) {
+            target = Target::Setup;
+        }
+    } else if (
         // Auto-start due to built-in requirement
         strcmp(CONFIG_TT_AUTO_START_APP_ID, "") != 0 &&
         app_start_context_from_id(CONFIG_TT_AUTO_START_APP_ID, &context_to_start) == ERROR_NONE

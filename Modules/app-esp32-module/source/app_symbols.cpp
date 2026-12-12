@@ -9,6 +9,7 @@
 #include <app/libc.h>
 #include <app/memory.h>
 #include <app/resources.h>
+#include <app/scheduler.h>
 #include <app/signal.h>
 
 #include <esp_heap_caps.h>
@@ -17,6 +18,8 @@
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
 
+#include <tactility/check.h>
+#include <tactility/log.h>
 #include <tactility/module.h>
 
 #include <dirent.h>
@@ -25,6 +28,7 @@
 #include <sys/poll.h>
 #include <unistd.h>
 
+#include <cassert>
 #include <cerrno>
 #include <csignal>
 #include <cstdarg>
@@ -465,6 +469,36 @@ void app_pthread_exit(void* result) {
 
 // endregion
 
+// region Abort
+
+constexpr auto* TAG = "app_esp32";
+
+// Ends only the app when this runs on its main task, like an exit() would. Returns otherwise.
+void exit_app_after_abort(const char* what) {
+    if (app_scheduler_current_app_id() != 0) {
+        LOG_E(TAG, "[instance %lu] %s, ending the app", static_cast<unsigned long>(app_scheduler_current_app_id()), what);
+        app_scheduler_exit_current(128 + SIGABRT);
+    }
+}
+
+[[noreturn]] void app_abort() {
+    exit_app_after_abort("abort() was called");
+    abort();
+}
+
+[[noreturn]] void app_assert_func(const char* file, int line, const char* function, const char* expression) {
+    LOG_E(TAG, "assert failed: %s %s:%d (%s)", function != nullptr ? function : "", file, line, expression);
+    exit_app_after_abort("assert failed");
+    __assert_func(file, line, function, expression);
+}
+
+[[noreturn]] void app_crash() {
+    exit_app_after_abort("check failed");
+    __crash();
+}
+
+// endregion
+
 } // namespace
 
 extern "C" {
@@ -507,6 +541,9 @@ extern const ModuleSymbol app_esp32_symbols[] = {
     { "vTaskDeleteWithCaps", reinterpret_cast<void*>(app_vTaskDeleteWithCaps) },
     { "pthread_create", reinterpret_cast<void*>(app_pthread_create) },
     { "pthread_exit", reinterpret_cast<void*>(app_pthread_exit) },
+    { "abort", reinterpret_cast<void*>(app_abort) },
+    { "__assert_func", reinterpret_cast<void*>(app_assert_func) },
+    { "__crash", reinterpret_cast<void*>(app_crash) },
     MODULE_SYMBOL_TERMINATOR
 };
 

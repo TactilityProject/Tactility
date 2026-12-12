@@ -690,6 +690,20 @@ void loadFonts(const FontConfiguration& configuration) {
     mutex_unlock(&mutex);
 }
 
+BinFont* loadLanguageFont() {
+    const auto configuration = getFontConfiguration();
+    if (configuration.languageFontPath.empty()) {
+        return nullptr;
+    }
+    // Generating the font takes long, which the boot screen can't wait for
+    const auto request = getLanguageRequest(configuration, FONT_SIZE_DEFAULT, getGeneratedFontBpp());
+    if (!isFontCached(request.fileName)) {
+        LOG_W(TAG, "The language font isn't cached");
+        return nullptr;
+    }
+    return loadOrGenerateFont(request.fileName, request.ttf, request.size, request.bpp, request.getCodepoints);
+}
+
 BinFont* loadMonoFont() {
     const auto configuration = getFontConfiguration();
     const uint8_t bpp = getGeneratedFontBpp();
