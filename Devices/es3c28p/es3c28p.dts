@@ -1,9 +1,9 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/esp32_adc_oneshot.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
@@ -11,7 +11,6 @@
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_spi.h>
 #include <tactility/bindings/esp32_usbdevice.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
 #include <tactility/bindings/battery_sense.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <tactility/bindings/pwm_backlight.h>
@@ -22,19 +21,6 @@
 / {
 	compatible = "root";
 	model = "LCDWIKI ES3C28P";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	/* FM8002E speaker amp enable, active-low on GPIO1 */
 	amp_enable {

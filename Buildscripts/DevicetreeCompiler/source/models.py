@@ -33,6 +33,15 @@ class DefineC:
     statement: str
 
 @dataclass
+class IncludeDts:
+    path: str
+
+@dataclass
+class NodeReference:
+    label: str
+    device: Device
+
+@dataclass
 class BindingProperty:
     name: str
     type: str

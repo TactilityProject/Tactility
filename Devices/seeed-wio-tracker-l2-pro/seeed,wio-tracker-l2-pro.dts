@@ -1,9 +1,9 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/battery_sense.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_grove.h>
 #include <tactility/bindings/esp32_i2c_master.h>
@@ -12,7 +12,6 @@
 #include <tactility/bindings/esp32_spi.h>
 #include <tactility/bindings/esp32_uart.h>
 #include <tactility/bindings/esp32_usbdevice.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <bindings/tca95xx.h>
 #include <bindings/ads1115.h>
@@ -29,19 +28,6 @@
 / {
 	compatible = "root";
 	model = "Seeed Studio Wio Tracker L2 Pro";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	// Declared before i2c0 so the codec can reference it
 	i2s0 {

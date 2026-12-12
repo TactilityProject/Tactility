@@ -1,9 +1,8 @@
 /dts-v1/;
 
+/include/ "dts/esp32s31.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_pwm_ledc.h>
@@ -33,19 +32,6 @@
 / {
 	compatible = "root";
 	model = "Espressif ESP-Mosaico";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <62>;
-	};
 
 	/* VCC_PW is active-low: drive it low before any peripheral starts. */
 	power_vcc_3v3 {
