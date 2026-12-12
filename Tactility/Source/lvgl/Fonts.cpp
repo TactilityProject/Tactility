@@ -18,6 +18,7 @@
 #include <lvgl/icons/names.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
+#include <tactility/utf8.h>
 #include <tactility/memory.h>
 
 #include <algorithm>
@@ -466,22 +467,12 @@ FontConfiguration loadFontConfiguration() {
 
 bool canShowText(const char* text) {
     const lv_font_t* font = lvgl_get_text_font(FONT_SIZE_DEFAULT);
-    const auto* bytes = reinterpret_cast<const uint8_t*>(text);
-    size_t index = 0;
-    while (bytes[index] != 0) {
-        const uint8_t first = bytes[index];
-        const size_t length = first < 0x80 ? 1 : (first >> 5) == 0x6 ? 2 : (first >> 4) == 0xE ? 3 : (first >> 3) == 0x1E ? 4 : 0;
-        if (length == 0) {
+    const char* end = text + strlen(text);
+    while (text < end) {
+        uint32_t letter;
+        if (!utf8_next(&text, end, &letter)) {
             return false;
         }
-        uint32_t letter = length == 1 ? first : first & (0xFF >> (length + 1));
-        for (size_t i = 1; i < length; i++) {
-            if ((bytes[index + i] & 0xC0) != 0x80) {
-                return false;
-            }
-            letter = (letter << 6) | (bytes[index + i] & 0x3F);
-        }
-        index += length;
         lv_font_glyph_dsc_t glyph;
         if (letter > 0x7F && !lv_font_get_glyph_dsc(font, &glyph, letter, 0)) {
             return false;
@@ -688,6 +679,56 @@ void loadFonts(const FontConfiguration& configuration) {
     mutex_lock(&mutex);
     activeConfiguration = configuration;
     mutex_unlock(&mutex);
+}
+
+BinFont* loadLanguageFont() {
+    const auto configuration = getFontConfiguration();
+    if (configuration.languageFontPath.empty()) {
+        return nullptr;
+    }
+    // Generating the font takes long, which the boot screen can't wait for
+    const auto request = getLanguageRequest(configuration, FONT_SIZE_DEFAULT, getGeneratedFontBpp());
+    BinFont* font = openCachedFont(request.fileName);
+    if (font == nullptr) {
+        LOG_W(TAG, "The language font isn't cached");
+    }
+    return font;
+}
+
+BinFont* loadBootTextFont() {
+    const auto configuration = getFontConfiguration();
+    const uint8_t bpp = getGeneratedFontBpp();
+    const auto& definition = TEXT_FONTS[static_cast<size_t>(FONT_SIZE_DEFAULT)];
+    const auto source = getTextSource(configuration);
+    const auto system_source = getSystemSource(SYSTEM_FONT_TEXT, TT_TEXT_FONT_VERSION);
+    BinFont* font = openCachedFont(getTextRequest(configuration, source, definition, bpp).fileName);
+    if (font == nullptr && source.custom) {
+        font = openCachedFont(getTextRequest(configuration, system_source, definition, bpp).fileName);
+    }
+    // The firmware has the system font at the default size of the device, at the bits per pixel that the build chose,
+    // which can differ from the display, e.g. on a device that finds out at runtime which display it has
+    auto default_configuration = configuration;
+    default_configuration.defaultSize = getDefaultFontSize();
+    for (const uint8_t firmwareBpp : { bpp, uint8_t { 4 }, uint8_t { 2 }, uint8_t { 1 } }) {
+        if (font != nullptr) {
+            break;
+        }
+        font = openCachedFont(getTextRequest(default_configuration, system_source, definition, firmwareBpp).fileName);
+    }
+    if (font == nullptr) {
+        LOG_W(TAG, "The text font isn't available");
+    }
+    return font;
+}
+
+bool isLanguageFontNeeded() {
+#ifdef TT_LANGUAGE_PACKS
+    i18n::LanguagePackInfo info;
+    const char* locale = i18n::getLanguagePackLocale(settings::getLanguage());
+    return locale != nullptr && i18n::getLanguagePackInfo(locale, info) && info.hasFont();
+#else
+    return false;
+#endif
 }
 
 BinFont* loadMonoFont() {

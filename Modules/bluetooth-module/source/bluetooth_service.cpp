@@ -18,6 +18,7 @@
 #include <tactility/drivers/bluetooth_serial.h>
 #include <tactility/file_ops.h>
 #include <tactility/log.h>
+#include <tactility/safe_mode.h>
 #include <tactility/time.h>
 
 #include <tactility/std/vector.hpp>
@@ -492,7 +493,7 @@ static error_t attach_device(BluetoothService* data, Device* device) {
     // transport on boards with ESP-Hosted, and doing it concurrently makes both fail.
     data->running = true;
     BtRadioState radio_state = BT_RADIO_STATE_OFF;
-    if (bluetooth_settings_get_enable()) {
+    if (bluetooth_settings_get_enable() && !safe_mode_is_active()) {
         LOG_I(TAG, "Auto-enabling Bluetooth");
         data->managed = true;
         // Enabling a radio that is on already causes no event

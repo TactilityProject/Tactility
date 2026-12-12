@@ -25,6 +25,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
+#include <tactility/safe_mode.h>
 #include <tactility/system_event.h>
 
 #include <cstdio>
@@ -388,8 +389,8 @@ void* createService(const ::ServiceManifest* /*manifest*/) {
 void destroyService(const ::ServiceManifest* /*manifest*/, void* /*data*/) {}
 
 error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
-    // A Setup that hasn't run yet asks for the pack itself
-    if (!app::setup::isCompleted()) {
+    // A Setup that hasn't run yet asks for the pack itself. Safe mode doesn't download in the background.
+    if (!app::setup::isCompleted() || safe_mode_is_active()) {
         return ERROR_NONE;
     }
     settings::SystemSettings settings;

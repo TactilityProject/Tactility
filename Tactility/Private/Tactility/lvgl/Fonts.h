@@ -93,4 +93,21 @@ void loadFonts(const FontConfiguration& configuration);
  */
 BinFont* loadMonoFont();
 
+/**
+ * Loads the font of the language pack of the current language at the default text size, when it's in the font cache.
+ * @return the font, to be released with binfont_close(), or nullptr when the language has no font or it isn't cached
+ */
+BinFont* loadLanguageFont();
+
+/**
+ * Loads the text font of the current configuration at the default size, from the firmware or the font cache, without
+ * generating it. Falls back to the system font when a custom font isn't available, and to the system font at the
+ * default size of the device, which the firmware has, when the chosen size isn't available.
+ * @return the font, to be released with binfont_close(), or nullptr when it isn't available
+ */
+BinFont* loadBootTextFont();
+
+/** @return whether the current language needs the font of its language pack, as the system fonts lack its characters */
+bool isLanguageFontNeeded();
+
 }

@@ -12,6 +12,9 @@ msgstr "Automatisch verbinden"
 msgid "Brightness"
 msgstr "Helligkeit"
 
+msgid "Can't access {}"
+msgstr "Kein Zugriff auf {}"
+
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -36,14 +39,23 @@ msgstr "Trennen"
 msgid "Enabled"
 msgstr "Aktiviert"
 
+msgid "Enter to confirm"
+msgstr "Enter zum Bestätigen"
+
 msgid "Error"
 msgstr "Fehler"
+
+msgid "Failed to start USB mass storage:"
+msgstr "USB-Massenspeicher konnte nicht gestartet werden:"
 
 msgid "File not found"
 msgstr "Datei nicht gefunden"
 
 msgid "Forget"
 msgstr "Vergessen"
+
+msgid "Insert SD card and reboot."
+msgstr "SD-Karte einlegen und neu starten."
 
 msgid "Language"
 msgstr "Sprache"
@@ -69,23 +81,74 @@ msgstr "Keine Netzwerke gefunden."
 msgid "None"
 msgstr "Keine"
 
+msgid "Normal"
+msgstr "Normal"
+
 msgid "OK"
 msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Nur die Ursache ist bekannt: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Hoppla! Wir sind abgestürzt ..."
 
 msgid "Open"
 msgstr "Öffnen"
 
+msgid "Power off failed."
+msgstr "Ausschalten fehlgeschlagen."
+
 msgid "Precise"
 msgstr "Genau"
+
+msgid "Press any key to continue"
+msgstr "Zum Fortfahren eine beliebige Taste drücken"
+
+msgid "Press any key to reboot"
+msgstr "Zum Neustarten eine beliebige Taste drücken"
+
+msgid "Press any key to return to the OS"
+msgstr "Zur Rückkehr zum System eine beliebige Taste drücken"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Funk, Autostart und App-Module bleiben bis zum Neustart aus."
+
+msgid "Restart device"
+msgstr "Gerät neu starten"
 
 msgid "Retry"
 msgstr "Wiederholen"
 
+msgid "Safe mode"
+msgstr "Abgesicherter Modus"
+
 msgid "Select"
 msgstr "Auswählen"
 
+msgid "Select boot mode"
+msgstr "Startmodus wählen"
+
+msgid "Storage not found."
+msgstr "Speicher nicht gefunden."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Tippen zum Auswählen, halten zum Bestätigen"
+
+msgid "The system crashed repeatedly"
+msgstr "Das System ist wiederholt abgestürzt"
+
 msgid "Timeout"
 msgstr "Zeitlimit"
+
+msgid "Touch the screen to continue"
+msgstr "Zum Fortfahren den Bildschirm berühren"
+
+msgid "Touch the screen to reboot"
+msgstr "Zum Neustarten den Bildschirm berühren"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Zur Rückkehr zum System den Bildschirm berühren"
 
 msgid "Yes"
 msgstr "Ja"
@@ -105,6 +168,8 @@ msgstr "Keine Benachrichtigungen"
 msgid "now"
 msgstr "jetzt"
 
+msgid "{} crashed"
+msgstr "{} ist abgestürzt"
 
 msgid "{} new message"
 msgstr "{} neue Nachricht"
