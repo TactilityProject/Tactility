@@ -63,14 +63,15 @@ runs:
     - name: 'Compiler cache changes'
       id: ccache-changes
       shell: bash
-      # Saves when more than 5% or more than 100 of the compiled files were not in the cache, or when the numbers are unknown
+      # Saves when more than 5% or more than 100 of the compiled files were not in the cache or were only found by preprocessing them
+      # (see build-firmware), or when the numbers are unknown
       run: |
         save=true
         if [ -f .ccache-stats.txt ]; then
           save=$(awk -F'\t' '
-            $1 == "cache_miss" { miss = $2 }
-            $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hit += $2 }
-            END { print (miss * 20 > miss + hit || miss > 100) ? "true" : "false" }' .ccache-stats.txt)
+            $1 == "cache_miss" || $1 == "preprocessed_cache_hit" { slow += $2 }
+            $1 == "direct_cache_hit" { fast = $2 }
+            END { print (slow * 20 > slow + fast || slow > 100) ? "true" : "false" }' .ccache-stats.txt)
         fi
         echo "save=$save" >> "$GITHUB_OUTPUT"
         echo "Compiler cache is saved: $save"

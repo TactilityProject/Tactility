@@ -80,7 +80,9 @@ runs:
       id: ccache-changes
       shell: bash
       # Only on main. Saves when the restored entry is of another configuration or there was none, when more than 5% or more than 100
-      # of the compiled files were not in the cache, or when the numbers are unknown
+      # of the compiled files were not in the cache or were only found by preprocessing them, or when the numbers are unknown.
+      # A preprocessed hit runs the preprocessor, which takes most of the time of a compile with a cache hit: it means that a header
+      # that many files include changed (e.g. sdkconfig.h), so a new entry is needed for direct hits again.
       env:
         IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
         MATCHED_KEY: ${{ steps.ccache-restore.outputs.cache-matched-key }}
@@ -93,9 +95,9 @@ runs:
           echo "The restored cache entry '$MATCHED_KEY' is not of this configuration"
         elif [ -f .ccache-stats.txt ]; then
           save=$(awk -F'\t' '
-            $1 == "cache_miss" { miss = $2 }
-            $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hit += $2 }
-            END { print (miss * 20 > miss + hit || miss > 100) ? "true" : "false" }' .ccache-stats.txt)
+            $1 == "cache_miss" || $1 == "preprocessed_cache_hit" { slow += $2 }
+            $1 == "direct_cache_hit" { fast = $2 }
+            END { print (slow * 20 > slow + fast || slow > 100) ? "true" : "false" }' .ccache-stats.txt)
         fi
         echo "save=$save" >> "$GITHUB_OUTPUT"
         echo "Compiler cache is saved: $save"
