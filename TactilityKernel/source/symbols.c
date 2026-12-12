@@ -32,6 +32,7 @@
 #include <tactility/drivers/led_strip.h>
 #include <tactility/drivers/radio.h>
 #include <tactility/drivers/pointer.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/pwm.h>
 #include <tactility/drivers/rgb_led.h>
@@ -70,6 +71,7 @@
 #include <tactility/radio_settings.h>
 #include <tactility/safe_mode.h>
 #include <tactility/system_event.h>
+#include <tactility/power.h>
 #include <tactility/system_restart.h>
 #include <tactility/system_time.h>
 #include <tactility/utf8.h>
@@ -364,6 +366,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(pointer_set_mirror_y),
     DEFINE_MODULE_SYMBOL(pointer_get_mirror_y),
     DEFINE_MODULE_SYMBOL(POINTER_TYPE),
+    // drivers/power_controller
+    DEFINE_MODULE_SYMBOL(power_controller_supports),
+    DEFINE_MODULE_SYMBOL(power_controller_request),
+    DEFINE_MODULE_SYMBOL(POWER_CONTROLLER_TYPE),
     // drivers/power_supply
     DEFINE_MODULE_SYMBOL(power_supply_supports_property),
     DEFINE_MODULE_SYMBOL(power_supply_get_property),
@@ -545,6 +551,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(firmware_for_each),
     // safe_mode
     DEFINE_MODULE_SYMBOL(safe_mode_is_active),
+    // power
+    DEFINE_MODULE_SYMBOL(power_is_supported),
+    DEFINE_MODULE_SYMBOL(power_request),
     // system_restart
     DEFINE_MODULE_SYMBOL(system_restart_set_function),
     DEFINE_MODULE_SYMBOL(system_restart_is_supported),

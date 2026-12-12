@@ -16,6 +16,7 @@ struct Cl32V4PowerConfig {
 
 extern struct Driver cl32_v4_power_driver;
 extern struct Driver cl32_v4_power_supply_driver;
+extern struct Driver cl32_v4_power_controller_driver;
 
 #ifdef __cplusplus
 }

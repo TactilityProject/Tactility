@@ -12,7 +12,7 @@
 #include <tactility/drivers/backlight.h>
 #include <tactility/drivers/display.h>
 #include <tactility/paths.h>
-#include <tactility/drivers/power_supply.h>
+#include <tactility/power.h>
 #include <tactility/drivers/vibration.h>
 #include <tactility/safe_mode.h>
 #include <tactility/log.h>
@@ -331,35 +331,23 @@ std::string getLauncherAppId() {
 }
 
 void reboot() {
+    const error_t error = power_request(POWER_ACTION_RESTART, 0);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Reboot failed: %s", error_to_string(error));
 #ifdef ESP_PLATFORM
-    esp_restart();
-#else
-    LOG_W(TAG, "Reboot is not supported on this platform");
+        // Boot must not continue past a fatal error
+        esp_restart();
 #endif
+    }
 }
 
 bool isPowerOffSupported() {
-    bool supported = false;
-    device_for_each_of_type(&POWER_SUPPLY_TYPE, &supported, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_supports_power_off(device)) {
-            *static_cast<bool*>(context) = true;
-            return false;
-        }
-        return true;
-    });
-    return supported;
+    return power_is_supported(POWER_ACTION_POWER_OFF);
 }
 
-/** @return false when no power supply could power off the system */
+/** @return false when the system could not power off */
 bool powerOff() {
-    bool succeeded = false;
-    device_for_each_of_type(&POWER_SUPPLY_TYPE, &succeeded, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_supports_power_off(device) && power_supply_power_off(device) == ERROR_NONE) {
-            *static_cast<bool*>(context) = true;
-        }
-        return true;
-    });
-    return succeeded;
+    return power_request(POWER_ACTION_POWER_OFF, 0) == ERROR_NONE;
 }
 
 /** Offers reboot and power off, or only a reboot when the device can't power off */

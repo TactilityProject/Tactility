@@ -7,11 +7,13 @@ extern "C" {
 
 extern Driver axp2101_driver;
 extern Driver axp2101_power_supply_driver;
+extern Driver axp2101_power_controller_driver;
 extern Driver axp2101_backlight_driver;
 
 static Driver* const axp2101_drivers[] = {
     &axp2101_driver,
     &axp2101_power_supply_driver,
+    &axp2101_power_controller_driver,
     &axp2101_backlight_driver,
     nullptr
 };

@@ -173,7 +173,10 @@ static error_t present(Co5300Internal* internal, int32_t x_start, int32_t y_star
 
 // The panel keeps scanning the last frame after the CPU enters deep sleep, which looks like a
 // frozen screen (and drains the battery), so blank it and put it into sleep-in first.
-static void on_deep_sleep_prepare(SystemEvent*, void* context) {
+static void on_power_prepare(SystemEvent* event, void* context) {
+    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+        return;
+    }
     auto* device = static_cast<Device*>(context);
     auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
     if (internal == nullptr || internal->panel_handle == nullptr) {
@@ -182,6 +185,22 @@ static void on_deep_sleep_prepare(SystemEvent*, void* context) {
     spi_controller_lock(internal->spi_controller);
     esp_lcd_panel_disp_on_off(internal->panel_handle, false);
     esp_lcd_panel_disp_sleep(internal->panel_handle, true);
+    spi_controller_unlock(internal->spi_controller);
+}
+
+// Deep sleep failed, so the panel shows the frame again
+static void on_power_resumed(SystemEvent* event, void* context) {
+    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+        return;
+    }
+    auto* device = static_cast<Device*>(context);
+    auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
+    if (internal == nullptr || internal->panel_handle == nullptr) {
+        return;
+    }
+    spi_controller_lock(internal->spi_controller);
+    esp_lcd_panel_disp_sleep(internal->panel_handle, false);
+    esp_lcd_panel_disp_on_off(internal->panel_handle, true);
     spi_controller_unlock(internal->spi_controller);
 }
 
@@ -407,8 +426,11 @@ static error_t start(Device* device) {
 
     device_set_driver_data(device, internal);
 
-    if (system_event_callback_add(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_deep_sleep_prepare, device) != ERROR_NONE) {
+    if (system_event_callback_add(KERNEL_EVENT_POWER_PREPARE, on_power_prepare, device) != ERROR_NONE) {
         LOG_W(TAG, "Failed to subscribe to deep sleep event");
+    }
+    if (system_event_callback_add(KERNEL_EVENT_POWER_RESUMED, on_power_resumed, device) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to subscribe to power resumed event");
     }
 
     // Wipe the panel's undefined power-up GRAM content. Done in horizontal bands so the panel IO
@@ -440,7 +462,8 @@ static error_t start(Device* device) {
 static error_t stop(Device* device) {
     auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
 
-    system_event_callback_remove(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_deep_sleep_prepare);
+    system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+    system_event_callback_remove(KERNEL_EVENT_POWER_RESUMED, on_power_resumed);
 
     spi_controller_lock(internal->spi_controller);
     if (internal->panel_handle != nullptr) {

@@ -20,7 +20,7 @@
 #include <tactility/check.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/log.h>
-#include <tactility/system_restart.h>
+#include <tactility/power.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
@@ -658,7 +658,7 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.restartDialogBit) {
             // The second button restarts
             if (ctx.dialogResult == 1) {
-                system_restart();
+                power_request(POWER_ACTION_RESTART, 0);
             }
         }
 

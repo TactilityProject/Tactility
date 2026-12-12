@@ -6,6 +6,7 @@
 #include <freertos/task.h>
 
 #include <tactility/driver.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/esp32_sleep.h>
 #include <tactility/error_esp32.h>
 #include <tactility/log.h>
@@ -63,9 +64,8 @@ static error_t start_device(Device* device) {
     return validate_config(GET_CONFIG(device));
 }
 
-static error_t deep_sleep(Device* device) {
-    const auto* config = GET_CONFIG(device);
-
+/** Configures the wakeup pins as inputs and waits until they are released, as sleeping while one is active wakes the system right away */
+static uint64_t prepare_wakeup_pins(const Esp32SleepConfig* config) {
     uint64_t mask = 0;
     for (uint8_t i = 0; i < config->wakeup_gpios_count; i++) {
         const auto& spec = config->wakeup_gpios[i];
@@ -80,12 +80,62 @@ static error_t deep_sleep(Device* device) {
         mask |= 1ULL << spec.pin;
     }
 
-    // Sleeping while a wakeup pin is still active wakes the system right away
     TickType_t waited = 0;
     while (any_pin_active(config) && waited < RELEASE_TIMEOUT) {
         vTaskDelay(RELEASE_POLL_INTERVAL);
         waited += RELEASE_POLL_INTERVAL;
     }
+    return mask;
+}
+
+static error_t enable_timer_wakeup(uint32_t wake_after_ms) {
+    if (wake_after_ms == 0) {
+        return ERROR_NONE;
+    }
+    esp_err_t esp_error = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(wake_after_ms) * 1000ULL);
+    if (esp_error != ESP_OK) {
+        LOG_E(TAG, "Failed to configure the timer wakeup: %s", esp_err_to_name(esp_error));
+    }
+    return esp_err_to_error(esp_error);
+}
+
+/** Sleeps with the RAM kept and returns when a wakeup pin becomes active or the time passed */
+static error_t light_sleep(Device* device, uint32_t wake_after_ms) {
+    const auto* config = GET_CONFIG(device);
+    prepare_wakeup_pins(config);
+
+    error_t error = ERROR_NONE;
+    for (uint8_t i = 0; i < config->wakeup_gpios_count && error == ERROR_NONE; i++) {
+        const auto& spec = config->wakeup_gpios[i];
+        auto level = is_active_low(spec) ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL;
+        error = esp_err_to_error(gpio_wakeup_enable(static_cast<gpio_num_t>(spec.pin), level));
+    }
+    if (error == ERROR_NONE) {
+        error = esp_err_to_error(esp_sleep_enable_gpio_wakeup());
+    }
+    if (error == ERROR_NONE) {
+        error = enable_timer_wakeup(wake_after_ms);
+    }
+
+    if (error == ERROR_NONE) {
+        LOG_I(TAG, "Entering light sleep");
+        error = esp_err_to_error(esp_light_sleep_start());
+        LOG_I(TAG, "Woke up from light sleep");
+    } else {
+        LOG_E(TAG, "Failed to configure the wakeup: %s", error_to_string(error));
+    }
+
+    for (uint8_t i = 0; i < config->wakeup_gpios_count; i++) {
+        gpio_wakeup_disable(static_cast<gpio_num_t>(config->wakeup_gpios[i].pin));
+    }
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    return error;
+}
+
+static error_t deep_sleep(Device* device, uint32_t wake_after_ms) {
+    const auto* config = GET_CONFIG(device);
+    const uint64_t mask = prepare_wakeup_pins(config);
 
     // Digital pull resistors are powered down during deep sleep, so the RTC pulls hold the pin state
     bool needs_rtc_pulls = false;
@@ -120,14 +170,35 @@ static error_t deep_sleep(Device* device) {
         LOG_E(TAG, "Failed to configure wakeup: %s", esp_err_to_name(esp_error));
         return esp_err_to_error(esp_error);
     }
+    const error_t timer_error = enable_timer_wakeup(wake_after_ms);
+    if (timer_error != ERROR_NONE) {
+        return timer_error;
+    }
 
     LOG_I(TAG, "Entering deep sleep");
     esp_deep_sleep_start();
     return ERROR_NONE;
 }
 
-static const SleepControllerApi esp32_sleep_api = {
-    .deep_sleep = deep_sleep
+static bool supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP || action == POWER_ACTION_DEEP_SLEEP;
+}
+
+static error_t request(Device* device, PowerAction action, uint32_t wake_after_ms) {
+    switch (action) {
+        case POWER_ACTION_SUSPEND:
+        case POWER_ACTION_LIGHT_SLEEP:
+            return light_sleep(device, wake_after_ms);
+        case POWER_ACTION_DEEP_SLEEP:
+            return deep_sleep(device, wake_after_ms);
+        default:
+            return ERROR_NOT_SUPPORTED;
+    }
+}
+
+static const PowerControllerApi esp32_sleep_api = {
+    .supports = supports,
+    .request = request
 };
 
 Driver esp32_sleep_driver = {
@@ -137,7 +208,7 @@ Driver esp32_sleep_driver = {
     .stop_device = nullptr,
     .probe = nullptr,
     .api = &esp32_sleep_api,
-    .device_type = &SLEEP_CONTROLLER_TYPE,
+    .device_type = &POWER_CONTROLLER_TYPE,
     .internal = nullptr
 };
 

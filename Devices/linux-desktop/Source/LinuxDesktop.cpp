@@ -342,6 +342,10 @@ bool requestPowerOff() {
     return true;
 }
 
+bool requestSuspend() {
+    return mode == Mode::Kiosk && runSystemctl("suspend");
+}
+
 void requestReboot() {
     if (mode == Mode::Kiosk && runSystemctl("reboot")) {
         turnOffScreen();

@@ -16,13 +16,13 @@
 #include <tactility/log.h>
 #include <tactility/module.h>
 #include <tactility/system_event.h>
-#include <tactility/system_restart.h>
 
 #include <cstring>
 
 constexpr auto* TAG = "LinuxDesktop";
 
 extern "C" {
+extern Driver linux_power_driver;
 extern Driver linux_power_supply_driver;
 extern Driver drm_display_driver;
 extern Driver evdev_touch_driver;
@@ -30,6 +30,7 @@ extern Driver evdev_mouse_driver;
 extern Driver evdev_keyboard_driver;
 
 static Driver* const linux_desktop_drivers[] = {
+    &linux_power_driver,
     &linux_power_supply_driver,
     &drm_display_driver,
     &evdev_touch_driver,
@@ -45,6 +46,7 @@ static Device backlight_device {};
 static Device audio_device {};
 static Device touch_device {};
 static Device keyboard_device {};
+static Device power_device {};
 static Device power_supply_device {};
 
 static bool construct_add_start(Device* device, Device* parent, const char* name, const void* config, const char* compatible) {
@@ -169,6 +171,7 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     // SDL plays audio without a desktop too
     construct_add_start(&audio_device, device, "audio0", nullptr, "tactility,sdl-audio");
     construct_add_start(&power_supply_device, device, "power0", nullptr, "tactility,linux-power-supply");
+    construct_add_start(&power_device, device, "power-controller0", nullptr, "tactility,linux-power");
 }
 
 /** The computer manages its own network, so the services that wait for a connection start once the system booted */
@@ -177,15 +180,10 @@ static void on_boot_completed(SystemEvent* /*event*/, void* /*context*/) {
     system_event_emit(KERNEL_EVENT_NETWORK_CONNECTED, &connected, sizeof(connected));
 }
 
-static void restart() {
-    linux_desktop::requestReboot();
-}
-
 extern "C" {
 
 static error_t start() {
     mutex_construct(&input_mutex);
-    system_restart_set_function(restart);
     const error_t firmware_error = linux_desktop::systemFirmwareRegister();
     if (firmware_error != ERROR_NONE && firmware_error != ERROR_NOT_SUPPORTED) {
         LOG_W(TAG, "Failed to register the system firmware: %s", error_to_string(firmware_error));
@@ -202,7 +200,6 @@ static error_t stop() {
     device_listener_remove(on_root_started, nullptr);
     system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
     linux_desktop::systemFirmwareUnregister();
-    system_restart_set_function(nullptr);
     return ERROR_NONE;
 }
 

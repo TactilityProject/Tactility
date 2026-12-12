@@ -1,31 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/system_restart.h>
 
-#include <atomic>
-
-namespace {
-
-std::atomic<SystemRestartFunction> restartFunction { nullptr };
-
-} // namespace
+#include <tactility/power.h>
+#include <tactility/power_internal.h>
 
 extern "C" {
 
 void system_restart_set_function(SystemRestartFunction function) {
-    restartFunction = function;
+    power_set_fallback_restart_function(function);
 }
 
 bool system_restart_is_supported(void) {
-    return restartFunction.load() != nullptr;
+    return power_is_supported(POWER_ACTION_RESTART);
 }
 
 error_t system_restart(void) {
-    const SystemRestartFunction function = restartFunction.load();
-    if (function == nullptr) {
-        return ERROR_NOT_SUPPORTED;
-    }
-    function();
-    return ERROR_NONE;
+    return power_request(POWER_ACTION_RESTART, 0);
 }
 
 }

@@ -4,7 +4,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio_controller.h>
-#include <tactility/drivers/power_supply.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 
@@ -32,22 +32,11 @@ static gpio_flags_t get_assert_flags(const GpioPowerOffConfig* config) {
     return (config->pin.flags & ~(GPIO_FLAG_DIRECTION_INPUT | GPIO_FLAG_HIGH_IMPEDANCE)) | GPIO_FLAG_DIRECTION_OUTPUT;
 }
 
-// region PowerSupplyApi
+// region PowerControllerApi
 
-static bool supports_property(Device*, PowerSupplyProperty) { return false; }
-
-static error_t get_property(Device*, PowerSupplyProperty, PowerSupplyPropertyValue*) {
-    return ERROR_NOT_SUPPORTED;
+static bool supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
 }
-
-static bool supports_charge_control(Device*) { return false; }
-static bool is_allowed_to_charge(Device*) { return false; }
-static error_t set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool supports_quick_charge(Device*) { return false; }
-static bool is_quick_charge_enabled(Device*) { return false; }
-static error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-
-static bool supports_power_off(Device*) { return true; }
 
 static error_t power_off(Device* device) {
     auto* descriptor = static_cast<GpioDescriptor*>(device_get_driver_data(device));
@@ -72,19 +61,18 @@ static error_t power_off(Device* device) {
     return ERROR_RESOURCE;
 }
 
+static error_t request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return power_off(device);
+}
+
 // endregion
 
-static const PowerSupplyApi GPIO_POWER_OFF_API = {
-    .supports_property = supports_property,
-    .get_property = get_property,
-    .supports_charge_control = supports_charge_control,
-    .is_allowed_to_charge = is_allowed_to_charge,
-    .set_allowed_to_charge = set_allowed_to_charge,
-    .supports_quick_charge = supports_quick_charge,
-    .is_quick_charge_enabled = is_quick_charge_enabled,
-    .set_quick_charge_enabled = set_quick_charge_enabled,
-    .supports_power_off = supports_power_off,
-    .power_off = power_off,
+static const PowerControllerApi GPIO_POWER_OFF_API = {
+    .supports = supports,
+    .request = request,
 };
 
 static error_t start(Device* device) {
@@ -127,7 +115,7 @@ Driver gpio_power_off_driver = {
     .stop_device = stop,
     .probe = nullptr,
     .api = &GPIO_POWER_OFF_API,
-    .device_type = &POWER_SUPPLY_TYPE,
+    .device_type = &POWER_CONTROLLER_TYPE,
     .internal = nullptr
 };
 

@@ -46,6 +46,9 @@ void requestRestart();
 /** Shuts down the computer in kiosk mode, and ends Tactility otherwise */
 bool requestPowerOff();
 
+/** Suspends the computer in kiosk mode, and returns false otherwise */
+bool requestSuspend();
+
 /** Reboots the computer in kiosk mode, and restarts Tactility otherwise or when the reboot isn't allowed */
 void requestReboot();
 

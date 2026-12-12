@@ -38,6 +38,8 @@ union PowerSupplyPropertyValue {
  * @note supports_charge_control(), supports_quick_charge() and supports_power_off() gate
  * their respective functions: when a capability is not supported, the driver's implementation
  * of the related getter/setter is expected to be a NO-OP (getters returning false/0).
+ * @note supports_power_off() and power_off() are deprecated: power off with a POWER_CONTROLLER_TYPE device
+ * that supports POWER_ACTION_POWER_OFF, and return false from supports_power_off().
  */
 struct PowerSupplyApi {
     /**
@@ -95,11 +97,13 @@ struct PowerSupplyApi {
 
     /**
      * @brief Checks whether this device can power off the system.
+     * @deprecated Add a POWER_CONTROLLER_TYPE device that supports POWER_ACTION_POWER_OFF and return false
      */
     bool (*supports_power_off)(struct Device* device);
 
     /**
      * @brief Powers off the system.
+     * @deprecated Add a POWER_CONTROLLER_TYPE device that supports POWER_ACTION_POWER_OFF
      * @retval ERROR_NOT_SUPPORTED when power off is not supported
      * @retval ERROR_NONE when the operation was successful (this call typically does not return)
      */
@@ -148,12 +152,16 @@ error_t power_supply_set_quick_charge_enabled(struct Device* device, bool enable
 
 /**
  * @brief Checks whether the specified power supply device can power off the system.
+ * @deprecated Use power_is_supported(POWER_ACTION_POWER_OFF)
  */
+__attribute__((deprecated("Use power_is_supported(POWER_ACTION_POWER_OFF)")))
 bool power_supply_supports_power_off(struct Device* device);
 
 /**
  * @brief Powers off the system using the specified power supply device.
+ * @deprecated Use power_request(POWER_ACTION_POWER_OFF, 0)
  */
+__attribute__((deprecated("Use power_request(POWER_ACTION_POWER_OFF, 0)")))
 error_t power_supply_power_off(struct Device* device);
 
 extern const struct DeviceType POWER_SUPPLY_TYPE;

@@ -16,10 +16,8 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
-#include <tactility/drivers/power_supply.h>
-#include <tactility/drivers/sleep_controller.h>
 #include <tactility/log.h>
-#include <tactility/system_restart.h>
+#include <tactility/power.h>
 
 
 #include <atomic>
@@ -53,50 +51,25 @@ lv_obj_t* showScreen(const char* subtitleText) {
     return screen;
 }
 
-Device* findSleepController() {
-    Device* found = nullptr;
-    device_for_each_of_type(&SLEEP_CONTROLLER_TYPE, &found, [](Device* device, void* context) {
-        if (device_is_ready(device)) {
-            *static_cast<Device**>(context) = device;
-            return false;
-        }
-        return true;
-    });
-    return found;
-}
-
-bool powerOffAll() {
-    bool any_succeeded = false;
-    device_for_each_of_type(&POWER_SUPPLY_TYPE, &any_succeeded, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_supports_power_off(device)) {
-            error_t error = power_supply_power_off(device);
-            if (error == ERROR_NONE) {
-                *static_cast<bool*>(context) = true;
-            } else {
-                LOG_E(TAG, "Power off failed for %s: %s", device->name, error_to_string(error));
-            }
-        }
-        return true;
-    });
-    return any_succeeded;
-}
-
-bool suspend() {
-    auto* sleep_controller = findSleepController();
-    if (sleep_controller == nullptr) {
-        LOG_E(TAG, "Sleep controller not found");
-        return false;
-    }
-    error_t error = sleep_controller_deep_sleep(sleep_controller);
+bool request(PowerAction action) {
+    error_t error = power_request(action, 0);
     if (error != ERROR_NONE) {
-        LOG_E(TAG, "Suspend failed: %s", error_to_string(error));
+        LOG_E(TAG, "Power action %d failed: %s", static_cast<int>(action), error_to_string(error));
         return false;
     }
     return true;
 }
 
-bool rebootDevice() {
-    return system_restart() == ERROR_NONE;
+bool powerOff() {
+    return request(POWER_ACTION_POWER_OFF);
+}
+
+bool deepSleep() {
+    return request(POWER_ACTION_DEEP_SLEEP);
+}
+
+bool restart() {
+    return request(POWER_ACTION_RESTART);
 }
 
 /** Only one operation owns the screen at a time, until its recovery is done */
@@ -161,17 +134,17 @@ int32_t main(int argc, char* argv[]) {
             printf("shutdown: standby is not available\n");
         }
     } else if (strcmp(mode, MODE_SUSPEND) == 0) {
-        success = supportsSuspend() && run(tr("Suspended"), suspend);
+        success = supportsSuspend() && run(tr("Suspended"), deepSleep);
         if (!success) {
             printf("shutdown: suspend is not supported\n");
         }
     } else if (strcmp(mode, MODE_POWER_OFF) == 0) {
-        success = supportsPowerOff() && run(tr("Powered off"), powerOffAll);
+        success = supportsPowerOff() && run(tr("Powered off"), powerOff);
         if (!success) {
             printf("shutdown: power off is not supported\n");
         }
     } else if (strcmp(mode, MODE_REBOOT) == 0) {
-        success = supportsReboot() && run(tr("Rebooting"), rebootDevice);
+        success = supportsReboot() && run(tr("Rebooting"), restart);
         if (!success) {
             printf("shutdown: reboot is not supported\n");
         }
@@ -194,23 +167,15 @@ int32_t main(int argc, char* argv[]) {
 } // namespace
 
 bool supportsPowerOff() {
-    bool supported = false;
-    device_for_each_of_type(&POWER_SUPPLY_TYPE, &supported, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_supports_power_off(device)) {
-            *static_cast<bool*>(context) = true;
-            return false;
-        }
-        return true;
-    });
-    return supported;
+    return power_is_supported(POWER_ACTION_POWER_OFF);
 }
 
 bool supportsReboot() {
-    return system_restart_is_supported();
+    return power_is_supported(POWER_ACTION_RESTART);
 }
 
 bool supportsSuspend() {
-    return findSleepController() != nullptr;
+    return power_is_supported(POWER_ACTION_DEEP_SLEEP);
 }
 
 bool supportsStandby() {

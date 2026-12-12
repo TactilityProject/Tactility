@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "tab5_power_control.h"
 
+#include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio.h>
 #include <tactility/drivers/gpio_controller.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
@@ -13,6 +15,7 @@
 #include <freertos/task.h>
 
 #include <cstdlib>
+#include <new>
 
 #define TAG "Tab5PowerControl"
 
@@ -26,6 +29,7 @@ static constexpr int GPIO_EXP1_PIN_IP2326_CHG_EN = 7;        // HIGH = charging 
 struct Tab5PowerControlInternal {
     bool charging_allowed;
     bool quick_charge_enabled;
+    Device* power_controller_device;
 };
 
 // region PowerSupplyApi
@@ -98,24 +102,11 @@ static error_t ps_set_quick_charge_enabled(Device* device, bool enabled) {
 }
 
 static bool ps_supports_power_off(Device*) {
-    return true;
+    return false;
 }
 
-static error_t ps_power_off(Device* device) {
-    auto* io_expander1 = device_get_parent(device);
-    auto* pin = gpio_descriptor_acquire(io_expander1, GPIO_EXP1_PIN_DEVICE_POWER, GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO);
-    if (pin == nullptr) {
-        LOG_E(TAG, "Failed to acquire DEVICE_POWER pin");
-        return ERROR_RESOURCE;
-    }
-    for (int i = 0; i < 3; i++) {
-        gpio_descriptor_set_level(pin, true);
-        vTaskDelay(pdMS_TO_TICKS(100));
-        gpio_descriptor_set_level(pin, false);
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-    gpio_descriptor_release(pin);
-    return ERROR_NONE;
+static error_t ps_power_off(Device*) {
+    return ERROR_NOT_SUPPORTED;
 }
 
 static constexpr PowerSupplyApi TAB5_POWER_CONTROL_API = {
@@ -133,6 +124,94 @@ static constexpr PowerSupplyApi TAB5_POWER_CONTROL_API = {
 
 // endregion
 
+// region PowerControllerApi (power-controller child device)
+
+static bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+static error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    // The parent of this child is the tab5-power-control device, whose parent is io_expander1
+    auto* io_expander1 = device_get_parent(device_get_parent(device));
+    auto* pin = gpio_descriptor_acquire(io_expander1, GPIO_EXP1_PIN_DEVICE_POWER, GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO);
+    if (pin == nullptr) {
+        LOG_E(TAG, "Failed to acquire DEVICE_POWER pin");
+        return ERROR_RESOURCE;
+    }
+    for (int i = 0; i < 3; i++) {
+        gpio_descriptor_set_level(pin, true);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        gpio_descriptor_set_level(pin, false);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    gpio_descriptor_release(pin);
+    return ERROR_NONE;
+}
+
+static constexpr PowerControllerApi TAB5_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
+};
+
+// Registered in module.cpp so driver_bind() has a valid ->internal, but never matched against a
+// devicetree node: tab5_power_control_driver wires it up directly by pointer.
+Driver tab5_power_controller_driver = {
+    .name = "tab5-power-controller",
+    .compatible = (const char*[]) { "tab5-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &TAB5_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr
+};
+
+static error_t create_power_controller_child(Device* parent, Device*& out_child) {
+    auto* child = new(std::nothrow) Device { .address = 0, .name = "tab5-power-controller", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+    if (child == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+
+    error_t error = device_construct(child);
+    if (error != ERROR_NONE) {
+        delete child;
+        return error;
+    }
+
+    device_set_parent(child, parent);
+    device_set_driver(child, &tab5_power_controller_driver);
+
+    error = device_add(child);
+    if (error != ERROR_NONE) {
+        device_destruct(child);
+        delete child;
+        return error;
+    }
+
+    error = device_start(child);
+    if (error != ERROR_NONE) {
+        device_remove(child);
+        device_destruct(child);
+        delete child;
+        return error;
+    }
+
+    out_child = child;
+    return ERROR_NONE;
+}
+
+static void destroy_power_controller_child(Device* child) {
+    check(device_stop(child) == ERROR_NONE);
+    check(device_remove(child) == ERROR_NONE);
+    check(device_destruct(child) == ERROR_NONE);
+    delete child;
+}
+
+// endregion
+
 // region Driver lifecycle
 
 static error_t start(Device* device) {
@@ -142,9 +221,10 @@ static error_t start(Device* device) {
     }
     internal->charging_allowed = false;
     internal->quick_charge_enabled = false;
+    internal->power_controller_device = nullptr;
     device_set_driver_data(device, internal);
 
-    // DEVICE_POWER (PWROFF_PULSE) is only ever pulsed on demand (see ps_power_off) - configure it
+    // DEVICE_POWER (PWROFF_PULSE) is only ever pulsed on demand (see pc_request) - configure it
     // as an idle-low output up front so it's in a known state (previously done by Configuration.cpp's
     // initExpander1(), now owned here - see that function's comment for why it no longer touches it).
     auto* io_expander1 = device_get_parent(device);
@@ -167,11 +247,19 @@ static error_t start(Device* device) {
         LOG_W(TAG, "Failed to enable charging by default");
     }
 
+    error_t error = create_power_controller_child(device, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        device_set_driver_data(device, nullptr);
+        free(internal);
+        return error;
+    }
+
     return ERROR_NONE;
 }
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Tab5PowerControlInternal*>(device_get_driver_data(device));
+    destroy_power_controller_child(internal->power_controller_device);
     free(internal);
     device_set_driver_data(device, nullptr);
     return ERROR_NONE;

@@ -5,6 +5,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/log.h>
 
@@ -29,8 +30,8 @@ extern "C" {
 // region PowerSupplyApi (power-supply child device)
 
 // Matches the deprecated HAL's Bq25896: no charging status/metrics were ever read from this
-// chip (those came from a separate fuel gauge, if present - see the bq27220 driver), so the
-// only capability exposed here is ship-mode power-off.
+// chip (those came from a separate fuel gauge, if present - see the bq27220 driver).
+// Ship-mode power off is exposed by the power-controller child device.
 static bool supports_property(Device*, PowerSupplyProperty) { return false; }
 static error_t get_property(Device*, PowerSupplyProperty, PowerSupplyPropertyValue*) { return ERROR_NOT_SUPPORTED; }
 static bool supports_charge_control(Device*) { return false; }
@@ -40,14 +41,8 @@ static bool supports_quick_charge(Device*) { return false; }
 static bool is_quick_charge_enabled(Device*) { return false; }
 static error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 
-static bool supports_power_off(Device*) { return true; }
-
-static error_t power_off(Device* device) {
-    auto* i2c = GET_I2C_BUS(device);
-    const auto* config = GET_PARENT_CONFIG(device);
-    LOG_I(TAG, "Power off (BATFET_DIS)");
-    return i2c_controller_register8_set_bits(i2c, config->address, REG_09, REG09_BATFET_DIS, I2C_TIMEOUT);
-}
+static bool supports_power_off(Device*) { return false; }
+static error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi BQ25896_POWER_SUPPLY_API = {
     .supports_property = supports_property,
@@ -77,14 +72,49 @@ Driver bq25896_power_supply_driver = {
 
 // endregion
 
+// region PowerControllerApi (power-controller child device)
+
+static bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+static error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    auto* i2c = GET_I2C_BUS(device);
+    const auto* config = GET_PARENT_CONFIG(device);
+    LOG_I(TAG, "Power off (BATFET_DIS)");
+    return i2c_controller_register8_set_bits(i2c, config->address, REG_09, REG09_BATFET_DIS, I2C_TIMEOUT);
+}
+
+static constexpr PowerControllerApi BQ25896_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
+};
+
+Driver bq25896_power_controller_driver = {
+    .name = "bq25896-power-controller",
+    .compatible = (const char*[]) { "bq25896-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &BQ25896_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr
+};
+
+// endregion
+
 // region Driver lifecycle (bq25896 device itself)
 
 struct Bq25896Internal {
     Device* power_supply_device = nullptr;
+    Device* power_controller_device = nullptr;
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new (std::nothrow) Device { .address = 0, .name = "bq25896-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
+static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
+    auto* child = new (std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
     if (child == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -96,7 +126,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     }
 
     device_set_parent(child, parent);
-    device_set_driver(child, &bq25896_power_supply_driver);
+    device_set_driver(child, driver);
 
     error = device_add(child);
     if (error != ERROR_NONE) {
@@ -117,7 +147,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     return ERROR_NONE;
 }
 
-static void destroy_power_supply_child(Device* child) {
+static void destroy_child(Device* child) {
     check(device_stop(child) == ERROR_NONE);
     check(device_remove(child) == ERROR_NONE);
     check(device_destruct(child) == ERROR_NONE);
@@ -140,8 +170,15 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = create_child(device, "bq25896-power-supply", &bq25896_power_supply_driver, internal->power_supply_device);
     if (error != ERROR_NONE) {
+        delete internal;
+        return error;
+    }
+
+    error = create_child(device, "bq25896-power-controller", &bq25896_power_controller_driver, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        destroy_child(internal->power_supply_device);
         delete internal;
         return error;
     }
@@ -152,7 +189,8 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Bq25896Internal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    destroy_child(internal->power_controller_device);
+    destroy_child(internal->power_supply_device);
     device_set_driver_data(device, nullptr);
     delete internal;
     return ERROR_NONE;

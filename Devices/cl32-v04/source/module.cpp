@@ -21,6 +21,7 @@ static error_t stop() {
 static Driver* const cl32_drivers[] = {
     &cl32_v4_power_driver,
     &cl32_v4_power_supply_driver,
+    &cl32_v4_power_controller_driver,
     &cl32_v4_keyboard_driver,
     &cl32_v4_light_driver,
     nullptr
