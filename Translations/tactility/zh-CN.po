@@ -12,6 +12,9 @@ msgstr "自动连接"
 msgid "Brightness"
 msgstr "亮度"
 
+msgid "Can't access {}"
+msgstr "无法访问 {}"
+
 msgid "Cancel"
 msgstr "取消"
 
@@ -36,14 +39,23 @@ msgstr "断开连接"
 msgid "Enabled"
 msgstr "已启用"
 
+msgid "Enter to confirm"
+msgstr "按 Enter 确认"
+
 msgid "Error"
 msgstr "错误"
+
+msgid "Failed to start USB mass storage:"
+msgstr "无法启动 USB 大容量存储："
 
 msgid "File not found"
 msgstr "找不到文件"
 
 msgid "Forget"
 msgstr "忘记"
+
+msgid "Insert SD card and reboot."
+msgstr "请插入 SD 卡并重启。"
 
 msgid "Language"
 msgstr "语言"
@@ -69,23 +81,74 @@ msgstr "未找到网络。"
 msgid "None"
 msgstr "无"
 
+msgid "Normal"
+msgstr "正常"
+
 msgid "OK"
 msgstr "确定"
+
+msgid "Only the cause is known: {}"
+msgstr "仅知道原因：{}"
+
+msgid "Oops! We've crashed ..."
+msgstr "糟糕！系统崩溃了…"
 
 msgid "Open"
 msgstr "打开"
 
+msgid "Power off failed."
+msgstr "关机失败。"
+
 msgid "Precise"
 msgstr "精确"
+
+msgid "Press any key to continue"
+msgstr "按任意键继续"
+
+msgid "Press any key to reboot"
+msgstr "按任意键重启"
+
+msgid "Press any key to return to the OS"
+msgstr "按任意键返回系统"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "重启前，无线电、自动启动和应用模块保持关闭。"
+
+msgid "Restart device"
+msgstr "请重启设备"
 
 msgid "Retry"
 msgstr "重试"
 
+msgid "Safe mode"
+msgstr "安全模式"
+
 msgid "Select"
 msgstr "选择"
 
+msgid "Select boot mode"
+msgstr "选择启动模式"
+
+msgid "Storage not found."
+msgstr "未找到存储。"
+
+msgid "Tap to select, hold to confirm"
+msgstr "轻点选择，长按确认"
+
+msgid "The system crashed repeatedly"
+msgstr "系统反复崩溃"
+
 msgid "Timeout"
 msgstr "超时"
+
+msgid "Touch the screen to continue"
+msgstr "触摸屏幕继续"
+
+msgid "Touch the screen to reboot"
+msgstr "触摸屏幕重启"
+
+msgid "Touch the screen to return to the OS"
+msgstr "触摸屏幕返回系统"
 
 msgid "Yes"
 msgstr "是"
@@ -104,6 +167,9 @@ msgstr "没有通知"
 
 msgid "now"
 msgstr "刚刚"
+
+msgid "{} crashed"
+msgstr "{} 崩溃了"
 
 msgid "{} new message"
 msgstr "{} 条新消息"

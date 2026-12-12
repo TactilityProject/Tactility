@@ -50,6 +50,9 @@ void deleteStaleCachedFonts(const char* prefix, const std::vector<std::string>& 
  */
 BinFont* loadOrGenerateFont(const std::string& fileName, const TtfSource& ttf, uint16_t size, uint8_t bpp, const std::function<std::vector<uint32_t>()>& getCodepoints);
 
+/** @return whether the font cache in the data path has the font */
+bool isFontCached(const std::string& fileName);
+
 /**
  * Generates a font and writes it to the font cache, unless it's cached already.
  * Without a data path there is no cache: the font is generated and discarded, to verify that it can be.

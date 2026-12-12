@@ -93,4 +93,10 @@ void loadFonts(const FontConfiguration& configuration);
  */
 BinFont* loadMonoFont();
 
+/**
+ * Loads the font of the language pack of the current language at the default text size, when it's in the font cache.
+ * @return the font, to be released with binfont_close(), or nullptr when the language has no font or it isn't cached
+ */
+BinFont* loadLanguageFont();
+
 }

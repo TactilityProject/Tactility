@@ -11,6 +11,7 @@
  * `struct Module*` (see AppLoaderApi::get_module), which is then constructed, added and started.
  * All-or-nothing: when one module fails, the ones already started are stopped and unloaded again.
  * The binaries stay loaded until app_module_loader_unload_package().
+ * In safe mode nothing is loaded (tactility/safe_mode.h).
  * @param[in] package_id the id the loaded modules are tracked under
  * @param[in] install_dir the package's install directory
  * @param[in] binaries the binary stems from the manifest's "module.N.binary" entries

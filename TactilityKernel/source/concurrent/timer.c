@@ -69,6 +69,12 @@ error_t timer_reset_with_interval(struct Timer* timer, TickType_t interval) {
     return (xTimerReset(timer->handle, portMAX_DELAY) == pdPASS) ? ERROR_NONE : ERROR_TIMEOUT;
 }
 
+error_t timer_set_interval_from_callback(struct Timer* timer, TickType_t interval) {
+    check(xPortInIsrContext() == pdFALSE);
+    check(timer != NULL);
+    return (xTimerChangePeriod(timer->handle, interval, 0) == pdPASS) ? ERROR_NONE : ERROR_TIMEOUT;
+}
+
 error_t timer_reset(struct Timer* timer) {
     check(xPortInIsrContext() == pdFALSE);
     check(timer != NULL);

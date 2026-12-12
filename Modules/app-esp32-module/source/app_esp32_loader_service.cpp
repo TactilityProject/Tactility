@@ -7,6 +7,7 @@
 
 
 #include <app/elf_check.h>
+#include "code_regions.h"
 #include "module_refs.h"
 
 #include <app/loader.h>
@@ -72,6 +73,14 @@ error_t read_file(const char* path, uint8_t** out_data, size_t* out_size) {
     *out_data = data;
     *out_size = static_cast<size_t>(size);
     return ERROR_NONE;
+}
+
+size_t get_code_size(const esp_elf_t& elf) {
+#if CONFIG_ELF_LOADER_BUS_ADDRESS_MIRROR
+    return elf.sec[ELF_SEC_TEXT].size;
+#else
+    return elf.segment_size;
+#endif
 }
 
 bool is_regular_file(const std::string& path) {
@@ -170,6 +179,8 @@ error_t api_load(AppLocation location, AppRuntime* out_runtime) {
     memory_free(runtime->file_data);
     runtime->file_data = nullptr;
 
+    code_regions_add(esp_elf_runtime_base(&runtime->elf), get_code_size(runtime->elf), elf_path.c_str());
+
     *out_runtime = runtime;
     return ERROR_NONE;
 }
@@ -199,6 +210,7 @@ error_t api_get_module(AppRuntime runtime_ptr, Module** out_module) {
 
 void api_unload(AppRuntime runtime_ptr) {
     auto* runtime = static_cast<Esp32AppRuntime*>(runtime_ptr);
+    code_regions_remove(esp_elf_runtime_base(&runtime->elf));
     esp_elf_deinit(&runtime->elf);
     // Only after the code is gone, because it could still call into the modules before that
     module_refs_release(&runtime->module_refs);

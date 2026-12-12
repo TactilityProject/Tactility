@@ -6,14 +6,20 @@
 
 #include <Tactility/PanicHandler.h>
 
+#include <app_esp32/code_regions.h>
+
 #include <esp_attr.h>
 #include <esp_memory_utils.h>
 #include <esp_private/panic_internal.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #if defined(CONFIG_IDF_TARGET_ARCH_XTENSA)
 #include <esp_cpu.h>
 #include <esp_cpu_utils.h>
 #include <esp_debug_helpers.h>
+#include <xtensa/corebits.h>
 #include <xtensa/xtruntime.h>
 #elif defined(CONFIG_IDF_TARGET_ARCH_RISCV)
 #include <riscv/rvruntime-frames.h>
@@ -33,19 +39,117 @@ extern "C" {
  */
 static RTC_NOINIT_ATTR CrashData crashData;
 
+constexpr uint32_t EARLY_CRASH_MAGIC = 0x5afe0b00;
+constexpr int64_t EARLY_CRASH_UPTIME_US = 60 * 1000 * 1000;
+
+/** Survives a crash reboot, to detect boot loops */
+struct EarlyCrashRecord {
+    uint32_t magic;
+    uint32_t count;
+};
+
+static RTC_NOINIT_ATTR EarlyCrashRecord earlyCrashRecord;
+
+#if defined(CONFIG_IDF_TARGET_ARCH_XTENSA) && CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK
+/** FreeRTOS puts the watchpoint at the end of the stack of the running task in watchpoint 1, which sets bit 8 of DEBUGCAUSE */
+static bool isStackWatchpoint() {
+    uint32_t debug_cause;
+    asm volatile("rsr.debugcause %0" : "=r"(debug_cause));
+    return (debug_cause & DEBUGCAUSE_DBREAK_MASK) != 0 && (debug_cause & (1 << 8)) != 0;
+}
+#endif
+
+static void recordTaskName(int core) {
+    crashData.taskName[0] = '\0';
+    TaskHandle_t task = xTaskGetCurrentTaskHandleForCore(core);
+    const char* name = task != nullptr ? pcTaskGetName(task) : nullptr;
+    if (name != nullptr) {
+        strncpy(crashData.taskName, name, sizeof(crashData.taskName) - 1);
+        crashData.taskName[sizeof(crashData.taskName) - 1] = '\0';
+    }
+}
+
+static bool findCulprit(uint32_t pc) {
+    uintptr_t offset = 0;
+    if (!app_esp32_find_code_region(pc, crashData.culprit, sizeof(crashData.culprit), &offset)) {
+        return false;
+    }
+    crashData.culpritOffset = offset;
+    return true;
+}
+
+/** Finds the innermost frame of the crashed code that is in an app or kernel module binary */
+static void recordCulprit(const panic_info_t* panicInfo) {
+    crashData.culprit[0] = '\0';
+    crashData.culpritOffset = 0;
+#if defined(CONFIG_IDF_TARGET_ARCH_XTENSA)
+    // Walks from the exception frame, as the recorded callstack starts in this handler
+    const auto* exc_frame = static_cast<const XtExcFrame*>(panicInfo->frame);
+    if (exc_frame == nullptr) {
+        return;
+    }
+    esp_backtrace_frame_t frame = {
+        .pc = static_cast<uint32_t>(exc_frame->pc),
+        .sp = static_cast<uint32_t>(exc_frame->a1),
+        .next_pc = static_cast<uint32_t>(exc_frame->a0),
+        .exc_frame = exc_frame
+    };
+    if (findCulprit(esp_cpu_process_stack_pc(frame.pc))) {
+        return;
+    }
+    for (int i = 0; i < CRASH_DATA_CALLSTACK_LIMIT && frame.next_pc != 0; i++) {
+        if (!esp_backtrace_get_next_frame(&frame) || !esp_stack_ptr_is_sane(frame.sp)) {
+            return;
+        }
+        if (findCulprit(esp_cpu_process_stack_pc(frame.pc))) {
+            return;
+        }
+    }
+#else
+    (void)panicInfo;
+    for (uint8_t i = 0; i < crashData.callstackLength; i++) {
+        if (findCulprit(crashData.callstack[i].pc)) {
+            return;
+        }
+    }
+#endif
+}
+
+static void recordEarlyCrash() {
+    if (earlyCrashRecord.magic != EARLY_CRASH_MAGIC) {
+        earlyCrashRecord.magic = EARLY_CRASH_MAGIC;
+        earlyCrashRecord.count = 0;
+    }
+    if (esp_timer_get_time() < EARLY_CRASH_UPTIME_US) {
+        earlyCrashRecord.count++;
+    } else {
+        earlyCrashRecord.count = 0;
+    }
+}
+
 void __real_esp_panic_handler(void* info);
 
 void __wrap_esp_panic_handler(void* info) {
 
     const auto* panic_info = static_cast<const panic_info_t*>(info);
+    const char* reason = panic_info->reason;
 
     switch (panic_info->exception) {
         // Watchdag timer issues are not consider real crashes: they trigger relatively often
         // and could cause a previous real crash to be overwritten by a watchdog timer warning during reboot.
         case PANIC_EXCEPTION_IWDT: crashData.cause = CrashCause::WatchdogInterrupt; return;
         case PANIC_EXCEPTION_TWDT: crashData.cause = CrashCause::WatchdogTask; return;
-        // We also don't care about debugger errors:
-        case PANIC_EXCEPTION_DEBUG: crashData.cause = CrashCause::Debug; return;
+        case PANIC_EXCEPTION_DEBUG:
+#if defined(CONFIG_IDF_TARGET_ARCH_XTENSA) && CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK
+            if (isStackWatchpoint()) {
+                crashData.cause = CrashCause::Fault;
+                reason = "Stack overflow";
+                break;
+            }
+#endif
+            // We also don't care about debugger errors:
+            crashData.cause = CrashCause::Debug;
+            return;
         // We only care about 'real' crashes:
         case PANIC_EXCEPTION_ABORT: crashData.cause = CrashCause::Abort; break;
         case PANIC_EXCEPTION_FAULT:
@@ -60,7 +164,6 @@ void __wrap_esp_panic_handler(void* info) {
     // is ESP-IDF's generic description otherwise (e.g. "IllegalInstruction").
     // On RISC-V an abort()/assert() surfaces as an illegal-instruction *fault* (not
     // PANIC_EXCEPTION_ABORT), so also prefer the recorded abort details for faults.
-    const char* reason = panic_info->reason;
     if (g_panic_abort && g_panic_abort_details != nullptr && g_panic_abort_details[0] != '\0') {
         reason = g_panic_abort_details;
     }
@@ -188,10 +291,29 @@ void __wrap_esp_panic_handler(void* info) {
 
     // TODO: Handle corrupted logic
 
+    recordTaskName(panic_info->core);
+    recordCulprit(panic_info);
+    recordEarlyCrash();
+
     __real_esp_panic_handler(info);
 }
 
 } // extern "C"
+
+/** After a full power cycle (e.g. the board's power controller cutting the rails) the RTC no-init area holds random bytes */
+static bool isTerminatedPrintableString(const char* text, size_t size) {
+    for (size_t i = 0; i < size; ++i) {
+        const auto character = static_cast<unsigned char>(text[i]);
+        if (character == '\0') {
+            return true;
+        }
+        if (character < 0x20 && character != '\t' && character != '\n') {
+            return false;
+        }
+    }
+    // No terminator within the buffer, so the panic handler never wrote this value.
+    return false;
+}
 
 bool isRtcCrashDataValid() {
     const auto cause = static_cast<uint8_t>(crashData.cause);
@@ -205,20 +327,9 @@ bool isRtcCrashDataValid() {
         return false;
     }
 
-    // After a full power cycle (e.g. the board's power controller cutting the rails) the RTC
-    // no-init area holds random bytes, so the reason must still be a terminated printable string.
-    for (size_t i = 0; i < sizeof(crashData.reason); ++i) {
-        const auto character = static_cast<unsigned char>(crashData.reason[i]);
-        if (character == '\0') {
-            return true;
-        }
-        if (character < 0x20 && character != '\t' && character != '\n') {
-            return false;
-        }
-    }
-
-    // No terminator within the buffer, so the panic handler never wrote this value.
-    return false;
+    return isTerminatedPrintableString(crashData.reason, sizeof(crashData.reason)) &&
+        isTerminatedPrintableString(crashData.taskName, sizeof(crashData.taskName)) &&
+        isTerminatedPrintableString(crashData.culprit, sizeof(crashData.culprit));
 }
 
 void resetRtcCrashData() {
@@ -227,8 +338,20 @@ void resetRtcCrashData() {
     crashData.callstackLength = 0;
     crashData.callstackCorrupted = false;
     crashData.reason[0] = '\0';
+    crashData.taskName[0] = '\0';
+    crashData.culprit[0] = '\0';
+    crashData.culpritOffset = 0;
 }
 
 const CrashData& getRtcCrashData() { return crashData; }
+
+uint32_t getRtcEarlyCrashCount() {
+    return earlyCrashRecord.magic == EARLY_CRASH_MAGIC ? earlyCrashRecord.count : 0;
+}
+
+void resetRtcEarlyCrashCount() {
+    earlyCrashRecord.magic = 0;
+    earlyCrashRecord.count = 0;
+}
 
 #endif

@@ -102,6 +102,27 @@ TEST_CASE("timer_reset_with_interval should change the period") {
     timer_free(timer);
 }
 
+TEST_CASE("timer_set_interval_from_callback should change the period of a periodic timer") {
+    struct Context {
+        std::atomic<int> call_count { 0 };
+        struct Timer* timer = nullptr;
+    } context;
+    context.timer = timer_alloc(TIMER_TYPE_PERIODIC, 5, [](void* data) {
+        auto* context = static_cast<Context*>(data);
+        if (++context->call_count == 1) {
+            CHECK_EQ(timer_set_interval_from_callback(context->timer, 200), ERROR_NONE);
+        }
+    }, &context);
+    REQUIRE_NE(context.timer, nullptr);
+
+    CHECK_EQ(timer_start(context.timer), ERROR_NONE);
+    delay_millis(100);
+    CHECK_EQ(context.call_count.load(), 1);
+
+    timer_stop(context.timer);
+    timer_free(context.timer);
+}
+
 TEST_CASE("timer_get_expiry_time should return a valid time") {
     struct Timer* timer = timer_alloc(TIMER_TYPE_ONCE, 10, [](void* context) {}, nullptr);
     REQUIRE_NE(timer, nullptr);

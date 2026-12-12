@@ -430,7 +430,7 @@ void device_hotplug_unregister(struct Device* device);
  */
 error_t device_hotplug_poll_once(void);
 
-/** Starts a periodic timer that calls device_hotplug_poll_once(). */
+/** Starts a timer that calls device_hotplug_poll_once() every 100 ms for the first 2 seconds, then every second. */
 void device_hotplug_start_polling(void);
 
 #ifdef __cplusplus

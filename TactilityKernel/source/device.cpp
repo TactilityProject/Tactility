@@ -610,8 +610,21 @@ static uint8_t hotplug_round = 0;
 
 static Timer* hotplug_timer = nullptr;
 
+/** Devices that come up during the boot (e.g. after their power is switched on) start sooner with a short interval at first */
+constexpr uint32_t HOTPLUG_FAST_INTERVAL_MS = 100;
+constexpr uint32_t HOTPLUG_FAST_POLL_COUNT = 20;
+constexpr uint32_t HOTPLUG_INTERVAL_MS = 1000;
+
+/** Only the timer task touches it */
+static uint32_t hotplug_fast_polls_left = HOTPLUG_FAST_POLL_COUNT;
+
 static void hotplug_timer_callback(void*) {
     device_hotplug_poll_once();
+    if (hotplug_fast_polls_left > 0 && --hotplug_fast_polls_left == 0 &&
+        timer_set_interval_from_callback(hotplug_timer, pdMS_TO_TICKS(HOTPLUG_INTERVAL_MS)) != ERROR_NONE) {
+        // The command queue was full, so it's tried again on the next poll
+        hotplug_fast_polls_left = 1;
+    }
 }
 
 void device_hotplug_register(Device* device) {
@@ -730,7 +743,7 @@ void device_hotplug_start_polling(void) {
     if (hotplug_timer != nullptr) {
         return;
     }
-    hotplug_timer = timer_alloc(TIMER_TYPE_PERIODIC, pdMS_TO_TICKS(500), hotplug_timer_callback, nullptr);
+    hotplug_timer = timer_alloc(TIMER_TYPE_PERIODIC, pdMS_TO_TICKS(HOTPLUG_FAST_INTERVAL_MS), hotplug_timer_callback, nullptr);
     timer_start(hotplug_timer);
 }
 

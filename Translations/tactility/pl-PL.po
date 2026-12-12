@@ -12,6 +12,9 @@ msgstr "Autołączenie"
 msgid "Brightness"
 msgstr "Jasność"
 
+msgid "Can't access {}"
+msgstr "Brak dostępu do {}"
+
 msgid "Cancel"
 msgstr "Anuluj"
 
@@ -36,14 +39,23 @@ msgstr "Rozłącz"
 msgid "Enabled"
 msgstr "Włączone"
 
+msgid "Enter to confirm"
+msgstr "Enter, aby potwierdzić"
+
 msgid "Error"
 msgstr "Błąd"
+
+msgid "Failed to start USB mass storage:"
+msgstr "Nie udało się uruchomić pamięci masowej USB:"
 
 msgid "File not found"
 msgstr "Nie znaleziono pliku"
 
 msgid "Forget"
 msgstr "Zapomnij"
+
+msgid "Insert SD card and reboot."
+msgstr "Włóż kartę SD i uruchom ponownie."
 
 msgid "Language"
 msgstr "Język"
@@ -69,23 +81,74 @@ msgstr "Nie znaleziono sieci."
 msgid "None"
 msgstr "Brak"
 
+msgid "Normal"
+msgstr "Normalny"
+
 msgid "OK"
 msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Znana jest tylko przyczyna: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Ups! Wystąpiła awaria ..."
 
 msgid "Open"
 msgstr "Otwórz"
 
+msgid "Power off failed."
+msgstr "Nie udało się wyłączyć."
+
 msgid "Precise"
 msgstr "Dokładna"
+
+msgid "Press any key to continue"
+msgstr "Naciśnij dowolny klawisz, aby kontynuować"
+
+msgid "Press any key to reboot"
+msgstr "Naciśnij dowolny klawisz, aby uruchomić ponownie"
+
+msgid "Press any key to return to the OS"
+msgstr "Naciśnij dowolny klawisz, aby wrócić do systemu"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Radia, autostart i moduły aplikacji pozostają wyłączone do ponownego uruchomienia."
+
+msgid "Restart device"
+msgstr "Uruchom urządzenie ponownie"
 
 msgid "Retry"
 msgstr "Ponów"
 
+msgid "Safe mode"
+msgstr "Tryb awaryjny"
+
 msgid "Select"
 msgstr "Wybierz"
 
+msgid "Select boot mode"
+msgstr "Wybierz tryb uruchamiania"
+
+msgid "Storage not found."
+msgstr "Nie znaleziono pamięci."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Dotknij, aby wybrać, przytrzymaj, aby potwierdzić"
+
+msgid "The system crashed repeatedly"
+msgstr "System wielokrotnie uległ awarii"
+
 msgid "Timeout"
 msgstr "Limit czasu"
+
+msgid "Touch the screen to continue"
+msgstr "Dotknij ekranu, aby kontynuować"
+
+msgid "Touch the screen to reboot"
+msgstr "Dotknij ekranu, aby uruchomić ponownie"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Dotknij ekranu, aby wrócić do systemu"
 
 msgid "Yes"
 msgstr "Tak"
@@ -104,6 +167,9 @@ msgstr "Brak powiadomień"
 
 msgid "now"
 msgstr "teraz"
+
+msgid "{} crashed"
+msgstr "{} uległ awarii"
 
 msgid "{} new message"
 msgstr "{} nowa wiadomość"

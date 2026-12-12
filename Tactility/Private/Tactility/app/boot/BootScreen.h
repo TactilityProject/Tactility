@@ -6,6 +6,7 @@
 #include <vector>
 
 struct BinFont;
+struct BinFontGlyph;
 struct Device;
 struct PixelBuffer;
 struct Thread;
@@ -37,6 +38,12 @@ class BootScreen {
     int bandHeight = 0;
     /** Monospace font, loaded on the first show() with text */
     BinFont* textFont = nullptr;
+    /** Font of the language pack, for the characters that the monospace font lacks. Loaded on the first show() with such text. */
+    BinFont* languageFont = nullptr;
+    bool languageFontLoaded = false;
+
+    /** @return the font that has the glyph of @a codepoint, or nullptr */
+    BinFont* findGlyph(uint32_t codepoint, struct BinFontGlyph& glyph) const;
     /** Where the content is placed in the free space: 0 is the left or top edge, 0.5 is centered, 1 is the right or bottom edge */
     float anchorX = 0.5f;
     float anchorY = 0.5f;
@@ -113,11 +120,11 @@ public:
 };
 
 /**
- * @param[in] action what happens on input, e.g. "reboot"
- * @return "Press any key to <action>" when a keyboard is available, otherwise
- * "Touch the screen to <action>" when a pointer is available, otherwise an empty string
+ * @param[in] keyPrompt the prompt when a keyboard is available, e.g. "Press any key to reboot"
+ * @param[in] touchPrompt the prompt when only a touch screen is available, e.g. "Touch the screen to reboot"
+ * @return the prompt for the available input, or an empty string without input
  */
-std::string getInputPrompt(const std::string& action);
+std::string getInputPrompt(const char* keyPrompt, const char* touchPrompt);
 
 /** Blocks until any key is pressed on a keyboard or the screen is touched. */
 void waitForInput();
@@ -135,5 +142,36 @@ enum class BootChoice {
  * @param[in] lines text lines above the options
  */
 BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines);
+
+/**
+ * Shows the screen with options below the lines, and blocks until one is confirmed. The input works like that of
+ * waitForBootChoice().
+ * @param[in] logo a PNG image, or empty for no logo
+ * @param[in] lines text lines above the options
+ * @param[in] options labels of at most 9 characters
+ * @param[in] initial the index of the option that is selected first
+ * @return the index of the confirmed option
+ */
+size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines, const std::vector<const char*>& options, size_t initial);
+
+/** Notices a key press, or a touch that is held, while the boot runs */
+class BootInputWatch {
+    struct Subscriptions;
+    Subscriptions* subscriptions = nullptr;
+    size_t startTime = 0;
+
+public:
+
+    ~BootInputWatch();
+
+    /** Starts watching the keyboards and the touch screen that are ready */
+    void start();
+
+    /**
+     * Stops watching, after waiting until at least @a minimumMs passed since start(), unless input was seen earlier.
+     * @return true when a key was pressed or the screen was touched since start()
+     */
+    bool stop(size_t minimumMs);
+};
 
 }

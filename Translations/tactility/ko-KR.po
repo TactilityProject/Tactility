@@ -12,6 +12,9 @@ msgstr "자동 연결"
 msgid "Brightness"
 msgstr "밝기"
 
+msgid "Can't access {}"
+msgstr "{}에 접근할 수 없습니다"
+
 msgid "Cancel"
 msgstr "취소"
 
@@ -36,14 +39,23 @@ msgstr "연결 끊기"
 msgid "Enabled"
 msgstr "사용"
 
+msgid "Enter to confirm"
+msgstr "Enter 키로 확인"
+
 msgid "Error"
 msgstr "오류"
+
+msgid "Failed to start USB mass storage:"
+msgstr "USB 대용량 저장소를 시작하지 못했습니다:"
 
 msgid "File not found"
 msgstr "파일을 찾을 수 없습니다"
 
 msgid "Forget"
 msgstr "삭제"
+
+msgid "Insert SD card and reboot."
+msgstr "SD 카드를 넣고 재부팅하세요."
 
 msgid "Language"
 msgstr "언어"
@@ -69,23 +81,74 @@ msgstr "네트워크를 찾을 수 없습니다."
 msgid "None"
 msgstr "없음"
 
+msgid "Normal"
+msgstr "일반"
+
 msgid "OK"
 msgstr "확인"
+
+msgid "Only the cause is known: {}"
+msgstr "원인만 알려져 있습니다: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "이런! 충돌이 발생했습니다 ..."
 
 msgid "Open"
 msgstr "열기"
 
+msgid "Power off failed."
+msgstr "전원을 끄지 못했습니다."
+
 msgid "Precise"
 msgstr "정확"
+
+msgid "Press any key to continue"
+msgstr "아무 키나 눌러 계속"
+
+msgid "Press any key to reboot"
+msgstr "아무 키나 눌러 재부팅"
+
+msgid "Press any key to return to the OS"
+msgstr "아무 키나 눌러 OS로 돌아가기"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "재시작할 때까지 무선, 자동 시작, 앱 모듈이 꺼진 상태로 유지됩니다."
+
+msgid "Restart device"
+msgstr "기기를 재시작하세요"
 
 msgid "Retry"
 msgstr "다시 시도"
 
+msgid "Safe mode"
+msgstr "안전 모드"
+
 msgid "Select"
 msgstr "선택"
 
+msgid "Select boot mode"
+msgstr "부팅 모드 선택"
+
+msgid "Storage not found."
+msgstr "저장소를 찾을 수 없습니다."
+
+msgid "Tap to select, hold to confirm"
+msgstr "탭하여 선택, 길게 눌러 확인"
+
+msgid "The system crashed repeatedly"
+msgstr "시스템이 반복해서 충돌했습니다"
+
 msgid "Timeout"
 msgstr "시간 제한"
+
+msgid "Touch the screen to continue"
+msgstr "화면을 터치하여 계속"
+
+msgid "Touch the screen to reboot"
+msgstr "화면을 터치하여 재부팅"
+
+msgid "Touch the screen to return to the OS"
+msgstr "화면을 터치하여 OS로 돌아가기"
 
 msgid "Yes"
 msgstr "예"
@@ -104,6 +167,9 @@ msgstr "알림 없음"
 
 msgid "now"
 msgstr "지금"
+
+msgid "{} crashed"
+msgstr "{}이(가) 충돌했습니다"
 
 msgid "{} new message"
 msgstr "새 메시지 {}개"

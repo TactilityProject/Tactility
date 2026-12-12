@@ -12,6 +12,9 @@ msgstr "Connexion auto"
 msgid "Brightness"
 msgstr "Luminosité"
 
+msgid "Can't access {}"
+msgstr "Impossible d'accéder à {}"
+
 msgid "Cancel"
 msgstr "Annuler"
 
@@ -36,14 +39,23 @@ msgstr "Déconnecter"
 msgid "Enabled"
 msgstr "Activé"
 
+msgid "Enter to confirm"
+msgstr "Entrée pour confirmer"
+
 msgid "Error"
 msgstr "Erreur"
+
+msgid "Failed to start USB mass storage:"
+msgstr "Impossible de démarrer le stockage de masse USB :"
 
 msgid "File not found"
 msgstr "Fichier introuvable"
 
 msgid "Forget"
 msgstr "Oublier"
+
+msgid "Insert SD card and reboot."
+msgstr "Insérez une carte SD et redémarrez."
 
 msgid "Language"
 msgstr "Langue"
@@ -69,23 +81,74 @@ msgstr "Aucun réseau trouvé."
 msgid "None"
 msgstr "Aucun"
 
+msgid "Normal"
+msgstr "Normal"
+
 msgid "OK"
 msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Seule la cause est connue : {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Oups ! Nous avons planté ..."
 
 msgid "Open"
 msgstr "Ouvrir"
 
+msgid "Power off failed."
+msgstr "Échec de l'extinction."
+
 msgid "Precise"
 msgstr "Précise"
+
+msgid "Press any key to continue"
+msgstr "Appuyez sur une touche pour continuer"
+
+msgid "Press any key to reboot"
+msgstr "Appuyez sur une touche pour redémarrer"
+
+msgid "Press any key to return to the OS"
+msgstr "Appuyez sur une touche pour revenir au système"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Les radios, le démarrage automatique et les modules d'apps restent désactivés jusqu'au redémarrage."
+
+msgid "Restart device"
+msgstr "Redémarrez l'appareil"
 
 msgid "Retry"
 msgstr "Réessayer"
 
+msgid "Safe mode"
+msgstr "Mode sans échec"
+
 msgid "Select"
 msgstr "Choisir"
 
+msgid "Select boot mode"
+msgstr "Choisissez le mode de démarrage"
+
+msgid "Storage not found."
+msgstr "Stockage introuvable."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Touchez pour choisir, maintenez pour confirmer"
+
+msgid "The system crashed repeatedly"
+msgstr "Le système a planté à plusieurs reprises"
+
 msgid "Timeout"
 msgstr "Délai"
+
+msgid "Touch the screen to continue"
+msgstr "Touchez l'écran pour continuer"
+
+msgid "Touch the screen to reboot"
+msgstr "Touchez l'écran pour redémarrer"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Touchez l'écran pour revenir au système"
 
 msgid "Yes"
 msgstr "Oui"
@@ -105,6 +168,8 @@ msgstr "Aucune notification"
 msgid "now"
 msgstr "à l'instant"
 
+msgid "{} crashed"
+msgstr "{} a planté"
 
 msgid "{} new message"
 msgstr "{} nouveau message"
