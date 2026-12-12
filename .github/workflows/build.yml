@@ -183,18 +183,6 @@ jobs:
         with:
           board_id: ${{ matrix.board.id }}
           arch: ${{ matrix.board.arch }}
-  BundleArtifacts:
-    runs-on: ubuntu-latest
-    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt ]
-    if: |
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/stable')) ||
-      github.event_name == 'pull_request'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: "Bundle Artifacts"
-        uses: ./.github/actions/bundle-artifacts
   # Secrets can't be used in the condition of a job, so this job reports whether the CDN secrets exist.
   # Forks don't have them: the publish jobs are skipped there instead of failing.
   CheckCdnSecrets:
@@ -218,7 +206,7 @@ jobs:
   # The develop channel (ADR 0023)
   PublishFirmwareDevelop:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets, Version ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt, CheckCdnSecrets, Version ]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.CheckCdnSecrets.outputs.available == 'true')
     # One upload at a time to the develop folder, so the files of two builds don't mix
     concurrency:
@@ -243,11 +231,10 @@ jobs:
         uses: ./.github/actions/publish-firmware
         with:
           cdn_version: develop
-          firmware_artifacts_only: true
   # Tags the build of beta and stable with its version, before it is published
   CreateTag:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, Version ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt, Version ]
     if: (github.event_name == 'push' && needs.Version.outputs.tag != '')
     permissions:
       contents: write
@@ -261,7 +248,7 @@ jobs:
         run: gh api "repos/$REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" > /dev/null
   PublishFirmwareBeta:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets, CreateTag, Version ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt, CheckCdnSecrets, CreateTag, Version ]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/beta' && needs.CheckCdnSecrets.outputs.available == 'true')
     env:
       TT_RELEASE_VERSION: ${{ needs.Version.outputs.version }}
@@ -284,7 +271,7 @@ jobs:
   # Waits for an approval in the "stable" environment, which is given once the apps of the release are published (see ADR 0023)
   PublishFirmwareStable:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets, CreateTag, Version ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt, CheckCdnSecrets, CreateTag, Version ]
     environment: stable
     if: (github.event_name == 'push' && github.ref == 'refs/heads/stable' && needs.CheckCdnSecrets.outputs.available == 'true')
     env:
@@ -336,7 +323,7 @@ jobs:
   # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:
     runs-on: ubuntu-latest
-    needs: [ BundleArtifacts, CheckCdnSecrets, CreateTag, Version ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt, CheckCdnSecrets, CreateTag, Version ]
     # CreateTag is skipped for main
     if: |
       !failure() && !cancelled() && github.event_name == 'push' && needs.CheckCdnSecrets.outputs.available == 'true' &&
@@ -357,7 +344,7 @@ jobs:
         uses: ./.github/actions/publish-sdk
   PublishTt:
     runs-on: ubuntu-latest
-    needs: [ BuildTt, BundleArtifacts, CheckCdnSecrets ]
+    needs: [ BuildEsp32, BuildLinuxDesktop, BuildPosix, BuildTools, BuildTt, CheckCdnSecrets ]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.CheckCdnSecrets.outputs.available == 'true')
     steps:
       - uses: actions/checkout@v6

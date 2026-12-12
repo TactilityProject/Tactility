@@ -86,6 +86,7 @@ MODULE_EXTRA_MAPPINGS = {
 MODULE_SDK_REQUIRES = {
     'app-hub-module': ['app-module'],
     'binfont-module': ['graphics-module'],
+    'jpeg-module': ['graphics-module'],
     'lvgl-window-manager-module': ['app-module', 'lvgl-module'],
 }
 

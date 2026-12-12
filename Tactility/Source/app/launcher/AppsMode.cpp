@@ -1,5 +1,8 @@
+#include <Tactility/app/appdetails/AppDetails.h>
+#include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/app/launcher/Favourites.h>
 #include <Tactility/i18n/AppNames.h>
+#include <Tactility/i18n/Localisation.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 
 #include <generated_assets.h>
@@ -9,6 +12,7 @@
 #include <app/manifest.h>
 #include <app/package_manifest.h>
 
+#include <localisation/tr.h>
 #include <lvgl/fonts.h>
 #include <lvgl/icons/shared.h>
 #include <lvgl/svg.h>
@@ -223,32 +227,145 @@ std::vector<TileGridItem> collectItems() {
 }
 
 
-void toggleFavourite(lv_obj_t* grid, const char* appId, bool keepSelection) {
+/** @return false when nothing changed */
+bool toggleFavourite(const char* appId) {
     auto* job = new (::std::nothrow) SaveFavouritesJob();
     if (job == nullptr) {
         LOG_E(TAG, "Failed to queue saving favourites");
-        return;
+        return false;
     }
     if (!favourites.toggle(appId, job->ids)) {
         // The favourites are still being loaded, so toggling would overwrite the file with an incomplete list
         LOG_W(TAG, "Favourites aren't loaded yet");
         delete job;
-        return;
+        return false;
     }
     if (file_ops_queue(saveFavourites, job, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue saving favourites");
         delete job;
     }
-    lvgl_tile_grid_request_repopulate(grid, keepSelection);
+    return true;
 }
 
-void onLongPressed(lv_obj_t* grid, const LvglTileGridItem& item) {
-    toggleFavourite(grid, item.id, false);
+void toggleFavourite(lv_obj_t* grid, const char* appId, bool keepSelection) {
+    if (toggleFavourite(appId)) {
+        lvgl_tile_grid_request_repopulate(grid, keepSelection);
+    }
 }
 
-void onKey(lv_obj_t* grid, const LvglTileGridItem& item, uint32_t key) {
+enum class QuickAction {
+    Favourite,
+    Details,
+    Uninstall
+};
+
+/** The app that the quick actions are for. The result functions of the dialogs free it. */
+struct QuickActionsJob {
+    LauncherHost host;
+    ::std::string appId;
+    ::std::string name;
+    bool hasPackage = false;
+    appdetails::InstalledPackage package;
+    ::std::vector<QuickAction> actions;
+};
+
+// File operation: removes files and waits for the apps of the package to stop
+void uninstallPackage(void* context) {
+    auto* job = static_cast<QuickActionsJob*>(context);
+    bool dataCleared = true;
+    const error_t error = appdetails::uninstallPackage(job->package, dataCleared);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to uninstall %s: %s", job->package.id.c_str(), error_to_string(error));
+        dialog::alert(job->host.appInstanceId, job->name, tr("The app couldn't be uninstalled."));
+    } else if (!dataCleared) {
+        dialog::alert(job->host.appInstanceId, job->name, tr("The app was uninstalled, but some of its data couldn't be deleted."));
+    }
+    delete job;
+}
+
+// Runs on the dialog's task
+void onUninstallConfirmed(int32_t buttonIndex, void* userData) {
+    auto* job = static_cast<QuickActionsJob*>(userData);
+    if (buttonIndex != 1 || file_ops_queue(uninstallPackage, job, nullptr) != ERROR_NONE) {
+        delete job;
+    }
+}
+
+// Runs on the dialog's task
+void onQuickActionSelected(int32_t itemIndex, void* userData) {
+    auto* job = static_cast<QuickActionsJob*>(userData);
+    if (itemIndex < 0 || static_cast<size_t>(itemIndex) >= job->actions.size()) {
+        delete job;
+        return;
+    }
+    switch (job->actions[static_cast<size_t>(itemIndex)]) {
+        case QuickAction::Favourite:
+            if (toggleFavourite(job->appId.c_str())) {
+                job->host.requestRepopulate(job->host.context, true);
+            }
+            break;
+        case QuickAction::Details:
+            appdetails::start(job->appId);
+            break;
+        case QuickAction::Uninstall: {
+            const auto message = i18n::format(tr("Uninstall {}? Its data is deleted too."), { job->name });
+            if (dialog::alert(job->host.appInstanceId, tr("Uninstall"), message, { tr("Cancel"), tr("Uninstall") }, onUninstallConfirmed, job) == ERROR_NONE) {
+                return;
+            }
+            break;
+        }
+    }
+    delete job;
+}
+
+void onLongPressed(const LauncherHost& host, const LvglTileGridItem& item) {
+    auto* job = new (::std::nothrow) QuickActionsJob { host, item.id, item.name };
+    if (job == nullptr) {
+        return;
+    }
+    job->hasPackage = appdetails::findPackage(job->appId, job->package);
+
+    const bool favourite = Favourites::contains(favourites.ids(), item.id);
+    ::std::vector<::std::string> labels { favourite ? tr("Remove from favourites") : tr("Add to favourites"), tr("App info") };
+    ::std::vector<const char*> icons { LVGL_ICON_SHARED_PUSH_PIN, LVGL_ICON_SHARED_INFO };
+    job->actions = { QuickAction::Favourite, QuickAction::Details };
+    if (job->hasPackage) {
+        labels.emplace_back(tr("Uninstall"));
+        icons.push_back(LVGL_ICON_SHARED_DELETE);
+        job->actions.push_back(QuickAction::Uninstall);
+    }
+    if (dialog::selection(host.appInstanceId, job->name, labels, icons, onQuickActionSelected, job) != ERROR_NONE) {
+        delete job;
+    }
+}
+
+struct AppInfoJob {
+    ::std::string appId;
+};
+
+// Starting an app can wait for locks, so it runs on the file operations task, which frees the job
+void startAppInfo(void* context) {
+    auto* job = static_cast<AppInfoJob*>(context);
+    appdetails::start(job->appId);
+    delete job;
+}
+
+void showAppInfo(const char* appId) {
+    auto* job = new (::std::nothrow) AppInfoJob { appId };
+    if (job == nullptr || file_ops_queue(startAppInfo, job, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue showing the info of %s", appId);
+        delete job;
+    }
+}
+
+// Keyboards that can't report a held key open the quick actions with a key
+void onKey(const LauncherHost& host, lv_obj_t* grid, const LvglTileGridItem& item, uint32_t key) {
     if (key == 'f' || key == 'F') {
         toggleFavourite(grid, item.id, true);
+    } else if (key == 'm' || key == 'M') {
+        onLongPressed(host, item);
+    } else if (key == 'i' || key == 'I') {
+        showAppInfo(item.id);
     }
 }
 
@@ -424,6 +541,38 @@ void loadPackageIcons(void*) {
     }
     state.icons = ::std::move(loaded);
     mutex_unlock(&state.mutex);
+}
+
+lv_draw_buf_t* rasterizeAppIcon(const char* appId, uint32_t size, bool* recolor) {
+    const bool preferMono = lvgl_theme_is_mono();
+    char installPath[256];
+    if (app_paths_get_install_directory(appId, installPath, sizeof(installPath)) == ERROR_NONE) {
+        const std::string colourPath = std::string(installPath) + "/" + PACKAGE_ICON_FILE;
+        const std::string monoPath = std::string(installPath) + "/" + PACKAGE_ICON_MONO_FILE;
+        struct stat fileStat;
+        const bool hasColour = stat(colourPath.c_str(), &fileStat) == 0;
+        const bool hasMono = stat(monoPath.c_str(), &fileStat) == 0;
+        if (hasColour || hasMono) {
+            bool mono = false;
+            lv_draw_buf_t* image = lvgl_svg_rasterize_file_variants(hasColour ? colourPath.c_str() : nullptr, hasMono ? monoPath.c_str() : nullptr, preferMono, size, &mono);
+            if (image != nullptr) {
+                if (!mono) roundIconCorners(image, size);
+                *recolor = mono;
+                return image;
+            }
+        }
+    }
+
+    const BuiltInIconAsset* asset = &DEFAULT_ICON;
+    for (const auto& builtIn : BUILT_IN_ICONS) {
+        if (strcmp(builtIn.id, appId) == 0) {
+            asset = &builtIn;
+            break;
+        }
+    }
+    auto icon = rasterizeBuiltIn(*asset, size, preferMono);
+    *recolor = icon.recolor;
+    return icon.image;
 }
 
 const LauncherMode APPS_MODE = {

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <lvgl.h>
+#include <tactility/error.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -15,7 +16,7 @@ extern "C" {
  * Rasterizes SVG text into a square ARGB8888 draw buffer, scaled to fit and centered.
  * @param[in] data the SVG document
  * @param[in] length the number of bytes in @a data
- * @param[in] size width and height in pixels, from 1 to 32767
+ * @param[in] size width and height in pixels, from 1 to 16367
  * @return the draw buffer, to be freed with lv_draw_buf_destroy(), or NULL when the document can't be parsed or the size is out of range
  */
 lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t size);
@@ -28,6 +29,28 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
  * @return the draw buffer, to be freed with lv_draw_buf_destroy(), or NULL when the file can't be read or parsed
  */
 lv_draw_buf_t* lvgl_svg_rasterize_file(const char* path, uint32_t size);
+
+struct LvglSvgFitResult {
+    /** The draw buffer, to be freed with lv_draw_buf_destroy() */
+    lv_draw_buf_t* buffer;
+    /** The size of the document in pixels */
+    float document_width;
+    float document_height;
+    /** Pixels of the buffer per pixel of the document */
+    float scale;
+};
+
+/**
+ * Rasterizes an SVG file into an ARGB8888 draw buffer with the aspect ratio of the document, as large as fits in max_width x max_height.
+ * The width is limited to 16367 pixels, the largest that an LVGL image header can describe.
+ * Reads the file, so it must not be called on the LVGL thread.
+ * @param[in] path a file system path (not an LVGL drive path)
+ * @param[in] max_width the maximum width in pixels, from 1 to 32767
+ * @param[in] max_height the maximum height in pixels, from 1 to 32767
+ * @param[out] out_result the buffer and its geometry, set only on success
+ * @return ERROR_NONE, ERROR_NOT_FOUND when the file can't be read, ERROR_INVALID_ARGUMENT when the document can't be parsed or a maximum is out of range, or ERROR_OUT_OF_MEMORY
+ */
+error_t lvgl_svg_rasterize_file_fit(const char* path, uint32_t max_width, uint32_t max_height, struct LvglSvgFitResult* out_result);
 
 /**
  * Rasterizes a colour or a mono variant of an icon, from SVG text.

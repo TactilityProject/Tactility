@@ -3,10 +3,10 @@ name: Publish SDK
 runs:
   using: 'composite'
   steps:
-    - name: 'Download all-artifacts'
+    - name: 'Download artifacts'
       uses: actions/download-artifact@v4
       with:
-        name: 'all-artifacts'
+        pattern: '{TactilitySDK-*,Simulator-*}'
         path: artifacts
     - name: 'Install boto3'
       shell: bash

@@ -1,5 +1,5 @@
 name: Publish Firmware Snapshot
-# Publishes the firmware of a pull request into main as a snapshot (ADR 0023). Started by ticking the checkbox of the comment that
+# Publishes the firmware of a pull request as a snapshot (ADR 0023). Started by ticking the checkbox of the comment that
 # publish-snapshot-comment.yml posts on the pull request, or by hand from the Actions tab.
 on:
   issue_comment:
@@ -60,18 +60,13 @@ jobs:
         run: |
           head_repository=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.repo.full_name')
           head_sha=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.sha')
-          base_ref=$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq '.base.ref')
-          # Only pull requests into main are published (ADR 0023)
-          if [ "$base_ref" != "main" ]; then
-            echo "::error::Pull request #$PULL_REQUEST targets $base_ref: only pull requests into main are published"
-            exit 1
-          fi
           # The publish scripts of the pull request run with the CDN secrets
           if [ "$head_repository" != "$REPOSITORY" ]; then
             echo "::error::Pull requests from forks are not published"
             exit 1
           fi
-          run_id=$(gh run list --repo "$REPOSITORY" --workflow build.yml --event pull_request --commit "$head_sha" --limit 100 --json databaseId,conclusion --jq 'map(select(.conclusion == "success"))[0].databaseId // empty')
+          # The run of this pull request: pull requests into other branches can have the same head, but build another merge commit
+          run_id=$(gh api "repos/$REPOSITORY/actions/workflows/build.yml/runs?event=pull_request&head_sha=$head_sha&status=success&per_page=100" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PULL_REQUEST))][0].id // empty")
           if [ -z "$run_id" ]; then
             echo "::error::No successful Build Firmware run for $head_sha, the latest commit of pull request #$PULL_REQUEST"
             exit 1
@@ -103,7 +98,6 @@ jobs:
         uses: ./.github/actions/publish-firmware
         with:
           cdn_version: snapshot
-          firmware_artifacts_only: true
           run_id: ${{ steps.build.outputs.run_id }}
           github_token: ${{ github.token }}
       # The checkbox is unticked again, so it can publish once more

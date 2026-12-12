@@ -30,6 +30,12 @@ struct PixelBuffer* pixel_buffer_create_with_policy(enum DisplayColorFormat form
  */
 struct PixelBuffer* pixel_buffer_wrap(void* data, enum DisplayColorFormat format, int width, int height, size_t stride_bytes);
 
+/**
+ * Like pixel_buffer_wrap(), but takes ownership: pixel_buffer_free() releases `data` with memory_free().
+ * The allocation must be 64-byte aligned and its size a multiple of 64 bytes, for pixel_buffer_msync().
+ */
+struct PixelBuffer* pixel_buffer_adopt(void* data, enum DisplayColorFormat format, int width, int height, size_t stride_bytes);
+
 /** Frees the handle; also frees the underlying memory if it was allocated by pixel_buffer_create(). */
 void pixel_buffer_free(struct PixelBuffer* buffer);
 

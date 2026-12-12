@@ -2,7 +2,7 @@
 
 See ADR 0023.
 
-- Firmware channels are `stable`, `beta`, `develop` and `snapshot`, each published to a CDN folder of the same name. Branch `main` publishes to `develop`, `beta` to `beta`, `stable` to `stable`. Builds of pull requests into `main` can be published to `snapshot` by hand.
+- Firmware channels are `stable`, `beta`, `develop` and `snapshot`, each published to a CDN folder of the same name. Branch `main` publishes to `develop`, `beta` to `beta`, `stable` to `stable`. Builds of pull requests (not from forks) can be published to `snapshot` by hand.
 - `version.txt` holds a version without a suffix (e.g. `0.8.0`), and never a version that is already tagged. CI derives `-dev` and `-beta.N` (`Buildscripts/ci-version.py`) and creates the tags. Never add a suffix to `version.txt`.
 - After a stable release, `main` moves to the next minor version, and the first breaking change bumps the major version (from 1.0.0 on). Patch versions only exist on `stable`. Merging a fix down keeps `main`'s `version.txt`.
 - The app hub reads `apps/<channel>/<version>/` by the firmware's own version: releases read `stable`, builds with a suffix read `beta`. `<version>` is the major version, or major and minor before 1.0.0 (`app_hub_catalog_get_catalog_folder()`).
