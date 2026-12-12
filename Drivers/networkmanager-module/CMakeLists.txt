@@ -16,4 +16,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
         REQUIRES TactilityKernel PkgConfig::DBUS
     )
 
+    # Only the headers: platform-posix is an object library that the executable links itself
+    target_include_directories(networkmanager-module PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../Platforms/platform-posix/include)
+
 endif ()
