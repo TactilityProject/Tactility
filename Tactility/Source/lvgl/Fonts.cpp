@@ -700,9 +700,20 @@ BinFont* loadBootTextFont() {
     const uint8_t bpp = getGeneratedFontBpp();
     const auto& definition = TEXT_FONTS[static_cast<size_t>(FONT_SIZE_DEFAULT)];
     const auto source = getTextSource(configuration);
+    const auto system_source = getSystemSource(SYSTEM_FONT_TEXT, TT_TEXT_FONT_VERSION);
     BinFont* font = openCachedFont(getTextRequest(configuration, source, definition, bpp).fileName);
     if (font == nullptr && source.custom) {
-        font = openCachedFont(getTextRequest(configuration, getSystemSource(SYSTEM_FONT_TEXT, TT_TEXT_FONT_VERSION), definition, bpp).fileName);
+        font = openCachedFont(getTextRequest(configuration, system_source, definition, bpp).fileName);
+    }
+    // The firmware has the system font at the default size of the device, at the bits per pixel that the build chose,
+    // which can differ from the display, e.g. on a device that finds out at runtime which display it has
+    auto default_configuration = configuration;
+    default_configuration.defaultSize = getDefaultFontSize();
+    for (const uint8_t firmwareBpp : { bpp, uint8_t { 4 }, uint8_t { 2 }, uint8_t { 1 } }) {
+        if (font != nullptr) {
+            break;
+        }
+        font = openCachedFont(getTextRequest(default_configuration, system_source, definition, firmwareBpp).fileName);
     }
     if (font == nullptr) {
         LOG_W(TAG, "The text font isn't available");

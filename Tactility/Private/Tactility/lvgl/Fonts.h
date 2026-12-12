@@ -101,7 +101,8 @@ BinFont* loadLanguageFont();
 
 /**
  * Loads the text font of the current configuration at the default size, from the firmware or the font cache, without
- * generating it. Falls back to the system font when a custom font isn't available.
+ * generating it. Falls back to the system font when a custom font isn't available, and to the system font at the
+ * default size of the device, which the firmware has, when the chosen size isn't available.
  * @return the font, to be released with binfont_close(), or nullptr when it isn't available
  */
 BinFont* loadBootTextFont();
