@@ -4,6 +4,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -54,6 +55,10 @@ struct PixelBuffer* pixel_buffer_create_with_policy(enum DisplayColorFormat form
     }
 
     const size_t stride = pixel_buffer_row_stride_bytes(format, width);
+    if (stride == 0 || stride > (SIZE_MAX - 63) / (size_t)height) {
+        free(buffer);
+        return NULL;
+    }
     const size_t logical_bytes = stride * (size_t)height;
     // Padded up to a cache-line multiple (64), not just the logical size: a caller that msyncs
     // this buffer (e.g. before DMA) needs both the address and the size of the sync region to be

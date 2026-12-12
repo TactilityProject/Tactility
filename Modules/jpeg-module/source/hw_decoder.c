@@ -10,19 +10,27 @@
 
 #define TAG "jpeg"
 
-static struct Mutex hw_mutex;
+// The mutex is never destroyed, so a decode that runs while the module stops can still use it
+static struct Mutex hw_mutex = { .handle = NULL };
 static jpeg_decoder_handle_t hw_engine = NULL;
 
 void jpeg_hw_init(void) {
-    mutex_construct(&hw_mutex);
+    if (hw_mutex.handle == NULL) {
+        mutex_construct(&hw_mutex);
+    }
 }
 
 void jpeg_hw_deinit(void) {
+    if (hw_mutex.handle == NULL) {
+        return;
+    }
+    // Waits for a running decode
+    mutex_lock(&hw_mutex);
     if (hw_engine != NULL) {
         jpeg_del_decoder_engine(hw_engine);
         hw_engine = NULL;
     }
-    mutex_destruct(&hw_mutex);
+    mutex_unlock(&hw_mutex);
 }
 
 static bool get_decode_config(enum DisplayColorFormat format, jpeg_decode_cfg_t* config) {
@@ -47,9 +55,14 @@ static bool get_decode_config(enum DisplayColorFormat format, jpeg_decode_cfg_t*
     }
 }
 
+bool jpeg_hw_supports_format(enum DisplayColorFormat format) {
+    jpeg_decode_cfg_t decode_config;
+    return get_decode_config(format, &decode_config);
+}
+
 error_t jpeg_hw_decode(const uint8_t* data, size_t size, const struct JpegHeader* header, enum DisplayColorFormat format, struct PixelBuffer** out_buffer) {
     jpeg_decode_cfg_t decode_config;
-    if (!get_decode_config(format, &decode_config)) {
+    if (hw_mutex.handle == NULL || !get_decode_config(format, &decode_config)) {
         return ERROR_NOT_SUPPORTED;
     }
 
@@ -59,10 +72,14 @@ error_t jpeg_hw_decode(const uint8_t* data, size_t size, const struct JpegHeader
     const int padded_width = (width + header->mcu_width - 1) / header->mcu_width * header->mcu_width;
     const int padded_height = (height + header->mcu_height - 1) / header->mcu_height * header->mcu_height;
     const size_t stride = (size_t)padded_width * jpeg_bytes_per_pixel(format);
+    const size_t image_size = jpeg_image_size(stride, padded_height);
+    if (image_size == 0) {
+        return ERROR_OUT_OF_MEMORY;
+    }
 
     const jpeg_decode_memory_alloc_cfg_t memory_config = { .buffer_direction = JPEG_DEC_ALLOC_OUTPUT_BUFFER };
     size_t allocated_size = 0;
-    uint8_t* pixels = jpeg_alloc_decoder_mem(stride * (size_t)padded_height, &memory_config, &allocated_size);
+    uint8_t* pixels = jpeg_alloc_decoder_mem(image_size, &memory_config, &allocated_size);
     if (pixels == NULL) {
         return ERROR_OUT_OF_MEMORY;
     }

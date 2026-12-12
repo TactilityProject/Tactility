@@ -65,7 +65,8 @@ jobs:
             echo "::error::Pull requests from forks are not published"
             exit 1
           fi
-          run_id=$(gh run list --repo "$REPOSITORY" --workflow build.yml --event pull_request --commit "$head_sha" --limit 100 --json databaseId,conclusion --jq 'map(select(.conclusion == "success"))[0].databaseId // empty')
+          # The run of this pull request: pull requests into other branches can have the same head, but build another merge commit
+          run_id=$(gh api "repos/$REPOSITORY/actions/workflows/build.yml/runs?event=pull_request&head_sha=$head_sha&status=success&per_page=100" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PULL_REQUEST))][0].id // empty")
           if [ -z "$run_id" ]; then
             echo "::error::No successful Build Firmware run for $head_sha, the latest commit of pull request #$PULL_REQUEST"
             exit 1

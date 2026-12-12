@@ -25,8 +25,9 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out);
 /**
  * Uninstalls a package: stops its running apps, removes its files and deletes the data of its apps.
  * Does file operations and waits for apps to stop, so it must run on an app's own task or the file operations task.
+ * @param[out] dataCleared false when the package was removed but the data of its apps wasn't deleted completely
  */
-error_t uninstallPackage(const InstalledPackage& package);
+error_t uninstallPackage(const InstalledPackage& package, bool& dataCleared);
 
 /**
  * Deletes the data folders of the apps. Does file operations, see uninstallPackage().

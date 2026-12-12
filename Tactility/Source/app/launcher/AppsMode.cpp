@@ -272,10 +272,13 @@ struct QuickActionsJob {
 // File operation: removes files and waits for the apps of the package to stop
 void uninstallPackage(void* context) {
     auto* job = static_cast<QuickActionsJob*>(context);
-    const error_t error = appdetails::uninstallPackage(job->package);
+    bool dataCleared = true;
+    const error_t error = appdetails::uninstallPackage(job->package, dataCleared);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to uninstall %s: %s", job->package.id.c_str(), error_to_string(error));
         dialog::alert(job->host.appInstanceId, job->name, tr("The app couldn't be uninstalled."));
+    } else if (!dataCleared) {
+        dialog::alert(job->host.appInstanceId, job->name, tr("The app was uninstalled, but some of its data couldn't be deleted."));
     }
     delete job;
 }

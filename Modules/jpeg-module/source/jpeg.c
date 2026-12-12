@@ -47,13 +47,39 @@ static error_t prepare(const struct JpegReader* reader, const struct JpegDecodeC
     }
     *out_width = jpeg_scaled_size(out_header->info.width, config->scale);
     *out_height = jpeg_scaled_size(out_header->info.height, config->scale);
-    // The image is smaller than the scale factor
-    return (*out_width == 0 || *out_height == 0) ? ERROR_INVALID_ARGUMENT : ERROR_NONE;
+    if (*out_width == 0 || *out_height == 0) {
+        // The image is smaller than the scale factor
+        return ERROR_INVALID_ARGUMENT;
+    }
+    if (jpeg_image_size((size_t)*out_width * jpeg_bytes_per_pixel(config->format), *out_height) == 0) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    return ERROR_NONE;
 }
 
+size_t jpeg_image_size(size_t stride, int height) {
+    if (stride == 0 || height <= 0 || stride > SIZE_MAX / (size_t)height) {
+        return 0;
+    }
+    return stride * (size_t)height;
+}
+
+struct CopyContext {
+    struct PixelBuffer* buffer;
+    size_t bytes_per_pixel;
+    bool out_of_bounds;
+};
+
 static bool copy_block(const struct JpegBlock* block, void* context) {
-    struct PixelBuffer* buffer = context;
-    const size_t x_offset = (size_t)block->x * (block->stride_bytes / (size_t)block->width);
+    struct CopyContext* copy = context;
+    struct PixelBuffer* buffer = copy->buffer;
+    // The stream can describe another image than the header that sized the buffer, when a file changes while it is decoded
+    if (block->x < 0 || block->y < 0 || block->width > pixel_buffer_get_width(buffer) - block->x ||
+        block->height > pixel_buffer_get_height(buffer) - block->y || block->stride_bytes != (size_t)block->width * copy->bytes_per_pixel) {
+        copy->out_of_bounds = true;
+        return false;
+    }
+    const size_t x_offset = (size_t)block->x * copy->bytes_per_pixel;
     for (int row = 0; row < block->height; row++) {
         uint8_t* target = (uint8_t*)pixel_buffer_get_row(buffer, block->y + row) + x_offset;
         memcpy(target, (const uint8_t*)block->pixels + (size_t)row * block->stride_bytes, block->stride_bytes);
@@ -67,10 +93,11 @@ static error_t sw_decode_to_buffer(const struct JpegReader* reader, const struct
     if (buffer == NULL) {
         return ERROR_OUT_OF_MEMORY;
     }
-    const error_t error = jpeg_sw_decode(reader, config, copy_block, buffer);
+    struct CopyContext copy = { .buffer = buffer, .bytes_per_pixel = jpeg_bytes_per_pixel(config->format), .out_of_bounds = false };
+    const error_t error = jpeg_sw_decode(reader, config, copy_block, &copy);
     if (error != ERROR_NONE) {
         pixel_buffer_free(buffer);
-        return error;
+        return copy.out_of_bounds ? ERROR_INVALID_ARGUMENT : error;
     }
     *out_buffer = buffer;
     return ERROR_NONE;
@@ -132,7 +159,7 @@ error_t jpeg_decode_file(const char* path, const struct JpegDecodeConfig* config
     error_t error = prepare(&reader, config, &header, &width, &height);
 
 #if JPEG_HW_DECODER_SUPPORTED
-    if (error == ERROR_NONE && config->scale == JPEG_SCALE_1_1) {
+    if (error == ERROR_NONE && config->scale == JPEG_SCALE_1_1 && jpeg_hw_supports_format(config->format)) {
         size_t size = 0;
         uint8_t* data = read_file(file, &size);
         if (data != NULL) {

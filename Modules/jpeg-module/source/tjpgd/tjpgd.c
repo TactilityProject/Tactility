@@ -22,6 +22,12 @@
 / Jun 11, 2021 R0.02a Some performance improvement.
 / Jul 01, 2021 R0.03  Added JD_FASTDECODE option.
 /                     Some performance improvement.
+/-----------------------------------------------------------------------------/
+/ Modified for Tactility (jpeg-module), this is not the original R0.03:
+/ - Fill bytes (0xFF) before a marker are skipped.
+/ - The SOF0, SOS and DRI segments are checked for their minimum length.
+/ - AC symbols with a category above 10 are rejected.
+/ - Each component uses the DC and AC Huffman tables that the scan header selects (JDEC.huffid).
 /----------------------------------------------------------------------------*/
 
 #include "tjpgd.h"
@@ -233,6 +239,7 @@ static JRESULT create_huffman_tbl (	/* 0:OK, !0:Failed */
 		for (i = 0; i < np; i++) {			/* Load decoded data corresponds to each code word */
 			d = *data++;
 			if (!cls && d > 11) return JDR_FMT1;
+			if (cls && (d & 0x0F) > 10) return JDR_FMT1;	/* Err: AC category out of the baseline range */
 			pd[i] = d;
 		}
 #if JD_FASTDECODE == 2
@@ -705,7 +712,7 @@ static JRESULT mcu_load (
 {
 	int32_t *tmp = (int32_t*)jd->workbuf;	/* Block working buffer for de-quantize and IDCT */
 	int d, e;
-	unsigned int blk, nby, i, bc, z, id, cmp;
+	unsigned int blk, nby, i, bc, z, cmp;
 	jd_yuv_t *bp;
 	const int32_t *dqf;
 
@@ -720,10 +727,8 @@ static JRESULT mcu_load (
 			for (i = 0; i < 64; bp[i++] = 128) ;
 
 		} else {							/* Load Y/C blocks from input stream */
-			id = cmp ? 1 : 0;						/* Huffman table ID of this component */
-
 			/* Extract a DC element from input stream */
-			d = huffext(jd, id, 0);					/* Extract a huffman coded data (bit length) */
+			d = huffext(jd, jd->huffid[cmp][0], 0);					/* Extract a huffman coded data (bit length) */
 			if (d < 0) return (JRESULT)(0 - d);		/* Err: invalid code or input */
 			bc = (unsigned int)d;
 			d = jd->dcv[cmp];						/* DC value of previous block */
@@ -742,7 +747,7 @@ static JRESULT mcu_load (
 			memset(&tmp[1], 0, 63 * sizeof (int32_t));	/* Initialize all AC elements */
 			z = 1;		/* Top of the AC elements (in zigzag-order) */
 			do {
-				d = huffext(jd, id, 1);				/* Extract a huffman coded value (zero runs and bit length) */
+				d = huffext(jd, jd->huffid[cmp][1], 1);				/* Extract a huffman coded value (zero runs and bit length) */
 				if (d == 0) break;					/* EOB? */
 				if (d < 0) return (JRESULT)(0 - d);	/* Err: invalid code or input error */
 				bc = (unsigned int)d;
@@ -992,7 +997,12 @@ JRESULT jd_prepare (
 
 	for (;;) {				/* Parse JPEG segments */
 		/* Get a JPEG marker */
-		if (jd->infunc(jd, seg, 4) != 4) return JDR_INP;
+		if (jd->infunc(jd, seg, 2) != 2) return JDR_INP;
+		while (seg[0] == 0xFF && seg[1] == 0xFF) {	/* Skip fill bytes before the marker code */
+			if (jd->infunc(jd, seg + 1, 1) != 1) return JDR_INP;
+			ofs++;
+		}
+		if (jd->infunc(jd, seg + 2, 2) != 2) return JDR_INP;
 		marker = LDB_WORD(seg);		/* Marker */
 		len = LDB_WORD(seg + 2);	/* Length field */
 		if (len <= 2 || (marker >> 8) != 0xFF) return JDR_FMT1;
@@ -1006,8 +1016,10 @@ JRESULT jd_prepare (
 
 			jd->width = LDB_WORD(&seg[3]);		/* Image width in unit of pixel */
 			jd->height = LDB_WORD(&seg[1]);		/* Image height in unit of pixel */
+			if (len < 6) return JDR_FMT1;		/* Err: SOF0 is too short */
 			jd->ncomp = seg[5];					/* Number of color components */
 			if (jd->ncomp != 3 && jd->ncomp != 1) return JDR_FMT3;	/* Err: Supports only Grayscale and Y/Cb/Cr */
+			if (len < 6 + 3 * (size_t)jd->ncomp) return JDR_FMT1;	/* Err: Component descriptors are missing */
 
 			/* Check each image component */
 			for (i = 0; i < jd->ncomp; i++) {
@@ -1028,6 +1040,7 @@ JRESULT jd_prepare (
 		case 0xDD:	/* DRI - Define Restart Interval */
 			if (len > JD_SZBUF) return JDR_MEM2;
 			if (jd->infunc(jd, seg, len) != len) return JDR_INP;	/* Load segment data */
+			if (len < 2) return JDR_FMT1;	/* Err: DRI is too short */
 
 			jd->nrst = LDB_WORD(seg);	/* Get restart interval (MCUs) */
 			break;
@@ -1054,13 +1067,15 @@ JRESULT jd_prepare (
 
 			if (!jd->width || !jd->height) return JDR_FMT1;	/* Err: Invalid image size */
 			if (seg[0] != jd->ncomp) return JDR_FMT3;		/* Err: Wrong color components */
+			if (len < 1 + 2 * (size_t)jd->ncomp + 3) return JDR_FMT1;	/* Err: SOS is too short */
 
 			/* Check if all tables corresponding to each components have been loaded */
 			for (i = 0; i < jd->ncomp; i++) {
-				b = seg[2 + 2 * i];	/* Get huffman table ID */
-				if (b != 0x00 && b != 0x11)	return JDR_FMT3;	/* Err: Different table number for DC/AC element */
-				n = i ? 1 : 0;							/* Component class */
-				if (!jd->huffbits[n][0] || !jd->huffbits[n][1]) {	/* Check huffman table for this component */
+				b = seg[2 + 2 * i];	/* Get huffman table IDs, DC in the high nibble and AC in the low nibble */
+				if ((b >> 4) > 1 || (b & 0x0F) > 1) return JDR_FMT3;	/* Err: Only table 0 and 1 are supported */
+				jd->huffid[i][0] = b >> 4;
+				jd->huffid[i][1] = b & 0x0F;
+				if (!jd->huffbits[b >> 4][0] || !jd->huffbits[b & 0x0F][1]) {	/* Check huffman table for this component */
 					return JDR_FMT1;					/* Err: Nnot loaded */
 				}
 				if (!jd->qttbl[jd->qtid[i]]) {			/* Check dequantizer table for this component */

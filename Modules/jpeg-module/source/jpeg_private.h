@@ -47,6 +47,9 @@ void jpeg_convert_rgb888(uint8_t* pixels, size_t count, enum DisplayColorFormat 
 
 int jpeg_scaled_size(int size, enum JpegScale scale);
 
+/** Size in bytes of an image of `width` by `height` pixels with rows of `stride` bytes, 0 when it doesn't fit in size_t */
+size_t jpeg_image_size(size_t stride, int height);
+
 error_t jpeg_sw_decode(const struct JpegReader* reader, const struct JpegDecodeConfig* config, JpegBlockCallback callback, void* context);
 
 #ifdef ESP_PLATFORM
@@ -59,6 +62,8 @@ error_t jpeg_sw_decode(const struct JpegReader* reader, const struct JpegDecodeC
 void jpeg_hw_init(void);
 
 void jpeg_hw_deinit(void);
+
+bool jpeg_hw_supports_format(enum DisplayColorFormat format);
 
 /** Returns an error when the image or format isn't supported by the hardware decoder, so the caller can fall back to the software decoder */
 error_t jpeg_hw_decode(const uint8_t* data, size_t size, const struct JpegHeader* header, enum DisplayColorFormat format, struct PixelBuffer** out_buffer);

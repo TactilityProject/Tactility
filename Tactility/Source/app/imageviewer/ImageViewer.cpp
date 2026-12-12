@@ -116,7 +116,9 @@ struct Context {
 };
 
 ::std::string currentPath(const Context& ctx, int index) {
-    return ctx.folder + "/" + ctx.files[static_cast<size_t>(index)];
+    const auto& name = ctx.files[static_cast<size_t>(index)];
+    // A relative path without a folder stays relative
+    return ctx.folder.empty() ? name : ctx.folder + "/" + name;
 }
 
 /** Lists the images in the folder of the file, sorted by name, and finds the file in it */
@@ -310,6 +312,14 @@ void addDetailRow(lv_obj_t* list, const char* name, const ::std::string& value) 
 void updateDetails(Context& ctx) {
     if (ctx.details == nullptr) return;
     lv_obj_set_hidden(ctx.details, !ctx.detailsVisible);
+    // The focus group only holds the details while they are shown
+    if (!ctx.detailsVisible) {
+        lv_group_remove_obj(ctx.detailsList);
+    } else if (lv_obj_get_group(ctx.detailsList) == nullptr) {
+        if (auto* group = lv_group_get_default()) {
+            lv_group_add_obj(group, ctx.detailsList);
+        }
+    }
     lv_obj_clean(ctx.detailsList);
     addDetailRow(ctx.detailsList, tr("Name"), ctx.files[static_cast<size_t>(ctx.index)]);
     addDetailRow(ctx.detailsList, tr("Folder"), ctx.folder);
@@ -784,6 +794,9 @@ void createDetails(lv_obj_t* parent, Context& ctx) {
     lv_obj_set_style_pad_all(ctx.detailsList, 0, LV_STATE_DEFAULT);
     lv_obj_set_flex_flow(ctx.detailsList, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollable(ctx.detailsList, false);
+    // The rows are focusable, so the keys can scroll to them on small displays
+    lvgl_grid_navigation_add(ctx.detailsList);
+    lv_group_remove_obj(ctx.detailsList);
 }
 
 void createMinimap(lv_obj_t* parent, Context& ctx) {
@@ -923,6 +936,8 @@ void loadRequestedImage(Context& ctx) {
     const int index = ctx.requestedIndex;
     ctx.loading = true;
     ctx.detailsVisible = false;
+    // Closing the details resumes the timer that hides the bars
+    setBarsVisible(ctx, ctx.barsVisible);
     // The previous image is released first, so its memory can be used for this one
     Image* old = replaceImage(ctx, nullptr);
     ctx.index = index;
@@ -975,7 +990,8 @@ void sharpenImage(Context& ctx) {
 
     lvgl_lock();
     Image* old = nullptr;
-    if (ctx.image == current && ctx.index == index && !ctx.loading) {
+    // A lack of memory can give a lower resolution than the shown one
+    if (ctx.image == current && ctx.index == index && !ctx.loading && image->resolution > current->resolution) {
         // The centre is in image pixels, so it stays the same with the new resolution
         old = replaceImage(ctx, image);
         image = nullptr;

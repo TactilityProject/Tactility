@@ -105,6 +105,18 @@ error_t jpeg_read_header(const struct JpegReader* reader, struct JpegHeader* out
         if ((sampling >> 4) == 0 || (sampling & 0x0F) == 0) {
             return ERROR_INVALID_ARGUMENT;
         }
+        // The descriptors of the other components must be complete
+        const size_t component_count = buffer[5];
+        if (length != 2 + 6 + 3 * component_count) {
+            return ERROR_INVALID_ARGUMENT;
+        }
+        for (size_t remaining = 3 * (component_count - 1); remaining > 0;) {
+            const size_t chunk = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
+            if (!read_bytes(reader, buffer, chunk)) {
+                return ERROR_INVALID_ARGUMENT;
+            }
+            remaining -= chunk;
+        }
         out_header->info.width = width;
         out_header->info.height = height;
         out_header->info.progressive = is_progressive_sof(marker);

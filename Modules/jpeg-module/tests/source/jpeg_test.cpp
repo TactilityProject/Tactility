@@ -58,6 +58,36 @@ TEST_CASE("jpeg_get_info rejects invalid data") {
     CHECK_EQ(jpeg_get_info(color.data(), 20, &info), ERROR_INVALID_ARGUMENT);
 }
 
+static size_t findMarker(const std::vector<uint8_t>& data, uint8_t marker) {
+    for (size_t i = 0; i + 1 < data.size(); i++) {
+        if (data[i] == 0xFF && data[i + 1] == marker) {
+            return i;
+        }
+    }
+    FAIL("Marker not found");
+    return 0;
+}
+
+TEST_CASE("jpeg_get_info rejects an incomplete frame header") {
+    auto color = readFile("color_37x23.jpg");
+    // Marker (2), length (2), frame fields (6) and the first of three component descriptors (3)
+    const size_t end = findMarker(color, 0xC0) + 2 + 2 + 6 + 3;
+    JpegInfo info = {};
+    CHECK_EQ(jpeg_get_info(color.data(), end, &info), ERROR_INVALID_ARGUMENT);
+}
+
+TEST_CASE("jpeg_decode accepts fill bytes before a marker") {
+    auto color = readFile("color_37x23.jpg");
+    const size_t sof = findMarker(color, 0xC0);
+    color.insert(color.begin() + static_cast<long>(sof), 0xFF);
+    const JpegDecodeConfig config = { .format = DISPLAY_COLOR_FORMAT_RGB888, .scale = JPEG_SCALE_1_1 };
+    PixelBuffer* buffer = nullptr;
+    REQUIRE_EQ(jpeg_decode(color.data(), color.size(), &config, &buffer), ERROR_NONE);
+    CHECK_EQ(pixel_buffer_get_width(buffer), 37);
+    CHECK_EQ(pixel_buffer_get_height(buffer), 23);
+    pixel_buffer_free(buffer);
+}
+
 TEST_CASE("jpeg_get_file_info reads a file") {
     char path[256];
     filePath("gray_16x16.jpg", path, sizeof(path));

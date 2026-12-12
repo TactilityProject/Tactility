@@ -56,16 +56,22 @@ static LoadError loadJpeg(const std::string& path, int maxWidth, int maxHeight, 
     image.width = info.width;
     image.height = info.height;
 
+    // The decoder rounds the scaled size down, so a divisor must leave at least one pixel on both axes
+    int maxScale = JPEG_SCALE_1_1;
+    while (maxScale < JPEG_SCALE_1_8 && (info.width >> (maxScale + 1)) > 0 && (info.height >> (maxScale + 1)) > 0) {
+        maxScale++;
+    }
+
     // The largest divisor that still has the pixels to show the image at this zoom
     const float needed = std::min(1.0f, getFitScale(image, maxWidth, maxHeight) * zoom);
-    int scale = JPEG_SCALE_1_8;
+    int scale = maxScale;
     while (scale > JPEG_SCALE_1_1 && needed > 1.0f / static_cast<float>(1 << scale)) {
         scale--;
     }
 
     // Without the memory for this resolution, a lower one is better than nothing
     error_t error = ERROR_OUT_OF_MEMORY;
-    for (; scale <= JPEG_SCALE_1_8 && error == ERROR_OUT_OF_MEMORY; scale++) {
+    for (; scale <= maxScale && error == ERROR_OUT_OF_MEMORY; scale++) {
         const JpegDecodeConfig config = { DISPLAY_COLOR_FORMAT_RGB565, static_cast<JpegScale>(scale) };
         error = jpeg_decode_file(path.c_str(), &config, &image.pixels);
         if (error == ERROR_NONE) {
@@ -122,31 +128,22 @@ static LoadError loadSvg(const std::string& path, int maxWidth, int maxHeight, f
     }
 
     // Without the memory for this size, a smaller one is better than nothing
-    float documentWidth = 0.0f;
-    float documentHeight = 0.0f;
-    while (image.svgBuffer == nullptr && width >= 16.0f && height >= 16.0f) {
-        image.svgBuffer = lvgl_svg_rasterize_file_fit(path.c_str(), static_cast<uint32_t>(width), static_cast<uint32_t>(height), &documentWidth, &documentHeight);
-        if (image.svgBuffer == nullptr) {
-            // A 1x1 pixel try tells a file that can't be read or parsed from a lack of memory
-            if (documentWidth == 0.0f) {
-                lv_draw_buf_t* probe = lvgl_svg_rasterize_file_fit(path.c_str(), 1, 1, &documentWidth, &documentHeight);
-                if (probe == nullptr) {
-                    return LoadError::Invalid;
-                }
-                lv_draw_buf_destroy(probe);
-            }
-            width /= 2.0f;
-            height /= 2.0f;
-        }
+    LvglSvgFitResult result {};
+    error_t error = ERROR_OUT_OF_MEMORY;
+    while (error == ERROR_OUT_OF_MEMORY && width >= 16.0f && height >= 16.0f) {
+        error = lvgl_svg_rasterize_file_fit(path.c_str(), static_cast<uint32_t>(width), static_cast<uint32_t>(height), &result);
+        width /= 2.0f;
+        height /= 2.0f;
     }
-    if (image.svgBuffer == nullptr) {
-        return LoadError::OutOfMemory;
+    if (error != ERROR_NONE) {
+        return toLoadError(error, false);
     }
 
+    image.svgBuffer = result.buffer;
     image.drawBuffer = image.svgBuffer;
-    image.width = std::max(1, static_cast<int>(std::lround(documentWidth)));
-    image.height = std::max(1, static_cast<int>(std::lround(documentHeight)));
-    image.resolution = static_cast<float>(image.svgBuffer->header.w) / documentWidth;
+    image.width = std::max(1, static_cast<int>(std::lround(result.document_width)));
+    image.height = std::max(1, static_cast<int>(std::lround(result.document_height)));
+    image.resolution = result.scale;
     return LoadError::None;
 }
 

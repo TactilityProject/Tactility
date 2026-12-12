@@ -91,19 +91,12 @@ bool clearData(const ::std::vector<::std::string>& appIds) {
     return cleared;
 }
 
-error_t uninstallPackage(const InstalledPackage& package) {
-    error_t error = app_uninstall(package.id.c_str());
-    if (error == ERROR_NOT_FOUND) {
-        // Found on disk by a scan of an install path, not installed with app_install()
-        for (const auto& appId : package.appIds) {
-            const error_t appError = app_manager_install_path_uninstall(appId.c_str());
-            if (appError != ERROR_NOT_FOUND) {
-                error = appError;
-            }
-        }
-    }
+error_t uninstallPackage(const InstalledPackage& package, bool& dataCleared) {
+    dataCleared = true;
+    const error_t error = app_uninstall(package.id.c_str());
     if (error == ERROR_NONE && !clearData(package.appIds)) {
         LOG_W(TAG, "The data of %s wasn't deleted completely", package.id.c_str());
+        dataCleared = false;
     }
     return error;
 }
@@ -283,12 +276,9 @@ State loadState(const ::std::string& appId) {
     }
 
     state.builtIn = !findPackage(appId, state.package);
-    ::std::vector<::std::string> dataAppIds = state.builtIn ? ::std::vector<::std::string> { appId } : state.package.appIds;
-    for (const auto& dataAppId : dataAppIds) {
-        char dataPath[256];
-        if (app_paths_get_user_data_directory(dataAppId.c_str(), dataPath, sizeof(dataPath)) == ERROR_NONE) {
-            state.dataSize += getSize(dataPath);
-        }
+    char dataPath[256];
+    if (app_paths_get_user_data_directory(appId.c_str(), dataPath, sizeof(dataPath)) == ERROR_NONE) {
+        state.dataSize = getSize(dataPath);
     }
 
     char installPath[256];
@@ -603,8 +593,7 @@ int32_t appMain(int argc, char* argv[]) {
             }
             case Action::ClearData: {
                 setBusy(ctx, true);
-                const ::std::vector<::std::string> appIds = ctx->state.builtIn ? ::std::vector<::std::string> { ctx->appId } : ctx->state.package.appIds;
-                if (!clearData(appIds)) {
+                if (!clearData({ ctx->appId })) {
                     dialog::alert(ctx->appInstanceId, tr("Clear data"), tr("Some data couldn't be deleted."));
                 }
                 refresh(ctx);
@@ -612,9 +601,14 @@ int32_t appMain(int argc, char* argv[]) {
             }
             case Action::Uninstall: {
                 setBusy(ctx, true);
-                const error_t error = uninstallPackage(ctx->state.package);
-                if (error == ERROR_NONE) {
+                bool dataCleared = true;
+                const error_t error = uninstallPackage(ctx->state.package, dataCleared);
+                if (error == ERROR_NONE && dataCleared) {
                     shouldClose = true;
+                } else if (error == ERROR_NONE) {
+                    // The screen closes once the message is read
+                    const auto onRead = [](int32_t, void* userData) { app_event_emit_close(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(userData))); };
+                    dialog::alert(ctx->appInstanceId, tr("Uninstall"), tr("The app was uninstalled, but some of its data couldn't be deleted."), { tr("OK") }, onRead, reinterpret_cast<void*>(static_cast<uintptr_t>(ctx->appInstanceId)));
                 } else {
                     LOG_E(TAG, "Failed to uninstall %s: %s", ctx->state.package.id.c_str(), error_to_string(error));
                     dialog::alert(ctx->appInstanceId, tr("Uninstall"), tr("The app couldn't be uninstalled."));
