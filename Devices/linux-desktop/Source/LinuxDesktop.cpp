@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <libgen.h>
 #include <linux/kd.h>
 #include <dirent.h>
@@ -342,8 +343,47 @@ bool requestPowerOff() {
     return true;
 }
 
+/** The time that the system spent suspended since it booted */
+static int64_t getSuspendedNanos() {
+    timespec boot {};
+    timespec monotonic {};
+    clock_gettime(CLOCK_BOOTTIME, &boot);
+    clock_gettime(CLOCK_MONOTONIC, &monotonic);
+    return (boot.tv_sec - monotonic.tv_sec) * 1000000000LL + (boot.tv_nsec - monotonic.tv_nsec);
+}
+
+bool canSuspend() {
+    FILE* file = fopen("/sys/power/state", "r");
+    if (file == nullptr) {
+        return false;
+    }
+    char states[64] = "";
+    const bool read = fgets(states, sizeof(states), file) != nullptr;
+    fclose(file);
+    return read && strstr(states, "mem") != nullptr;
+}
+
 bool requestSuspend() {
-    return mode == Mode::Kiosk && runSystemctl("suspend");
+    if (mode != Mode::Kiosk) {
+        return false;
+    }
+    const int64_t suspended_before = getSuspendedNanos();
+    // systemctl returns when the suspend is queued, so this waits until the clock that runs during the suspend moved ahead
+    if (!runSystemctl("suspend")) {
+        return false;
+    }
+    // The clocks only drift apart while the system is suspended, so a small threshold doesn't give false positives
+    constexpr int64_t MIN_SUSPENDED_NANOS = 10000000LL;
+    constexpr useconds_t POLL_INTERVAL_US = 100000;
+    constexpr int MAX_POLLS = 100;
+    for (int i = 0; i < MAX_POLLS; i++) {
+        if (getSuspendedNanos() - suspended_before >= MIN_SUSPENDED_NANOS) {
+            return true;
+        }
+        usleep(POLL_INTERVAL_US);
+    }
+    LOG_E(TAG, "The system didn't suspend");
+    return false;
 }
 
 void requestReboot() {

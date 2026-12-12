@@ -115,30 +115,48 @@ error_t request_with_devices(const DeviceList& list, uint32_t wake_after_ms) {
     return result;
 }
 
-void emit(SystemEventType type, PowerAction action) {
+error_t emit(SystemEventType type, PowerAction action) {
     const PowerEvent event { .action = action };
-    system_event_emit(type, &event, sizeof(event));
+    return system_event_emit(type, &event, sizeof(event));
 }
 
-void emit_prepare(PowerAction action) {
-    emit(KERNEL_EVENT_POWER_PREPARE, action);
+/** Drivers that didn't get to prepare must not lose power, so the action isn't performed when an event can't be delivered */
+error_t emit_prepare(PowerAction action) {
+    error_t error = emit(KERNEL_EVENT_POWER_PREPARE, action);
+    if (error != ERROR_NONE) {
+        // Subscribers that poll can have received the event
+        emit(KERNEL_EVENT_POWER_RESUMED, action);
+        return error;
+    }
     if (action == POWER_ACTION_DEEP_SLEEP) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-        system_event_emit(KERNEL_EVENT_DEEP_SLEEP_PREPARE, nullptr, 0);
+        error = system_event_emit(KERNEL_EVENT_DEEP_SLEEP_PREPARE, nullptr, 0);
 #pragma GCC diagnostic pop
+        if (error != ERROR_NONE) {
+            emit(KERNEL_EVENT_POWER_RESUMED, action);
+        }
     }
+    return error;
 }
 
 error_t perform(PowerAction action, uint32_t wake_after_ms) {
     auto controllers = collect(&POWER_CONTROLLER_TYPE, action);
-    auto fallbacks = collect(get_fallback_type(action), action);
+    // Sleep controllers can't wake on a timer
+    const bool fallback_can_wake = wake_after_ms == 0 || action != POWER_ACTION_DEEP_SLEEP;
+    auto fallbacks = collect(fallback_can_wake ? get_fallback_type(action) : nullptr, action);
     auto* restart_function = action == POWER_ACTION_RESTART ? fallback_restart_function.load() : nullptr;
     if (controllers.devices.empty() && fallbacks.devices.empty() && restart_function == nullptr) {
         return ERROR_NOT_SUPPORTED;
     }
 
-    emit_prepare(action);
+    const error_t prepare_error = emit_prepare(action);
+    if (prepare_error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to prepare action %d: %s", static_cast<int>(action), error_to_string(prepare_error));
+        release_devices(controllers);
+        release_devices(fallbacks);
+        return prepare_error;
+    }
 
     error_t result = request_with_devices(controllers, wake_after_ms);
     if (result != ERROR_NONE && !fallbacks.devices.empty()) {

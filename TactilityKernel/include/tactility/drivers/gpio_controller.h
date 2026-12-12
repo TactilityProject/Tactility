@@ -212,6 +212,17 @@ error_t gpio_controller_get_pin_count(struct Device* device, uint32_t* count);
 error_t gpio_controller_get_level(struct Device* device, gpio_pin_t pin, bool* high);
 
 /**
+ * @brief Gets the flags that the owner of a GPIO pin configured, without acquiring the pin.
+ * The interrupt type follows gpio_descriptor_set_flags(). The other flags are the ones of gpio_descriptor_acquire(), unless the controller's driver updates them.
+ * @param[in] device the GPIO controller device
+ * @param[in] pin the pin number
+ * @param[out] flags the flags, or 0 when the pin has no owner
+ * @retval ERROR_OUT_OF_RANGE if pin is not a valid pin number for this controller
+ * @return ERROR_NONE if successful
+ */
+error_t gpio_controller_get_flags(struct Device* device, gpio_pin_t pin, gpio_flags_t* flags);
+
+/**
  * @brief Initializes GPIO descriptors for a controller.
  * @param[in,out] device the GPIO controller device
  * @param[in] controller_context pointer to store in the controller's internal data

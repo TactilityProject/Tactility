@@ -473,8 +473,8 @@ void startForceDialog(Context* ctx) {
     }, ctx);
 }
 
-void startRestartDialog(Context* ctx) {
-    dialog::alert(ctx->appInstanceId, tr("Update installed"), tr("Restart now to use the new version?"), { tr("Later"), tr("Restart") }, [](int32_t button, void* userData) {
+void startRestartDialog(Context* ctx, const char* title, const char* message) {
+    dialog::alert(ctx->appInstanceId, title, message, { tr("Later"), tr("Restart") }, [](int32_t button, void* userData) {
         auto* ctx = static_cast<Context*>(userData);
         ctx->dialogResult = button;
         task_event_group_signal(ctx->eventGroup, ctx->restartDialogBit);
@@ -506,7 +506,7 @@ void offerRestart(Context* ctx) {
         ctx->restartOffered = false;
     } else if (!ctx->restartOffered) {
         ctx->restartOffered = true;
-        startRestartDialog(ctx);
+        startRestartDialog(ctx, tr("Update installed"), tr("Restart now to use the new version?"));
     }
 }
 
@@ -568,7 +568,7 @@ void handleRequest(Context* ctx) {
             startForceDialog(ctx);
             break;
         case Request::Restart:
-            startRestartDialog(ctx);
+            startRestartDialog(ctx, tr("Update installed"), tr("Restart now to use the new version?"));
             break;
         case Request::ChooseChannel:
             startChannelDialog(ctx);
@@ -658,7 +658,11 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.restartDialogBit) {
             // The second button restarts
             if (ctx.dialogResult == 1) {
-                power_request(POWER_ACTION_RESTART, 0);
+                const error_t error = power_request(POWER_ACTION_RESTART, 0);
+                if (error != ERROR_NONE) {
+                    LOG_E(TAG, "Failed to restart: %s", error_to_string(error));
+                    startRestartDialog(&ctx, tr("Restart failed"), tr("The device couldn't restart. Try again?"));
+                }
             }
         }
 

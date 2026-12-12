@@ -113,3 +113,9 @@ msgstr "아직 사용할 수 없음"
 
 msgid "This channel has no builds for this device yet. Use Develop until then."
 msgstr "이 채널에는 아직 이 기기용 빌드가 없습니다. 그때까지는 개발 채널을 사용하세요."
+
+msgid "Restart failed"
+msgstr "재시작 실패"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "기기를 재시작할 수 없습니다. 다시 시도하시겠습니까?"

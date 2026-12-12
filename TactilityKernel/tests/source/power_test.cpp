@@ -368,7 +368,7 @@ Driver fake_sleep_controller_driver = {
 
 } // namespace
 
-TEST_CASE("power_request sleeps with a deprecated sleep controller when no controller can") {
+TEST_CASE("power_request sleeps with a deprecated sleep controller when no controller can, but not on a timer") {
     deep_sleep_count = 0;
     CHECK_EQ(driver_construct_add(&fake_sleep_controller_driver), ERROR_NONE);
     Device device { .name = "fake_sleep_controller", .config = nullptr, .parent = nullptr };
@@ -386,6 +386,11 @@ TEST_CASE("power_request sleeps with a deprecated sleep controller when no contr
     CHECK_EQ(legacy_prepare_order, 2);
     CHECK_EQ(request_order, 3);
     CHECK_EQ(resumed_count, 0);
+
+    reset_order();
+    CHECK_EQ(power_request(POWER_ACTION_DEEP_SLEEP, 1000), ERROR_NOT_SUPPORTED);
+    CHECK_EQ(deep_sleep_count, 1);
+    CHECK_EQ(prepare_count, 0);
 
     CHECK_EQ(system_event_callback_remove(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_legacy_prepare), ERROR_NONE);
     unsubscribe();

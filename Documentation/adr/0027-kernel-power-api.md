@@ -35,9 +35,9 @@ Hardware that can perform actions provides a device of the new type `POWER_CONTR
 `power_request()`:
 
 1. Returns `ERROR_NOT_SUPPORTED` without emitting events when nothing can perform the action.
-2. Emits `KERNEL_EVENT_POWER_PREPARE` with the action, synchronously. For DEEP_SLEEP it also emits the deprecated `KERNEL_EVENT_DEEP_SLEEP_PREPARE`.
+2. Emits `KERNEL_EVENT_POWER_PREPARE` with the action, synchronously. For DEEP_SLEEP it also emits the deprecated `KERNEL_EVENT_DEEP_SLEEP_PREPARE`. When a prepare event can't be delivered, it cancels the action, emits `KERNEL_EVENT_POWER_RESUMED` and returns the error, as drivers that didn't get to prepare must not lose power.
 3. Tries the ready controllers that support the action, until one succeeds. When they all fail, it tries the deprecated mechanisms (see below).
-4. Emits `KERNEL_EVENT_POWER_RESUMED` after a SUSPEND or LIGHT_SLEEP returns, and after the action failed, so drivers that prepared can restore their state.
+4. Emits `KERNEL_EVENT_POWER_RESUMED` after a SUSPEND or LIGHT_SLEEP returns, and after the action failed, so drivers that prepared can restore their state. SUSPEND and LIGHT_SLEEP block the caller until the system woke up.
 5. Runs one action at a time and returns `ERROR_RESOURCE_BUSY` while another one is in progress.
 
 Standby stays in Tactility, as it needs LVGL and the input devices.
@@ -47,7 +47,7 @@ The old APIs keep working and are marked deprecated with `__attribute__((depreca
 - `system_restart.h`, `sleep_controller_deep_sleep()`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE`, and the power off functions of the power supply API.
 - `power_request()` falls back to them when no power controller performed the action:
   - power supplies for POWER_OFF, until one succeeds
-  - sleep controllers for DEEP_SLEEP
+  - sleep controllers for DEEP_SLEEP, but not with a wake time, as they can't wake on a timer
   - the function of `system_restart_set_function()` for RESTART
 
 ## Consequences

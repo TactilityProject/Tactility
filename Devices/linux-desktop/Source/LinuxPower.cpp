@@ -7,19 +7,27 @@
 
 namespace {
 
+/** Read when the device starts, as supports() can run on the LVGL thread */
+bool suspend_supported = false;
+
+error_t start(Device*) {
+    suspend_supported = linux_desktop::getMode() == linux_desktop::Mode::Kiosk && linux_desktop::canSuspend();
+    return ERROR_NONE;
+}
+
 bool supports(Device*, PowerAction action) {
     switch (action) {
         case POWER_ACTION_RESTART:
         case POWER_ACTION_POWER_OFF:
             return true;
         case POWER_ACTION_SUSPEND:
-            return linux_desktop::getMode() == linux_desktop::Mode::Kiosk;
+            return suspend_supported;
         default:
             return false;
     }
 }
 
-error_t request(Device*, PowerAction action, uint32_t) {
+error_t request(Device*, PowerAction action, uint32_t wake_after_ms) {
     switch (action) {
         case POWER_ACTION_RESTART:
             linux_desktop::requestReboot();
@@ -27,6 +35,10 @@ error_t request(Device*, PowerAction action, uint32_t) {
         case POWER_ACTION_POWER_OFF:
             return linux_desktop::requestPowerOff() ? ERROR_NONE : ERROR_RESOURCE;
         case POWER_ACTION_SUSPEND:
+            // The host wakes only on its own wake sources
+            if (wake_after_ms != 0) {
+                return ERROR_NOT_SUPPORTED;
+            }
             return linux_desktop::requestSuspend() ? ERROR_NONE : ERROR_RESOURCE;
         default:
             return ERROR_NOT_SUPPORTED;
@@ -45,7 +57,7 @@ extern "C" {
 Driver linux_power_driver = {
     .name = "linux-power",
     .compatible = (const char*[]) { "tactility,linux-power", nullptr },
-    .start_device = nullptr,
+    .start_device = start,
     .stop_device = nullptr,
     .probe = nullptr,
     .api = &linux_power_api,

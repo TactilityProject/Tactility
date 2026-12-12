@@ -359,10 +359,13 @@ error_t sticky_power_is_charging(Device* device, bool* charging) {
 }
 
 error_t sticky_power_power_off(Device* device) {
-    LOG_W(TAG, "Power-off requested");
-
     const auto* config = GET_CONFIG(device);
     auto* internal = static_cast<StickyPowerInternal*>(device_get_driver_data(device));
+    // The power controller child starts before the driver data of this device is set
+    if (internal == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    LOG_W(TAG, "Power-off requested");
 
     // Remember the rail levels so a failed power-off can put the board back exactly as it was.
     const int touch_enable_level = read_output_level(config->pin_touch_enable);

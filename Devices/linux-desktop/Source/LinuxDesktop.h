@@ -46,7 +46,10 @@ void requestRestart();
 /** Shuts down the computer in kiosk mode, and ends Tactility otherwise */
 bool requestPowerOff();
 
-/** Suspends the computer in kiosk mode, and returns false otherwise */
+/** @return true when the kernel can suspend to RAM. Reads a file. */
+bool canSuspend();
+
+/** Suspends the computer in kiosk mode and returns after it resumed. Blocks for up to 10 seconds when the computer doesn't suspend, and returns false then. */
 bool requestSuspend();
 
 /** Reboots the computer in kiosk mode, and restarts Tactility otherwise or when the reboot isn't allowed */

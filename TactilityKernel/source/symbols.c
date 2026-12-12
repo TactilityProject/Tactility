@@ -264,6 +264,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(gpio_controller_deinit_descriptors),
     DEFINE_MODULE_SYMBOL(gpio_controller_get_controller_context),
     DEFINE_MODULE_SYMBOL(gpio_controller_get_level),
+    DEFINE_MODULE_SYMBOL(gpio_controller_get_flags),
     // drivers/antenna_switch
     DEFINE_MODULE_SYMBOL(antenna_switch_set_antenna),
     DEFINE_MODULE_SYMBOL(antenna_switch_get_antenna),
