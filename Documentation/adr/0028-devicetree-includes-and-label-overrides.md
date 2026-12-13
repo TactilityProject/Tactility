@@ -19,7 +19,7 @@ The devicetree compiler supports `/include/ "<path>"` and `&<label> { ... };`, a
 
 - `/include/` lines sit next to the `#include` lines. The path is relative to the including file, or to the folder of a module from the `dependencies` of `module.yaml`. Included files start with `/dts-v1/;` too.
 - Nodes with the same name and unit address are merged: a property replaces the property with the same name, and child nodes are merged recursively. The nodes of an included file come before the nodes of the including file.
-- `&<label> { ... };` merges its content into the node with that label (or node name), in file order. An unknown label, a missing include and an include cycle are errors.
+- `&<label> { ... };` merges its content into the node with that label, in file order. Without such a label it uses the node with that node name, which must be the only node with that name. An unknown label, an ambiguous node name, a missing include and an include cycle are errors.
 - Duplicate `#include` and `#define` lines are removed.
 
 Each MCU has a `.dtsi` file in `Platforms/platform-esp32/dts/` (`esp32.dtsi`, `esp32s3.dtsi`, `esp32s31.dtsi`, `esp32p4.dtsi`) with the nodes the chip has: `gpio0` with its GPIO count, and `wifi0` and `ble0` on chips with a radio. A board without Bluetooth disables `ble0` with `&ble0 { status = "disabled"; };`.

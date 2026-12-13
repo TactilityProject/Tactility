@@ -52,14 +52,23 @@ def _merge_device(target: Device, source: Device):
         else:
             _merge_device(existing, child)
 
-def _find_node(devices: list[Device], label: str):
+def _find_nodes(devices: list[Device], matches) -> list[Device]:
+    result = []
     for device in devices:
-        if device.node_alias == label or device.node_name == label:
-            return device
-        found = _find_node(device.devices, label)
-        if found is not None:
-            return found
-    return None
+        if matches(device):
+            result.append(device)
+        result += _find_nodes(device.devices, matches)
+    return result
+
+def _find_node(devices: list[Device], label: str):
+    """Finds the node with the label, or else the only node with that node name."""
+    labeled = _find_nodes(devices, lambda device: device.node_alias == label)
+    if labeled:
+        return labeled[0]
+    named = _find_nodes(devices, lambda device: device.node_name == label)
+    if len(named) > 1:
+        raise DevicetreeException(f"Reference '&{label}' is ambiguous: {len(named)} nodes have that name")
+    return named[0] if named else None
 
 def _merge_items(items: list) -> list:
     """Merges nodes with the same path and applies &label references in file order."""

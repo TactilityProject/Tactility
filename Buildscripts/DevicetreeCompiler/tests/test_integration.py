@@ -615,6 +615,90 @@ def test_reference_to_unknown_label_fails():
     print("PASSED")
     return True
 
+def test_reference_prefers_label_over_node_name():
+    print("Running test_reference_prefers_label_over_node_name...")
+    board = """/dts-v1/;
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+
+    shared {
+        compatible = "test,generic-device";
+        int-prop = <1>;
+        string-prop = "named";
+    };
+
+    shared: labeled-device {
+        compatible = "test,generic-device";
+        int-prop = <2>;
+        string-prop = "labeled";
+    };
+};
+
+&shared {
+    int-prop = <10>;
+};
+"""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        config_dir = write_include_config(tmp_dir, board, {})
+        output_dir = os.path.join(tmp_dir, "output")
+        result = run_compiler(config_dir, output_dir)
+        if result.returncode != 0:
+            print(f"FAILED: Compilation failed: {result.stderr} {result.stdout}")
+            return False
+        with open(os.path.join(output_dir, "devicetree.c")) as f:
+            generated = f.read()
+        if "\t10,\n\t\"labeled\"" not in generated or "\t1,\n\t\"named\"" not in generated:
+            print(f"FAILED: Expected the labeled node to be changed:\n{generated}")
+            return False
+    print("PASSED")
+    return True
+
+def test_reference_to_ambiguous_node_name_fails():
+    print("Running test_reference_to_ambiguous_node_name_fails...")
+    board = """/dts-v1/;
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+
+    parent-a {
+        compatible = "test,generic-device";
+        int-prop = <1>;
+        string-prop = "a";
+
+        shared {
+            compatible = "test,generic-device";
+            int-prop = <2>;
+            string-prop = "x";
+        };
+    };
+
+    parent-b {
+        compatible = "test,generic-device";
+        int-prop = <3>;
+        string-prop = "b";
+
+        shared {
+            compatible = "test,generic-device";
+            int-prop = <4>;
+            string-prop = "y";
+        };
+    };
+};
+
+&shared {
+    int-prop = <10>;
+};
+"""
+    result = run_include_failure_case(board, {})
+    if result.returncode == 0 or "'&shared' is ambiguous" not in result.stdout:
+        print(f"FAILED: Expected an ambiguous reference error: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
 def test_include_cycle_fails():
     print("Running test_include_cycle_fails...")
     board = """/dts-v1/;
@@ -673,6 +757,8 @@ if __name__ == "__main__":
         test_partition_table_ignores_disabled_node,
         test_include_and_reference_override,
         test_reference_to_unknown_label_fails,
+        test_reference_prefers_label_over_node_name,
+        test_reference_to_ambiguous_node_name_fails,
         test_include_cycle_fails,
         test_missing_include_fails
     ]
