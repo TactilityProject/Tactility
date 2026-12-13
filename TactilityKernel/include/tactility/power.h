@@ -24,11 +24,27 @@ enum PowerAction {
     POWER_ACTION_DEEP_SLEEP,
 };
 
-/** @return true when a power controller can perform the action */
+/** What ended the last SUSPEND, LIGHT_SLEEP or DEEP_SLEEP */
+enum PowerWakeCause {
+    /** The system didn't wake from a sleep: it started after a power on or reset, or hasn't slept since */
+    POWER_WAKE_CAUSE_NONE,
+    /** The wake time passed */
+    POWER_WAKE_CAUSE_TIMER,
+    /** A wake pin became active */
+    POWER_WAKE_CAUSE_PIN,
+    /** A wake source that has no cause of its own */
+    POWER_WAKE_CAUSE_OTHER,
+};
+
+/** @return true when a power controller can perform the action without a wake time */
 bool power_is_supported(enum PowerAction action);
+
+/** @return true when a power controller can perform the action with a wake time, so a sleep ends after a time */
+bool power_is_supported_with_wake_time(enum PowerAction action);
 
 /**
  * Performs a power action with the first power controller that supports it and succeeds.
+ * Controllers that can only end a sleep on a timer are skipped when wake_after_ms is 0.
  * When they all fail, the deprecated mechanisms are tried: power supplies for POWER_OFF, sleep controllers for DEEP_SLEEP
  * without a wake time, and the function of system_restart_set_function() for RESTART.
  * Emits KERNEL_EVENT_POWER_PREPARE synchronously before the action, and KERNEL_EVENT_DEEP_SLEEP_PREPARE too for DEEP_SLEEP.
@@ -42,6 +58,13 @@ bool power_is_supported(enum PowerAction action);
  * @retval ERROR_NONE the action was performed (RESTART, POWER_OFF and DEEP_SLEEP typically don't return)
  */
 error_t power_request(enum PowerAction action, uint32_t wake_after_ms);
+
+/**
+ * After a DEEP_SLEEP this is the cause of the wakeup that booted the system.
+ * After a SUSPEND or LIGHT_SLEEP it is valid once power_request() returned.
+ * @return the cause of the last wakeup from a sleep, from the first power controller that reports one
+ */
+enum PowerWakeCause power_get_wake_cause(void);
 
 #ifdef __cplusplus
 }
