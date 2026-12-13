@@ -1,8 +1,8 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
@@ -10,7 +10,6 @@
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/esp32_sleep.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
 #include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_button.h>
 #include <tactility/bindings/gpio_hog.h>
@@ -34,19 +33,6 @@
 / {
 	compatible = "root";
 	model = "T-Embed CC1101";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	// Required to enable peripherals like BQ25896
 	peripheral-power-hog {

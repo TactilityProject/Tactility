@@ -1,9 +1,8 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_pwm_ledc.h>
@@ -21,19 +20,6 @@
 		compatible = "espressif,esp32-flash-fatfs";
 		partition-label = "data";
 		mount-path = "/data";
-	};
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
 	};
 
 	i2c_internal: i2c0 {

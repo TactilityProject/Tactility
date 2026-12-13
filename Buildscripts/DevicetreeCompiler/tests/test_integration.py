@@ -489,6 +489,253 @@ def test_partition_table_ignores_disabled_node():
     print("PASSED")
     return True
 
+def write_include_config(tmp_dir, board_dts, files):
+    config_dir = os.path.join(tmp_dir, "include_data")
+    bindings_dir = os.path.join(config_dir, "bindings")
+    os.makedirs(bindings_dir)
+
+    with open(os.path.join(config_dir, "module.yaml"), "w") as f:
+        f.write("dts: test.dts\nbindings: bindings")
+
+    with open(os.path.join(config_dir, "test.dts"), "w") as f:
+        f.write(board_dts)
+
+    for name, content in files.items():
+        with open(os.path.join(config_dir, name), "w") as f:
+            f.write(content)
+
+    with open(os.path.join(bindings_dir, "test,root.yaml"), "w") as f:
+        f.write("description: Test root binding\ncompatible: \"test,root\"\nproperties:\n  model:\n    type: string\n")
+
+    with open(os.path.join(bindings_dir, "test,generic-device.yaml"), "w") as f:
+        f.write("description: Test binding\ncompatible: \"test,generic-device\"\nproperties:\n  int-prop:\n    type: int\n  string-prop:\n    type: string\n")
+
+    return config_dir
+
+INCLUDE_DTSI = """/dts-v1/;
+
+#include <shared_include.h>
+
+/ {
+    shared: shared-device {
+        compatible = "test,generic-device";
+        status = "disabled";
+        int-prop = <1>;
+        string-prop = "shared";
+
+        child-a {
+            compatible = "test,generic-device";
+            int-prop = <2>;
+            string-prop = "x";
+        };
+    };
+};
+"""
+
+def test_include_and_reference_override():
+    print("Running test_include_and_reference_override...")
+    board = """/dts-v1/;
+
+/include/ "shared.dtsi"
+
+#include <shared_include.h>
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+
+    board-device {
+        compatible = "test,generic-device";
+        int-prop = <3>;
+        string-prop = "x";
+    };
+};
+
+&shared {
+    status = "okay";
+    int-prop = <10>;
+
+    child-b {
+        compatible = "test,generic-device";
+        int-prop = <4>;
+        string-prop = "x";
+    };
+};
+"""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        config_dir = write_include_config(tmp_dir, board, {"shared.dtsi": INCLUDE_DTSI})
+        output_dir = os.path.join(tmp_dir, "output")
+        result = run_compiler(config_dir, output_dir)
+        if result.returncode != 0:
+            print(f"FAILED: Compilation failed: {result.stderr} {result.stdout}")
+            return False
+        with open(os.path.join(output_dir, "devicetree.c")) as f:
+            generated = f.read()
+        expected = [
+            "{ &shared_device, \"test,generic-device\", DTS_DEVICE_STATUS_OKAY }",
+            "\t10,\n\t\"shared\"",
+            "{ &child_a, \"test,generic-device\", DTS_DEVICE_STATUS_OKAY }",
+            "{ &child_b, \"test,generic-device\", DTS_DEVICE_STATUS_OKAY }",
+        ]
+        for text in expected:
+            if text not in generated:
+                print(f"FAILED: '{text}' not found in generated code:\n{generated}")
+                return False
+        if generated.count("#include <shared_include.h>") != 1:
+            print("FAILED: Duplicate C include was not removed")
+            return False
+        if generated.index("&shared_device") > generated.index("&board_device"):
+            print("FAILED: Included nodes must come before the nodes of the including file")
+            return False
+    print("PASSED")
+    return True
+
+def run_include_failure_case(board, files):
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        config_dir = write_include_config(tmp_dir, board, files)
+        return run_compiler(config_dir, os.path.join(tmp_dir, "output"))
+
+def test_reference_to_unknown_label_fails():
+    print("Running test_reference_to_unknown_label_fails...")
+    board = """/dts-v1/;
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+};
+
+&missing {
+    int-prop = <1>;
+};
+"""
+    result = run_include_failure_case(board, {})
+    if result.returncode == 0 or "'&missing' not found" not in result.stdout:
+        print(f"FAILED: Expected an unknown reference error: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_reference_prefers_label_over_node_name():
+    print("Running test_reference_prefers_label_over_node_name...")
+    board = """/dts-v1/;
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+
+    shared {
+        compatible = "test,generic-device";
+        int-prop = <1>;
+        string-prop = "named";
+    };
+
+    shared: labeled-device {
+        compatible = "test,generic-device";
+        int-prop = <2>;
+        string-prop = "labeled";
+    };
+};
+
+&shared {
+    int-prop = <10>;
+};
+"""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        config_dir = write_include_config(tmp_dir, board, {})
+        output_dir = os.path.join(tmp_dir, "output")
+        result = run_compiler(config_dir, output_dir)
+        if result.returncode != 0:
+            print(f"FAILED: Compilation failed: {result.stderr} {result.stdout}")
+            return False
+        with open(os.path.join(output_dir, "devicetree.c")) as f:
+            generated = f.read()
+        if "\t10,\n\t\"labeled\"" not in generated or "\t1,\n\t\"named\"" not in generated:
+            print(f"FAILED: Expected the labeled node to be changed:\n{generated}")
+            return False
+    print("PASSED")
+    return True
+
+def test_reference_to_ambiguous_node_name_fails():
+    print("Running test_reference_to_ambiguous_node_name_fails...")
+    board = """/dts-v1/;
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+
+    parent-a {
+        compatible = "test,generic-device";
+        int-prop = <1>;
+        string-prop = "a";
+
+        shared {
+            compatible = "test,generic-device";
+            int-prop = <2>;
+            string-prop = "x";
+        };
+    };
+
+    parent-b {
+        compatible = "test,generic-device";
+        int-prop = <3>;
+        string-prop = "b";
+
+        shared {
+            compatible = "test,generic-device";
+            int-prop = <4>;
+            string-prop = "y";
+        };
+    };
+};
+
+&shared {
+    int-prop = <10>;
+};
+"""
+    result = run_include_failure_case(board, {})
+    if result.returncode == 0 or "'&shared' is ambiguous" not in result.stdout:
+        print(f"FAILED: Expected an ambiguous reference error: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_include_cycle_fails():
+    print("Running test_include_cycle_fails...")
+    board = """/dts-v1/;
+
+/include/ "a.dtsi"
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+};
+"""
+    cycle = '/dts-v1/;\n\n/include/ "a.dtsi"\n\n/ {\n};\n'
+    result = run_include_failure_case(board, {"a.dtsi": cycle})
+    if result.returncode == 0 or "Include cycle" not in result.stdout:
+        print(f"FAILED: Expected an include cycle error: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
+def test_missing_include_fails():
+    print("Running test_missing_include_fails...")
+    board = """/dts-v1/;
+
+/include/ "missing.dtsi"
+
+/ {
+    compatible = "test,root";
+    model = "Test Model";
+};
+"""
+    result = run_include_failure_case(board, {})
+    if result.returncode == 0 or "Include 'missing.dtsi' not found" not in result.stdout:
+        print(f"FAILED: Expected a missing include error: {result.stderr} {result.stdout}")
+        return False
+    print("PASSED")
+    return True
+
 if __name__ == "__main__":
     tests = [
         test_compile_success,
@@ -507,7 +754,13 @@ if __name__ == "__main__":
         test_partition_table_numeric_type_succeeds,
         test_partition_table_missing_partition_fails,
         test_partition_table_unused_partition_fails,
-        test_partition_table_ignores_disabled_node
+        test_partition_table_ignores_disabled_node,
+        test_include_and_reference_override,
+        test_reference_to_unknown_label_fails,
+        test_reference_prefers_label_over_node_name,
+        test_reference_to_ambiguous_node_name_fails,
+        test_include_cycle_fails,
+        test_missing_include_fails
     ]
     
     failed = 0

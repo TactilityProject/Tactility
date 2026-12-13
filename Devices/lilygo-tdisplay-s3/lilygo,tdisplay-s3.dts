@@ -1,9 +1,8 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_adc_oneshot.h>
 #include <tactility/bindings/battery_sense.h>
@@ -23,19 +22,6 @@
 		compatible = "espressif,esp32-flash-fatfs";
 		partition-label = "data";
 		mount-path = "/data";
-	};
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
 	};
 
 	// Board peripheral power rail (GPIO15). The kernel_init() module-start pass (source/module.cpp)
