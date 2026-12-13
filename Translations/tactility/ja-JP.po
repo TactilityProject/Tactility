@@ -3,11 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: ja-JP\n"
 
+msgid "Amber"
+msgstr "アンバー"
+
 msgid "Approximate"
 msgstr "おおよそ"
 
 msgid "Auto-connect"
 msgstr "自動接続"
+
+msgid "Black"
+msgstr "黒"
 
 msgid "Brightness"
 msgstr "明るさ"
@@ -29,6 +35,12 @@ msgstr "接続"
 
 msgid "Custom"
 msgstr "カスタム"
+
+msgid "Cyan"
+msgstr "シアン"
+
+msgid "Dark grey"
+msgstr "ダークグレー"
 
 msgid "Disabled"
 msgstr "無効"
@@ -54,11 +66,20 @@ msgstr "ファイルが見つかりません"
 msgid "Forget"
 msgstr "削除"
 
+msgid "Green"
+msgstr "緑"
+
+msgid "Grey"
+msgstr "グレー"
+
 msgid "Insert SD card and reboot."
 msgstr "SD カードを挿入して再起動してください。"
 
 msgid "Language"
 msgstr "言語"
+
+msgid "Light grey"
+msgstr "ライトグレー"
 
 msgid "Loading..."
 msgstr "読み込み中..."
@@ -68,6 +89,9 @@ msgstr "メッシュ"
 
 msgid "Mode"
 msgstr "モード"
+
+msgid "Navy"
+msgstr "ネイビー"
 
 msgid "Never"
 msgstr "しない"
@@ -149,6 +173,9 @@ msgstr "画面をタッチして再起動"
 
 msgid "Touch the screen to return to the OS"
 msgstr "画面をタッチして OS に戻る"
+
+msgid "White"
+msgstr "白"
 
 msgid "Yes"
 msgstr "はい"
