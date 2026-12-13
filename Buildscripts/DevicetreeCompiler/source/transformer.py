@@ -48,6 +48,8 @@ class DtsTransformer(Transformer):
             elif type(item) is Device:
                 child_devices.append(item)
         return Device(node_name, node_alias, node_address, status, properties, child_devices)
+    def node_reference(self, tokens: list):
+        return NodeReference(tokens[0].value, self.device(tokens[1:]))
     def device_property(self, objects: List[object]):
         name = objects[0]
         # Boolean property has no value as the value is implied to be true
@@ -95,3 +97,5 @@ class DtsTransformer(Transformer):
         return IncludeC(token.value)
     def DEFINE_C(self, token: Token):
         return DefineC(token.value)
+    def INCLUDE_DTS(self, token: Token):
+        return IncludeDts(token.value.split('"')[1])

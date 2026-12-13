@@ -1,15 +1,14 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_grove.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_spi.h>
 #include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/esp32_sdspi.h>
-#include <tactility/bindings/esp32_wifi.h>
 
 #include <bindings/bm8563.h>
 #include <bindings/ssd16xx.h>
@@ -19,25 +18,12 @@
 	compatible = "root";
 	model = "CL-32";
 
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi";
-	};
-
 	usbdevice0 {
 		compatible = "espressif,esp32-usbdevice";
 
 		usbdevicemsc0 {
 			compatible = "espressif,esp32-usbdevice-msc";
 		};
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
 	};
 
 	// Top Stemma/Qwiic port 1 shares this bus with the RTC (SDA: pin 1 <-> SCL: pin 2). External

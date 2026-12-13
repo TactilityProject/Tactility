@@ -40,3 +40,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0025](0025-devices-name-their-partition-layout.md) | Devices name their partition layout | Accepted |
 | [0026](0026-safe-mode-after-crashes-in-external-code.md) | Safe mode after crashes in external code | Proposed |
 | [0027](0027-kernel-power-api.md) | Kernel power API with power controllers | Proposed |
+| [0028](0028-devicetree-includes-and-label-overrides.md) | Devicetree includes and label overrides | Proposed |
