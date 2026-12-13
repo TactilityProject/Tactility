@@ -45,8 +45,7 @@ bool savePropertiesFile(const std::string& filePath, const std::map<std::string,
         properties_file_set(file, key.c_str(), value.c_str());
     }
 
-    properties_file_close(file);
-    return true;
+    return properties_file_close(file) == ERROR_NONE;
 }
 
 }

@@ -24,6 +24,16 @@ enum PowerAction {
     POWER_ACTION_DEEP_SLEEP,
 };
 
+/** Flags for what can end a sleep */
+enum PowerWakeSource {
+    /** A wake time: wake_after_ms of power_request() */
+    POWER_WAKE_SOURCE_TIMER = 1 << 0,
+    /** Wake pins, e.g. a button */
+    POWER_WAKE_SOURCE_PIN = 1 << 1,
+    /** Another wake source, e.g. one of the host */
+    POWER_WAKE_SOURCE_OTHER = 1 << 2,
+};
+
 /** What ended the last SUSPEND, LIGHT_SLEEP or DEEP_SLEEP */
 enum PowerWakeCause {
     /** The system didn't wake from a sleep: it started after a power on or reset, or hasn't slept since */
@@ -44,7 +54,7 @@ bool power_is_supported_with_wake_time(enum PowerAction action);
 
 /**
  * Performs a power action with the first power controller that supports it and succeeds.
- * Controllers that can only end a sleep on a timer are skipped when wake_after_ms is 0.
+ * For a sleep, only controllers with a timer are used when wake_after_ms isn't 0, and only controllers with another wake source when it is 0.
  * When they all fail, the deprecated mechanisms are tried: power supplies for POWER_OFF, sleep controllers for DEEP_SLEEP
  * without a wake time, and the function of system_restart_set_function() for RESTART.
  * Emits KERNEL_EVENT_POWER_PREPARE synchronously before the action, and KERNEL_EVENT_DEEP_SLEEP_PREPARE too for DEEP_SLEEP.

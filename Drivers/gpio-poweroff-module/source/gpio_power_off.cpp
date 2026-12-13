@@ -73,6 +73,8 @@ static error_t request(Device* device, PowerAction action, uint32_t) {
 static const PowerControllerApi GPIO_POWER_OFF_API = {
     .supports = supports,
     .request = request,
+    .get_wake_sources = nullptr,
+    .get_wake_cause = nullptr,
 };
 
 static error_t start(Device* device) {

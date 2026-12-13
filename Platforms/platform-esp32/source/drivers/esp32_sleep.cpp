@@ -217,9 +217,8 @@ static bool supports(Device*, PowerAction action) {
     return action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP || action == POWER_ACTION_DEEP_SLEEP;
 }
 
-/** Without wakeup pins only the timer can end a sleep */
-static bool requires_wake_time(Device* device, PowerAction) {
-    return GET_CONFIG(device)->wakeup_gpios_count == 0;
+static uint32_t get_wake_sources(Device* device, PowerAction) {
+    return POWER_WAKE_SOURCE_TIMER | (GET_CONFIG(device)->wakeup_gpios_count > 0 ? POWER_WAKE_SOURCE_PIN : 0);
 }
 
 /** A pin takes precedence over the timer when both woke the system, as it means that the user did something */
@@ -236,7 +235,8 @@ static PowerWakeCause get_wake_cause(Device*) {
 }
 
 static error_t request(Device* device, PowerAction action, uint32_t wake_after_ms) {
-    if (wake_after_ms == 0 && requires_wake_time(device, action)) {
+    // Without wakeup pins only the timer can end a sleep
+    if (wake_after_ms == 0 && GET_CONFIG(device)->wakeup_gpios_count == 0) {
         return ERROR_NOT_SUPPORTED;
     }
     switch (action) {
@@ -253,7 +253,7 @@ static error_t request(Device* device, PowerAction action, uint32_t wake_after_m
 static const PowerControllerApi esp32_sleep_api = {
     .supports = supports,
     .request = request,
-    .requires_wake_time = requires_wake_time,
+    .get_wake_sources = get_wake_sources,
     .get_wake_cause = get_wake_cause
 };
 

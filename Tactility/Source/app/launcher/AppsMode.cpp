@@ -192,7 +192,7 @@ void collectIncompatibleAppIds(const AppPackage* package, void* context) {
         return;
     }
     auto* ids = static_cast<IncompatibleAppIds*>(context);
-    auto& target = package->sdk_compatible ? ids->hidden : ids->outdated;
+    auto& target = package->runnable ? ids->outdated : ids->hidden;
     for (size_t i = 0; i < package->app_id_count; i++) {
         target.emplace_back(package->app_ids[i]);
     }

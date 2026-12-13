@@ -245,6 +245,44 @@ static void* lvgl_display_try_ppa_rotate(struct LvglDisplayCtx* ctx, const uint8
     return lvgl_ppa_rotate(ctx->ppa_handle, in_buff, w, h, rotation, color_format, false);
 }
 
+static bool i1_get(const uint8_t* buf, int32_t stride, int32_t x, int32_t y) {
+    return (buf[y * stride + x / 8] & (0x80 >> (x % 8))) != 0;
+}
+
+static void i1_set(uint8_t* buf, int32_t stride, int32_t x, int32_t y, bool value) {
+    uint8_t& byte = buf[y * stride + x / 8];
+    const uint8_t mask = 0x80 >> (x % 8);
+    byte = value ? (byte | mask) : (byte & ~mask);
+}
+
+// lv_draw_sw_rotate() has no I1 case, so I1 is rotated here with the same pixel mapping as its L8 case
+static void lvgl_display_sw_rotate(const uint8_t* src, uint8_t* dest, int32_t w, int32_t h, int32_t src_stride, int32_t dest_stride,
+                                   lv_display_rotation_t rotation, lv_color_format_t color_format) {
+    if (color_format != LV_COLOR_FORMAT_I1) {
+        lv_draw_sw_rotate(src, dest, w, h, src_stride, dest_stride, rotation, color_format);
+        return;
+    }
+    for (int32_t y = 0; y < h; y++) {
+        for (int32_t x = 0; x < w; x++) {
+            const bool value = i1_get(src, src_stride, x, y);
+            switch (rotation) {
+                case LV_DISPLAY_ROTATION_90:
+                    i1_set(dest, dest_stride, y, w - x - 1, value);
+                    break;
+                case LV_DISPLAY_ROTATION_180:
+                    i1_set(dest, dest_stride, w - x - 1, h - y - 1, value);
+                    break;
+                case LV_DISPLAY_ROTATION_270:
+                    i1_set(dest, dest_stride, h - y - 1, x, value);
+                    break;
+                default:
+                    i1_set(dest, dest_stride, x, y, value);
+                    break;
+            }
+        }
+    }
+}
+
 static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* color_map) {
     struct LvglDeviceContext* wrapper = (struct LvglDeviceContext*)lv_display_get_driver_data(disp);
     struct LvglDisplayCtx* ctx = (struct LvglDisplayCtx*)wrapper->context;
@@ -283,9 +321,9 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
             uint32_t w_stride = lv_draw_buf_width_to_stride(w, color_format);
             uint32_t h_stride = lv_draw_buf_width_to_stride(h, color_format);
             if (rotation == LV_DISPLAY_ROTATION_180) {
-                lv_draw_sw_rotate(color_map, ctx->rotate_buf, w, h, w_stride, w_stride, rotation, color_format);
+                lvgl_display_sw_rotate(color_map, (uint8_t*)ctx->rotate_buf, w, h, w_stride, w_stride, rotation, color_format);
             } else {
-                lv_draw_sw_rotate(color_map, ctx->rotate_buf, w, h, w_stride, h_stride, rotation, color_format);
+                lvgl_display_sw_rotate(color_map, (uint8_t*)ctx->rotate_buf, w, h, w_stride, h_stride, rotation, color_format);
             }
             color_map = (uint8_t*)ctx->rotate_buf;
         }
@@ -344,7 +382,7 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
                 } else {
                     uint32_t src_stride = lv_draw_buf_width_to_stride(logical_w, color_format);
                     uint32_t dest_stride = lv_draw_buf_width_to_stride(hres, color_format);
-                    lv_draw_sw_rotate(fb_base, ctx->rotate_buf, logical_w, logical_h, src_stride, dest_stride, rotation, color_format);
+                    lvgl_display_sw_rotate(fb_base, (uint8_t*)ctx->rotate_buf, logical_w, logical_h, src_stride, dest_stride, rotation, color_format);
                     fb_base = (uint8_t*)ctx->rotate_buf;
                 }
             }

@@ -27,4 +27,4 @@ The LVGL bridge renders I1 in partial mode, unless the display reports `DISPLAY_
 - Apps, fonts and the boot screen see the real format of black and white panels.
 - Drivers of `MONOCHROME` displays must accept partial areas, or report `DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME`.
 - Devices with a black and white display set `font.bitsPerPixel=1`, so the 1 bpp fonts are in the firmware. Without it, the font cache tries to generate them from TTF files.
-- LVGL 9.3's `lv_draw_sw_rotate()` doesn't support I1, so software rotation of a `MONOCHROME` display doesn't work yet.
+- LVGL's `lv_draw_sw_rotate()` doesn't support I1, so the LVGL bridge rotates I1 itself.

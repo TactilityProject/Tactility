@@ -369,7 +369,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(POINTER_TYPE),
     // drivers/power_controller
     DEFINE_MODULE_SYMBOL(power_controller_supports),
-    DEFINE_MODULE_SYMBOL(power_controller_requires_wake_time),
+    DEFINE_MODULE_SYMBOL(power_controller_get_wake_sources),
     DEFINE_MODULE_SYMBOL(power_controller_get_wake_cause),
     DEFINE_MODULE_SYMBOL(power_controller_request),
     DEFINE_MODULE_SYMBOL(POWER_CONTROLLER_TYPE),

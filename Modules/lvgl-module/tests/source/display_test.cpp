@@ -111,7 +111,7 @@ struct Fixture {
     lv_display_t* display = nullptr;
     lv_obj_t* rect = nullptr;
 
-    Fixture() {
+    explicit Fixture(bool sw_rotate = false) {
         panel = {};
         lv_init();
         REQUIRE_EQ(driver_construct_add(&fakeDisplayDriver), ERROR_NONE);
@@ -120,7 +120,7 @@ struct Fixture {
         const LvglDisplayConfig config = {
             .buffer_height = 5,
             .double_buffer = false,
-            .sw_rotate = false,
+            .sw_rotate = sw_rotate,
             .swap_bytes = false,
             .force_full_frame = false,
             .prefer_external_ram = false,
@@ -146,6 +146,10 @@ struct Fixture {
         driver_remove_destruct(&fakeDisplayDriver);
         lv_deinit();
     }
+};
+
+struct RotatedFixture : Fixture {
+    RotatedFixture() : Fixture(true) {}
 };
 
 void checkAligned() {
@@ -190,4 +194,30 @@ TEST_CASE_FIXTURE(Fixture, "A change on a monochrome display only redraws the ch
     CHECK_FALSE(isWhite(40, 2));
     CHECK_FALSE(isWhite(43, 5));
     CHECK(isWhite(44, 5));
+}
+
+TEST_CASE_FIXTURE(RotatedFixture, "A monochrome display is rotated in software") {
+    panel = {};
+    lv_display_set_rotation(display, LV_DISPLAY_ROTATION_90);
+    lv_refr_now(display);
+
+    REQUIRE_FALSE(panel.calls.empty());
+    checkAligned();
+
+    // At 90 degrees a logical pixel (x, y) is shown at (y, HEIGHT - 1 - x) of the panel
+    CHECK_FALSE(isWhite(9, HEIGHT - 1 - 10));
+    CHECK_FALSE(isWhite(12, HEIGHT - 1 - 13));
+    CHECK(isWhite(8, HEIGHT - 1 - 10));
+    CHECK(isWhite(13, HEIGHT - 1 - 13));
+    CHECK(isWhite(9, HEIGHT - 1 - 14));
+    CHECK(isWhite(0, 0));
+    CHECK(isWhite(WIDTH - 1, HEIGHT - 1));
+
+    panel = {};
+    lv_display_set_rotation(display, LV_DISPLAY_ROTATION_180);
+    lv_refr_now(display);
+    checkAligned();
+    CHECK_FALSE(isWhite(WIDTH - 1 - 10, HEIGHT - 1 - 9));
+    CHECK_FALSE(isWhite(WIDTH - 1 - 13, HEIGHT - 1 - 12));
+    CHECK(isWhite(WIDTH - 1 - 14, HEIGHT - 1 - 12));
 }

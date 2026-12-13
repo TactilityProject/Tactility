@@ -206,10 +206,7 @@ error_t app_manager_add_package(const PackageManifest* package, const char* cons
         LOG_E(TAG, "Package with id '%s' is already registered", package->id);
         return ERROR_INVALID_ARGUMENT;
     }
-    // An app built for another SDK version may still work, so only the other requirements keep it from starting
-    PackageManifest without_sdk = *package;
-    without_sdk.target_sdk[0] = '\0';
-    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .runnable = app_package_manifest_is_compatible(&without_sdk), .app_ids = {} };
+    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .runnable = app_package_manifest_is_runnable(package), .app_ids = {} };
     memcpy(record.package.id, package->id, sizeof(record.package.id));
     memcpy(record.package.version_name, package->version_name, sizeof(record.package.version_name));
     record.package.version_code = package->version_code;
@@ -285,7 +282,7 @@ void app_manager_for_each_package(AppPackageVisitorFn visitor, void* context) {
         for (const auto& app_id : record.app_ids) {
             app_id_ptrs.push_back(app_id.c_str());
         }
-        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data() };
+        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data(), .runnable = record.runnable };
         visitor(&pkg, context);
     }
     mutex_unlock(&ledger.mutex);
@@ -671,7 +668,7 @@ void app_manager_install_path_scan(void) {
             continue;
         }
 
-        if (app_package_manifest_is_compatible(&new_packages[r]) &&
+        if (app_package_manifest_is_runnable(&new_packages[r]) &&
             app_module_loader_load_package(new_package_ids[r], record->path, new_module_binaries[r]) != ERROR_NONE) {
             LOG_E(TAG, "Failed to load modules of package %s", new_packages[r].id);
             for (const auto& app_manifest : manifests) {

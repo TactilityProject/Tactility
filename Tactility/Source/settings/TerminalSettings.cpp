@@ -26,6 +26,8 @@ constexpr long MAX_SCROLLBACK_LINES = 5000;
 
 struct State {
     Mutex mutex;
+    /** Orders the saves, so the file and the settings that get() returns end with the same values */
+    Mutex saveMutex;
     bool loaded = false;
     TerminalSettings settings;
     uint32_t revision = 0;
@@ -35,6 +37,7 @@ static State& state() {
     static State instance = [] {
         State result;
         mutex_construct(&result.mutex);
+        mutex_construct(&result.saveMutex);
         return result;
     }();
     return instance;
@@ -120,11 +123,7 @@ uint32_t getRevision() {
 
 bool save(const TerminalSettings& settings) {
     auto& s = state();
-    mutex_lock(&s.mutex);
-    s.settings = settings;
-    s.loaded = true;
-    s.revision++;
-    mutex_unlock(&s.mutex);
+    mutex_lock(&s.saveMutex);
 
     std::map<std::string, std::string> map;
     map[KEY_FONT_SIZE] = std::to_string(settings.fontSize);
@@ -135,10 +134,17 @@ bool save(const TerminalSettings& settings) {
     map[KEY_SCROLLBACK_LINES] = std::to_string(settings.scrollbackLines);
 
     const auto path = getSettingsFilePath();
-    if (!file::findOrCreateParentDirectory(path, 0755)) {
-        return false;
+    const bool saved = file::findOrCreateParentDirectory(path, 0755) && file::savePropertiesFile(path, map);
+    if (saved) {
+        mutex_lock(&s.mutex);
+        s.settings = settings;
+        s.loaded = true;
+        s.revision++;
+        mutex_unlock(&s.mutex);
     }
-    return file::savePropertiesFile(path, map);
+
+    mutex_unlock(&s.saveMutex);
+    return saved;
 }
 
 }

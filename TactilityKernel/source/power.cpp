@@ -27,10 +27,23 @@ struct DeviceList {
     std::vector<Device*> devices;
 };
 
+bool is_sleep(PowerAction action) {
+    return action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP || action == POWER_ACTION_DEEP_SLEEP;
+}
+
+/** A sleep needs a timer to end after a time, and another wake source to end without one */
+bool can_wake(Device* device, PowerAction action, uint32_t wake_after_ms) {
+    const uint32_t sources = power_controller_get_wake_sources(device, action);
+    if (wake_after_ms != 0) {
+        return (sources & POWER_WAKE_SOURCE_TIMER) != 0;
+    }
+    return (sources & ~static_cast<uint32_t>(POWER_WAKE_SOURCE_TIMER)) != 0;
+}
+
 bool supports_action(const DeviceList& list, Device* device) {
     if (list.type == &POWER_CONTROLLER_TYPE) {
         return power_controller_supports(device, list.action) &&
-            (list.wake_after_ms != 0 || !power_controller_requires_wake_time(device, list.action));
+            (!is_sleep(list.action) || can_wake(device, list.action, list.wake_after_ms));
     }
     if (list.type == &POWER_SUPPLY_TYPE) {
         // Calls through the api, as power_supply_supports_power_off() is deprecated

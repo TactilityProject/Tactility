@@ -17,6 +17,7 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
+#include <tactility/log.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
@@ -32,6 +33,8 @@ namespace tt::app::terminalsettings {
 extern const ::AppManifest manifest;
 
 namespace {
+
+constexpr auto* TAG = "TerminalSettings";
 
 using settings::terminal::CursorStyle;
 using settings::terminal::TerminalSettings;
@@ -363,7 +366,10 @@ void updateFontWidgets(Context* ctx) {
  * @param[in] stopBits bits of the event group that cancel the download
  */
 void ensureMonoFontFile(Context* ctx, uint32_t stopBits) {
-    if (ctx->settings.fontSize == 0 || !lvgl::getFontConfiguration().monoFontPath.empty()) {
+    lvgl_lock();
+    const uint16_t fontSize = ctx->settings.fontSize;
+    lvgl_unlock();
+    if (fontSize == 0 || !lvgl::getFontConfiguration().monoFontPath.empty()) {
         return;
     }
     const RemoteAsset* asset = lvgl::findSystemFontFile(lvgl::SYSTEM_FONT_MONO);
@@ -371,19 +377,50 @@ void ensureMonoFontFile(Context* ctx, uint32_t stopBits) {
         return;
     }
 
+    lvgl_lock();
     ctx->downloading = true;
+    lvgl_unlock();
     updateFontWidgets(ctx);
     const error_t error = lvgl::downloadSystemFontFile(*asset, ctx->eventGroup, stopBits);
+    lvgl_lock();
     ctx->downloading = false;
     if (error != ERROR_NONE) {
         ctx->settings.fontSize = 0;
     }
+    lvgl_unlock();
     // Canceled means that the app closes, so there's nothing to tell
     if (error != ERROR_NONE && error != ERROR_INVALID_STATE) {
         const char* buttons[] = { tr("OK") };
         window_manager_alert_dialog(ctx->appInstanceId, tr("Font size"), tr("The font couldn't be downloaded. Check the internet connection."), buttons, 1, nullptr, nullptr);
     }
     updateFontWidgets(ctx);
+}
+
+/** Saves the settings when they changed since the last save. A failed save is tried again with the next one. */
+void saveChanges(Context* ctx, TerminalSettings& saved) {
+    // LVGL callbacks change the settings under the LVGL lock
+    lvgl_lock();
+    const TerminalSettings settings = ctx->settings;
+    lvgl_unlock();
+    if (settings == saved) {
+        return;
+    }
+    if (settings::terminal::save(settings)) {
+        saved = settings;
+    } else {
+        LOG_E(TAG, "Failed to save the settings");
+    }
+}
+
+bool closeRequested(AppEventSubscription* sub) {
+    bool close = false;
+    AppEvent event {};
+    while (app_event_poll(sub, &event) == ERROR_NONE) {
+        if (event.type == APP_EVENT_CLOSE) {
+            close = true;
+        }
+    }
+    return close;
 }
 
 bool isMonochrome() {
@@ -414,29 +451,26 @@ int32_t appMain(int, char**) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
+    TerminalSettings saved = ctx.settings;
     bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
-        if ((flags & ctx.saveBit) != 0) {
+        // A close that arrived with the change skips the download
+        shouldClose = closeRequested(&sub);
+        if ((flags & ctx.saveBit) != 0 && !shouldClose) {
             // Closing the app cancels the download
             ensureMonoFontFile(&ctx, sub.bit);
-            settings::terminal::save(ctx.settings);
-        }
-
-        AppEvent event {};
-        while (app_event_poll(&sub, &event) == ERROR_NONE) {
-            if (event.type == APP_EVENT_CLOSE) {
-                shouldClose = true;
-                break;
-            }
+            shouldClose = closeRequested(&sub);
+            saveChanges(&ctx, saved);
         }
     }
 
     // Remove the window first: it waits for and destroys the widgets, so no LVGL callback can
     // signal the event group after it has been destroyed.
     window_manager_remove(window);
+    saveChanges(&ctx, saved);
 
     task_event_group_release_bit(&event_group, ctx.saveBit);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

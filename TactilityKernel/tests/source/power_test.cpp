@@ -80,7 +80,7 @@ PowerWakeCause fake_get_wake_cause(Device* device) {
 const PowerControllerApi fake_api = {
     .supports = fake_supports,
     .request = fake_request,
-    .requires_wake_time = nullptr,
+    .get_wake_sources = nullptr,
     .get_wake_cause = fake_get_wake_cause,
 };
 
@@ -412,14 +412,36 @@ TEST_CASE("power_request sleeps with a deprecated sleep controller when no contr
 
 namespace {
 
-bool fake_requires_wake_time(Device*, PowerAction) {
-    return true;
+uint32_t fake_timer_wake_sources(Device*, PowerAction) {
+    return POWER_WAKE_SOURCE_TIMER;
+}
+
+uint32_t fake_other_wake_sources(Device*, PowerAction) {
+    return POWER_WAKE_SOURCE_OTHER;
 }
 
 const PowerControllerApi fake_timer_api = {
     .supports = fake_supports,
     .request = fake_request,
-    .requires_wake_time = fake_requires_wake_time,
+    .get_wake_sources = fake_timer_wake_sources,
+    .get_wake_cause = nullptr,
+};
+
+const PowerControllerApi fake_untimed_api = {
+    .supports = fake_supports,
+    .request = fake_request,
+    .get_wake_sources = fake_other_wake_sources,
+    .get_wake_cause = nullptr,
+};
+
+Driver fake_untimed_driver = {
+    .name = "power_test_untimed_driver",
+    .compatible = (const char*[]) { "power_test,fake-untimed", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .api = &fake_untimed_api,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr,
 };
 
 Driver fake_timer_driver = {
@@ -433,6 +455,31 @@ Driver fake_timer_driver = {
 };
 
 } // namespace
+
+TEST_CASE("power_request uses a controller without a timer only without a wake time") {
+    CHECK_EQ(driver_construct_add(&fake_untimed_driver), ERROR_NONE);
+    FakeController controller { .supported = POWER_ACTION_SUSPEND, .result = ERROR_NONE, .request_count = 0, .wake_after_ms = 0 };
+    Device device { .name = "fake_untimed_controller", .config = &controller, .parent = nullptr };
+    CHECK_EQ(device_construct_add(&device, "power_test,fake-untimed"), ERROR_NONE);
+    CHECK_EQ(device_start(&device), ERROR_NONE);
+    subscribe();
+
+    CHECK(power_is_supported(POWER_ACTION_SUSPEND));
+    CHECK_FALSE(power_is_supported_with_wake_time(POWER_ACTION_SUSPEND));
+
+    reset_order();
+    CHECK_EQ(power_request(POWER_ACTION_SUSPEND, 1000), ERROR_NOT_SUPPORTED);
+    CHECK_EQ(controller.request_count, 0);
+    CHECK_EQ(prepare_count, 0);
+
+    reset_order();
+    CHECK_EQ(power_request(POWER_ACTION_SUSPEND, 0), ERROR_NONE);
+    CHECK_EQ(controller.request_count, 1);
+
+    unsubscribe();
+    remove(device);
+    CHECK_EQ(driver_remove_destruct(&fake_untimed_driver), ERROR_NONE);
+}
 
 TEST_CASE("power_request uses a controller that requires a wake time only with a wake time") {
     CHECK_EQ(driver_construct_add(&fake_timer_driver), ERROR_NONE);

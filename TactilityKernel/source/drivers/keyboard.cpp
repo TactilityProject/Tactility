@@ -4,6 +4,10 @@
 #include <tactility/error.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/std/vector.hpp>
+
+#include <algorithm>
+#include <utility>
 
 #define KEYBOARD_DRIVER_API(driver) ((struct KeyboardApi*)driver->api)
 
@@ -67,6 +71,22 @@ struct KeyboardEventMutex {
 
 // One coarse mutex is fine: fan-out is just a struct copy, never caller code.
 static KeyboardEventMutex subscriptions_mutex;
+
+// The key that each keyboard reports as held, so subscribers get its press once. Guarded by subscriptions_mutex.
+static tt::std::vector<::std::pair<Device*, uint32_t>> held_keys;
+
+// Caller must hold subscriptions_mutex.
+static bool is_held_report(Device* device, const KeyboardKeyData& data) {
+    auto entry = ::std::ranges::find_if(held_keys, [device](const auto& held) { return held.first == device; });
+    const bool repeated = entry != held_keys.end() && data.pressed && entry->second == data.key;
+    if (entry != held_keys.end()) {
+        held_keys.erase(entry);
+    }
+    if (data.pressed && data.key != 0) {
+        held_keys.emplace_back(device, data.key);
+    }
+    return repeated;
+}
 
 // Caller must hold subscriptions_mutex.
 static void fan_out_to_subscribers(Device* device, const KeyboardKeyData& data) {
@@ -167,10 +187,12 @@ error_t keyboard_read_key(Device* device, KeyboardKeyData* data) {
     data->hid_modifier = 0;
 
     error_t result = KEYBOARD_DRIVER_API(driver)->read_key(device, data);
-    if (result == ERROR_NONE && data->key != 0) {
-        // A sync caller (e.g. LVGL) isn't the only consumer of this key.
+    if (result == ERROR_NONE) {
+        // A sync caller (e.g. LVGL) isn't the only consumer of this key. Drivers report a held key on every read, subscribers only get its press.
         mutex_lock(&subscriptions_mutex.handle);
-        fan_out_to_subscribers(device, *data);
+        if (!is_held_report(device, *data) && data->key != 0) {
+            fan_out_to_subscribers(device, *data);
+        }
         mutex_unlock(&subscriptions_mutex.handle);
     }
     return result;

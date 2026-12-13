@@ -33,7 +33,7 @@ Hardware that can perform actions provides a device of the new type `POWER_CONTR
 - PMIC drivers add a power controller child device for power off, next to their power supply.
 - linux-desktop restarts, powers off and suspends the host.
 
-A controller without a wake source other than the timer reports it with the optional `requires_wake_time` function of its API. `power_is_supported()` means the action works without a wake time, so it ignores such a controller, and `power_request()` skips it when `wake_after_ms` is 0: the system must not sleep without a way to wake up. `power_is_supported_with_wake_time()` tells whether a sleep can end after a time.
+Controllers report what can end a sleep with the optional `get_wake_sources` function of their API: `POWER_WAKE_SOURCE_TIMER`, `_PIN` and `_OTHER`. Without it a controller has a timer and another source. `power_request()` only uses a controller with a timer for a sleep with a wake time, and one with another source for a sleep without one: the system must not sleep without a way to wake up, and a controller must not ignore the wake time. `power_is_supported()` means the action works without a wake time, `power_is_supported_with_wake_time()` that it works with one. E.g. the ESP32 sleep controller without wake pins only sleeps with a wake time, and the linux-desktop suspend only without.
 
 `power_request()`:
 
@@ -60,4 +60,5 @@ The old APIs keep working and are marked deprecated with `__attribute__((depreca
 - A driver that moves power off to a power controller returns false from its power supply's `supports_power_off()`, so the fallback doesn't try the same hardware again when the controller fails.
 - Out-of-tree drivers and apps keep building, with deprecation warnings. The deprecated APIs can be removed with the next breaking SDK change.
 - Apps that sleep on a timer check `power_is_supported_with_wake_time()`. Without wake pins, a board offers no sleep in the power menu, as it requests a sleep without a wake time.
+- `PowerControllerApi` got `get_wake_sources` and `get_wake_cause` after it shipped in 0.9.0-beta.1, within the same SDK version. A controller built against the 0.9.0-beta.1 headers must be rebuilt. No such controllers exist outside this repository.
 - Follow-up: a timeout for standby.

@@ -298,3 +298,69 @@ TEST_CASE("keyboard_unsubscribe stops a subscription from receiving further fann
     CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&fake_keyboard_driver), ERROR_NONE);
 }
+
+static int held_read_count = 0;
+
+// Reports 'h' as held for three reads, then its release, then 'h' as pressed again
+static error_t fake_held_read_key(Device*, KeyboardKeyData* data) {
+    held_read_count++;
+    data->key = 'h';
+    data->pressed = held_read_count != 4;
+    data->continue_reading = false;
+    return ERROR_NONE;
+}
+
+static const KeyboardApi fake_held_keyboard_api = {
+    .capabilities = 0,
+    .read_key = fake_held_read_key,
+    .get_backlight = nullptr,
+};
+
+static Driver fake_held_keyboard_driver = {
+    .name = "fake_held_keyboard_driver",
+    .compatible = (const char*[]) { "keyboard_test,fake_held", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .api = &fake_held_keyboard_api,
+    .device_type = &KEYBOARD_TYPE,
+    .internal = nullptr,
+};
+
+TEST_CASE("keyboard_read_key fans out a held key to subscribers only once") {
+    held_read_count = 0;
+
+    static Device fake_device {
+        .name = "fake_keyboard_device_held",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+
+    CHECK_EQ(driver_construct_add(&fake_held_keyboard_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&fake_device, "keyboard_test,fake_held"), ERROR_NONE);
+    CHECK_EQ(device_start(&fake_device), ERROR_NONE);
+
+    KeyboardEventSubscription sub {};
+    CHECK_EQ(keyboard_subscribe(&fake_device, &sub), ERROR_NONE);
+
+    KeyboardKeyData out {};
+    for (int i = 0; i < 5; i++) {
+        CHECK_EQ(keyboard_read_key(&fake_device, &out), ERROR_NONE);
+        CHECK_EQ(out.pressed, i != 3);
+    }
+
+    // Press, release, press: the second and third held reports aren't fanned out
+    CHECK_EQ(sub.internal.count, 3);
+    const bool expected_pressed[] = { true, false, true };
+    for (bool pressed : expected_pressed) {
+        KeyboardKeyData polled {};
+        REQUIRE_EQ(keyboard_poll(&fake_device, &sub, &polled), ERROR_NONE);
+        CHECK_EQ(polled.key, 'h');
+        CHECK_EQ(polled.pressed, pressed);
+    }
+
+    CHECK_EQ(keyboard_unsubscribe(&fake_device, &sub), ERROR_NONE);
+    CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
+    CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
+    CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&fake_held_keyboard_driver), ERROR_NONE);
+}

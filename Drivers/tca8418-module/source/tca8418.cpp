@@ -259,9 +259,11 @@ static error_t tca8418_read_key(Device* device, KeyboardKeyData* data) {
     // Each register read pops one event from the TCA8418's FIFO. Drain it fully per call
     // (bounded, in case of a misbehaving bus) so a fast typing burst isn't throttled to one
     // event per LVGL indev poll period.
+    error_t read_error = ERROR_NONE;
     for (int drained = 0; drained < 16; drained++) {
         uint8_t event = 0;
-        if (i2c_controller_register8_get(parent, config->address, REG_KEY_EVENT_A, &event, I2C_TIMEOUT) != ERROR_NONE) {
+        read_error = i2c_controller_register8_get(parent, config->address, REG_KEY_EVENT_A, &event, I2C_TIMEOUT);
+        if (read_error != ERROR_NONE) {
             break;
         }
         if (event == 0) {
@@ -275,6 +277,10 @@ static error_t tca8418_read_key(Device* device, KeyboardKeyData* data) {
         data->key = event.key;
         data->pressed = event.pressed;
         data->continue_reading = internal->pending_count > 0;
+    } else if (read_error != ERROR_NONE) {
+        // The held key can have been released since. The caller releases it on the error, so it isn't reported again.
+        internal->held = false;
+        return read_error;
     } else {
         data->key = internal->held ? internal->held_key : 0;
         data->pressed = internal->held;

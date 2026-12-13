@@ -20,6 +20,8 @@ struct TerminalSettings {
     CursorStyle cursorStyle = CursorStyle::Block;
     bool cursorBlink = true;
     uint16_t scrollbackLines = 500;
+
+    bool operator==(const TerminalSettings&) const = default;
 };
 
 TerminalSettings getDefault();
@@ -39,7 +41,10 @@ TerminalSettings get();
 /** @return a number that changes each time the settings are saved */
 uint32_t getRevision();
 
-/** Stores the settings and makes them the ones that get() returns */
+/**
+ * Stores the settings and makes them the ones that get() returns
+ * @return false when they couldn't be stored, which leaves the settings of get() unchanged
+ */
 bool save(const TerminalSettings& settings);
 
 }

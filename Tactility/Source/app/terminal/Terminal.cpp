@@ -298,7 +298,7 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
     const uint32_t settingsRevision = tt::settings::terminal::getRevision();
     const auto settings = tt::settings::terminal::get();
 
-    std::unique_ptr<BinFont, decltype(&binfont_close)> font(tt::lvgl::loadMonoFont(settings.fontSize), binfont_close);
+    std::unique_ptr<BinFont, decltype(&tt::lvgl::closeMonoFont)> font(tt::lvgl::loadMonoFont(settings.fontSize), tt::lvgl::closeMonoFont);
     if (font == nullptr && settings.fontSize != 0) {
         LOG_W(TAG, "No font of %u px, using the system size", static_cast<unsigned>(settings.fontSize));
         font.reset(tt::lvgl::loadMonoFont());
