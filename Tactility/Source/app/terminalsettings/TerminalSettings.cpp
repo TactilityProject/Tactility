@@ -446,12 +446,13 @@ int32_t appMain(int, char**) {
     check(task_event_group_claim_bit(&event_group, &ctx.saveBit) == ERROR_NONE);
     ctx.eventGroup = &event_group;
 
+    // Taken before the widgets exist, as their callbacks change the settings
+    TerminalSettings saved = ctx.settings;
     WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    TerminalSettings saved = ctx.settings;
     bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;

@@ -206,7 +206,7 @@ error_t app_manager_add_package(const PackageManifest* package, const char* cons
         LOG_E(TAG, "Package with id '%s' is already registered", package->id);
         return ERROR_INVALID_ARGUMENT;
     }
-    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .runnable = app_package_manifest_is_runnable(package), .app_ids = {} };
+    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .runnable = app_package_manifest_is_runnable(package), .modules_failed = false, .app_ids = {} };
     memcpy(record.package.id, package->id, sizeof(record.package.id));
     memcpy(record.package.version_name, package->version_name, sizeof(record.package.version_name));
     record.package.version_code = package->version_code;
@@ -243,6 +243,16 @@ bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* p
     }
     mutex_unlock(&ledger.mutex);
     return owned;
+}
+
+void app_manager_set_package_modules_failed(const char* package_id) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.packages.find(package_id);
+    if (iterator != ledger.packages.end()) {
+        iterator->second.modules_failed = true;
+    }
+    mutex_unlock(&ledger.mutex);
 }
 
 error_t app_manager_remove_package(const char* package_id) {
@@ -302,7 +312,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
     // Packages that were installed before an OS update can have become incompatible
     mutex_lock(&ledger.mutex);
     for (const auto& record : ledger.packages | std::views::values) {
-        if (!record.runnable && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
+        if ((!record.runnable || record.modules_failed) && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
             mutex_unlock(&ledger.mutex);
             LOG_E(TAG, "%s is not compatible with this device", context->id);
             return ERROR_NOT_SUPPORTED;
@@ -671,14 +681,17 @@ void app_manager_install_path_scan(void) {
         if (app_package_manifest_is_runnable(&new_packages[r]) &&
             app_module_loader_load_package(new_package_ids[r], record->path, new_module_binaries[r]) != ERROR_NONE) {
             LOG_E(TAG, "Failed to load modules of package %s", new_packages[r].id);
-            for (const auto& app_manifest : manifests) {
-                app_manager_remove(app_manifest.id);
+            if (app_package_manifest_is_compatible(&new_packages[r])) {
+                for (const auto& app_manifest : manifests) {
+                    app_manager_remove(app_manifest.id);
+                }
+                app_manager_remove_package(new_packages[r].id);
+                continue;
             }
-            app_manager_remove_package(new_packages[r].id);
-            continue;
-        }
-
-        if (app_package_manifest_is_compatible(&new_packages[r])) {
+            // Built for another SDK version: it stays registered, so the launcher and App Hub offer its update
+            app_manager_set_package_modules_failed(new_packages[r].id);
+        } else if (app_package_manifest_is_runnable(&new_packages[r])) {
+            // The apps that can start also open their files
             for (const auto& binding : new_bindings[r]) {
                 app_manager_set_file_extensions_of(&binding);
             }

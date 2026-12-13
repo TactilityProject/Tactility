@@ -193,6 +193,12 @@ static void lvgl_display_apply_rotation(struct LvglDeviceContext* wrapper, lv_di
 // of 8 too, for page-addressed panels (e.g. SSD1306), whose bytes hold 8 rows of one column.
 static void lvgl_display_i1_invalidate_area_event_cb(lv_event_t* e) {
     auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+    // LVGL probes how many rows fit in the buffer with an area of column 0 only, capped to the height of the area to draw.
+    // Its real I1 areas end on a byte boundary. A band at the bottom edge can be shorter than 8 rows, so a shorter probe stays.
+    const bool probe = area->x2 < 7;
+    if (probe && lv_area_get_height(area) < 8) {
+        return;
+    }
     lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
     const int32_t last_row = lv_display_get_vertical_resolution(disp) - 1;
     area->y1 &= ~0x7;
@@ -478,7 +484,12 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
         // multiple of 8 rows.
         uint16_t buf_height = config->force_full_frame || config->buffer_height == 0 ? vres : config->buffer_height;
         buf_height = (uint16_t)LV_MIN(LV_ROUND_UP(buf_height, 8), vres);
-        buf_size_bytes = LV_ROUND_UP((size_t)lv_draw_buf_width_to_stride(hres, lv_color_format) * buf_height + 8, LV_DRAW_BUF_ALIGN);
+        size_t pixel_bytes = (size_t)lv_draw_buf_width_to_stride(hres, lv_color_format) * buf_height;
+        if (config->sw_rotate) {
+            // A 90 or 270 degree rotation makes one logical row vres pixels wide, and an area holds 8 rows
+            pixel_bytes = LV_MAX(pixel_bytes, (size_t)lv_draw_buf_width_to_stride(vres, lv_color_format) * LV_MIN(8, hres));
+        }
+        buf_size_bytes = LV_ROUND_UP(pixel_bytes + 8, LV_DRAW_BUF_ALIGN);
         ctx->buf1 = lvgl_display_alloc_buffer(buf_size_bytes, config->prefer_external_ram);
         if (ctx->buf1 == NULL) {
             delete wrapper;

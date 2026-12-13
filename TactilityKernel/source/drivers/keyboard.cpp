@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/device.h>
+#include <tactility/device_listener.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/error.h>
 
@@ -75,6 +76,22 @@ static KeyboardEventMutex subscriptions_mutex;
 // The key that each keyboard reports as held, so subscribers get its press once. Guarded by subscriptions_mutex.
 static tt::std::vector<::std::pair<Device*, uint32_t>> held_keys;
 
+static bool held_keys_listener_added = false;
+
+// Caller must hold subscriptions_mutex.
+static void forget_held_key(Device* device) {
+    ::std::erase_if(held_keys, [device](const auto& held) { return held.first == device; });
+}
+
+// A driver forgets its held key when it stops, so a press after a restart is a new press
+static void on_device_event(Device* device, DeviceEvent event, void*) {
+    if (event == DEVICE_EVENT_STOPPED || event == DEVICE_EVENT_REMOVED) {
+        mutex_lock(&subscriptions_mutex.handle);
+        forget_held_key(device);
+        mutex_unlock(&subscriptions_mutex.handle);
+    }
+}
+
 // Caller must hold subscriptions_mutex.
 static bool is_held_report(Device* device, const KeyboardKeyData& data) {
     auto entry = ::std::ranges::find_if(held_keys, [device](const auto& held) { return held.first == device; });
@@ -83,6 +100,10 @@ static bool is_held_report(Device* device, const KeyboardKeyData& data) {
         held_keys.erase(entry);
     }
     if (data.pressed && data.key != 0) {
+        if (!held_keys_listener_added) {
+            device_listener_add(on_device_event, nullptr);
+            held_keys_listener_added = true;
+        }
         held_keys.emplace_back(device, data.key);
     }
     return repeated;
@@ -170,6 +191,9 @@ error_t keyboard_read_key(Device* device, KeyboardKeyData* data) {
     // unallocated) state.
     if (!device_is_ready(device)) {
         *data = {};
+        mutex_lock(&subscriptions_mutex.handle);
+        forget_held_key(device);
+        mutex_unlock(&subscriptions_mutex.handle);
         return ERROR_INVALID_STATE;
     }
 
@@ -193,6 +217,11 @@ error_t keyboard_read_key(Device* device, KeyboardKeyData* data) {
         if (!is_held_report(device, *data) && data->key != 0) {
             fan_out_to_subscribers(device, *data);
         }
+        mutex_unlock(&subscriptions_mutex.handle);
+    } else {
+        // The caller releases the key on the error, so its next press is a new press
+        mutex_lock(&subscriptions_mutex.handle);
+        forget_held_key(device);
         mutex_unlock(&subscriptions_mutex.handle);
     }
     return result;

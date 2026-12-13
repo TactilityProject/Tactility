@@ -99,6 +99,8 @@ struct Ssd16xxInternal {
     bool update_failed;
     // Failed updates in a row, reset by each new display request
     int retry_count;
+    // The retries ran out, so only a new display request starts work again
+    bool gave_up;
     // Both controller buffers hold the displayed image, so partial updates are possible
     bool base_valid;
     bool powered;
@@ -513,6 +515,7 @@ static void retry_update(Ssd16xxInternal* internal) {
     portEXIT_CRITICAL(&internal->lock);
     if (internal->retry_count >= MAX_RETRIES) {
         LOG_E(TAG, "Giving up after %d retries", MAX_RETRIES);
+        internal->gave_up = true;
         return;
     }
     vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS << internal->retry_count));
@@ -559,9 +562,7 @@ static void update_task(void* arg) {
 
     while (true) {
         uint32_t commands = 0;
-        // After the retries ran out, only a new display request starts work again
-        const bool gave_up = internal->retry_count >= MAX_RETRIES;
-        const bool pulsing = internal->pulse && internal->pending > 0 && !internal->asleep && !gave_up;
+        const bool pulsing = internal->pulse && internal->pending > 0 && !internal->asleep && !internal->gave_up;
         TickType_t timeout = internal->powered ? pdMS_TO_TICKS(IDLE_POWER_DOWN_MS) : portMAX_DELAY;
         if (pulsing) {
             timeout = 0;
@@ -580,6 +581,7 @@ static void update_task(void* arg) {
 
         if (commands & (CMD_UPDATE | CMD_FULL_REFRESH)) {
             internal->retry_count = 0;
+            internal->gave_up = false;
         }
 
         if (commands & CMD_WAKE) {
@@ -603,7 +605,7 @@ static void update_task(void* arg) {
             continue;
         }
 
-        if (internal->retry_count >= MAX_RETRIES) {
+        if (internal->gave_up) {
             // dirty stays set, so the next display request redraws the whole target
             if (!notified) {
                 power_down(internal);

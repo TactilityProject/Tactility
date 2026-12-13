@@ -364,3 +364,36 @@ TEST_CASE("keyboard_read_key fans out a held key to subscribers only once") {
     CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&fake_held_keyboard_driver), ERROR_NONE);
 }
+
+TEST_CASE("keyboard_read_key fans out a held key again after the keyboard restarted") {
+    held_read_count = 0;
+
+    static Device fake_device {
+        .name = "fake_keyboard_device_held_restart",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+
+    CHECK_EQ(driver_construct_add(&fake_held_keyboard_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&fake_device, "keyboard_test,fake_held"), ERROR_NONE);
+    CHECK_EQ(device_start(&fake_device), ERROR_NONE);
+
+    KeyboardEventSubscription sub {};
+    CHECK_EQ(keyboard_subscribe(&fake_device, &sub), ERROR_NONE);
+
+    KeyboardKeyData out {};
+    CHECK_EQ(keyboard_read_key(&fake_device, &out), ERROR_NONE);
+    CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
+    CHECK_EQ(device_start(&fake_device), ERROR_NONE);
+    CHECK_EQ(keyboard_read_key(&fake_device, &out), ERROR_NONE);
+    CHECK(out.pressed);
+
+    // Both presses reach the subscriber
+    CHECK_EQ(sub.internal.count, 2);
+
+    CHECK_EQ(keyboard_unsubscribe(&fake_device, &sub), ERROR_NONE);
+    CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
+    CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
+    CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&fake_held_keyboard_driver), ERROR_NONE);
+}

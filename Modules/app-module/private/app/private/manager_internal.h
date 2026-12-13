@@ -32,6 +32,9 @@ bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* p
  */
 bool app_package_manifest_is_runnable(const struct PackageManifest* manifest);
 
+/** Keeps the apps of a registered package from starting, because its modules failed to load. */
+void app_manager_set_package_modules_failed(const char* package_id);
+
 /** Registers the AppManifestBinding::extensions of an app that was added with app_manager_add(). */
 void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding);
 

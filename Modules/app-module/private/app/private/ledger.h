@@ -96,6 +96,8 @@ struct AppPackageRecord {
     bool sdk_compatible;
     /** Compatible apart from target_sdk when the package was registered: its apps can be started. */
     bool runnable;
+    /** The modules of the package failed to load, so its apps can't start until an update replaces it. */
+    bool modules_failed;
     // OptExternalAllocator: matches AppLedger::packages, not on the app start/stop hot path.
     std::vector<std::string, tt::OptExternalAllocator<std::string>> app_ids;
 };
