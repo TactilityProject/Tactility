@@ -32,6 +32,7 @@
 @widget focus_container: lvgl_focus_container_class;
 @widget chip: lvgl_chip_class;
 @widget badge: lvgl_badge_class;
+@widget warning_badge: lvgl_warning_badge_class;
 @widget page_indicator: lvgl_page_indicator_class;
 @widget page_indicator_dot: lvgl_page_indicator_dot_class;
 @widget step_indicator: lvgl_step_indicator_class;
@@ -174,6 +175,9 @@
 // Badge (lvgl_badge_create): a small dot that marks an item, e.g. a favourite
 @badge-color: @color-on-surface;
 @badge-size: ((6) + ((8dp) - (6)) * $size / 100);
+// Warning badge (lvgl_warning_badge_create): a triangle with an exclamation mark, e.g. on an app that needs an update
+@warning-badge-color: @color-on-surface;
+@warning-badge-mark-color: @color-surface;
 
 // Scrollbar
 @scrollbar-color: @color-on-surface;
@@ -494,6 +498,11 @@ badge {
     radius: circle;
     bgColor: @badge-color;
     bgOpa: cover;
+}
+
+warning_badge {
+    bgColor: @warning-badge-color;
+    textColor: @warning-badge-mark-color;
 }
 
 chip {
@@ -1297,6 +1306,10 @@ apply(step_indicator_segment) {
 
 apply(badge) {
     badge: default;
+}
+
+apply(warning_badge) {
+    warning_badge: default;
 }
 
 apply(statusline) {

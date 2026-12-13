@@ -97,6 +97,8 @@ struct PackageIcon {
     bool recolor;
     // The theme the variant was picked for
     bool forMono;
+    // Greyed, for packages that need an update
+    bool grey = false;
 };
 
 // Written by loadPackageIcons() on the file operations task, read when collecting items on the LVGL thread
@@ -106,6 +108,8 @@ struct PackageIcons {
     // The icons of built-in apps and the one for apps without an icon
     std::vector<PackageIcon> builtIn;
     PackageIcon defaultIcon {};
+    // The default icon of apps that need an update
+    PackageIcon defaultIconGrey {};
     bool builtInLoaded = false;
     bool builtInForMono = false;
     // Replaced images may still be shown by tiles, so they are freed when the grid has deleted its tiles, see releaseRetiredAppIcons()
@@ -140,11 +144,11 @@ const lv_image_dsc_t* packageIcon(const char* appId, bool* recolor) {
 }
 
 // Image of a built-in app, or the default one
-const lv_image_dsc_t* builtInIcon(const char* appId, bool* recolor) {
+const lv_image_dsc_t* builtInIcon(const char* appId, bool grey, bool* recolor) {
     auto& state = packageIcons();
     const lv_image_dsc_t* image = nullptr;
     mutex_lock(&state.mutex);
-    const PackageIcon* found = &state.defaultIcon;
+    const PackageIcon* found = grey ? &state.defaultIconGrey : &state.defaultIcon;
     for (const auto& icon : state.builtIn) {
         if (icon.packageId == appId) {
             found = &icon;
@@ -176,15 +180,26 @@ void collectManifest(const ::AppManifest* manifest, void* context) {
     manifests->push_back(*manifest);
 }
 
-// Apps from installed packages this device can't run (wrong device, too little RAM)
+struct IncompatibleAppIds {
+    // Apps this device can't run (wrong device, too little RAM)
+    std::vector<std::string> hidden;
+    // Apps built for another SDK version, which an update can fix (ADR 0023)
+    std::vector<std::string> outdated;
+};
+
 void collectIncompatibleAppIds(const AppPackage* package, void* context) {
     if (package->compatible) {
         return;
     }
-    auto* ids = static_cast<std::vector<std::string>*>(context);
+    auto* ids = static_cast<IncompatibleAppIds*>(context);
+    auto& target = package->sdk_compatible ? ids->hidden : ids->outdated;
     for (size_t i = 0; i < package->app_id_count; i++) {
-        ids->emplace_back(package->app_ids[i]);
+        target.emplace_back(package->app_ids[i]);
     }
+}
+
+bool contains(const std::vector<std::string>& ids, const char* id) {
+    return ::std::ranges::find(ids, std::string(id)) != ids.end();
 }
 
 std::vector<TileGridItem> collectItems() {
@@ -192,26 +207,27 @@ std::vector<TileGridItem> collectItems() {
 
     std::vector<::AppManifest> collected;
     app_manager_for_each_manifest(collectManifest, &collected);
-    std::vector<std::string> incompatibleIds;
+    IncompatibleAppIds incompatibleIds;
     app_manager_for_each_package(collectIncompatibleAppIds, &incompatibleIds);
     ::std::erase_if(collected, [&](const ::AppManifest& manifest) {
-        return !isShown(manifest) || ::std::ranges::find(incompatibleIds, std::string(manifest.id)) != incompatibleIds.end();
+        return !isShown(manifest) || contains(incompatibleIds.hidden, manifest.id);
     });
 
     const bool svgIconsEnabled = areSvgIconsEnabled();
     std::vector<TileGridItem> items;
     items.reserve(collected.size());
     for (const auto& manifest : collected) {
+        const bool outdated = contains(incompatibleIds.outdated, manifest.id);
         bool recolor = false;
         const lv_image_dsc_t* image = nullptr;
         if (svgIconsEnabled) {
             image = packageIcon(manifest.id, &recolor);
             if (image == nullptr) {
-                image = builtInIcon(manifest.id, &recolor);
+                image = builtInIcon(manifest.id, outdated, &recolor);
             }
         }
         // The glyph is shown when the SVG icons are disabled or the image failed to load
-        items.push_back({ manifest.id, i18n::getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, Favourites::contains(favouriteIds, manifest.id), image, recolor });
+        items.push_back({ manifest.id, i18n::getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, Favourites::contains(favouriteIds, manifest.id), image, recolor, outdated });
     }
     ::std::ranges::sort(items, [](const TileGridItem& a, const TileGridItem& b) {
         if (a.highlighted != b.highlighted) {
@@ -408,11 +424,12 @@ namespace {
 struct PackageApps {
     std::string packageId;
     std::vector<std::string> appIds;
+    bool outdated;
 };
 
 void collectPackageApps(const AppPackage* package, void* context) {
     auto* packages = static_cast<std::vector<PackageApps>*>(context);
-    PackageApps entry { package->package.id, {} };
+    PackageApps entry { package->package.id, {}, !package->sdk_compatible };
     for (size_t i = 0; i < package->app_id_count; i++) {
         entry.appIds.emplace_back(package->app_ids[i]);
     }
@@ -449,6 +466,11 @@ void loadBuiltInIcons(PackageIcons& state, uint32_t size, bool preferMono) {
         }
     }
     auto defaultIcon = rasterizeBuiltIn(DEFAULT_ICON, size, preferMono);
+    auto defaultIconGrey = rasterizeBuiltIn(DEFAULT_ICON, size, preferMono);
+    if (defaultIconGrey.image != nullptr && !defaultIconGrey.recolor) {
+        lvgl_svg_desaturate(defaultIconGrey.image);
+    }
+    defaultIconGrey.grey = true;
 
     mutex_lock(&state.mutex);
     for (const auto& icon : state.builtIn) {
@@ -457,8 +479,12 @@ void loadBuiltInIcons(PackageIcons& state, uint32_t size, bool preferMono) {
     if (state.defaultIcon.image != nullptr) {
         state.retired.push_back(state.defaultIcon.image);
     }
+    if (state.defaultIconGrey.image != nullptr) {
+        state.retired.push_back(state.defaultIconGrey.image);
+    }
     state.builtIn = ::std::move(icons);
     state.defaultIcon = ::std::move(defaultIcon);
+    state.defaultIconGrey = ::std::move(defaultIconGrey);
     state.builtInLoaded = true;
     state.builtInForMono = preferMono;
     mutex_unlock(&state.mutex);
@@ -507,7 +533,7 @@ void loadPackageIcons(void*) {
         bool found = false;
         for (size_t i = 0; i < state.icons.size(); i++) {
             const auto& existing = state.icons[i];
-            if (existing.packageId == package.packageId && existing.colourFile == colour_file && existing.monoFile == mono_file && existing.forMono == preferMono && existing.appIds == package.appIds) {
+            if (existing.packageId == package.packageId && existing.colourFile == colour_file && existing.monoFile == mono_file && existing.forMono == preferMono && existing.grey == package.outdated && existing.appIds == package.appIds) {
                 loaded.push_back(existing);
                 reused[i] = true;
                 found = true;
@@ -529,8 +555,11 @@ void loadPackageIcons(void*) {
         }
         if (!mono) {
             roundIconCorners(image, size);
+            if (package.outdated) {
+                lvgl_svg_desaturate(image);
+            }
         }
-        loaded.push_back({ package.packageId, ::std::move(package.appIds), colour_file, mono_file, image, mono, preferMono });
+        loaded.push_back({ package.packageId, ::std::move(package.appIds), colour_file, mono_file, image, mono, preferMono, package.outdated });
     }
 
     mutex_lock(&state.mutex);

@@ -217,3 +217,24 @@ TEST_CASE("lvgl_svg_round_corners with radius 0 changes nothing") {
     remove(path.c_str());
     lv_deinit();
 }
+
+TEST_CASE("lvgl_svg_desaturate turns colours into grey and keeps the alpha") {
+    lv_init();
+    lv_draw_buf_t* buf = lv_draw_buf_create(2, 1, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+    REQUIRE_NE(buf, nullptr);
+    auto* pixels = reinterpret_cast<lv_color32_t*>(buf->data);
+    pixels[0] = { .blue = 0, .green = 0, .red = 255, .alpha = 128 };
+    pixels[1] = { .blue = 255, .green = 255, .red = 255, .alpha = 255 };
+
+    lvgl_svg_desaturate(buf);
+
+    CHECK_EQ(pixels[0].red, 76);
+    CHECK_EQ(pixels[0].green, 76);
+    CHECK_EQ(pixels[0].blue, 76);
+    CHECK_EQ(pixels[0].alpha, 128);
+    CHECK_EQ(pixels[1].red, 255);
+    CHECK_EQ(pixels[1].green, 255);
+    CHECK_EQ(pixels[1].blue, 255);
+    lv_draw_buf_destroy(buf);
+    lv_deinit();
+}

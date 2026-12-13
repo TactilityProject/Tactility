@@ -241,3 +241,16 @@ void lvgl_svg_round_corners(lv_draw_buf_t* draw_buf, uint32_t radius) {
         }
     }
 }
+
+void lvgl_svg_desaturate(lv_draw_buf_t* draw_buf) {
+    for (uint32_t y = 0; y < draw_buf->header.h; y++) {
+        lv_color32_t* row = (lv_color32_t*)(draw_buf->data + (size_t)y * draw_buf->header.stride);
+        for (uint32_t x = 0; x < draw_buf->header.w; x++) {
+            // Rec. 601 luma weights in 1/256
+            const uint8_t luma = (uint8_t)((row[x].red * 77 + row[x].green * 150 + row[x].blue * 29) >> 8);
+            row[x].red = luma;
+            row[x].green = luma;
+            row[x].blue = luma;
+        }
+    }
+}

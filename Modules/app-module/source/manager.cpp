@@ -206,7 +206,10 @@ error_t app_manager_add_package(const PackageManifest* package, const char* cons
         LOG_E(TAG, "Package with id '%s' is already registered", package->id);
         return ERROR_INVALID_ARGUMENT;
     }
-    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .app_ids = {} };
+    // An app built for another SDK version may still work, so only the other requirements keep it from starting
+    PackageManifest without_sdk = *package;
+    without_sdk.target_sdk[0] = '\0';
+    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .runnable = app_package_manifest_is_compatible(&without_sdk), .app_ids = {} };
     memcpy(record.package.id, package->id, sizeof(record.package.id));
     memcpy(record.package.version_name, package->version_name, sizeof(record.package.version_name));
     record.package.version_code = package->version_code;
@@ -302,7 +305,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
     // Packages that were installed before an OS update can have become incompatible
     mutex_lock(&ledger.mutex);
     for (const auto& record : ledger.packages | std::views::values) {
-        if (!record.compatible && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
+        if (!record.runnable && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
             mutex_unlock(&ledger.mutex);
             LOG_E(TAG, "%s is not compatible with this device", context->id);
             return ERROR_NOT_SUPPORTED;
