@@ -128,9 +128,7 @@ static bool lvgl_display_map_color_format(enum DisplayColorFormat in, lv_color_f
             return true;
         case DISPLAY_COLOR_FORMAT_GRAYSCALE8:
             // Row-major, 1 byte/pixel luminance (0x00=black, 0xFF=white) - matches LV_COLOR_FORMAT_L8
-            // directly, no repacking needed. Deliberately NOT routed through the I1 branch below in
-            // lvgl_display_add(): I1 is hardcoded to LV_DISPLAY_RENDER_MODE_FULL there, which is what
-            // this format exists to avoid for panels that want real partial/tile updates.
+            // directly, no repacking needed.
             *out = LV_COLOR_FORMAT_L8;
             return true;
         default:
@@ -189,6 +187,16 @@ static void lvgl_display_apply_rotation(struct LvglDeviceContext* wrapper, lv_di
         int32_t gap_y = gap_axes_swapped ? ctx->base_gap_x : ctx->base_gap_y;
         display_set_gap(wrapper->device, gap_x, gap_y);
     }
+}
+
+// LVGL already rounds the columns of an I1 area to whole bytes. This rounds the rows to multiples
+// of 8 too, for page-addressed panels (e.g. SSD1306), whose bytes hold 8 rows of one column.
+static void lvgl_display_i1_invalidate_area_event_cb(lv_event_t* e) {
+    auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+    lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
+    const int32_t last_row = lv_display_get_vertical_resolution(disp) - 1;
+    area->y1 &= ~0x7;
+    area->y2 = LV_MIN(area->y2 | 0x7, last_row);
 }
 
 static void lvgl_display_rotation_event_cb(lv_event_t* e) {
@@ -250,6 +258,11 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
 
     lv_display_rotation_t rotation = lv_display_get_rotation(disp);
     bool rotating = ctx->sw_rotate && rotation != LV_DISPLAY_ROTATION_0;
+
+    if (is_i1 && ctx->render_mode != LV_DISPLAY_RENDER_MODE_FULL) {
+        // Each I1 area starts with its 8-byte palette (2 x lv_color32_t)
+        color_map += 8;
+    }
 
     // In FULL mode, a refresh cycle can call this once per still-unjoined invalidated area (see
     // the comment below) before the frame is complete - rotating per-tile here would only ever
@@ -422,16 +435,19 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
 
     if (lv_color_format == LV_COLOR_FORMAT_I1) {
         // I1 packs 8 pixels/byte row-wise and LVGL reserves an 8-byte palette header at the
-        // buffer's start (see lvgl_display_flush_cb()). Always redraw the whole frame in one
-        // owned buffer instead of computing partial-region byte offsets against that packing.
-        buf_size_bytes = (size_t)((hres + 7) / 8) * vres + 8;
+        // buffer's start (see lvgl_display_flush_cb()). Areas cover whole bytes in both
+        // directions (see lvgl_display_i1_invalidate_area_event_cb()), so the buffer holds a
+        // multiple of 8 rows.
+        uint16_t buf_height = config->force_full_frame || config->buffer_height == 0 ? vres : config->buffer_height;
+        buf_height = (uint16_t)LV_MIN(LV_ROUND_UP(buf_height, 8), vres);
+        buf_size_bytes = LV_ROUND_UP((size_t)lv_draw_buf_width_to_stride(hres, lv_color_format) * buf_height + 8, LV_DRAW_BUF_ALIGN);
         ctx->buf1 = lvgl_display_alloc_buffer(buf_size_bytes, config->prefer_external_ram);
         if (ctx->buf1 == NULL) {
             delete wrapper;
             return ERROR_OUT_OF_MEMORY;
         }
         ctx->owns_buffers = true;
-        render_mode = LV_DISPLAY_RENDER_MODE_FULL;
+        render_mode = config->force_full_frame ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_PARTIAL;
     } else if (would_bind_fb_direct) {
         display_get_frame_buffer(device, 0, &ctx->buf1);
         if (fb_count > 1) {
@@ -505,6 +521,9 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     lv_display_set_flush_cb(disp, lvgl_display_flush_cb);
     lv_display_set_driver_data(disp, wrapper);
     lv_display_add_event_cb(disp, lvgl_display_rotation_event_cb, LV_EVENT_RESOLUTION_CHANGED, wrapper);
+    if (lv_color_format == LV_COLOR_FORMAT_I1 && render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
+        lv_display_add_event_cb(disp, lvgl_display_i1_invalidate_area_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    }
 
     // Apply once explicitly, independent of whether LV_EVENT_RESOLUTION_CHANGED fires on creation.
     lvgl_display_apply_rotation(wrapper, lv_display_get_rotation(disp));

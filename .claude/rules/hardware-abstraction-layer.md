@@ -22,6 +22,9 @@ Power actions (restart, power off, suspend, light sleep, deep sleep) go through 
 Hardware that can perform one provides a `POWER_CONTROLLER_TYPE` device, e.g. a child device of a PMIC next to its power supply, and drivers prepare for an action with `KERNEL_EVENT_POWER_PREPARE`.
 Don't use the deprecated `system_restart()`, `sleep_controller_deep_sleep()`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE` or the power off functions of `PowerSupplyApi` (ADR 0027).
 
+Displays that show only black and white report `DISPLAY_COLOR_FORMAT_MONOCHROME` (1 = white, MSB = leftmost pixel), not `GRAYSCALE8`, and their devices set `font.bitsPerPixel=1`.
+Their `draw_bitmap()` accepts partial areas aligned to 8 pixels in both directions, or the driver reports `DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME` (ADR 0029).
+
 Modules with drivers can be stored in:
 - TactilityKernel
 - A subproject in `Platforms` folder

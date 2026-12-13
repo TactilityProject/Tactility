@@ -51,16 +51,16 @@ enum DisplayCapability {
  * @brief Pixel color formats supported by display panel drivers.
  */
 enum DisplayColorFormat {
-    DISPLAY_COLOR_FORMAT_MONOCHROME = 0x0, // 1 bpp
+    // 1 bpp, row-major, MSB = leftmost pixel, 1 = white, rows padded to whole bytes. The LVGL
+    // bridge draws areas that start and end on multiples of 8 pixels in both directions, or the
+    // whole frame when the display reports DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME.
+    DISPLAY_COLOR_FORMAT_MONOCHROME = 0x0,
     DISPLAY_COLOR_FORMAT_BGR565 = 0x1,
     DISPLAY_COLOR_FORMAT_BGR565_SWAPPED = 0x2,
     DISPLAY_COLOR_FORMAT_RGB565 = 0x3,
     DISPLAY_COLOR_FORMAT_RGB565_SWAPPED = 0x4,
     DISPLAY_COLOR_FORMAT_RGB888 = 0x5,
-    // 8 bpp luminance, 0x00 = black, 0xFF = white (matches LVGL's LV_COLOR_FORMAT_L8). Unlike
-    // MONOCHROME, the LVGL bridge does not force full-frame rendering for this format, so drivers
-    // that want real partial/tile updates (e.g. grayscale e-paper panels) should report this
-    // instead of MONOCHROME even if they intend to threshold down to black/white themselves.
+    // 8 bpp luminance, 0x00 = black, 0xFF = white (matches LVGL's LV_COLOR_FORMAT_L8)
     DISPLAY_COLOR_FORMAT_GRAYSCALE8 = 0x6,
 };
 
