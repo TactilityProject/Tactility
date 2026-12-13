@@ -14,7 +14,6 @@
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
 #include <esp_heap_caps.h>
-#include <esp_timer.h> // TEMP timing
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -258,7 +257,6 @@ static void power_down(Ssd16xxInternal* internal) {
 static bool full_refresh(Ssd16xxInternal* internal) {
     const size_t size = snapshot_frame(internal);
     internal->update_failed = false;
-    const int64_t t0 = esp_timer_get_time(); // TEMP timing
 
     spi_controller_lock(internal->spi_controller);
     // The pulse waveform replaced registers that the panel's own waveform needs
@@ -275,11 +273,9 @@ static bool full_refresh(Ssd16xxInternal* internal) {
         return false;
     }
     // The full update powers the panel down by itself
-    const int64_t t1 = esp_timer_get_time(); // TEMP timing
     start_update(internal, 0x40, 0xF7);
     spi_controller_unlock(internal->spi_controller);
     wait_busy(internal);
-    LOG_I(TAG, "TEMP full transfer %lld us, busy %lld us", t1 - t0, esp_timer_get_time() - t1);
 
     internal->powered = false;
     internal->base_valid = !internal->update_failed;
@@ -303,7 +299,6 @@ static bool partial_update(Ssd16xxInternal* internal) {
     const size_t size = snapshot_frame(internal);
     const bool displayed_unknown = !internal->base_valid;
     internal->update_failed = false;
-    const int64_t t0 = esp_timer_get_time(); // TEMP timing
 
     spi_controller_lock(internal->spi_controller);
     set_full_window(internal);
@@ -321,12 +316,10 @@ static bool partial_update(Ssd16xxInternal* internal) {
         return false;
     }
     // Keeps the panel powered, so the next update starts quickly
-    const int64_t t1 = esp_timer_get_time(); // TEMP timing
     start_update(internal, 0x00, 0xDC);
     spi_controller_unlock(internal->spi_controller);
     internal->powered = true;
     wait_busy(internal);
-    LOG_I(TAG, "TEMP partial transfer %lld us, busy %lld us", t1 - t0, esp_timer_get_time() - t1);
     internal->base_valid = !internal->update_failed;
     return internal->base_valid;
 }
@@ -442,7 +435,6 @@ static bool pulse_cleanup_due(const Ssd16xxInternal* internal) {
 // Drives all pixels with a budget once. Returns false when a transfer failed or the panel stayed busy.
 static bool pulse_cycle(Ssd16xxInternal* internal) {
     internal->update_failed = false;
-    const int64_t t0 = esp_timer_get_time(); // TEMP timing
 
     spi_controller_lock(internal->spi_controller);
     if (!internal->waveform_loaded) {
@@ -463,7 +455,6 @@ static bool pulse_cycle(Ssd16xxInternal* internal) {
         spi_controller_unlock(internal->spi_controller);
         return false;
     }
-    const int64_t t1 = esp_timer_get_time(); // TEMP timing
     // Keeps the analog supplies on between pulses
     write_command(internal, 0x22, { static_cast<uint8_t>(internal->powered ? 0x04 : 0xC4) });
     write_command(internal, 0x20);
@@ -482,7 +473,6 @@ static bool pulse_cycle(Ssd16xxInternal* internal) {
     if (internal->update_failed) {
         return false;
     }
-    LOG_I(TAG, "TEMP pulse masks %d transfer %lld us, busy %lld us, pending %u", write_masks, t1 - t0, esp_timer_get_time() - t1, static_cast<unsigned>(internal->pending));
     if (write_masks) {
         internal->masks_dirty = false;
     }
