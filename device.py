@@ -35,8 +35,9 @@ def exit_with_error(message):
     sys.exit(1)
 
 def print_help():
-    print("Usage: python device.py [device_id]\n")
+    print("Usage: python device.py [device_id] [--debug]\n")
     print(f"\t[device_id]            the device identifier (folder name in {DEVICES_DIRECTORY}/)")
+    print("\t--debug                optimize for debugging and enable runtime checks")
 
 def get_properties_file_path(device_id: str):
     return os.path.join(DEVICES_DIRECTORY, device_id, "device.properties")
@@ -224,9 +225,6 @@ def write_flash_variables(output_file, device_properties: dict):
     output_file.write("# Flash\n")
     flash_size_number = flash_size[:-2]
     output_file.write(f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash_size_number}MB=y\n")
-    if flash_size_number == "4":
-        output_file.write("# The firmware doesn't fit in 4MB of flash when it is optimized for debugging\n")
-        output_file.write("CONFIG_COMPILER_OPTIMIZATION_SIZE=y\n")
     flash_mode = get_property_or_default(device_properties, "hardware.flashMode", 'QIO')
     output_file.write(f"CONFIG_FLASHMODE_{flash_mode}=y\n")
     esptool_flash_freq = get_property_or_none(device_properties, "hardware.esptoolFlashFreq")
@@ -298,11 +296,32 @@ def write_spiram_variables(output_file, device_properties: dict):
         # Turns on both of the above
         output_file.write("CONFIG_SPIRAM_XIP_FROM_PSRAM=n\n")
 
+def write_build_variables(output_file, device_properties: dict, debug: bool):
+    output_file.write("# Build\n")
+    if not debug:
+        output_file.write("CONFIG_COMPILER_OPTIMIZATION_SIZE=y\n")
+        return
+    if get_property_or_exit(device_properties, "hardware.flashSize") == "4MB":
+        print_warning("The firmware doesn't fit in 4MB of flash when it is optimized for debugging: it is optimized for size")
+        output_file.write("CONFIG_COMPILER_OPTIMIZATION_SIZE=y\n")
+    else:
+        output_file.write("CONFIG_COMPILER_OPTIMIZATION_DEBUG=y\n")
+    # Detects stack buffer overflows in functions with local arrays
+    output_file.write("CONFIG_COMPILER_STACK_CHECK_MODE_STRONG=y\n")
+    # Detects heap corruption and use after free
+    output_file.write("CONFIG_HEAP_POISONING_COMPREHENSIVE=y\n")
+    # Detects invalid LVGL objects (e.g. deleted ones).
+    # CONFIG_LV_USE_ASSERT_STYLE stays off: it adds a field to lv_style_t, which breaks apps built with the SDK.
+    output_file.write("CONFIG_LV_USE_ASSERT_NULL=y\n")
+    output_file.write("CONFIG_LV_USE_ASSERT_OBJ=y\n")
+
 def write_performance_improvements(output_file, device_properties: dict):
     idf_target = get_property_or_exit(device_properties, "hardware.target").lower()
     if idf_target == "esp32s3":
         output_file.write("# Performance improvement: Fixes glitches in the RGB display driver when rendering new screens/apps\n")
         output_file.write("CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y\n")
+        output_file.write("# Performance improvement: LVGL renders and lays out screens about 30% faster, for 16 kB of internal RAM\n")
+        output_file.write("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y\n")
 
 def write_lvgl_variable_placeholders(output_file):
     output_file.write("# LVGL Placeholder\n")
@@ -511,12 +530,13 @@ def write_custom_sdkconfig(output_file, device_properties: dict):
             escaped_value = value.replace("\"", "\\\"")
             output_file.write(f"{key}={escaped_value}\n")
 
-def write_properties(output_file, device_properties: dict, device_id: str):
+def write_properties(output_file, device_properties: dict, device_id: str, debug: bool = False):
     write_defaults(output_file)
     output_file.write("\n\n")
     write_tactility_variables(output_file, device_properties, device_id)
     write_core_variables(output_file, device_properties)
     write_flash_variables(output_file, device_properties)
+    write_build_variables(output_file, device_properties, debug)
     write_partition_table(output_file, device_properties)
     write_spiram_variables(output_file, device_properties)
     write_performance_improvements(output_file, device_properties)
@@ -570,7 +590,7 @@ def resolve_device_id(device_id: str):
         exit_with_error(f"Ambiguous device identifier '{device_id}', matches: {', '.join(matches)}")
     exit_with_error(f"{device_id} is not a valid device identifier (no exact or partial match found in {DEVICES_DIRECTORY}/)")
 
-def main(device_id: str):
+def main(device_id: str, debug: bool):
     device_id = resolve_device_id(device_id)
     output_file_path = "sdkconfig"
     # Clean build dirs if target changes
@@ -581,14 +601,15 @@ def main(device_id: str):
     if os.path.isfile(output_file_path):
         os.remove(output_file_path)
     with open(output_file_path, "w") as output_file:
-        write_properties(output_file, device_properties, device_id)
-    print(f"Created sdkconfig for {device_id}")
+        write_properties(output_file, device_properties, device_id, debug)
+    print(f"Created {'debug ' if debug else ''}sdkconfig for {device_id}")
 
 if __name__ == "__main__":
     if "--help" in sys.argv:
         print_help()
         sys.exit()
-    if len(sys.argv) < 2:
+    arguments = [argument for argument in sys.argv[1:] if not argument.startswith("--")]
+    if len(arguments) != 1:
         print_help()
         sys.exit()
-    main(sys.argv[1])
+    main(arguments[0], "--debug" in sys.argv)
