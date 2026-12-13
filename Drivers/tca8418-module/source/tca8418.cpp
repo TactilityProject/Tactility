@@ -33,8 +33,8 @@ static constexpr uint8_t KEY_EVENT_ENCODING_WIDTH = 10;
 
 static constexpr uint8_t NO_MODIFIER = 255;
 
-// Worst case per read_key() poll: 16 drained hardware events, each a char key producing a
-// press+release pair.
+// Worst case per read_key() poll: 16 drained hardware events, each a char key producing the
+// release of the held key and its own press.
 static constexpr uint8_t PENDING_CAPACITY = 32;
 
 struct Tca8418PendingEvent {
@@ -47,6 +47,10 @@ struct Tca8418Internal {
     bool sym_pressed;
     bool cap_toggle;
     bool cap_toggle_armed;
+    // The character key that is held down, reported as pressed until it is released so LVGL repeats it
+    bool held;
+    uint8_t held_code;
+    uint32_t held_key;
     Tca8418PendingEvent pending[PENDING_CAPACITY];
     uint8_t pending_head;
     uint8_t pending_count;
@@ -191,12 +195,16 @@ static void handle_key_event(Tca8418Internal* internal, const Tca8418Config* con
     bool is_sym = row == config->sym_row && vcol == config->sym_col;
 
     if (!key_down) {
-        // Release event: only modifier state cares about releases.
         if (is_shift) {
             internal->shift_pressed = false;
         }
         if (is_sym) {
             internal->sym_pressed = false;
+        }
+        // A key that was replaced by a later key is already released
+        if (internal->held && internal->held_code == code) {
+            push_pending(internal, internal->held_key, false);
+            internal->held = false;
         }
     } else {
         if (is_shift) {
@@ -219,10 +227,15 @@ static void handle_key_event(Tca8418Internal* internal, const Tca8418Config* con
                 LOG_D(TAG, "key index=%u value=0x%08X ('%c')", index, static_cast<unsigned int>(chr),
                       (chr >= 0x20 && chr < 0x7F) ? static_cast<char>(chr) : '?');
 
-                // LVGL only registers a key on a RELEASED->PRESSED edge, so every keystroke is
-                // queued as an immediate press+release pair.
+                // LVGL only registers a key on a RELEASED->PRESSED edge, so a key that is still
+                // held is released first
+                if (internal->held) {
+                    push_pending(internal, internal->held_key, false);
+                }
                 push_pending(internal, chr, true);
-                push_pending(internal, chr, false);
+                internal->held = true;
+                internal->held_code = code;
+                internal->held_key = chr;
             }
         }
 
@@ -263,8 +276,8 @@ static error_t tca8418_read_key(Device* device, KeyboardKeyData* data) {
         data->pressed = event.pressed;
         data->continue_reading = internal->pending_count > 0;
     } else {
-        data->key = 0;
-        data->pressed = false;
+        data->key = internal->held ? internal->held_key : 0;
+        data->pressed = internal->held;
         data->continue_reading = false;
     }
     return ERROR_NONE;
