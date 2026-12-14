@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <drivers/thinknode_m9_keyboard.h>
 
+#include <app/manager.h>
+#include <app/start.h>
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/drivers/keyboard.h>
+#include <tactility/file_ops.h>
 
 #include <cstdlib>
 
@@ -20,7 +23,9 @@ static constexpr uint16_t LONG_PRESS_MS = 700;
 static constexpr uint8_t CODE_NONE = 0x00;
 static constexpr uint8_t CODE_BACKSPACE = 0x08;
 static constexpr uint8_t CODE_ENTER = 0x0D;
+static constexpr uint8_t CODE_CHAT = 0x81;
 static constexpr uint8_t CODE_HOME = 0x82;
+static constexpr uint8_t CODE_MAPS = 0x85;
 static constexpr uint8_t CODE_BACKSPACE_LONG = 0x89;
 static constexpr uint8_t CODE_LEFT = 0xB4;
 static constexpr uint8_t CODE_UP = 0xB5;
@@ -55,6 +60,41 @@ static uint32_t to_codepoint(uint8_t code) {
             return (code >= 0x20 && code < 0x7F) ? code : 0;
     }
 }
+
+// region Shortcut keys
+
+static constexpr const char* APP_ID_MESH = "tactility.mesh";
+static constexpr const char* APP_ID_MAPS = "tactility.maps";
+
+/** Runs on the file operations task, as starting an app can load it from a file */
+static void start_app_if_not_running(void* context) {
+    const auto* app_id = static_cast<const char*>(context);
+    if (app_manager_is_running(app_id)) {
+        return;
+    }
+    // Fails when the app isn't installed
+    AppStartContext start_context;
+    if (app_start_context_from_id(app_id, &start_context) == ERROR_NONE) {
+        AppInstanceId instance_id = 0;
+        app_start_with_context(&start_context, &instance_id);
+    }
+}
+
+/** @return true when the code is a shortcut key, which starts its app */
+static bool handle_shortcut(uint8_t code) {
+    const char* app_id = nullptr;
+    if (code == CODE_CHAT) {
+        app_id = APP_ID_MESH;
+    } else if (code == CODE_MAPS) {
+        app_id = APP_ID_MAPS;
+    } else {
+        return false;
+    }
+    file_ops_queue(start_app_if_not_running, const_cast<char*>(app_id), nullptr);
+    return true;
+}
+
+// endregion
 
 // region Driver lifecycle
 
@@ -108,7 +148,7 @@ static error_t read_key(Device* device, KeyboardKeyData* data) {
     if (i2c_controller_read_register(device_get_parent(device), GET_CONFIG(device)->address, REGISTER_KEY, &code, 1, I2C_TIMEOUT) != ERROR_NONE) {
         return ERROR_RESOURCE;
     }
-    if (code == CODE_NONE || code == CODE_INVALID) {
+    if (code == CODE_NONE || code == CODE_INVALID || handle_shortcut(code)) {
         return ERROR_NONE;
     }
 
