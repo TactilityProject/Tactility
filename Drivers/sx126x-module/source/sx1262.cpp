@@ -109,6 +109,20 @@ static error_t acquire_and_drive_pin(const struct GpioPinSpec& spec, const char*
     return ERROR_NONE;
 }
 
+/**
+ * The chip select of the parent SPI controller, which owns it. The RadioLib HAL drives it directly,
+ * so it must be an SoC GPIO, on the controller of the reset line.
+ */
+static bool get_native_cs_pin(Device* device, gpio_num_t* pin_cs) {
+    struct GpioPinSpec cs_pin_spec = {};
+    if (esp32_spi_get_cs_pin(device, &cs_pin_spec) != ERROR_NONE ||
+        cs_pin_spec.gpio_controller != GET_CONFIG(device)->pin_reset.gpio_controller) {
+        return false;
+    }
+    *pin_cs = static_cast<gpio_num_t>(cs_pin_spec.pin);
+    return true;
+}
+
 static void set_pin_active(GpioDescriptor* descriptor, bool active) {
     if (descriptor != nullptr) {
         gpio_descriptor_set_level(descriptor, active);
@@ -143,17 +157,10 @@ static bool wait_until_ready(GpioDescriptor* busy) {
 }
 
 /** Read the version string register through a temporary SPI device, as RadioLib does when it looks for the chip */
-static bool read_version_string(Device* device, char* version) {
+static bool read_version_string(Device* device, gpio_num_t pin_cs, char* version) {
     auto* parent = device_get_parent(device);
     auto* config = GET_CONFIG(device);
     auto* spi_config = static_cast<const Esp32SpiConfig*>(parent->config);
-
-    struct GpioPinSpec cs_pin_spec;
-    if (esp32_spi_get_cs_pin(device, &cs_pin_spec) != ERROR_NONE) {
-        return false;
-    }
-    const auto pin_cs = static_cast<gpio_num_t>(cs_pin_spec.pin);
-    gpio_set_direction(pin_cs, GPIO_MODE_OUTPUT);
     gpio_set_level(pin_cs, 1);
 
     spi_device_interface_config_t device_config = {};
@@ -219,6 +226,10 @@ static error_t detect_chip(Device* device) {
     }
 
     auto* config = GET_CONFIG(device);
+    gpio_num_t pin_cs = GPIO_NUM_NC;
+    if (!get_native_cs_pin(device, &pin_cs)) {
+        return ERROR_NOT_FOUND;
+    }
     Sx1262Internal pins;
     pins.pin_reset = acquire_probe_pin(config->pin_reset, GPIO_FLAG_DIRECTION_OUTPUT);
     pins.pin_busy = acquire_probe_pin(config->pin_busy, GPIO_FLAG_DIRECTION_INPUT);
@@ -244,7 +255,7 @@ static error_t detect_chip(Device* device) {
         gpio_descriptor_set_level(pins.pin_reset, true);
 
         char version[SX126X_VERSION_STRING_LENGTH] = {};
-        found = wait_until_ready(pins.pin_busy) && read_version_string(device, version) && strncmp(version, "SX126", 5) == 0;
+        found = wait_until_ready(pins.pin_busy) && read_version_string(device, pin_cs, version) && strncmp(version, "SX126", 5) == 0;
 
         // A found module stays powered: switching it off right before the device starts can leave it
         // without a clean power-on reset
@@ -302,6 +313,26 @@ static error_t start(Device* device) {
     auto* data = tt::newObject<Sx1262Internal>();
     if (data == nullptr) return ERROR_OUT_OF_MEMORY;
 
+    // Powers the module down, as the probe leaves a found module powered
+    const auto fail = [data](error_t error) {
+        set_pin_active(data->pin_enable, false);
+        set_pin_active(data->pin_antenna_select, false);
+        data->release_pins();
+        tt::deleteObject(data);
+        return error;
+    };
+
+    if (acquire_and_drive_pin(config->pin_antenna_select, "pin-antenna-select", true, &data->pin_antenna_select) != ERROR_NONE ||
+        acquire_and_drive_pin(config->pin_enable, "pin-enable", true, &data->pin_enable) != ERROR_NONE) {
+        return fail(ERROR_RESOURCE);
+    }
+
+    gpio_num_t pin_cs = GPIO_NUM_NC;
+    if (!get_native_cs_pin(device, &pin_cs)) {
+        LOG_E(TAG, "The chip select of the parent SPI controller must be an SoC GPIO");
+        return fail(ERROR_RESOURCE);
+    }
+
     gpio_num_t pin_reset = GPIO_NUM_NC;
     gpio_num_t pin_busy = GPIO_NUM_NC;
     gpio_num_t pin_dio1 = GPIO_NUM_NC;
@@ -313,39 +344,20 @@ static error_t start(Device* device) {
     data->pin_dio1 = acquire_native_pin(config->pin_dio1, "pin-dio1", GPIO_FLAG_DIRECTION_INPUT, &pin_dio1);
 
     if (data->pin_reset == nullptr || data->pin_busy == nullptr || data->pin_dio1 == nullptr) {
-        data->release_pins();
-        tt::deleteObject(data);
-        return ERROR_RESOURCE;
+        return fail(ERROR_RESOURCE);
     }
 
     gpio_num_t pin_rx_enable = GPIO_NUM_NC;
     if (config->pin_rx_enable.gpio_controller != nullptr) {
         data->pin_rx_enable = acquire_native_pin(config->pin_rx_enable, "pin-rx-enable", GPIO_FLAG_DIRECTION_OUTPUT, &pin_rx_enable);
         if (data->pin_rx_enable == nullptr) {
-            data->release_pins();
-            tt::deleteObject(data);
-            return ERROR_RESOURCE;
+            return fail(ERROR_RESOURCE);
         }
-    }
-
-    if (acquire_and_drive_pin(config->pin_antenna_select, "pin-antenna-select", true, &data->pin_antenna_select) != ERROR_NONE ||
-        acquire_and_drive_pin(config->pin_enable, "pin-enable", true, &data->pin_enable) != ERROR_NONE) {
-        data->release_pins();
-        tt::deleteObject(data);
-        return ERROR_RESOURCE;
     }
 
     // Give the supply rail time to settle before poking the chip
     if (data->pin_enable != nullptr) {
         delay_millis(10);
-    }
-
-    struct GpioPinSpec cs_pin_spec;
-    if (esp32_spi_get_cs_pin(device, &cs_pin_spec) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to get CS pin from parent SPI controller");
-        data->release_pins();
-        tt::deleteObject(data);
-        return ERROR_RESOURCE;
     }
 
     auto* spi_config = static_cast<const Esp32SpiConfig*>(parent->config);
@@ -356,7 +368,7 @@ static error_t start(Device* device) {
         .spi_controller = parent,
         .spi_host = spi_config->host,
         .spi_frequency_hz = (int)config->spi_frequency_khz * 1000,
-        .pin_cs = static_cast<gpio_num_t>(cs_pin_spec.pin),
+        .pin_cs = pin_cs,
         .pin_reset = pin_reset,
         .pin_busy = pin_busy,
         .dio1 = data->pin_dio1,
@@ -382,9 +394,7 @@ static error_t start(Device* device) {
 
     data->radio = tt::newObject<Sx1262Radio>(settings);
     if (data->radio == nullptr) {
-        data->release_pins();
-        tt::deleteObject(data);
-        return ERROR_OUT_OF_MEMORY;
+        return fail(ERROR_OUT_OF_MEMORY);
     }
 
     // Cheap GPIO-only sanity check that a live chip answers on these pins,
@@ -392,11 +402,7 @@ static error_t start(Device* device) {
     // surfacing later as an opaque RadioLib error on the radio thread.
     if (data->radio->probe() != ERROR_NONE) {
         tt::deleteObject(data->radio);
-        set_pin_active(data->pin_enable, false);
-        set_pin_active(data->pin_antenna_select, false);
-        data->release_pins();
-        tt::deleteObject(data);
-        return ERROR_RESOURCE;
+        return fail(ERROR_RESOURCE);
     }
 
     device_set_driver_data(device, data);

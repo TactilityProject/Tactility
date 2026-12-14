@@ -1,0 +1,10 @@
+description: >
+  Elecrow ThinkNode M9 keyboard, scanned by an ESP32-S2 coprocessor that is an I2C slave.
+  The code of the last pressed key is read from register 0x01.
+  The address tells the board version: 0x6C for V1.0, 0x6D for V2.0 and later.
+
+include: ["i2c-device.yaml"]
+
+compatible: "elecrow,thinknode-m9-keyboard"
+
+bus: i2c
