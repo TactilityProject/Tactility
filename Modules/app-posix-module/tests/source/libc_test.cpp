@@ -7,6 +7,7 @@
 #include <app/io.h>
 #include <app/loader.h>
 #include <app/manager.h>
+#include <app/resources.h>
 #include <app/scheduler.h>
 #include <app/signal.h>
 #include <app/start.h>
@@ -15,6 +16,7 @@
 #include <service/manager.h>
 
 #include <tactility/delay.h>
+#include <tactility/freertos/task.h>
 #include <tactility/paths.h>
 
 #include <dirent.h>
@@ -242,6 +244,35 @@ int32_t isig_app_main(int, char*[]) {
     return 0;
 }
 
+std::atomic<bool> g_worker_entered { false };
+std::atomic<int> g_worker_raise_result { -2 };
+std::atomic<bool> g_worker_done { false };
+std::atomic<bool> g_raise_main_survived { false };
+
+void raising_worker_main(void* context) {
+    const auto app_instance_id = static_cast<AppInstanceId>(reinterpret_cast<uintptr_t>(context));
+    g_worker_entered.store(app_resources_enter_task(app_instance_id), std::memory_order_release);
+    g_worker_raise_result.store(raise(SIGINT), std::memory_order_release);
+    g_worker_done.store(true, std::memory_order_release);
+    app_resources_untrack_task(xTaskGetCurrentTaskHandle());
+    vTaskDelete(nullptr);
+}
+
+int32_t worker_raise_app_main(int, char*[]) {
+    void* context = reinterpret_cast<void*>(static_cast<uintptr_t>(app_resources_current_app()));
+    TaskHandle_t handle = nullptr;
+    if (xTaskCreate(raising_worker_main, "raise_worker", 4096, context, 1, &handle) != pdPASS) {
+        return 1;
+    }
+    while (!g_worker_done.load(std::memory_order_acquire)) {
+        delay_millis(10);
+    }
+    // The signal that the worker raised ends the app at its main task's next libc call
+    usleep(1000);
+    g_raise_main_survived.store(true, std::memory_order_release);
+    return 0;
+}
+
 // Set by the app below: whether a relative path opened by code built into the simulator resolved against the process's cwd
 std::atomic<int> g_builtin_relative_open { -1 };
 const char* g_builtin_relative_path = nullptr;
@@ -311,6 +342,20 @@ TEST_CASE("ISIG is on by default until an app clears it, and raise() signals onl
     AppStream child_stdin {};
     AppStreamBinding binding { STDIN_FILENO, &child_stdin, storage, sizeof(storage), &event_group, {}, -1 };
     AppInstanceId child_id = 0;
+    // Runs on every exit path, as the child would use the stream and event group after they're destroyed
+    struct Teardown {
+        AppInstanceId& child_id;
+        AppStream& child_stdin;
+        TaskEventGroup& event_group;
+        ~Teardown() {
+            if (child_id != 0) {
+                app_manager_stop(child_id);
+            }
+            app_stream_unsubscribe(&child_stdin);
+            task_event_group_destruct(&event_group);
+            app_manager_remove("test.libc.isig");
+        }
+    } teardown { child_id, child_stdin, event_group };
     AppStartContext context;
     REQUIRE_EQ(app_start_context_from_id("test.libc.isig", &context), ERROR_NONE);
     app_start_context_set_streams(&context, &binding, 1);
@@ -328,10 +373,29 @@ TEST_CASE("ISIG is on by default until an app clears it, and raise() signals onl
     CHECK_EQ(g_raise_result.load(std::memory_order_acquire), 0);
     CHECK(g_raise_handled.load(std::memory_order_acquire));
     CHECK_FALSE(app_signal_is_isig_set(child_id));
+}
 
-    app_stream_unsubscribe(&child_stdin);
-    task_event_group_destruct(&event_group);
-    app_manager_remove("test.libc.isig");
+TEST_CASE("raise() on a task that an app created leaves a terminating signal for the app's main task") {
+    ensure_memory_loader_registered();
+    g_worker_entered.store(false, std::memory_order_relaxed);
+    g_worker_raise_result.store(-2, std::memory_order_relaxed);
+    g_worker_done.store(false, std::memory_order_relaxed);
+    g_raise_main_survived.store(false, std::memory_order_relaxed);
+
+    AppManifest manifest { "test.libc.worker_raise", "WorkerRaise", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(worker_raise_app_main) }, APP_MANIFEST_FLAG_CLEANUP };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+
+    AppInstanceId instance_id = 0;
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.libc.worker_raise", &context), ERROR_NONE);
+    REQUIRE_EQ(app_start_with_context(&context, &instance_id), ERROR_NONE);
+    REQUIRE(wait_for_state(instance_id, APP_INSTANCE_STATE_STOPPED, 2000));
+
+    CHECK(g_worker_entered.load(std::memory_order_acquire));
+    CHECK_EQ(g_worker_raise_result.load(std::memory_order_acquire), 0);
+    CHECK_FALSE(g_raise_main_survived.load(std::memory_order_acquire));
+
+    app_manager_remove("test.libc.worker_raise");
 }
 
 TEST_CASE("signal() in an app records handlers per app instance, and kill() never reaches the process") {

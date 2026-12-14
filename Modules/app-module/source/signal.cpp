@@ -5,6 +5,7 @@
 #include <app/manager.h>
 #include <app/private/event.h>
 #include <app/private/ledger.h>
+#include <app/private/scheduler.h>
 #include <app/scheduler.h>
 
 #include <signal.h>
@@ -34,6 +35,23 @@ bool is_ignored(AppLibcSignalHandler handler, int sig) {
         return true;
     }
     return handler == SIG_DFL && is_ignored_by_default(sig);
+}
+
+/**
+ * @return the lowest pending signal that the calling task can deliver, or 0 for none.
+ * Only the app's main task can end the app, so other tasks leave signals with a terminating default action pending.
+ */
+int find_deliverable_signal(const AppInstanceRecord& record, bool is_main_task) {
+    uint32_t pending = record.pending_signals;
+    while (pending != 0) {
+        const int sig = __builtin_ctz(pending);
+        const AppLibcSignalHandler handler = record.signal_handlers[sig];
+        if (is_main_task || handler != SIG_DFL || is_ignored(handler, sig)) {
+            return sig;
+        }
+        pending &= ~(1u << sig);
+    }
+    return 0;
 }
 
 } // namespace
@@ -95,7 +113,7 @@ bool app_signal_is_pending(void) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     auto iterator = ledger.instances.find(app_instance_id);
-    const bool pending = iterator != ledger.instances.end() && iterator->second.pending_signals != 0;
+    const bool pending = iterator != ledger.instances.end() && find_deliverable_signal(iterator->second, app_scheduler_is_main_task()) != 0;
     mutex_unlock(&ledger.mutex);
     return pending;
 }
@@ -105,16 +123,17 @@ void app_signal_deliver_pending(void) {
     if (app_instance_id == 0) {
         return;
     }
+    const bool is_main_task = app_scheduler_is_main_task();
     auto& ledger = app_ledger();
     while (true) {
         mutex_lock(&ledger.mutex);
         auto iterator = ledger.instances.find(app_instance_id);
-        if (iterator == ledger.instances.end() || iterator->second.pending_signals == 0) {
+        const int sig = iterator != ledger.instances.end() ? find_deliverable_signal(iterator->second, is_main_task) : 0;
+        if (sig == 0) {
             mutex_unlock(&ledger.mutex);
             return;
         }
         AppInstanceRecord& record = iterator->second;
-        const int sig = __builtin_ctz(record.pending_signals);
         record.pending_signals &= ~(1u << sig);
         // Read at delivery rather than when sent, as the app may have changed it since
         const AppLibcSignalHandler handler = record.signal_handlers[sig];
