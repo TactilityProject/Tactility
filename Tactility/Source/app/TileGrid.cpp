@@ -83,6 +83,7 @@ void addTileGridItems(lv_obj_t* grid, const std::vector<TileGridItem>& items) {
             .image_recolor = item.imageRecolor,
             .user_data = nullptr,
             .checked = false,
+            .warning = item.warning,
         };
         lvgl_tile_grid_add_item(grid, &gridItem);
     }

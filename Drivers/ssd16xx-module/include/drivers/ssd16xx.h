@@ -24,6 +24,8 @@ struct Ssd16xxConfig {
     const char* panel_type;
     /** Display rotation, 0 = 0 degrees, 1 = 90, 2 = 180, 3 = 270 degrees counter-clockwise */
     uint8_t rotation;
+    /** Refresh mode, see the binding's refresh-mode */
+    const char* refresh_mode;
 };
 
 #ifdef __cplusplus

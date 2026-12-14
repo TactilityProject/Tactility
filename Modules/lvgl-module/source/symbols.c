@@ -136,8 +136,10 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_variants),
     DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_file_variants),
     DEFINE_MODULE_SYMBOL(lvgl_svg_round_corners),
+    DEFINE_MODULE_SYMBOL(lvgl_svg_desaturate),
     // lvgl_badge
     DEFINE_MODULE_SYMBOL(lvgl_badge_create),
+    DEFINE_MODULE_SYMBOL(lvgl_warning_badge_create),
     // lvgl_focus_container
     DEFINE_MODULE_SYMBOL(lvgl_focus_container_create),
     // lvgl_page_indicator

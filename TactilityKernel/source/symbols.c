@@ -369,6 +369,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(POINTER_TYPE),
     // drivers/power_controller
     DEFINE_MODULE_SYMBOL(power_controller_supports),
+    DEFINE_MODULE_SYMBOL(power_controller_get_wake_sources),
+    DEFINE_MODULE_SYMBOL(power_controller_get_wake_cause),
     DEFINE_MODULE_SYMBOL(power_controller_request),
     DEFINE_MODULE_SYMBOL(POWER_CONTROLLER_TYPE),
     // drivers/power_supply
@@ -554,7 +556,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(safe_mode_is_active),
     // power
     DEFINE_MODULE_SYMBOL(power_is_supported),
+    DEFINE_MODULE_SYMBOL(power_is_supported_with_wake_time),
     DEFINE_MODULE_SYMBOL(power_request),
+    DEFINE_MODULE_SYMBOL(power_get_wake_cause),
     // system_restart
     DEFINE_MODULE_SYMBOL(system_restart_set_function),
     DEFINE_MODULE_SYMBOL(system_restart_is_supported),

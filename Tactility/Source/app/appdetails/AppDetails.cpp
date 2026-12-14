@@ -159,6 +159,8 @@ struct State {
     bool builtIn = true;
     InstalledPackage package;
     bool compatible = true;
+    /** Only the SDK version doesn't match, which an update of the app fixes */
+    bool needsUpdate = false;
     ::std::vector<Row> storage;
     ::std::vector<Row> compatibility;
     ::std::vector<Row> about;
@@ -227,6 +229,11 @@ void addPackageDetails(State& state, const char* installPath) {
 
     state.version = i18n::format(tr("Version {}"), { package->version_name });
     state.compatible = app_package_manifest_is_compatible(package);
+    if (!state.compatible) {
+        PackageManifest withoutSdk = *package;
+        withoutSdk.target_sdk[0] = '\0';
+        state.needsUpdate = app_package_manifest_is_compatible(&withoutSdk);
+    }
     state.compatibility.push_back({ tr("Built for SDK"), package->target_sdk[0] == '\0' ? tr("Unknown") : package->target_sdk, !isRequirementMet(*package, 1) });
     if (package->requires_device_id[0] != '\0') {
         state.compatibility.push_back({ tr("Devices"), listOrAll(package->requires_device_id), !isRequirementMet(*package, 2) });
@@ -466,7 +473,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_column(actions, spacing, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(actions, spacing, LV_STATE_DEFAULT);
 
-    if (state.compatible) {
+    if (state.compatible || state.needsUpdate) {
         auto* open = lvgl_icon_button_create_variant(actions, LVGL_ICON_BUTTON_FILLED);
         lv_obj_add_event_cb(open, onOpenPressed, LV_EVENT_SHORT_CLICKED, ctx);
         lv_label_set_text(lv_label_create(open), tr("Open"));
@@ -488,7 +495,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lvgl_grid_navigation_add(actions);
 
     if (!state.compatible) {
-        auto* warning = createLabel(content, tr("Not compatible with this device"), FONT_SIZE_DEFAULT);
+        const char* text = state.needsUpdate ? tr("This app needs an update to work with this firmware. Update it in App Hub.") : tr("Not compatible with this device");
+        auto* warning = createLabel(content, text, FONT_SIZE_DEFAULT);
         lv_obj_set_width(warning, LV_PCT(100));
         lv_label_set_long_mode(warning, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(warning, lv_palette_main(LV_PALETTE_RED), LV_STATE_DEFAULT);

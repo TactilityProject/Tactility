@@ -45,9 +45,16 @@ error_t request(Device*, PowerAction action, uint32_t wake_after_ms) {
     }
 }
 
+/** The host wakes only on its own wake sources */
+uint32_t get_wake_sources(Device*, PowerAction) {
+    return POWER_WAKE_SOURCE_OTHER;
+}
+
 const PowerControllerApi linux_power_api = {
     .supports = supports,
     .request = request,
+    .get_wake_sources = get_wake_sources,
+    .get_wake_cause = nullptr,
 };
 
 } // namespace

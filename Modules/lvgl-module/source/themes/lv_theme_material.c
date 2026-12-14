@@ -17,6 +17,7 @@ extern const lv_obj_class_t lvgl_card_class;
 extern const lv_obj_class_t lvgl_focus_container_class;
 extern const lv_obj_class_t lvgl_chip_class;
 extern const lv_obj_class_t lvgl_badge_class;
+extern const lv_obj_class_t lvgl_warning_badge_class;
 extern const lv_obj_class_t lvgl_page_indicator_class;
 extern const lv_obj_class_t lvgl_page_indicator_dot_class;
 extern const lv_obj_class_t lvgl_step_indicator_class;
@@ -165,6 +166,8 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define STEP_INDICATOR_GAP STEP_INDICATOR_MARGIN
 #define BADGE_COLOR COLOR_SECONDARY
 #define BADGE_SIZE (4 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 4) * theme->config.size) / 100))
+#define WARNING_BADGE_COLOR STATUSLINE_WARNING_COLOR
+#define WARNING_BADGE_MARK_COLOR NEUTRAL_10
 #define SCROLLBAR_COLOR COLOR_OUTLINE
 #define SCROLLBAR_OPACITY (LV_OPA_40)
 #define SCROLLBAR_SCROLLED_OPACITY (LV_OPA_70)
@@ -394,6 +397,7 @@ typedef struct {
     lv_style_t step_indicator_segment;
     lv_style_t step_indicator_segment_finished;
     lv_style_t badge;
+    lv_style_t warning_badge;
     lv_style_t chip;
     lv_style_t chip_selected;
 #if LV_USE_BUTTON
@@ -869,6 +873,10 @@ static void style_init(my_theme_t * theme)
     lv_style_set_radius(&theme->styles.badge, LV_RADIUS_CIRCLE);
     lv_style_set_bg_color(&theme->styles.badge, BADGE_COLOR);
     lv_style_set_bg_opa(&theme->styles.badge, LV_OPA_COVER);
+
+    style_init_reset(&theme->styles.warning_badge);
+    lv_style_set_bg_color(&theme->styles.warning_badge, WARNING_BADGE_COLOR);
+    lv_style_set_text_color(&theme->styles.warning_badge, WARNING_BADGE_MARK_COLOR);
 
     style_init_reset(&theme->styles.chip);
     lv_style_set_bg_opa(&theme->styles.chip, LV_OPA_TRANSP);
@@ -2099,6 +2107,11 @@ static void theme_apply(lv_theme_t * th, lv_obj_t * obj)
     if(lv_obj_check_type(obj, &lvgl_badge_class)) {
         /* badge */
         lv_obj_add_style(obj, &theme->styles.badge, 0);
+        return;
+    }
+    if(lv_obj_check_type(obj, &lvgl_warning_badge_class)) {
+        /* warning_badge */
+        lv_obj_add_style(obj, &theme->styles.warning_badge, 0);
         return;
     }
 #if LV_USE_IMAGE

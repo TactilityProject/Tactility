@@ -73,9 +73,10 @@
 			pin-reset = <&gpio0 12 GPIO_FLAG_NONE>;
 			pin-busy = <&gpio0 14 GPIO_FLAG_NONE>;
 			pin-cs = <&gpio0 6 GPIO_FLAG_NONE>;
-			clock-speed-hz = <4000000>;
+			clock-speed-hz = <10000000>;
 			panel-type = "gdey029t71h";
 			rotation = <1>;
+			refresh-mode = "pulse";
 		};
 	};
 

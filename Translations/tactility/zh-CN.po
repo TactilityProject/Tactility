@@ -3,11 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh-CN\n"
 
+msgid "Amber"
+msgstr "琥珀色"
+
 msgid "Approximate"
 msgstr "大致"
 
 msgid "Auto-connect"
 msgstr "自动连接"
+
+msgid "Black"
+msgstr "黑色"
 
 msgid "Brightness"
 msgstr "亮度"
@@ -29,6 +35,12 @@ msgstr "连接"
 
 msgid "Custom"
 msgstr "自定义"
+
+msgid "Cyan"
+msgstr "青色"
+
+msgid "Dark grey"
+msgstr "深灰色"
 
 msgid "Disabled"
 msgstr "已停用"
@@ -54,11 +66,20 @@ msgstr "找不到文件"
 msgid "Forget"
 msgstr "忘记"
 
+msgid "Green"
+msgstr "绿色"
+
+msgid "Grey"
+msgstr "灰色"
+
 msgid "Insert SD card and reboot."
 msgstr "请插入 SD 卡并重启。"
 
 msgid "Language"
 msgstr "语言"
+
+msgid "Light grey"
+msgstr "浅灰色"
 
 msgid "Loading..."
 msgstr "正在加载…"
@@ -68,6 +89,9 @@ msgstr "Mesh"
 
 msgid "Mode"
 msgstr "模式"
+
+msgid "Navy"
+msgstr "海军蓝"
 
 msgid "Never"
 msgstr "从不"
@@ -149,6 +173,9 @@ msgstr "触摸屏幕重启"
 
 msgid "Touch the screen to return to the OS"
 msgstr "触摸屏幕返回系统"
+
+msgid "White"
+msgstr "白色"
 
 msgid "Yes"
 msgstr "是"

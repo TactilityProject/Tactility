@@ -85,6 +85,12 @@ lv_draw_buf_t* lvgl_svg_rasterize_file_variants(
  */
 void lvgl_svg_round_corners(lv_draw_buf_t* draw_buf, uint32_t radius);
 
+/**
+ * Turns the pixels of an ARGB8888 draw buffer into shades of grey, keeping their alpha.
+ * @param[in] draw_buf a square or rectangular ARGB8888 draw buffer
+ */
+void lvgl_svg_desaturate(lv_draw_buf_t* draw_buf);
+
 #ifdef __cplusplus
 }
 #endif

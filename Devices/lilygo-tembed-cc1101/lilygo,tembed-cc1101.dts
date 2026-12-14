@@ -168,7 +168,7 @@
 		short-press-code = <BUTTON_KEY_POWER>;
 	};
 
-	sleep {
+	sleep0 {
 		compatible = "espressif,esp32-sleep";
 		wakeup-gpios = <&gpio0 6 WAKEUP_BUTTON_FLAGS>;
 	};

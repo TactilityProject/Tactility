@@ -3,11 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: ko-KR\n"
 
+msgid "Amber"
+msgstr "호박색"
+
 msgid "Approximate"
 msgstr "대략"
 
 msgid "Auto-connect"
 msgstr "자동 연결"
+
+msgid "Black"
+msgstr "검은색"
 
 msgid "Brightness"
 msgstr "밝기"
@@ -29,6 +35,12 @@ msgstr "연결"
 
 msgid "Custom"
 msgstr "사용자 지정"
+
+msgid "Cyan"
+msgstr "청록색"
+
+msgid "Dark grey"
+msgstr "어두운 회색"
 
 msgid "Disabled"
 msgstr "사용 안 함"
@@ -54,11 +66,20 @@ msgstr "파일을 찾을 수 없습니다"
 msgid "Forget"
 msgstr "삭제"
 
+msgid "Green"
+msgstr "녹색"
+
+msgid "Grey"
+msgstr "회색"
+
 msgid "Insert SD card and reboot."
 msgstr "SD 카드를 넣고 재부팅하세요."
 
 msgid "Language"
 msgstr "언어"
+
+msgid "Light grey"
+msgstr "밝은 회색"
 
 msgid "Loading..."
 msgstr "불러오는 중..."
@@ -68,6 +89,9 @@ msgstr "메시"
 
 msgid "Mode"
 msgstr "모드"
+
+msgid "Navy"
+msgstr "남색"
 
 msgid "Never"
 msgstr "안 함"
@@ -149,6 +173,9 @@ msgstr "화면을 터치하여 재부팅"
 
 msgid "Touch the screen to return to the OS"
 msgstr "화면을 터치하여 OS로 돌아가기"
+
+msgid "White"
+msgstr "흰색"
 
 msgid "Yes"
 msgstr "예"

@@ -23,12 +23,27 @@ std::atomic<bool> request_in_progress { false };
 struct DeviceList {
     const DeviceType* type;
     PowerAction action;
+    uint32_t wake_after_ms;
     std::vector<Device*> devices;
 };
 
+bool is_sleep(PowerAction action) {
+    return action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP || action == POWER_ACTION_DEEP_SLEEP;
+}
+
+/** A sleep needs a timer to end after a time, and another wake source to end without one */
+bool can_wake(Device* device, PowerAction action, uint32_t wake_after_ms) {
+    const uint32_t sources = power_controller_get_wake_sources(device, action);
+    if (wake_after_ms != 0) {
+        return (sources & POWER_WAKE_SOURCE_TIMER) != 0;
+    }
+    return (sources & ~static_cast<uint32_t>(POWER_WAKE_SOURCE_TIMER)) != 0;
+}
+
 bool supports_action(const DeviceList& list, Device* device) {
     if (list.type == &POWER_CONTROLLER_TYPE) {
-        return power_controller_supports(device, list.action);
+        return power_controller_supports(device, list.action) &&
+            (!is_sleep(list.action) || can_wake(device, list.action, list.wake_after_ms));
     }
     if (list.type == &POWER_SUPPLY_TYPE) {
         // Calls through the api, as power_supply_supports_power_off() is deprecated
@@ -37,16 +52,21 @@ bool supports_action(const DeviceList& list, Device* device) {
     return true;
 }
 
-/** Takes a reference to every device of the type while the device list is locked, then keeps the ready ones that support the action */
-void collect_devices(DeviceList& list) {
-    std::vector<Device*> candidates;
-    device_for_each_of_type(list.type, &candidates, [](Device* device, void* context) {
+/** Takes a reference to every device of the type while the device list is locked */
+std::vector<Device*> get_devices(const DeviceType* type) {
+    std::vector<Device*> devices;
+    device_for_each_of_type(type, &devices, [](Device* device, void* context) {
         if (device_get(device) == ERROR_NONE) {
             static_cast<std::vector<Device*>*>(context)->push_back(device);
         }
         return true;
     });
-    for (auto* device : candidates) {
+    return devices;
+}
+
+/** Keeps the ready devices of the type that support the action */
+void collect_devices(DeviceList& list) {
+    for (auto* device : get_devices(list.type)) {
         if (device_is_ready(device) && supports_action(list, device)) {
             list.devices.push_back(device);
         } else {
@@ -74,16 +94,16 @@ const DeviceType* get_fallback_type(PowerAction action) {
     }
 }
 
-DeviceList collect(const DeviceType* type, PowerAction action) {
-    DeviceList list { .type = type, .action = action, .devices = {} };
+DeviceList collect(const DeviceType* type, PowerAction action, uint32_t wake_after_ms) {
+    DeviceList list { .type = type, .action = action, .wake_after_ms = wake_after_ms, .devices = {} };
     if (type != nullptr) {
         collect_devices(list);
     }
     return list;
 }
 
-bool has_devices(const DeviceType* type, PowerAction action) {
-    auto list = collect(type, action);
+bool has_devices(const DeviceType* type, PowerAction action, uint32_t wake_after_ms) {
+    auto list = collect(type, action, wake_after_ms);
     const bool found = !list.devices.empty();
     release_devices(list);
     return found;
@@ -115,8 +135,8 @@ error_t request_with_devices(const DeviceList& list, uint32_t wake_after_ms) {
     return result;
 }
 
-error_t emit(SystemEventType type, PowerAction action) {
-    const PowerEvent event { .action = action };
+error_t emit(SystemEventType type, PowerAction action, PowerWakeCause wake_cause = POWER_WAKE_CAUSE_NONE) {
+    const PowerEvent event { .action = action, .wake_cause = wake_cause };
     return system_event_emit(type, &event, sizeof(event));
 }
 
@@ -140,11 +160,26 @@ error_t emit_prepare(PowerAction action) {
     return error;
 }
 
-error_t perform(PowerAction action, uint32_t wake_after_ms) {
-    auto controllers = collect(&POWER_CONTROLLER_TYPE, action);
-    // Sleep controllers can't wake on a timer
+PowerWakeCause get_wake_cause() {
+    PowerWakeCause cause = POWER_WAKE_CAUSE_NONE;
+    for (auto* device : get_devices(&POWER_CONTROLLER_TYPE)) {
+        if (cause == POWER_WAKE_CAUSE_NONE && device_is_ready(device)) {
+            cause = power_controller_get_wake_cause(device);
+        }
+        device_put(device);
+    }
+    return cause;
+}
+
+/** Sleep controllers can't wake on a timer */
+const DeviceType* get_fallback_type(PowerAction action, uint32_t wake_after_ms) {
     const bool fallback_can_wake = wake_after_ms == 0 || action != POWER_ACTION_DEEP_SLEEP;
-    auto fallbacks = collect(fallback_can_wake ? get_fallback_type(action) : nullptr, action);
+    return fallback_can_wake ? get_fallback_type(action) : nullptr;
+}
+
+error_t perform(PowerAction action, uint32_t wake_after_ms) {
+    auto controllers = collect(&POWER_CONTROLLER_TYPE, action, wake_after_ms);
+    auto fallbacks = collect(get_fallback_type(action, wake_after_ms), action, wake_after_ms);
     auto* restart_function = action == POWER_ACTION_RESTART ? fallback_restart_function.load() : nullptr;
     if (controllers.devices.empty() && fallbacks.devices.empty() && restart_function == nullptr) {
         return ERROR_NOT_SUPPORTED;
@@ -170,10 +205,22 @@ error_t perform(PowerAction action, uint32_t wake_after_ms) {
     release_devices(fallbacks);
 
     // Drivers that prepared for an action that failed restore their state on this event too
-    if (result != ERROR_NONE || action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP) {
+    if (result != ERROR_NONE) {
         emit(KERNEL_EVENT_POWER_RESUMED, action);
+    } else if (action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP) {
+        emit(KERNEL_EVENT_POWER_RESUMED, action, get_wake_cause());
     }
     return result;
+}
+
+bool is_supported(PowerAction action, uint32_t wake_after_ms) {
+    if (has_devices(&POWER_CONTROLLER_TYPE, action, wake_after_ms)) {
+        return true;
+    }
+    if (action == POWER_ACTION_RESTART && power_has_fallback_restart_function()) {
+        return true;
+    }
+    return has_devices(get_fallback_type(action, wake_after_ms), action, wake_after_ms);
 }
 
 } // namespace
@@ -189,13 +236,15 @@ bool power_has_fallback_restart_function(void) {
 }
 
 bool power_is_supported(PowerAction action) {
-    if (has_devices(&POWER_CONTROLLER_TYPE, action)) {
-        return true;
-    }
-    if (action == POWER_ACTION_RESTART && power_has_fallback_restart_function()) {
-        return true;
-    }
-    return has_devices(get_fallback_type(action), action);
+    return is_supported(action, 0);
+}
+
+bool power_is_supported_with_wake_time(PowerAction action) {
+    return is_supported(action, 1);
+}
+
+PowerWakeCause power_get_wake_cause(void) {
+    return get_wake_cause();
 }
 
 error_t power_request(PowerAction action, uint32_t wake_after_ms) {

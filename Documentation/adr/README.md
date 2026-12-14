@@ -41,3 +41,5 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0026](0026-safe-mode-after-crashes-in-external-code.md) | Safe mode after crashes in external code | Proposed |
 | [0027](0027-kernel-power-api.md) | Kernel power API with power controllers | Proposed |
 | [0028](0028-devicetree-includes-and-label-overrides.md) | Devicetree includes and label overrides | Proposed |
+| [0029](0029-one-bit-displays-report-monochrome.md) | One-bit displays report MONOCHROME | Proposed |
+| [0030](0030-firmware-optimized-for-size-with-debug-option.md) | Firmware optimized for size, with a debug option | Proposed |

@@ -17,7 +17,10 @@
 #include <tactility/freertos/semphr.h>
 #include <tactility/freertos/task.h>
 
+#include <Tactility/settings/TerminalSettings.h>
+
 #include <atomic>
+#include <cstring>
 #include <memory>
 
 #ifdef ESP_PLATFORM
@@ -41,10 +44,12 @@ constexpr uint32_t RENDER_INTERVAL_MS = 16;
 constexpr uint32_t IO_TASK_STACK = 8 * 1024;
 constexpr UBaseType_t IO_TASK_PRIORITY = 6;
 
-// Lines of scrollback kept, and how far one Ctrl+Up/Down moves the view. 500 lines of an 80-column
-// terminal is about 80KB, which is nothing in PSRAM and covers any realistic burst of output.
-constexpr int SCROLLBACK_LINES = 500;
+// How far one Ctrl+Up/Down moves the scrollback view
 constexpr int SCROLL_STEP_LINES = 5;
+
+// Palette entries of the default text and background colours, see VTERM_DEFAULT_ATTR
+constexpr int PALETTE_FOREGROUND = VTERM_WHITE;
+constexpr int PALETTE_BACKGROUND = VTERM_BLACK;
 
 namespace {
 
@@ -55,6 +60,31 @@ volatile bool stopRequested = false;
 /** Set once runShell() has returned. The I/O task keeps running until then, because runShell()
  * notifies it about output until the very end. */
 std::atomic<bool> shellFinished = false;
+
+/** Set by handleKey(), so the I/O task knows that keys were handled */
+bool keyHandled = false;
+
+/** Rounds towards negative infinity, so the remainder of a scroll distance is never negative */
+int floorDivide(int value, int divisor) {
+    const int quotient = value / divisor;
+    return (value % divisor != 0 && (value < 0) != (divisor < 0)) ? quotient - 1 : quotient;
+}
+
+/** Called by the I/O task when Ctrl+, is pressed, or nullptr when there are no settings */
+void (*settingsRequested)() = nullptr;
+
+/** The palette of vterm before runTerminal() changed it */
+uint16_t originalPalette[16];
+
+void applySettings(TerminalRenderer& renderer, const tt::settings::terminal::TerminalSettings& settings) {
+    uint16_t palette[16];
+    memcpy(palette, originalPalette, sizeof(palette));
+    palette[PALETTE_FOREGROUND] = settings.foreground;
+    palette[PALETTE_BACKGROUND] = settings.background;
+    vterm_set_palette(palette);
+    renderer.setCursorStyle(settings.cursorStyle);
+    renderer.setCursorBlink(settings.cursorBlink);
+}
 
 /**
  * Translates a kernel keyboard event into the byte a terminal expects.
@@ -122,6 +152,13 @@ bool feedKeySequence(uint32_t key) {
  * @return true if the scrollback view moved
  */
 bool handleKey(unsigned int key, bool ctrl, bool alt) {
+    keyHandled = true;
+
+    if (ctrl && key == ',' && settingsRequested != nullptr) {
+        settingsRequested();
+        return false;
+    }
+
     if (ctrl) {
         if (key == CODEPOINT_ARROW_UP) {
             return Scrollback::scroll(SCROLL_STEP_LINES);
@@ -165,7 +202,37 @@ struct IoTaskParams {
     TouchInput* touch;
     TerminalRenderer* renderer;
     SemaphoreHandle_t doneSem;
+    uint32_t settingsRevision;
+    // Scrolled pixels that don't make a whole line, shown by moving the grid down by part of a row
+    int scrollPixelOffset;
 };
+
+/**
+ * Scrolls by the pixels that touch input asked for: whole lines through the scrollback, and the rest by moving the grid.
+ * @return true if the scrollback view moved
+ */
+bool scrollByPixels(IoTaskParams* params, int pixels) {
+    TerminalRenderer* renderer = params->renderer;
+    const int cellHeight = renderer->cellHeightPixels();
+    if (cellHeight <= 0) {
+        return false;
+    }
+    const int total = params->scrollPixelOffset + pixels;
+    const int lines = floorDivide(total, cellHeight);
+    const int before = Scrollback::offset();
+    if (lines != 0) {
+        Scrollback::scroll(lines);
+    }
+    const int moved = Scrollback::offset() - before;
+    // At either end of the history, the view stops on a whole line
+    int offset = moved == lines ? total - lines * cellHeight : 0;
+    if (offset > 0 && Scrollback::offset() >= Scrollback::storedLines()) {
+        offset = 0;
+    }
+    params->scrollPixelOffset = offset;
+    renderer->setScrollPixelOffset(offset);
+    return moved != 0;
+}
 
 /** Keyboard/touch input and display rendering. */
 void ioTask(void* arg) {
@@ -178,8 +245,30 @@ void ioTask(void* arg) {
 
         // A scroll replaces every row at once, so the renderer is told to repaint rather than rely
         // on its per-cell comparison.
-        const bool viewMoved = shown && params->keyboards->pump(handleKey);
-        params->renderer->render(viewMoved);
+        keyHandled = false;
+        bool viewMoved = shown && params->keyboards->pump(handleKey);
+        // Keys scroll by whole lines
+        if (keyHandled && params->scrollPixelOffset != 0) {
+            params->scrollPixelOffset = 0;
+            params->renderer->setScrollPixelOffset(0);
+        }
+        const int scrollPixels = params->renderer->takeScrollPixels();
+        if (scrollPixels != 0 && scrollByPixels(params, scrollPixels)) {
+            viewMoved = true;
+        }
+
+        // Settings change while the settings app covers the terminal, so they apply when it's shown again
+        bool settingsChanged = false;
+        if (shown) {
+            const uint32_t revision = tt::settings::terminal::getRevision();
+            if (revision != params->settingsRevision) {
+                params->settingsRevision = revision;
+                applySettings(*params->renderer, tt::settings::terminal::get());
+                settingsChanged = true;
+            }
+        }
+
+        params->renderer->render(viewMoved || settingsChanged);
 
         if (!stopRequested && params->touch != nullptr && params->touch->touched(!params->keyboards->empty())) {
             LOG_I(TAG, "Touch detected - stopping");
@@ -199,14 +288,21 @@ void ioTask(void* arg) {
 
 } // namespace
 
-void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath) {
+void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath, void (*onSettingsRequested)()) {
     stopRequested = false;
     shellFinished = false;
 
     KeyboardInput keyboards;
     TouchInput touch;
 
-    std::unique_ptr<BinFont, decltype(&binfont_close)> font(tt::lvgl::loadMonoFont(), binfont_close);
+    const uint32_t settingsRevision = tt::settings::terminal::getRevision();
+    const auto settings = tt::settings::terminal::get();
+
+    std::unique_ptr<BinFont, decltype(&tt::lvgl::closeMonoFont)> font(tt::lvgl::loadMonoFont(settings.fontSize), tt::lvgl::closeMonoFont);
+    if (font == nullptr && settings.fontSize != 0) {
+        LOG_W(TAG, "No font of %u px, using the system size", static_cast<unsigned>(settings.fontSize));
+        font.reset(tt::lvgl::loadMonoFont());
+    }
     if (font == nullptr) {
         LOG_E(TAG, "Failed to load font");
         return;
@@ -229,10 +325,13 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
 
     // History of lines that scroll off the top. vterm discards them, so the callback below catches
     // each one while it is still readable. Failure is not fatal; the terminal simply has no scrollback.
-    if (Scrollback::begin(renderer.columns(), SCROLLBACK_LINES)) {
+    if (settings.scrollbackLines > 0 && Scrollback::begin(renderer.columns(), settings.scrollbackLines)) {
         vterm_set_scroll_callback(scrollback_capture_top_line);
     }
 
+    memcpy(originalPalette, vterm_get_palette(), sizeof(originalPalette));
+    applySettings(renderer, settings);
+    settingsRequested = onSettingsRequested;
     renderer.render(true);
 
     // Input, drawing and the touch-to-exit gesture run on their own task, so that all three keep
@@ -242,6 +341,8 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
         .touch = touchToExit ? &touch : nullptr,
         .renderer = &renderer,
         .doneSem = xSemaphoreCreateBinary(),
+        .settingsRevision = settingsRevision,
+        .scrollPixelOffset = 0,
     };
     TaskHandle_t ioHandle = nullptr;
     if (ioParams.doneSem != nullptr) {
@@ -273,6 +374,8 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
 
     vterm_set_scroll_callback(nullptr);
     Scrollback::end();
+    vterm_set_palette(originalPalette);
+    settingsRequested = nullptr;
 
     renderer.end();
 

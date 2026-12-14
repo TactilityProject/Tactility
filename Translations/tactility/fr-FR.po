@@ -3,11 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: fr-FR\n"
 
+msgid "Amber"
+msgstr "Ambre"
+
 msgid "Approximate"
 msgstr "Approximative"
 
 msgid "Auto-connect"
 msgstr "Connexion auto"
+
+msgid "Black"
+msgstr "Noir"
 
 msgid "Brightness"
 msgstr "Luminosité"
@@ -29,6 +35,12 @@ msgstr "Connecter"
 
 msgid "Custom"
 msgstr "Personnalisé"
+
+msgid "Cyan"
+msgstr "Cyan"
+
+msgid "Dark grey"
+msgstr "Gris foncé"
 
 msgid "Disabled"
 msgstr "Désactivé"
@@ -54,11 +66,20 @@ msgstr "Fichier introuvable"
 msgid "Forget"
 msgstr "Oublier"
 
+msgid "Green"
+msgstr "Vert"
+
+msgid "Grey"
+msgstr "Gris"
+
 msgid "Insert SD card and reboot."
 msgstr "Insérez une carte SD et redémarrez."
 
 msgid "Language"
 msgstr "Langue"
+
+msgid "Light grey"
+msgstr "Gris clair"
 
 msgid "Loading..."
 msgstr "Chargement..."
@@ -68,6 +89,9 @@ msgstr "Mesh"
 
 msgid "Mode"
 msgstr "Mode"
+
+msgid "Navy"
+msgstr "Bleu marine"
 
 msgid "Never"
 msgstr "Jamais"
@@ -149,6 +173,9 @@ msgstr "Touchez l'écran pour redémarrer"
 
 msgid "Touch the screen to return to the OS"
 msgstr "Touchez l'écran pour revenir au système"
+
+msgid "White"
+msgstr "Blanc"
 
 msgid "Yes"
 msgstr "Oui"

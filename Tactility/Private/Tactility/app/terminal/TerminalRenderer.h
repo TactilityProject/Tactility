@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <Tactility/settings/TerminalSettings.h>
+
 #include <tactility/drivers/display.h>
 
 struct BinFont;
@@ -34,6 +36,15 @@ public:
      */
     void setFont(BinFont* font) { this->font = font; }
 
+    /** Takes effect at the next render() that draws the cursor */
+    void setCursorStyle(tt::settings::terminal::CursorStyle style) { cursorStyle = style; }
+
+    /** Without blinking, the cursor is always shown */
+    void setCursorBlink(bool blink) {
+        cursorBlink = blink;
+        blinkOn = true;
+    }
+
     /** Allocates buffers. Glyphs are drawn at native size, never scaled. */
     virtual bool begin(Device* display) = 0;
 
@@ -53,7 +64,26 @@ public:
     /** False while the terminal is not on screen, e.g. when another app's window covers it. */
     virtual bool isShown() const { return true; }
 
+    /**
+     * Takes the distance in pixels that touch input asked to scroll since the last call.
+     * @return positive to scroll back into history, negative towards the present
+     */
+    virtual int takeScrollPixels() { return 0; }
+
+    /**
+     * Moves the grid down by part of a row, showing part of the row above it. Only does something when the renderer
+     * draws the row above the grid (renderRowAbove).
+     * @param[in] pixels 0 up to the cell height
+     */
+    virtual void setScrollPixelOffset(int pixels) { (void)pixels; }
+
+    int cellHeightPixels() const { return cellHeight; }
+
 protected:
+    /** Called when render() starts and ends, also when it draws nothing */
+    virtual void beginFrame() {}
+    virtual void endFrame() {}
+
     void paintCell(int row, int col, uint16_t ch, uint16_t attr);
     void paintCursor(int row, int col);
 
@@ -163,6 +193,11 @@ protected:
     int cursorCol = -1;
     bool cursorDrawn = false;
     bool blinkOn = true;
+
+    // Draws the line above the grid too, at frame y originY - cellHeight, for scrolling by part of a row
+    bool renderRowAbove = false;
+    bool cursorBlink = true;
+    tt::settings::terminal::CursorStyle cursorStyle = tt::settings::terminal::CursorStyle::Block;
     uint32_t lastBlinkMs = 0;
 
     int cols = 0;

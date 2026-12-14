@@ -26,6 +26,15 @@ error_t app_manager_start_internal(const struct AppStartContext* context, AppIns
  */
 bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* package_id);
 
+/**
+ * An app built for another SDK version may still work, so only the other requirements keep it from starting.
+ * @return true when the package is compatible apart from its target_sdk
+ */
+bool app_package_manifest_is_runnable(const struct PackageManifest* manifest);
+
+/** Keeps the apps of a registered package from starting, because its modules failed to load. */
+void app_manager_set_package_modules_failed(const char* package_id);
+
 /** Registers the AppManifestBinding::extensions of an app that was added with app_manager_add(). */
 void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding);
 

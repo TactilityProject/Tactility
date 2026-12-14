@@ -170,6 +170,7 @@ error_t api_load(AppLocation location, AppRuntime* out_runtime) {
     if (relocate_result != 0) {
         // esp_elf_relocate() already frees elf->pdata/ptext itself on a relocation failure
         module_refs_release(&runtime->module_refs);
+        memory_free(runtime->file_data);
         delete runtime;
         LOG_E(TAG, "Failed to map elf. Common causes: missing symbol or out of memory.");
         return ERROR_RESOURCE;

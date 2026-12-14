@@ -332,7 +332,8 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
         return add_package_result;
     }
 
-    if (app_package_manifest_is_compatible(&package)) {
+    // The apps that can start also open their files
+    if (app_package_manifest_is_runnable(&package)) {
         for (size_t i = 0; i < count; i++) {
             app_manager_set_file_extensions_of(&bindings[i]);
         }
@@ -520,7 +521,7 @@ static error_t install_package(const char* source_path) {
 
     // app_bindings.size(), not package.app_manifest_count - the safe bound to index by.
     error_t add_result = register_installed_package_locked(package, final_path, app_bindings.data(), app_bindings.size());
-    if (add_result == ERROR_NONE && app_package_manifest_is_compatible(&package)) {
+    if (add_result == ERROR_NONE && app_package_manifest_is_runnable(&package)) {
         std::vector<std::string> module_binaries;
         error_t module_result = app_package_manifest_parse_module_binaries((final_path + "/manifest.properties").c_str(), module_binaries);
         if (module_result == ERROR_NONE) {

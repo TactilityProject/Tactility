@@ -15,6 +15,7 @@ else the version of the device that "tt host" stored, else it asks for one.
 "tt host" and "tt sdk" are built in, because they need no SDK: they show or store the device host (.tactility/device_host) and the SDK version (.tactility/sdk_version).
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -28,7 +29,7 @@ import time
 import urllib.request
 import zipfile
 
-TT_VERSION = "1.5.0"
+TT_VERSION = "1.5.1"
 CDN_URL = os.environ.get("TT_CDN", "https://cdn.tactilityproject.org")
 HOME_DIRECTORY = os.path.join(os.path.expanduser("~"), ".tactility")
 INDEX_VALIDITY_SECONDS = 3600
@@ -450,8 +451,44 @@ def is_installed_build(version_directory, index):
     return True
 
 
+@contextlib.contextmanager
+def file_lock(path):
+    """Holds an exclusive lock on path until the block ends"""
+    with open(path, "a+b") as file:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            while True:
+                try:
+                    # LK_LOCK gives up after 10 seconds
+                    msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    pass
+            try:
+                yield
+            finally:
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+
 def prepare_sdk(version, platforms):
-    """Installs what's missing of the SDK version. Installed tools and platforms are only replaced by "tt update-sdk", so they stay from the same build."""
+    """Installs what's missing of the SDK version. Installed tools and platforms are only replaced by "tt update-sdk", so they stay from the same build.
+    Runs of tt in parallel (e.g. app builds) wait for each other, so only one of them installs."""
+    sdk_directory = os.path.join(HOME_DIRECTORY, "sdk")
+    os.makedirs(sdk_directory, exist_ok=True)
+    with file_lock(os.path.join(sdk_directory, f"{version}.lock")):
+        return prepare_sdk_locked(version, platforms)
+
+
+def prepare_sdk_locked(version, platforms):
     version_directory = version_path(HOME_DIRECTORY, version)
     index = None
     # "target.platforms=all" means every platform of the SDK

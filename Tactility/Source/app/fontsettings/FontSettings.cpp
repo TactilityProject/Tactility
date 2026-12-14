@@ -450,8 +450,9 @@ void createSizeCard(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_style_text_align(font_size_spinbox, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     const uint16_t font_size = ctx->pendingSettings.fontSize != 0 ? ctx->pendingSettings.fontSize : lvgl::getDefaultFontSize();
     lv_spinbox_set_value(font_size_spinbox, font_size);
-    // The value is changed with the buttons, so the digit cursor isn't shown
+    // The value is changed with the buttons, so the digit cursor isn't shown: no background, and the digit in the text colour
     lv_obj_set_style_bg_opa(font_size_spinbox, LV_OPA_TRANSP, LV_PART_CURSOR);
+    lv_obj_set_style_text_color(font_size_spinbox, lv_obj_get_style_text_color(font_size_spinbox, LV_PART_MAIN), LV_PART_CURSOR);
     lv_obj_add_event_cb(font_size_spinbox, onFontSizeChanged, LV_EVENT_VALUE_CHANGED, ctx);
     auto* decrement_button = createStepButton(ctx->sizeRow, LV_SYMBOL_MINUS, onFontSizeDecrementPressed, font_size_spinbox);
     lv_obj_move_to_index(decrement_button, lv_obj_get_index(font_size_spinbox));

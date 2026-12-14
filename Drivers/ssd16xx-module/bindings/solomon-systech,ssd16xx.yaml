@@ -39,3 +39,9 @@ properties:
     description: >
       Fixed display rotation applied at start. 0 = 0 degrees, 1 = 90 degrees,
       2 = 180 degrees, 3 = 270 degrees counter-clockwise (matching LV_DISPLAY_ROTATION_*).
+  refresh-mode:
+    type: text
+    default: "partial"
+    description: >
+      "partial" uses the panel's own partial update waveform. "pulse" drives changed pixels with
+      short pulses of a waveform in controller RAM, which is faster but experimental.
