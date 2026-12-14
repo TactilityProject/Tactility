@@ -15,6 +15,7 @@
 #include <gps_uart/bindings.h>
 #include <bindings/bm8563.h>
 #include <bindings/lr1110.h>
+#include <bindings/qmc6309.h>
 #include <bindings/pwm_buzzer.h>
 #include <bindings/qmi8658.h>
 #include <bindings/st7789.h>
@@ -69,6 +70,11 @@
 		imu {
 			compatible = "qst,qmi8658";
 			reg = <0x6B>;
+		};
+
+		compass {
+			compatible = "qst,qmc6309";
+			reg = <0x7C>;
 		};
 	};
 
