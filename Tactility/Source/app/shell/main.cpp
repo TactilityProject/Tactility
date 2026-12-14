@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <termios.h>
 #include <unistd.h>
 
 #ifdef ESP_PLATFORM
@@ -76,6 +77,13 @@ int main(int argc, char* argv[]) {
         const int status = runCommandMode(argc, argv);
         Shell::shutdown();
         return status;
+    }
+
+    // The session reads Ctrl+C as a key, so a shell that runs this one doesn't send it as SIGINT
+    termios attributes {};
+    if (tcgetattr(STDIN_FILENO, &attributes) == 0) {
+        attributes.c_lflag &= ~ISIG;
+        tcsetattr(STDIN_FILENO, TCSANOW, &attributes);
     }
 
     LineEditor::setTerminalColumns(getTerminalColumns());

@@ -45,6 +45,7 @@ int __wrap_tcgetattr(int fd, struct termios* p);
 int __wrap_tcsetattr(int fd, int optional_actions, const struct termios* p);
 AppLibcSignalHandler __wrap_signal(int sig, AppLibcSignalHandler handler);
 int __wrap_kill(pid_t pid, int sig);
+int __wrap_raise(int sig);
 pid_t __wrap_getpid();
 pid_t __wrap_getppid();
 int __wrap_usleep(useconds_t usec);

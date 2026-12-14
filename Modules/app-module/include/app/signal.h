@@ -30,6 +30,13 @@ extern "C" {
  */
 error_t app_signal_send(AppInstanceId app_instance_id, int sig);
 
+/**
+ * Whether the terminal input of an app instance generates signals: its ISIG flag of tcsetattr(), set by default.
+ * A program that runs other apps (e.g. a shell) sends such an app SIGINT for Ctrl+C, instead of the character.
+ * @return false when the flag is cleared or there is no such app instance
+ */
+bool app_signal_is_isig_set(AppInstanceId app_instance_id);
+
 /** @return true when the calling app instance has a signal that was not yet delivered */
 bool app_signal_is_pending(void);
 

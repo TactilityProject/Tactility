@@ -78,6 +78,15 @@ error_t app_signal_send(AppInstanceId app_instance_id, int sig) {
     return ERROR_NONE;
 }
 
+bool app_signal_is_isig_set(AppInstanceId app_instance_id) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    const bool result = iterator != ledger.instances.end() && (iterator->second.termios_lflag & ISIG) != 0;
+    mutex_unlock(&ledger.mutex);
+    return result;
+}
+
 bool app_signal_is_pending(void) {
     const AppInstanceId app_instance_id = app_scheduler_current_app_id();
     if (app_instance_id == 0) {
