@@ -87,6 +87,11 @@ int __real_kill(pid_t pid, int sig) {
     return real(pid, sig);
 }
 
+int __real_raise(int sig) {
+    static auto real = reinterpret_cast<int (*)(int)>(dlsym(RTLD_NEXT, "raise"));
+    return real(sig);
+}
+
 pid_t __real_getpid() {
     static auto real = reinterpret_cast<pid_t (*)()>(dlsym(RTLD_NEXT, "getpid"));
     return real();
@@ -221,6 +226,17 @@ int __wrap_kill(pid_t pid, int sig) {
         return result;
     }
     return __real_kill(pid, sig);
+}
+
+// Called by an app, the real raise() would signal the whole simulator
+int __wrap_raise(int sig) {
+    int pid;
+    int result;
+    if (app_libc_try_getpid(&pid) && app_libc_try_kill(pid, sig, &result)) {
+        app_signal_deliver_pending();
+        return result;
+    }
+    return __real_raise(sig);
 }
 
 pid_t __wrap_getpid() {

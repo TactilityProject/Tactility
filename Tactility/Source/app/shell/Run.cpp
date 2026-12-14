@@ -117,6 +117,7 @@ bool shouldMakeAbsolute(const char* argument, char* out, size_t outSize) {
 
 // How often the pump loop below checks for a new keystroke while a launched app instance runs.
 constexpr uint32_t APP_PUMP_INTERVAL_MS = 10;
+constexpr char CTRL_C = 0x03;
 
 // Returned by runApp() when the child never started, as opposed to a real exit status.
 constexpr int RUN_APP_START_FAILED = -1;
@@ -212,7 +213,9 @@ int runApp(AppStartContext& context) {
             if (awaited == ERROR_NONE) {
                 char ch = 0;
                 const ssize_t n = app_io_read(STDIN_FILENO, &ch, 1);
-                if (n == 1) {
+                if (n == 1 && ch == CTRL_C && app_signal_is_isig_set(childId)) {
+                    app_signal_send(childId, SIGINT);
+                } else if (n == 1) {
                     app_stream_write(&stdinStream, &ch, 1);
                 } else {
                     // Our own stdin hung up (touch-to-exit): propagate to the child the same way.

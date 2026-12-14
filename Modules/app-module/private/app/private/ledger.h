@@ -85,6 +85,9 @@ struct AppInstanceRecord {
 
     /** Terminal input flags set via tcsetattr() (app/libc.h). ICRNL is applied when reading stdin. */
     tcflag_t termios_iflag = ICRNL;
+
+    /** Terminal local flags set via tcsetattr(). With ISIG, the shell sends Ctrl+C to the app as SIGINT. */
+    tcflag_t termios_lflag = ISIG;
 };
 
 /** A registered installed package - see app_manager_add_package() (app/manager.h). */

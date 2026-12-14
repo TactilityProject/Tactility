@@ -649,6 +649,11 @@ void app_memory_record_free(size_t size) {
     }
 }
 
+bool app_scheduler_is_main_task(void) {
+    // Checked first: thread_local can't be read before the scheduler starts on ESP32
+    return get_current_app_id() != 0 && current_task_context != nullptr;
+}
+
 void app_scheduler_exit_current(int32_t status) {
     // Checked first: thread_local can't be read before the scheduler starts on ESP32
     if (get_current_app_id() == 0) {

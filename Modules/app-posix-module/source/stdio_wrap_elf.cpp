@@ -66,6 +66,10 @@ int kill(pid_t pid, int sig) {
     return __wrap_kill(pid, sig);
 }
 
+int raise(int sig) {
+    return __wrap_raise(sig);
+}
+
 pid_t getpid() {
     return __wrap_getpid();
 }

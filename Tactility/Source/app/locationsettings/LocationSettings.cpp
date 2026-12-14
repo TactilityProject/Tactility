@@ -344,8 +344,13 @@ void createSubscribers(Context* ctx, lv_obj_t* parent) {
     lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_left(title, lv_obj_get_style_pad_left(card, LV_PART_MAIN), LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_all(card, 0, LV_STATE_DEFAULT);
 
+    // The card provides the background
     ctx->subscribersList = lvgl_list_create(card);
+    lv_obj_set_size(ctx->subscribersList, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(ctx->subscribersList, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(ctx->subscribersList, 0, LV_STATE_DEFAULT);
     ctx->shownSubscribers.clear();
 }
 

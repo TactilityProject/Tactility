@@ -43,3 +43,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0028](0028-devicetree-includes-and-label-overrides.md) | Devicetree includes and label overrides | Proposed |
 | [0029](0029-one-bit-displays-report-monochrome.md) | One-bit displays report MONOCHROME | Proposed |
 | [0030](0030-firmware-optimized-for-size-with-debug-option.md) | Firmware optimized for size, with a debug option | Proposed |
+| [0031](0031-ctrl-c-follows-isig.md) | Ctrl+C follows the ISIG flag of the app | Proposed |
