@@ -42,6 +42,11 @@ public:
         , spiFrequency(spiFrequency)
         , spiController(spiController) {}
 
+    ~Sx126xRadiolibHal() override { spiEnd(); }
+
+    /** Whether the SPI device was added to the bus */
+    bool isSpiReady() const { return spiInitialized; }
+
     void init() override;
     void term() override;
 

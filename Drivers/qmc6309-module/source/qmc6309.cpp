@@ -23,6 +23,8 @@ constexpr uint8_t REG_CONTROL1 = 0x0A;   // OSR2 [7:5], OSR1 [4:3], mode [1:0]
 constexpr uint8_t REG_CONTROL2 = 0x0B;   // Soft reset [7], ODR [6:4], range [3:2], set/reset [1:0]
 
 constexpr uint8_t STATUS_OVERFLOW = 1u << 1;
+// The chip reports an overflow for axes beyond this, and reading the status clears the report
+constexpr int16_t OVERFLOW_LIMIT = 32000;
 constexpr uint8_t STATUS_NVM_READY = (1u << 4) | (1u << 3);
 constexpr uint8_t CONTROL2_SOFT_RESET = 0x80;
 constexpr uint8_t CONTROL1_SUSPEND = 0x00;
@@ -135,9 +137,16 @@ error_t read_field(Device* device, CompassData* data) {
     }
 
     auto le16s = [](const uint8_t* p) { return static_cast<int16_t>(p[0] | (p[1] << 8)); };
-    const float x = static_cast<float>(le16s(&raw[0])) * MICROTESLA_PER_LSB;
-    const float y = static_cast<float>(le16s(&raw[2])) * MICROTESLA_PER_LSB;
-    const float z = static_cast<float>(le16s(&raw[4])) * MICROTESLA_PER_LSB;
+    const int16_t raw_x = le16s(&raw[0]);
+    const int16_t raw_y = le16s(&raw[2]);
+    const int16_t raw_z = le16s(&raw[4]);
+    const auto overflows = [](int16_t value) { return value > OVERFLOW_LIMIT || value < -OVERFLOW_LIMIT; };
+    if (overflows(raw_x) || overflows(raw_y) || overflows(raw_z)) {
+        return ERROR_RESOURCE;
+    }
+    const float x = static_cast<float>(raw_x) * MICROTESLA_PER_LSB;
+    const float y = static_cast<float>(raw_y) * MICROTESLA_PER_LSB;
+    const float z = static_cast<float>(raw_z) * MICROTESLA_PER_LSB;
 
     const int32_t* m = GET_CONFIG(device)->mount_matrix;
     data->x = m[0] * x + m[1] * y + m[2] * z;

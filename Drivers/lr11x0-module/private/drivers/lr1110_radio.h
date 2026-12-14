@@ -73,6 +73,35 @@ private:
         Present,
     };
 
+    struct Response {
+        error_t result = ERROR_NONE;
+        float rssi = 0.0f;
+        bool receiving = false;
+    };
+
+    enum class ChannelState {
+        Clear,
+        Busy,
+        Failed,
+    };
+
+    /** The parameters of the running modem, copied when it starts. Radio thread only. */
+    struct ActiveConfig {
+        enum RadioModulation modulation = RADIO_MODULATION_NONE;
+        int8_t power = 0;
+        int32_t frequency = 0;
+        int32_t bandwidth = 0;
+        uint8_t spreadingFactor = 0;
+        uint8_t codingRate = 0;
+        uint8_t syncWord = 0;
+        uint16_t preambleLength = 0;
+        int32_t bitRate = 0;
+        int32_t frequencyDeviation = 0;
+        bool boostedGain = false;
+        bool lbt = false;
+        int32_t lbtRssiThreshold = 0;
+    };
+
     const Settings settings;
     RadioParts* parts;
     mutable RecursiveMutex mutex = {};
@@ -81,12 +110,16 @@ private:
     Mutex requestMutex = {};
     EventGroupHandle_t responses = nullptr;
     Request pendingRequest = Request::None;
-    error_t requestResult = ERROR_NONE;
-    float requestRssi = 0.0f;
-    bool requestReceiving = false;
+    /** Identifies the pending request, so a late response to an earlier one isn't taken for its response */
+    uint32_t requestSequence = 0;
+    uint32_t responseSequence = 0;
+    Response response;
 
     Thread* thread = nullptr;
     bool threadInterrupted = false;
+    /** The thread is being joined, so the radio can't be enabled or disabled */
+    bool stopping = false;
+    ActiveConfig active;
 
     enum RadioState state = RADIO_STATE_OFF;
     enum RadioModulation modulation = RADIO_MODULATION_NONE;
@@ -100,7 +133,7 @@ private:
     bool headerSeen = false;
     RadioTxId lastTxId = 0;
 
-    // Parameter store, applied on the next doBegin(). Frequencies/rates are held in base SI
+    // Parameter store, copied to the active config on the next doBegin(). Frequencies/rates are held in base SI
     // units (Hz, bit/s) and converted to RadioLib's MHz/kHz/kbps floats in doBegin().
     int8_t power = -9;
     int32_t frequency = 150000000; // Hz
@@ -131,13 +164,13 @@ private:
     size_t getTxQueueSize() const;
     TxItem popNextQueuedTx();
 
-    void registerIrqIsr();
+    bool registerIrqIsr();
     void unregisterIrqIsr();
 
-    error_t performRequest(Request request);
+    error_t performRequest(Request request, Response* result);
     void handleRequest();
-    bool isChannelBusy();
-    bool waitForClearChannel();
+    ChannelState getChannelState();
+    ChannelState waitForClearChannel();
 
     error_t setBaseParameter(enum RadioParameter parameter, int32_t value);
     error_t setLoraParameter(enum RadioParameter parameter, int32_t value);

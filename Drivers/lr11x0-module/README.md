@@ -7,8 +7,8 @@ The GNSS and Wi-Fi scanners of the chip are not used.
 
 The device is a child of an SPI controller. The chip-select line comes from the parent's
 `cs-gpios` entry matching the node's unit address; the `reg` property must match that
-unit address (checked at device start). The reset, busy and IRQ (DIO9) lines must be
-SoC GPIOs (the RadioLib HAL drives them directly). The optional enable line can live on any
+unit address (checked at device start). The chip-select, reset, busy and IRQ (DIO9) lines
+must be SoC GPIOs (the RadioLib HAL drives them directly). The optional enable line can live on any
 GPIO controller, including IO expanders.
 
 Example (Elecrow ThinkNode M9):

@@ -104,12 +104,17 @@ void Lr11x0RadiolibHal::spiBegin() {
         esp_err_t ret = spi_bus_add_device(spiHostDevice, &devcfg, &spiDeviceHandle);
         if (ret != ESP_OK) {
             LOG_E(TAG, "Failed to add SPI device, error %s", esp_err_to_name(ret));
+            spiDeviceHandle = nullptr;
+            return;
         }
         spiInitialized = true;
     }
 }
 
 void Lr11x0RadiolibHal::spiBeginTransaction() {
+    if (!spiInitialized) {
+        return;
+    }
     // RadioLib holds CS low across multiple transfers, so the whole exchange must
     // be atomic on the bus. Take the kernel SPI controller lock (the arbiter other
     // kernel drivers on this host cooperate through) as the outer lock, then
@@ -120,6 +125,9 @@ void Lr11x0RadiolibHal::spiBeginTransaction() {
 }
 
 void Lr11x0RadiolibHal::spiTransfer(uint8_t* out, size_t len, uint8_t* in) {
+    if (!spiInitialized) {
+        return;
+    }
     spi_transaction_t t;
     memset(&t, 0, sizeof(t));
     t.length = len * 8;
@@ -129,13 +137,16 @@ void Lr11x0RadiolibHal::spiTransfer(uint8_t* out, size_t len, uint8_t* in) {
 }
 
 void Lr11x0RadiolibHal::spiEndTransaction() {
+    if (!spiInitialized) {
+        return;
+    }
     spi_device_release_bus(spiDeviceHandle);
     spi_controller_unlock(spiController);
 }
 
 void Lr11x0RadiolibHal::spiEnd() {
-    if (spiInitialized) {
-        spi_bus_remove_device(spiDeviceHandle);
+    if (spiInitialized && spi_bus_remove_device(spiDeviceHandle) == ESP_OK) {
+        spiDeviceHandle = nullptr;
         spiInitialized = false;
     }
 }

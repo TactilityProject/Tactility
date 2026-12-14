@@ -37,6 +37,7 @@ constexpr uint32_t LR1110_RESPONSE_BIT = (1 << 0);
 // Preamble and sync word detection are latched in the IRQ status for isReceiving(), but only RX done is routed to the IRQ line
 constexpr auto LR1110_IRQ_FLAGS = RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED) | (1UL << RADIOLIB_IRQ_SYNC_WORD_VALID);
 constexpr auto LR1110_REQUEST_TIMEOUT_MILLIS = 1000;
+constexpr auto LR1110_RX_RETRY_MILLIS = 1000;
 constexpr auto LR1110_CAD_TIMEOUT_MILLIS = 500;
 constexpr auto LR1110_LBT_MAX_ATTEMPTS = 5;
 constexpr auto LR1110_LBT_BACKOFF_MIN_MILLIS = 20;
@@ -134,7 +135,6 @@ constexpr error_t checkValuesAndApply(T& target, const int32_t value, std::initi
     return ERROR_OUT_OF_RANGE;
 }
 
-/** Exposes the chip's device errors, which explain a failed begin() */
 /** Exposes the chip's version and errors, for presence checks and to explain a failed begin() */
 class Lr1110Chip final : public LR1110 {
 public:
@@ -295,6 +295,10 @@ int32_t Lr1110Radio::threadMain() {
         }
         if (getTxQueueSize() > 0) {
             doTransmit();
+            // One wake is set for any number of queued packets
+            if (getTxQueueSize() > 0) {
+                event_group_set(events, LR1110_QUEUED_TX_BIT);
+            }
         }
     }
 
@@ -304,6 +308,11 @@ int32_t Lr1110Radio::threadMain() {
 
 error_t Lr1110Radio::setEnabled(bool enabled) {
     lock();
+
+    if (stopping) {
+        unlock();
+        return ERROR_RESOURCE_BUSY;
+    }
 
     if (enabled) {
         if ((thread != nullptr) && (thread_get_state(thread) != THREAD_STATE_STOPPED)) {
@@ -352,19 +361,17 @@ error_t Lr1110Radio::setEnabled(bool enabled) {
             threadInterrupted = true;
             event_group_set(events, LR1110_INTERRUPT_BIT);
 
-            Thread* oldThread = thread;
-            thread = nullptr;
-
-            if (thread_get_state(oldThread) != THREAD_STATE_STOPPED) {
+            if (thread_get_state(thread) != THREAD_STATE_STOPPED) {
+                stopping = true;
                 // Unlock so the thread can lock
                 unlock();
-                // Wait for the thread to finish
-                thread_join(oldThread, portMAX_DELAY, pdMS_TO_TICKS(10));
-                // Re-lock to continue logic below
+                thread_join(thread, portMAX_DELAY, pdMS_TO_TICKS(10));
                 lock();
+                stopping = false;
             }
 
-            thread_free(oldThread);
+            thread_free(thread);
+            thread = nullptr;
         }
 
         setState(RADIO_STATE_OFF);
@@ -414,16 +421,16 @@ void Lr1110Radio::setState(enum RadioState newState) {
 }
 
 error_t Lr1110Radio::setModulation(enum RadioModulation newModulation) {
-    const auto currentState = getState();
-    if ((currentState == RADIO_STATE_ON_PENDING) || (currentState == RADIO_STATE_ON)) {
-        return ERROR_INVALID_STATE;
-    }
-
     if (!((newModulation == RADIO_MODULATION_NONE) || canTransmit(newModulation) || canReceive(newModulation))) {
         return ERROR_NOT_SUPPORTED;
     }
 
+    // Held across the check and the change, so an enable can't come in between
     lock();
+    if (stopping || (state == RADIO_STATE_ON_PENDING) || (state == RADIO_STATE_ON)) {
+        unlock();
+        return ERROR_INVALID_STATE;
+    }
     LOG_I(TAG, "Modulation set to %s", toString(newModulation));
     modulation = newModulation;
     unlock();
@@ -465,14 +472,20 @@ Lr1110Radio::TxItem Lr1110Radio::popNextQueuedTx() {
 }
 
 error_t Lr1110Radio::transmit(const uint8_t* data, size_t length, RadioTxId* id) {
+    TxItem item = {.id = 0, .data = tt::std::vector<uint8_t>(data, data + length)};
     lock();
     const auto txId = lastTxId;
     lastTxId++;
-    txQueue.push_back(TxItem {.id = txId, .data = tt::std::vector<uint8_t>(data, data + length)});
+    unlock();
+    item.id = txId;
+
+    // QUEUED is the first event of a transmission, so it's published before the radio thread can take the packet
+    publishTx(txId, RADIO_TRANSMISSION_STATE_QUEUED);
+
+    lock();
+    txQueue.push_back(std::move(item));
     LOG_D(TAG, "TX id=%d queued: %u bytes (queue depth %u)", (int)txId, (unsigned)length, (unsigned)txQueue.size());
     unlock();
-
-    publishTx(txId, RADIO_TRANSMISSION_STATE_QUEUED);
     event_group_set(events, LR1110_QUEUED_TX_BIT);
 
     if (id != nullptr) {
@@ -631,6 +644,9 @@ error_t Lr1110Radio::getFskParameter(enum RadioParameter parameter, int32_t* val
         case RADIO_PARAMETER_FREQUENCY_DEVIATION:
             *value = frequencyDeviation;
             return ERROR_NONE;
+        case RADIO_PARAMETER_PREAMBLE_LENGTH:
+            *value = preambleLength;
+            return ERROR_NONE;
         default:
             return ERROR_NOT_SUPPORTED;
     }
@@ -668,13 +684,15 @@ error_t Lr1110Radio::getParameter(enum RadioParameter parameter, int32_t* value)
 // the packet or finishing the transmission. Edge-triggered interrupts are avoided
 // on purpose (ESP32 erratum 3.11: subsequent edge interrupts may be missed, which
 // for a radio would drop an RX/TX-done and stall the thread).
-void Lr1110Radio::registerIrqIsr() {
+bool Lr1110Radio::registerIrqIsr() {
     gpio_flags_t flags = GPIO_FLAG_DIRECTION_INPUT;
     flags = GPIO_FLAG_INTERRUPT_TO_OPTIONS(flags, GPIO_INTERRUPT_HIGH_LEVEL);
     if (gpio_descriptor_set_flags(settings.irq, flags) != ERROR_NONE ||
         gpio_descriptor_add_callback(settings.irq, irqIsr, this) != ERROR_NONE) {
         LOG_E(TAG, "Failed to install IRQ interrupt");
+        return false;
     }
+    return true;
 }
 
 void Lr1110Radio::unregisterIrqIsr() {
@@ -686,9 +704,36 @@ int Lr1110Radio::doBegin(enum RadioModulation beginModulation) {
     int16_t rc = RADIOLIB_ERR_NONE;
     auto& radio = parts->radio;
 
+    // Parameter changes take effect on the next start
+    lock();
+    active = {
+        .modulation = beginModulation,
+        .power = power,
+        .frequency = frequency,
+        .bandwidth = bandwidth,
+        .spreadingFactor = spreadingFactor,
+        .codingRate = codingRate,
+        .syncWord = syncWord,
+        .preambleLength = preambleLength,
+        .bitRate = bitRate,
+        .frequencyDeviation = frequencyDeviation,
+        .boostedGain = boostedGain,
+        .lbt = lbt,
+        .lbtRssiThreshold = lbtRssiThreshold,
+    };
+    unlock();
+
+    // RadioLib can't tell when the HAL fails to add its SPI device
+    parts->hal.spiBegin();
+    if (!parts->hal.isSpiReady()) {
+        LOG_E(TAG, "SPI device unavailable");
+        setState(RADIO_STATE_ERROR);
+        return -1;
+    }
+
     // RadioLib takes MHz/kHz/kbps floats; the driver stores Hz/bit/s integers.
-    const float frequencyMhz = static_cast<float>(frequency) / 1000000.0f;
-    const float bandwidthKhz = static_cast<float>(bandwidth) / 1000.0f;
+    const float frequencyMhz = static_cast<float>(active.frequency) / 1000000.0f;
+    const float bandwidthKhz = static_cast<float>(active.bandwidth) / 1000.0f;
 
     if (beginModulation == RADIO_MODULATION_LORA) {
         LOG_I(
@@ -696,26 +741,26 @@ int Lr1110Radio::doBegin(enum RadioModulation beginModulation) {
             "Starting LoRa: %.3f MHz, BW %.2f kHz, SF%u, CR 4/%u, sync 0x%02X, preamble %u, %d dBm, TCXO %.1f V",
             frequencyMhz,
             bandwidthKhz,
-            spreadingFactor,
-            codingRate,
-            syncWord,
-            preambleLength,
-            power,
+            active.spreadingFactor,
+            active.codingRate,
+            active.syncWord,
+            active.preambleLength,
+            active.power,
             settings.tcxo_voltage
         );
         rc = radio.begin(
             frequencyMhz,
             bandwidthKhz,
-            spreadingFactor,
-            codingRate,
-            syncWord,
-            power,
-            preambleLength,
+            active.spreadingFactor,
+            active.codingRate,
+            active.syncWord,
+            active.power,
+            active.preambleLength,
             settings.tcxo_voltage
         );
     } else if (beginModulation == RADIO_MODULATION_FSK) {
-        const float bitRateKbps = static_cast<float>(bitRate) / 1000.0f;
-        const float frequencyDeviationKhz = static_cast<float>(frequencyDeviation) / 1000.0f;
+        const float bitRateKbps = static_cast<float>(active.bitRate) / 1000.0f;
+        const float frequencyDeviationKhz = static_cast<float>(active.frequencyDeviation) / 1000.0f;
         LOG_I(
             TAG,
             "Starting FSK: %.3f MHz, %.2f kbps, deviation %.1f kHz, BW %.1f kHz, preamble %u, %d dBm",
@@ -723,16 +768,16 @@ int Lr1110Radio::doBegin(enum RadioModulation beginModulation) {
             bitRateKbps,
             frequencyDeviationKhz,
             bandwidthKhz,
-            preambleLength,
-            power
+            active.preambleLength,
+            active.power
         );
         rc = radio.beginGFSK(
             frequencyMhz,
             bitRateKbps,
             frequencyDeviationKhz,
             bandwidthKhz,
-            power,
-            preambleLength,
+            active.power,
+            active.preambleLength,
             settings.tcxo_voltage
         );
     } else {
@@ -758,13 +803,12 @@ int Lr1110Radio::doBegin(enum RadioModulation beginModulation) {
         LOG_I(TAG, "Hardware 0x%02X, firmware %u.%02X", hardware, firmwareMajor, firmwareMinor);
     }
 
-    if (settings.use_regulator_ldo) {
-        rc = radio.setRegulatorLDO();
-        if (rc != RADIOLIB_ERR_NONE) {
-            LOG_E(TAG, "Setting the LDO regulator failed with code %hi", rc);
-            setState(RADIO_STATE_ERROR);
-            return -1;
-        }
+    // begin() selects the LDO
+    rc = settings.use_regulator_ldo ? radio.setRegulatorLDO() : radio.setRegulatorDCDC();
+    if (rc != RADIOLIB_ERR_NONE) {
+        LOG_E(TAG, "Setting the %s regulator failed with code %hi", settings.use_regulator_ldo ? "LDO" : "DC-DC", rc);
+        setState(RADIO_STATE_ERROR);
+        return -1;
     }
 
     // begin() resets the chip, so the RF switch is configured afterwards
@@ -793,15 +837,19 @@ int Lr1110Radio::doBegin(enum RadioModulation beginModulation) {
         radio.setRfSwitchTable(pins, table);
     }
 
-    rc = radio.setRxBoostedGainMode(boostedGain);
+    rc = radio.setRxBoostedGainMode(active.boostedGain);
     if (rc != RADIOLIB_ERR_NONE) {
-        LOG_E(TAG, "Setting RX boosted gain to %s failed with code %hi", boostedGain ? "true" : "false", rc);
+        LOG_E(TAG, "Setting RX boosted gain to %s failed with code %hi", active.boostedGain ? "true" : "false", rc);
         setState(RADIO_STATE_ERROR);
         return -1;
     }
 
+    if (!registerIrqIsr()) {
+        radio.sleep();
+        setState(RADIO_STATE_ERROR);
+        return -1;
+    }
     LOG_I(TAG, "Modem initialized (chip verified by RadioLib)");
-    registerIrqIsr();
     return 0;
 }
 
@@ -817,13 +865,11 @@ void Lr1110Radio::doEnd() {
 }
 
 bool Lr1110Radio::isReceptionInProgress() {
-    const RadioModulation currentModulation = getModulation();
-    lock();
-    const uint32_t spreading = spreadingFactor;
-    const uint32_t bandwidthHz = static_cast<uint32_t>(bandwidth);
-    const uint32_t coding = codingRate;
-    const uint32_t preambleSymbols = preambleLength;
-    unlock();
+    const RadioModulation currentModulation = active.modulation;
+    const uint32_t spreading = active.spreadingFactor;
+    const uint32_t bandwidthHz = static_cast<uint32_t>(active.bandwidth);
+    const uint32_t coding = active.codingRate;
+    const uint32_t preambleSymbols = active.preambleLength;
     auto& radio = parts->radio;
     // One flag reports a valid FSK sync word and a valid LoRa header
     constexpr uint32_t preambleFlags = RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED;
@@ -889,74 +935,104 @@ void Lr1110Radio::doTransmit() {
         LOG_W(TAG, "RadioLib returned %hi on TX standby", rc);
     }
 
-    if (!waitForClearChannel()) {
-        if (isThreadInterrupted()) {
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
-        } else {
+    switch (waitForClearChannel()) {
+        case ChannelState::Clear:
+            break;
+        case ChannelState::Busy:
             LOG_W(TAG, "TX id=%d: channel busy", (int)currentTx.id);
             publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_CHANNEL_BUSY);
-        }
-        return;
+            return;
+        case ChannelState::Failed:
+            if (!isThreadInterrupted()) {
+                LOG_E(TAG, "TX id=%d: listen-before-talk failed", (int)currentTx.id);
+            }
+            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
+            return;
     }
+
+    // The ISR masks the interrupt when the RX-done of a received packet fires, so it's armed for the TX-done
+    radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_ALL);
+    event_group_clear(events, LR1110_IRQ_EVENT_BIT);
+    gpio_descriptor_enable_interrupt(settings.irq);
 
     LOG_I(TAG, "TX id=%d: %u bytes (%u more queued)", (int)currentTx.id, (unsigned)currentTx.data.size(), (unsigned)getTxQueueSize());
     rc = radio.startTransmit(currentTx.data.data(), currentTx.data.size());
-
-    if (rc == RADIOLIB_ERR_NONE) {
-        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMIT_PENDING);
-
-        // Time-on-air (microseconds) for the current modem config; 0 if RadioLib can't
-        // compute it, in which case fall back to a fixed timeout.
-        const uint32_t airtimeMillis = radio.getTimeOnAir(currentTx.data.size()) / 1000;
-        const uint32_t txTimeoutMillis = (airtimeMillis > 0)
-            ? (airtimeMillis + LR1110_TX_TIMEOUT_MARGIN_MILLIS)
-            : LR1110_TX_TIMEOUT_FALLBACK_MILLIS;
-
-        // outFlags stays 0 on timeout, which routes to the Timeout branch below
-        uint32_t txEventFlags = 0;
-        event_group_wait(
-            events,
-            LR1110_INTERRUPT_BIT | LR1110_IRQ_EVENT_BIT,
-            false,
-            true,
-            &txEventFlags,
-            pdMS_TO_TICKS(txTimeoutMillis)
-        );
-
-        // Clean up after transmission
-        radio.finishTransmit();
-
-        // Thread might've been interrupted in the meanwhile. Publish a terminal state so a
-        // caller that queued this TX still gets a final callback for its id when
-        // setEnabled(false) races with an in-flight transmit.
-        if (isThreadInterrupted()) {
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
-            return;
-        }
-
-        // If the IRQ bit is unset, this means the wait timed out
-        if (txEventFlags & LR1110_IRQ_EVENT_BIT) {
-            LOG_I(TAG, "TX id=%d: done", (int)currentTx.id);
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMITTED);
-        } else {
-            LOG_W(TAG, "TX id=%d: no TX-done IRQ within %u ms", (int)currentTx.id, (unsigned)txTimeoutMillis);
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TIMEOUT);
-        }
-    } else {
+    if (rc != RADIOLIB_ERR_NONE) {
         LOG_E(TAG, "Error transmitting id=%d, rc=%hi", (int)currentTx.id, rc);
         publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
+        return;
+    }
+
+    publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMIT_PENDING);
+
+    // Time-on-air (microseconds) for the current modem config; 0 if RadioLib can't
+    // compute it, in which case fall back to a fixed timeout.
+    const uint32_t airtimeMillis = radio.getTimeOnAir(currentTx.data.size()) / 1000;
+    const uint32_t txTimeoutMillis = (airtimeMillis > 0)
+        ? (airtimeMillis + LR1110_TX_TIMEOUT_MARGIN_MILLIS)
+        : LR1110_TX_TIMEOUT_FALLBACK_MILLIS;
+
+    // The IRQ line only tells that the modem raised an interrupt, so the modem's status tells which
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(txTimeoutMillis);
+    bool done = false;
+    while (!done && !isThreadInterrupted()) {
+        const TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(deadline - now) <= 0) {
+            break;
+        }
+        uint32_t flags = 0;
+        event_group_wait(events, LR1110_INTERRUPT_BIT | LR1110_IRQ_EVENT_BIT, false, true, &flags, deadline - now);
+        if ((flags & LR1110_IRQ_EVENT_BIT) == 0) {
+            continue;
+        }
+        const uint32_t irq = radio.getIrqFlags();
+        if ((irq & RADIOLIB_LR11X0_IRQ_TX_DONE) != 0) {
+            done = true;
+        } else if ((irq & RADIOLIB_LR11X0_IRQ_TIMEOUT) != 0) {
+            break;
+        } else {
+            radio.clearIrqFlags(irq);
+            gpio_descriptor_enable_interrupt(settings.irq);
+        }
+    }
+
+    // Clean up after transmission
+    radio.finishTransmit();
+
+    // Publish a terminal state so a caller that queued this TX still gets a final callback for its id
+    // when setEnabled(false) races with an in-flight transmit.
+    if (isThreadInterrupted()) {
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
+    } else if (done) {
+        LOG_I(TAG, "TX id=%d: done", (int)currentTx.id);
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMITTED);
+    } else {
+        LOG_W(TAG, "TX id=%d: no TX-done IRQ within %u ms", (int)currentTx.id, (unsigned)txTimeoutMillis);
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TIMEOUT);
     }
 }
 
 bool Lr1110Radio::doListen() {
     auto& radio = parts->radio;
 
-    // A packet that held back a transmission is still coming in
-    int16_t rc = resumeReceive ? RADIOLIB_ERR_NONE : radio.startReceiveDutyCycleAuto(preambleLength, 0, LR1110_IRQ_FLAGS);
-    resumeReceive = false;
+    // A packet that held back a transmission is still coming in. Duty-cycled RX needs the LoRa preamble.
+    int16_t rc = RADIOLIB_ERR_NONE;
+    if (resumeReceive) {
+        resumeReceive = false;
+    } else if (active.modulation == RADIO_MODULATION_LORA) {
+        rc = radio.startReceiveDutyCycleAuto(active.preambleLength, 0, LR1110_IRQ_FLAGS);
+    } else {
+        rc = radio.startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF, LR1110_IRQ_FLAGS);
+    }
     if (rc != RADIOLIB_ERR_NONE) {
-        LOG_E(TAG, "Error setting dutycycle RX, RadioLib returned %hi", rc);
+        LOG_E(TAG, "Error starting RX, RadioLib returned %hi", rc);
+        setState(RADIO_STATE_ERROR);
+        // Retry later, or sooner when the radio is turned off
+        event_group_wait(events, LR1110_INTERRUPT_BIT, false, false, nullptr, pdMS_TO_TICKS(LR1110_RX_RETRY_MILLIS));
         return false;
+    }
+    if (getState() == RADIO_STATE_ERROR) {
+        setState(RADIO_STATE_ON);
     }
 
     while (true) {
@@ -1004,105 +1080,136 @@ void Lr1110Radio::doReceive() {
     }
 }
 
-bool Lr1110Radio::isChannelBusy() {
+Lr1110Radio::ChannelState Lr1110Radio::getChannelState() {
     auto& radio = parts->radio;
 
-    if (getModulation() == RADIO_MODULATION_LORA) {
+    if (active.modulation == RADIO_MODULATION_LORA) {
         // Channel activity detection reports through the IRQ line
         event_group_clear(events, LR1110_IRQ_EVENT_BIT);
         gpio_descriptor_enable_interrupt(settings.irq);
         int16_t rc = radio.startChannelScan();
         if (rc != RADIOLIB_ERR_NONE) {
             LOG_W(TAG, "Channel scan failed to start, RadioLib returned %hi", rc);
-            return false;
+            return ChannelState::Failed;
         }
         uint32_t flags = 0;
         event_group_wait(events, LR1110_IRQ_EVENT_BIT, false, true, &flags, pdMS_TO_TICKS(LR1110_CAD_TIMEOUT_MILLIS));
-        const bool busy = radio.getChannelScanResult() == RADIOLIB_LORA_DETECTED;
+        auto result = ChannelState::Failed;
+        if ((flags & LR1110_IRQ_EVENT_BIT) != 0) {
+            const int16_t scan = radio.getChannelScanResult();
+            if (scan == RADIOLIB_LORA_DETECTED) {
+                result = ChannelState::Busy;
+            } else if (scan == RADIOLIB_CHANNEL_FREE) {
+                result = ChannelState::Clear;
+            }
+        }
         radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_ALL);
         radio.standby();
-        // Re-arm for the TX-done wait, as the ISR masks the interrupt when it fires
-        event_group_clear(events, LR1110_IRQ_EVENT_BIT);
-        gpio_descriptor_enable_interrupt(settings.irq);
-        return busy;
+        return result;
     }
 
     // FSK: sample the RSSI in continuous RX
     if (radio.startReceive() != RADIOLIB_ERR_NONE) {
-        return false;
+        return ChannelState::Failed;
     }
     delay_millis(2);
     const float rssi = radio.getRSSI(false);
     radio.standby();
     radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_ALL);
-    event_group_clear(events, LR1110_IRQ_EVENT_BIT);
-    gpio_descriptor_enable_interrupt(settings.irq);
-    return rssi >= static_cast<float>(lbtRssiThreshold);
+    return (rssi >= static_cast<float>(active.lbtRssiThreshold)) ? ChannelState::Busy : ChannelState::Clear;
 }
 
-bool Lr1110Radio::waitForClearChannel() {
-    lock();
-    const bool enabled = lbt;
-    unlock();
-    if (!enabled) {
-        return true;
+Lr1110Radio::ChannelState Lr1110Radio::waitForClearChannel() {
+    if (!active.lbt) {
+        return ChannelState::Clear;
     }
 
     for (int attempt = 0; attempt < LR1110_LBT_MAX_ATTEMPTS; attempt++) {
-        if (!isChannelBusy()) {
-            return true;
+        const auto channel = getChannelState();
+        if (channel != ChannelState::Busy) {
+            return channel;
         }
         const uint32_t backoffMillis = LR1110_LBT_BACKOFF_MIN_MILLIS + (esp_random() % (LR1110_LBT_BACKOFF_MAX_MILLIS - LR1110_LBT_BACKOFF_MIN_MILLIS));
         LOG_D(TAG, "Channel busy, backing off %u ms", (unsigned)backoffMillis);
         // Returns early when the radio is being turned off
         if (event_group_wait(events, LR1110_INTERRUPT_BIT, false, false, nullptr, pdMS_TO_TICKS(backoffMillis)) == ERROR_NONE) {
-            return false;
+            return ChannelState::Failed;
         }
     }
-    return false;
+    return ChannelState::Busy;
 }
 
 void Lr1110Radio::handleRequest() {
     auto& radio = parts->radio;
+    lock();
     const auto request = pendingRequest;
-    requestResult = ERROR_NONE;
+    const auto sequence = requestSequence;
+    unlock();
 
+    Response result;
     if (request == Request::Present) {
         uint8_t hardware = 0;
         uint8_t chip = 0;
         uint8_t firmwareMajor = 0;
         uint8_t firmwareMinor = 0;
         const int16_t rc = radio.getVersion(&hardware, &chip, &firmwareMajor, &firmwareMinor);
-        requestResult = (rc == RADIOLIB_ERR_NONE && chip == RADIOLIB_LR11X0_DEVICE_LR1110) ? ERROR_NONE : ERROR_NOT_FOUND;
+        result.result = (rc == RADIOLIB_ERR_NONE && chip == RADIOLIB_LR11X0_DEVICE_LR1110) ? ERROR_NONE : ERROR_NOT_FOUND;
     } else if (request == Request::Rssi) {
-        requestRssi = radio.getRSSI(false);
+        result.rssi = radio.getRSSI(false);
     } else if (request == Request::Receiving) {
-        requestReceiving = isReceptionInProgress();
+        result.receiving = isReceptionInProgress();
     }
+
+    lock();
+    response = result;
+    responseSequence = sequence;
+    unlock();
     event_group_set(responses, LR1110_RESPONSE_BIT);
 }
 
-error_t Lr1110Radio::performRequest(Request request) {
+error_t Lr1110Radio::performRequest(Request request, Response* result) {
     if (getState() != RADIO_STATE_ON) {
         return ERROR_INVALID_STATE;
     }
 
     mutex_lock(&requestMutex);
+    lock();
     pendingRequest = request;
+    const uint32_t sequence = ++requestSequence;
+    unlock();
     event_group_clear(responses, LR1110_RESPONSE_BIT);
     event_group_set(events, LR1110_REQUEST_BIT);
-    const error_t waitResult = event_group_wait(responses, LR1110_RESPONSE_BIT, false, true, nullptr, pdMS_TO_TICKS(LR1110_REQUEST_TIMEOUT_MILLIS));
-    const error_t result = (waitResult == ERROR_NONE) ? requestResult : ERROR_TIMEOUT;
+
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(LR1110_REQUEST_TIMEOUT_MILLIS);
+    error_t outcome = ERROR_TIMEOUT;
+    while (true) {
+        const TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(deadline - now) <= 0 ||
+            event_group_wait(responses, LR1110_RESPONSE_BIT, false, true, nullptr, deadline - now) != ERROR_NONE) {
+            break;
+        }
+        lock();
+        const bool matches = responseSequence == sequence;
+        if (matches) {
+            *result = response;
+        }
+        unlock();
+        if (matches) {
+            outcome = result->result;
+            break;
+        }
+    }
     mutex_unlock(&requestMutex);
-    return result;
+    return outcome;
 }
 
 error_t Lr1110Radio::getRssi(float* rssi) {
-    const error_t result = performRequest(Request::Rssi);
-    if (result == ERROR_NONE) {
-        *rssi = requestRssi;
+    Response result;
+    const error_t outcome = performRequest(Request::Rssi, &result);
+    if (outcome == ERROR_NONE) {
+        *rssi = result.rssi;
     }
-    return result;
+    return outcome;
 }
 
 error_t Lr1110Radio::checkPresent() {
@@ -1110,15 +1217,17 @@ error_t Lr1110Radio::checkPresent() {
         return ERROR_NONE;
     }
     // A busy or changing radio counts as present
-    return (performRequest(Request::Present) == ERROR_NOT_FOUND) ? ERROR_NOT_FOUND : ERROR_NONE;
+    Response result;
+    return (performRequest(Request::Present, &result) == ERROR_NOT_FOUND) ? ERROR_NOT_FOUND : ERROR_NONE;
 }
 
 error_t Lr1110Radio::isReceiving(bool* receiving) {
-    const error_t result = performRequest(Request::Receiving);
-    if (result == ERROR_NONE) {
-        *receiving = requestReceiving;
+    Response result;
+    const error_t outcome = performRequest(Request::Receiving, &result);
+    if (outcome == ERROR_NONE) {
+        *receiving = result.receiving;
     }
-    return result;
+    return outcome;
 }
 
 // endregion
