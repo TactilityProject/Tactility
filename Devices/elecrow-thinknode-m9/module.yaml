@@ -1,0 +1,10 @@
+dependencies:
+  - Platforms/platform-esp32
+  - Drivers/st7789-module
+  - Drivers/bm8563-module
+  - Drivers/qmi8658-module
+  - Drivers/pwm-buzzer-module
+  - Drivers/gps-uart-module
+  - Drivers/lr11x0-module
+bindings: bindings
+dts: elecrow,thinknode-m9.dts

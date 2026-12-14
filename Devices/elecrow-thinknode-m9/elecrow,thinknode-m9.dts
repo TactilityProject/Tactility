@@ -1,0 +1,199 @@
+/dts-v1/;
+
+/include/ "dts/esp32s3.dtsi"
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/battery_sense.h>
+#include <tactility/bindings/esp32_adc_oneshot.h>
+#include <tactility/bindings/esp32_i2c_master.h>
+#include <tactility/bindings/esp32_pwm_ledc.h>
+#include <tactility/bindings/esp32_sdspi.h>
+#include <tactility/bindings/esp32_spi.h>
+#include <tactility/bindings/esp32_uart.h>
+#include <tactility/bindings/gpio_hog.h>
+#include <tactility/bindings/pwm_backlight.h>
+#include <gps_uart/bindings.h>
+#include <bindings/bm8563.h>
+#include <bindings/lr1110.h>
+#include <bindings/pwm_buzzer.h>
+#include <bindings/qmi8658.h>
+#include <bindings/st7789.h>
+#include <bindings/thinknode_m9_gps_power.h>
+#include <bindings/thinknode_m9_keyboard.h>
+
+// Reference: https://github.com/Elecrow-RD/ThinkNode_M9_Communication_Terminal_with_Full_Keyboard_2.4inch_LCD (M9_Hardware_Interface_WIKI_Public_EN.xlsx)
+/ {
+	compatible = "root";
+	model = "Elecrow ThinkNode M9";
+
+	// Powers the LCD, SD card, LoRa radio, sensors, the pull-ups of i2c0 and the battery divider
+	peripheral_power {
+		compatible = "gpio-hog";
+		pin = <&gpio0 18 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_LOW>;
+	};
+
+	// Inverted by a transistor: high resets the GPS
+	gps_reset {
+		compatible = "gpio-hog";
+		pin = <&gpio0 5 GPIO_FLAG_NONE>;
+		mode = <GPIO_HOG_MODE_OUTPUT_LOW>;
+	};
+
+	adc1 {
+		compatible = "espressif,esp32-adc-oneshot";
+		unit-id = <ADC_UNIT_2>;
+		channels = <ADC_CHANNEL_2 ADC_ATTEN_DB_12 ADC_BITWIDTH_DEFAULT>; // GPIO13
+	};
+
+	// 10k/10k divider
+	battery-sense {
+		compatible = "battery-sense";
+		io-channel = <&adc1 0>;
+		reference-voltage-mv = <3300>;
+		multiplier = <2000>;
+	};
+
+	i2c0 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_0>;
+		clock-frequency = <400000>;
+		pin-sda = <&gpio0 7 GPIO_FLAG_NONE>;
+		pin-scl = <&gpio0 6 GPIO_FLAG_NONE>;
+
+		rtc {
+			compatible = "nxp,pcf8563";
+			reg = <0x51>;
+		};
+
+		imu {
+			compatible = "qst,qmi8658";
+			reg = <0x6B>;
+		};
+	};
+
+	// ESP32-S2 keyboard coprocessor. Its address is 0x6C on V1.0 boards and 0x6D on V2.0 and later.
+	i2c1 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_1>;
+		clock-frequency = <100000>;
+		pin-sda = <&gpio0 20 GPIO_FLAG_NONE>;
+		pin-scl = <&gpio0 21 GPIO_FLAG_NONE>;
+
+		keyboard_v1 {
+			compatible = "elecrow,thinknode-m9-keyboard";
+			reg = <0x6C>;
+		};
+
+		keyboard_v2 {
+			compatible = "elecrow,thinknode-m9-keyboard";
+			reg = <0x6D>;
+		};
+
+		gps_power_v1 {
+			compatible = "elecrow,thinknode-m9-gps-power";
+			reg = <0x6C>;
+			pin-enable = <&gpio0 11 GPIO_FLAG_ACTIVE_LOW>;
+		};
+
+		gps_power_v2 {
+			compatible = "elecrow,thinknode-m9-gps-power";
+			reg = <0x6D>;
+			pin-enable = <&gpio0 11 GPIO_FLAG_NONE>;
+		};
+	};
+
+	// P-MOS high side switch: low turns the backlight on
+	display_backlight_pwm {
+		compatible = "espressif,esp32-pwm-ledc";
+		pin = <&gpio0 17 GPIO_FLAG_NONE>;
+		period-ns = <33333>;
+		inverted;
+		ledc-timer = <0>;
+		ledc-channel = <0>;
+	};
+
+	display_backlight {
+		compatible = "pwm-backlight";
+		// Off by default so display power-on won't show the screen from before the last power loss.
+		// The display backlight is turned on during the boot process.
+		status = "disabled";
+		pwm = <&display_backlight_pwm>;
+	};
+
+	// Passive buzzer, 4 kHz resonance
+	buzzer_pwm {
+		compatible = "espressif,esp32-pwm-ledc";
+		pin = <&gpio0 9 GPIO_FLAG_NONE>;
+		period-ns = <250000>;
+		ledc-timer = <1>;
+		ledc-channel = <1>;
+	};
+
+	buzzer {
+		compatible = "pwm-buzzer";
+		pwm = <&buzzer_pwm>;
+	};
+
+	spi0 {
+		compatible = "espressif,esp32-spi";
+		host = <SPI2_HOST>;
+		cs-gpios = <&gpio0 16 GPIO_FLAG_NONE>, // Display
+		           <&gpio0 48 GPIO_FLAG_NONE>, // SD card
+		           <&gpio0 39 GPIO_FLAG_NONE>; // LR1110 radio
+		pin-mosi = <&gpio0 47 GPIO_FLAG_NONE>;
+		pin-miso = <&gpio0 38 GPIO_FLAG_NONE>;
+		pin-sclk = <&gpio0 40 GPIO_FLAG_NONE>;
+
+		// ST7789P3, native orientation is portrait, the device is used in landscape
+		display@0 {
+			compatible = "sitronix,st7789";
+			horizontal-resolution = <320>;
+			vertical-resolution = <240>;
+			swap-xy;
+			mirror-y;
+			invert-color;
+			// Curve 2 has no image retention on this panel. See Documentation/adr/0001.
+			gamma-curve = <2>;
+			pixel-clock-hz = <62500000>;
+			pin-dc = <&gpio0 15 GPIO_FLAG_NONE>;
+			pin-reset = <&gpio0 14 GPIO_FLAG_NONE>;
+			backlight = <&display_backlight>;
+		};
+
+		// Must be started after display
+		sdcard@1 {
+			compatible = "espressif,esp32-sdspi";
+			frequency-khz = <20000>;
+		};
+
+		// DIO5 and DIO6 drive the RF switch
+		radio@2 {
+			compatible = "semtech,lr1110";
+			reg = <2>;
+			pin-reset = <&gpio0 45 GPIO_FLAG_NONE>;
+			pin-busy = <&gpio0 41 GPIO_FLAG_NONE>;
+			pin-irq = <&gpio0 42 GPIO_FLAG_NONE>;
+			tcxo-millivolts = <3300>;
+			rf-switch-dios = <0x03>;
+			rf-switch-standby = <0x00>;
+			rf-switch-rx = <0x01>;
+			rf-switch-tx = <0x03>;
+			rf-switch-tx-hp = <0x02>;
+		};
+	};
+
+	// UART0 (GPIO43/44) goes to the USB serial chip
+	uart1 {
+		compatible = "espressif,esp32-uart";
+		port = <UART_NUM_1>;
+		pin-tx = <&gpio0 3 GPIO_FLAG_NONE>;
+		pin-rx = <&gpio0 2 GPIO_FLAG_NONE>;
+
+		gps {
+			compatible = "tactility,gps-generic";
+			status = "disabled";
+			baud-rate = <115200>;
+		};
+	};
+};
