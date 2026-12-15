@@ -17,7 +17,7 @@ properties:
   bits-per-pixel:
     type: int
     default: 16
-    description: Color depth in bits per pixel (16, 18 or 24)
+    description: Color depth in bits per pixel (16 or 24)
   bgr-order:
     type: boolean
     default: false
@@ -54,7 +54,7 @@ properties:
   num-data-lanes:
     type: int
     default: 2
-    description: Number of MIPI DSI data lanes. 0 falls back to the maximum available.
+    description: Number of MIPI DSI data lanes (2 or 4, and the ESP32-P4 has 2)
   lane-bit-rate-mbps:
     type: int
     required: true
@@ -90,7 +90,7 @@ properties:
   num-fbs:
     type: int
     default: 1
-    description: Number of screen-sized frame buffers to allocate (0 or 1 = single-buffered)
+    description: Number of screen-sized frame buffers to allocate (1 = single-buffered)
   use-dma2d:
     type: boolean
     default: true

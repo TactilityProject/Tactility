@@ -34,6 +34,7 @@ struct Ek79007Internal {
     esp_lcd_dsi_bus_handle_t dsi_bus_handle;
     esp_lcd_panel_io_handle_t io_handle;
     esp_lcd_panel_handle_t panel_handle;
+    bool dma2d_enabled;
     void* frame_buffers[MAX_CACHED_FRAME_BUFFERS];
     uint8_t frame_buffer_count;
     // Size of each buffer in frame_buffers, in bytes - used to range-check whether a given
@@ -135,6 +136,18 @@ static bool on_color_trans_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_
     return high_task_woken == pdTRUE;
 }
 
+// ESP-IDF refuses to delete a panel that has DMA2D enabled
+static esp_err_t delete_panel(Ek79007Internal* internal) {
+    if (internal->dma2d_enabled) {
+        const esp_err_t ret = esp_lcd_dpi_panel_disable_dma2d(internal->panel_handle);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+        internal->dma2d_enabled = false;
+    }
+    return esp_lcd_panel_del(internal->panel_handle);
+}
+
 // region Driver lifecycle
 
 static error_t start(Device* device) {
@@ -149,6 +162,7 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
     internal->parsed_init_cmds = nullptr;
+    internal->dma2d_enabled = false;
 
     const ek79007_lcd_init_cmd_t* init_cmds = nullptr;
     uint16_t init_cmds_size = 0;
@@ -259,7 +273,7 @@ static error_t start(Device* device) {
     }
 
     if (config->use_dma2d) {
-        esp_lcd_dpi_panel_enable_dma2d(internal->panel_handle);
+        internal->dma2d_enabled = esp_lcd_dpi_panel_enable_dma2d(internal->panel_handle) == ESP_OK;
     }
 
     // Bring-up sequence: reset() pulses (or software-resets) the panel and init() pushes
@@ -277,7 +291,7 @@ static error_t start(Device* device) {
 
     if (!ok) {
         LOG_E(TAG, "Failed to bring up panel");
-        esp_lcd_panel_del(internal->panel_handle);
+        delete_panel(internal);
         esp_lcd_panel_io_del(internal->io_handle);
         esp_lcd_del_dsi_bus(internal->dsi_bus_handle);
         esp_ldo_release_channel(internal->ldo_handle);
@@ -308,7 +322,7 @@ static error_t start(Device* device) {
 
         if (ret != ESP_OK) {
             LOG_E(TAG, "Failed to get frame buffer(s): %s", esp_err_to_name(ret));
-            esp_lcd_panel_del(internal->panel_handle);
+            delete_panel(internal);
             esp_lcd_panel_io_del(internal->io_handle);
             esp_lcd_del_dsi_bus(internal->dsi_bus_handle);
             esp_ldo_release_channel(internal->ldo_handle);
@@ -328,7 +342,7 @@ static error_t start(Device* device) {
         if (internal->copy_done_semaphore != nullptr) {
             vSemaphoreDelete(internal->copy_done_semaphore);
         }
-        esp_lcd_panel_del(internal->panel_handle);
+        delete_panel(internal);
         esp_lcd_panel_io_del(internal->io_handle);
         esp_lcd_del_dsi_bus(internal->dsi_bus_handle);
         esp_ldo_release_channel(internal->ldo_handle);
@@ -344,7 +358,7 @@ static error_t start(Device* device) {
         LOG_E(TAG, "Failed to register panel event callbacks");
         vSemaphoreDelete(internal->frame_complete_semaphore);
         vSemaphoreDelete(internal->copy_done_semaphore);
-        esp_lcd_panel_del(internal->panel_handle);
+        delete_panel(internal);
         esp_lcd_panel_io_del(internal->io_handle);
         esp_lcd_del_dsi_bus(internal->dsi_bus_handle);
         esp_ldo_release_channel(internal->ldo_handle);
@@ -361,7 +375,7 @@ static error_t stop(Device* device) {
     auto* internal = static_cast<Ek79007Internal*>(device_get_driver_data(device));
 
     if (internal->panel_handle != nullptr) {
-        if (esp_lcd_panel_del(internal->panel_handle) != ESP_OK) {
+        if (delete_panel(internal) != ESP_OK) {
             LOG_E(TAG, "Failed to delete panel");
             return ERROR_RESOURCE;
         }
@@ -435,9 +449,6 @@ static error_t ek79007_draw_bitmap(Device* device, int32_t x_start, int32_t y_st
 
     bool is_frame_buffer = ek79007_color_data_is_frame_buffer(internal, color_data);
     bool wait_for_scanout = !GET_CONFIG(device)->allow_tearing && is_frame_buffer;
-    if (wait_for_scanout) {
-        xSemaphoreTake(internal->frame_complete_semaphore, 0); // clear any already-pending signal
-    }
     if (!is_frame_buffer) {
         xSemaphoreTake(internal->copy_done_semaphore, 0);
     }
@@ -452,6 +463,8 @@ static error_t ek79007_draw_bitmap(Device* device, int32_t x_start, int32_t y_st
     }
 
     if (wait_for_scanout) {
+        // Only a frame that completes after the switch above starts the scan-out of the new buffer, so drop earlier signals
+        xSemaphoreTake(internal->frame_complete_semaphore, 0);
         xSemaphoreTake(internal->frame_complete_semaphore, portMAX_DELAY);
     }
 

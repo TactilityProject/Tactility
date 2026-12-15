@@ -134,6 +134,8 @@ void onAutoRotateSwitch(lv_event_t* event) {
     bool enabled = lv_obj_has_state(sw, LV_STATE_CHECKED);
     ctx->displaySettings.autoRotateEnabled = enabled;
     ctx->orientationSettingsUpdated = true;
+    // Auto-rotate can have changed the rotation
+    updateOrientationWarning(ctx);
     updateOrientationVisibility(ctx);
 }
 

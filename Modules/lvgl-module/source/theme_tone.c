@@ -92,7 +92,7 @@ lv_color_t lvgl_theme_neutral_tone(lv_color_t hue_source, int32_t chroma, lv_col
  * The colour with the hue and chroma of a colour at a tone, like the tonal palettes of Material 3.
  * The chroma is reduced when the colour at that tone is out of gamut.
  * @param source the colour that gives the hue and chroma
- * @param tone the lightness from 0 (black) to 100 (white), as CIE L*
+ * @param tone the lightness from 0 (black) to 100 (white), as the CIE L* of a grey. Strong colours differ up to about 3.5 from it.
  */
 lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone) {
     const float lightness = (float)tone;
