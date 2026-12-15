@@ -300,6 +300,10 @@ void app_task_main(void* context) {
         hook(ctx->app_id, true);
     }
 
+    // Apps can share these files (e.g. esp-idf with newlib), where printf() prints nothing after a failed write
+    clearerr(stdout);
+    clearerr(stderr);
+
     current_task_context = ctx;
     int32_t result = ctx->loader->run(ctx->runtime, ctx->app_instance_id, app_arguments_count_null_terminated(ctx->argv), ctx->argv);
     current_task_context = nullptr;
