@@ -1,0 +1,10 @@
+description: >
+  STC8 microcontroller on Elecrow CrowPanel Advance ESP32-P4 boards, running Elecrow's firmware. It measures
+  the battery and monitors the charger. Elecrow doesn't document its registers. The voltage and the charge
+  level are uncalibrated estimates. The battery current, charge control and power-off are not available from it.
+
+include: ["i2c-device.yaml"]
+
+compatible: "elecrow,stc8"
+
+bus: i2c

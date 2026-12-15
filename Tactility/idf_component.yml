@@ -80,6 +80,10 @@ dependencies:
     rules:
       # More hardware seems to be supported - enable as needed
       - if: "target in [esp32p4]"
+  espressif/esp_lcd_ek79007:
+    version: "2.0.2~1"
+    rules:
+      - if: "target in [esp32p4]"
   espressif/esp_lcd_ili9881c:
     version: "1.1.0"
     rules:
