@@ -23,12 +23,14 @@
 
 #include <lvgl_window_manager/window_manager.h>
 
+#include <lvgl/devices/display.h>
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/icons/shared.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/chip.h>
 #include <lvgl/widgets/sliderbox.h>
+#include <lvgl/widgets/statusline.h>
 #include <lvgl/widgets/toolbar.h>
 
 #include <lvgl.h>
@@ -58,6 +60,7 @@ struct Context {
     // Shown when auto-rotate is off or unavailable: the orientation label and chips
     lv_obj_t* orientationCard = nullptr;
     lv_obj_t* orientationChips = nullptr;
+    lv_obj_t* orientationWarning = nullptr;
     lv_obj_t* autoRotateSwitch = nullptr;
 };
 
@@ -103,6 +106,11 @@ void updateOrientationVisibility(Context* ctx) {
     lv_obj_set_hidden(ctx->orientationCard, auto_rotate);
 }
 
+/** Displays that can't rotate in their controller need an extra buffer for every orientation but their own */
+void updateOrientationWarning(Context* ctx) {
+    lv_obj_set_hidden(ctx->orientationWarning, !lvgl_display_has_internal_rotate_buffer(lv_display_get_default()));
+}
+
 void onOrientationChipPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* chip = lv_event_get_target_obj(event);
@@ -114,6 +122,9 @@ void onOrientationChipPressed(lv_event_t* event) {
         ctx->orientationSettingsUpdated = true;
         lv_display_set_rotation(lv_display_get_default(), settings::display::toLvglDisplayRotation(selected_orientation));
         setCheckedChip(ctx->orientationChips, selected_orientation);
+        // The rotation buffer is allocated or freed while drawing
+        lv_refr_now(lv_display_get_default());
+        updateOrientationWarning(ctx);
     }
 }
 
@@ -249,6 +260,11 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     auto* orientation_group = createCardGroup(ctx->orientationCard, tr("Orientation"));
     ctx->orientationChips = createOrientationChips(orientation_group, ctx->displaySettings.orientation, onOrientationChipPressed, ctx);
 
+    ctx->orientationWarning = lvgl_statusline_create(ctx->orientationCard);
+    lvgl_statusline_set_level(ctx->orientationWarning, LVGL_STATUSLINE_LEVEL_WARNING);
+    lvgl_statusline_set_text(ctx->orientationWarning, tr("This orientation uses more memory"));
+    updateOrientationWarning(ctx);
+
     updateOrientationVisibility(ctx);
 }
 
@@ -256,6 +272,7 @@ void destroyWidgets(void* userData) {
     auto* ctx = static_cast<Context*>(userData);
     ctx->orientationCard = nullptr;
     ctx->orientationChips = nullptr;
+    ctx->orientationWarning = nullptr;
     ctx->autoRotateSwitch = nullptr;
 }
 

@@ -108,6 +108,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_ppa_supports_color_format),
     DEFINE_MODULE_SYMBOL(lvgl_ppa_get_or_create),
     DEFINE_MODULE_SYMBOL(lvgl_ppa_delete),
+    DEFINE_MODULE_SYMBOL(lvgl_ppa_uses_internal_memory),
     DEFINE_MODULE_SYMBOL(lvgl_ppa_rotate),
     // lvgl_grid_navigation
     DEFINE_MODULE_SYMBOL(lvgl_grid_navigation_add),
