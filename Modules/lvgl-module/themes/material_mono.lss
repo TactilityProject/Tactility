@@ -29,6 +29,7 @@
 @widget icon_button_tonal: lvgl_icon_button_tonal_class;
 @widget sliderbox: lvgl_sliderbox_class;
 @widget card: lvgl_card_class;
+@widget tile_card: lvgl_tile_card_class;
 @widget focus_container: lvgl_focus_container_class;
 @widget chip: lvgl_chip_class;
 @widget badge: lvgl_badge_class;
@@ -1349,6 +1350,10 @@ apply(card) {
     // A card that is selected, e.g. a launcher tile, shows the selection outline of the theme
     focus_ring: state.focusKey;
     scrollbar: part.scrollbar;
+}
+
+apply(tile_card) {
+    @include card;
 }
 
 apply(focus_container) {

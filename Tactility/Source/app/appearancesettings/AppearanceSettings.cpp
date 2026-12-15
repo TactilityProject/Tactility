@@ -71,10 +71,9 @@ constexpr NamedColor PALETTE_COLORS[] = {
     { tr_noop("Grey"), LV_PALETTE_GREY },
 };
 
-constexpr size_t COLOR_COUNT = 4;
-constexpr size_t SURFACE_COLOR_INDEX = 2;
-constexpr const char* COLOR_TITLES[COLOR_COUNT] = { tr_noop("Primary color"), tr_noop("Secondary color"), tr_noop("Surface color"), tr_noop("Error color") };
-// In tint level order (see settings::appearance::getSurfaceColor())
+constexpr size_t COLOR_COUNT = 3;
+constexpr const char* COLOR_TITLES[COLOR_COUNT] = { tr_noop("Primary color"), tr_noop("Secondary color"), tr_noop("Error color") };
+// In tint level order (see settings::appearance::getSurfaceTintChroma())
 constexpr const char* SURFACE_TINT_NAMES[settings::appearance::SURFACE_TINT_LEVEL_COUNT] = { tr_noop("Low"), tr_noop("Medium"), tr_noop("High") };
 
 struct ColorRowWidgets {
@@ -118,7 +117,6 @@ struct Context {
     lv_obj_t* colorsTitle = nullptr;
     lv_obj_t* colorsCard = nullptr;
     ColorRowWidgets colorRows[COLOR_COUNT];
-    /** Shown when a surface colour is set */
     lv_obj_t* surfaceTintRow = nullptr;
     lv_obj_t* surfaceTintChips[settings::appearance::SURFACE_TINT_LEVEL_COUNT] = {};
     /** The display can only show the mono theme */
@@ -189,7 +187,6 @@ void updateSurfaceTintRow(Context* ctx) {
         return;
     }
     const auto& settings = ctx->pendingSettings;
-    setHidden(ctx->surfaceTintRow, !settings.surfaceColor.has_value());
     for (uint8_t i = 0; i < settings::appearance::SURFACE_TINT_LEVEL_COUNT; i++) {
         setChecked(ctx->surfaceTintChips[i], settings.surfaceTintLevel == i);
     }
@@ -303,14 +300,11 @@ std::optional<uint32_t>& getColor(settings::appearance::AppearanceSettings& sett
             return settings.primaryColor;
         case 1:
             return settings.secondaryColor;
-        case SURFACE_COLOR_INDEX:
-            return settings.surfaceColor;
         default:
             return settings.errorColor;
     }
 }
 
-/** The surface has no default colour of its own: the theme derives it */
 uint32_t getDefaultColor(size_t index) {
     LvglThemeSettings defaults;
     lvgl_theme_get_default_settings(&defaults);
@@ -321,16 +315,7 @@ uint32_t getDefaultColor(size_t index) {
 void updateColorRow(Context* ctx, size_t index) {
     const auto& widgets = ctx->colorRows[index];
     const auto& color = getColor(ctx->pendingSettings, index);
-    uint32_t shown;
-    if (color.has_value()) {
-        // The picked colour: the surface's tinted version of it is often too dark (or light) to recognise
-        shown = *color;
-    } else if (index != SURFACE_COLOR_INDEX) {
-        shown = getDefaultColor(index);
-    } else {
-        // The theme's own near-black or near-white surface
-        shown = isDark(ctx->pendingSettings) ? 0x131313 : 0xFAFAFA;
-    }
+    const uint32_t shown = color.has_value() ? *color : getDefaultColor(index);
     lv_obj_set_style_bg_color(widgets.swatch, lv_color_hex(shown), LV_STATE_DEFAULT);
 }
 
@@ -562,14 +547,12 @@ void createColorsCard(lv_obj_t* parent, Context* ctx) {
 
     for (size_t i = 0; i < COLOR_COUNT; i++) {
         ctx->colorRows[i] = createColorRow(card, i, ctx);
-        if (i == SURFACE_COLOR_INDEX) {
-            // How strongly the surface colour shows: it's mixed into black (dark) or white (light)
-            ctx->surfaceTintRow = createLabeledRow(card, tr("Surface tint"));
-            for (uint8_t level = 0; level < settings::appearance::SURFACE_TINT_LEVEL_COUNT; level++) {
-                ctx->surfaceTintChips[level] = createChip(ctx->surfaceTintRow, tr(SURFACE_TINT_NAMES[level]), onSurfaceTintPressed, ctx);
-                lv_obj_set_user_data(ctx->surfaceTintChips[level], reinterpret_cast<void*>(static_cast<uintptr_t>(level)));
-            }
-        }
+    }
+    // How strongly the primary colour tints the backgrounds and cards
+    ctx->surfaceTintRow = createLabeledRow(card, tr("Surface tint"));
+    for (uint8_t level = 0; level < settings::appearance::SURFACE_TINT_LEVEL_COUNT; level++) {
+        ctx->surfaceTintChips[level] = createChip(ctx->surfaceTintRow, tr(SURFACE_TINT_NAMES[level]), onSurfaceTintPressed, ctx);
+        lv_obj_set_user_data(ctx->surfaceTintChips[level], reinterpret_cast<void*>(static_cast<uintptr_t>(level)));
     }
 }
 

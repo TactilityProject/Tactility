@@ -51,8 +51,7 @@ void lvgl_theme_get_default_settings(LvglThemeSettings* settings) {
     settings->color_error = material_config.color_error;
     settings->spacing = default_spacing;
     settings->size = default_size;
-    settings->surface_override = material_config.surface_override;
-    settings->color_surface = material_config.color_surface;
+    settings->surface_tint = material_config.surface_tint;
 }
 
 void lvgl_theme_set_default_density(uint8_t spacing, uint8_t size) {
@@ -169,8 +168,7 @@ lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDispla
         config.color_primary = settings.color_primary;
         config.color_secondary = settings.color_secondary;
         config.color_error = settings.color_error;
-        config.surface_override = settings.surface_override;
-        config.color_surface = settings.color_surface;
+        config.surface_tint = settings.surface_tint;
         theme = lv_theme_material_init(display, &config);
     }
     active_theme = required_theme;

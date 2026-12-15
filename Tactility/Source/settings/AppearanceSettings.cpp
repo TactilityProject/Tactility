@@ -26,25 +26,14 @@ constexpr auto* SETTINGS_KEY_ANIMATIONS = "animations";
 constexpr auto* SETTINGS_KEY_PRIMARY_COLOR = "primaryColor";
 constexpr auto* SETTINGS_KEY_SECONDARY_COLOR = "secondaryColor";
 constexpr auto* SETTINGS_KEY_ERROR_COLOR = "errorColor";
-constexpr auto* SETTINGS_KEY_SURFACE_COLOR = "surfaceColor";
-constexpr auto* SETTINGS_KEY_SURFACE_TINT_LEVEL = "surfaceTintLevel";
+constexpr auto* SETTINGS_KEY_SURFACE_TINT_LEVEL = "surfaceTint";
 
-// The share of the surface colour per tint level, in percent
-constexpr uint32_t SURFACE_TINT_PERCENTAGES[SURFACE_TINT_LEVEL_COUNT] = { 15, 25, 40 };
+// The chroma of the surfaces per tint level, in thousandths of Oklch chroma
+constexpr uint8_t SURFACE_TINT_CHROMAS[SURFACE_TINT_LEVEL_COUNT] = { 12, 24, 40 };
 
-static uint32_t mixColor(uint32_t color, uint32_t base, uint32_t colorPercentage) {
-    uint32_t result = 0;
-    for (int shift = 0; shift <= 16; shift += 8) {
-        const uint32_t channel = (((color >> shift) & 0xFF) * colorPercentage + ((base >> shift) & 0xFF) * (100 - colorPercentage) + 50) / 100;
-        result |= channel << shift;
-    }
-    return result;
-}
-
-uint32_t getSurfaceColor(uint32_t color, uint8_t tintLevel, bool isDark) {
-    const uint32_t base = isDark ? 0x000000 : 0xFFFFFF;
+uint8_t getSurfaceTintChroma(uint8_t tintLevel) {
     const uint8_t level = tintLevel < SURFACE_TINT_LEVEL_COUNT ? tintLevel : SURFACE_TINT_LEVEL_COUNT - 1;
-    return mixColor(color, base, SURFACE_TINT_PERCENTAGES[level]);
+    return SURFACE_TINT_CHROMAS[level];
 }
 
 static std::optional<uint32_t> parseColor(const std::map<std::string, std::string>& map, const char* key) {
@@ -161,7 +150,6 @@ bool load(AppearanceSettings& settings) {
     settings.primaryColor = parseColor(map, SETTINGS_KEY_PRIMARY_COLOR);
     settings.secondaryColor = parseColor(map, SETTINGS_KEY_SECONDARY_COLOR);
     settings.errorColor = parseColor(map, SETTINGS_KEY_ERROR_COLOR);
-    settings.surfaceColor = parseColor(map, SETTINGS_KEY_SURFACE_COLOR);
     if (const auto entry = map.find(SETTINGS_KEY_SURFACE_TINT_LEVEL); entry != map.end()) {
         const std::string& text = entry->second;
         uint32_t level = 0;
@@ -209,7 +197,6 @@ bool save(const AppearanceSettings& settings) {
     putColor(map, SETTINGS_KEY_PRIMARY_COLOR, settings.primaryColor);
     putColor(map, SETTINGS_KEY_SECONDARY_COLOR, settings.secondaryColor);
     putColor(map, SETTINGS_KEY_ERROR_COLOR, settings.errorColor);
-    putColor(map, SETTINGS_KEY_SURFACE_COLOR, settings.surfaceColor);
     map[SETTINGS_KEY_SURFACE_TINT_LEVEL] = std::to_string(settings.surfaceTintLevel);
     return file::savePropertiesFile(settings_path, map);
 }

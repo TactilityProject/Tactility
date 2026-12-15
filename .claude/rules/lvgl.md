@@ -43,6 +43,9 @@ Apps that replace the toolbar with a custom header (close button, tabs, actions)
 
 See ADR 0009. Apps use the theme's values and never hard-code properties that the theme defines, such as colors and paddings.
 
+Surfaces are neutral tones with the hue of the primary color (ADR 0032): new surface roles use `neutral-tone($colorPrimary, @tint-neutral, if($isDark, <grey>, <grey>))`, not a fixed color or a `mix()` with the primary color. Accent roles use `palette-tone(<seed>, if($isDark, <tone>, <tone>))` with the Material 3 tones. Keep the order of the tones: the low container tone (the background) is the darkest container in both modes and cards are lighter than it.
+LSS calls C functions declared with `@function <name>: "<C prototype>";` (e.g. `neutral-tone`, `source/theme_tone.c`). They run when the theme loads.
+
 The themes in `Modules/lvgl-module/source/themes/lv_theme_material*.c/.h` are generated: never edit them directly. They're compiled from the LVGL Style Sheets in `Modules/lvgl-module/themes/*.lss` by the LSS tool, a git submodule at `Modules/lvgl-module/lss/` (see its `README.md` for the syntax).
 
 - Styles are defined once and attached to widget types with `apply(<widget>) { <style>: <state/part>; }` rules. Custom widget classes of `lvgl-module` (e.g. `lvgl_card_class`) are declared with `@widget <name>: <class>;`.
