@@ -17,6 +17,7 @@
 
 #ifdef ESP_PLATFORM
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #endif
 
 constexpr auto* TAG = "lvgl_display";
@@ -55,8 +56,10 @@ struct LvglDisplayCtx {
     bool has_set_gap_cap;
     // When true, rotation is done in software in the flush callback instead of via display_swap_xy()/
     // display_mirror(); rotate_buf holds the rotated pixels and is sized like buf1.
+    // It is allocated on the first software rotation (see lvgl_display_get_rotate_buf()), so displays that are never rotated don't spend memory on it.
     bool sw_rotate;
     void* rotate_buf;
+    bool prefer_external_ram;
     // Lazily created on the first sw_rotate flush that needs it (see lvgl_display_rotate_tile()).
     // Stays NULL - and every rotate falls back to rotate_buf/lv_draw_sw_rotate() - when the target
     // has no PPA (lvgl_ppa_is_supported()), the color format has no PPA color mode
@@ -251,6 +254,29 @@ static void* lvgl_display_try_ppa_rotate(struct LvglDisplayCtx* ctx, const uint8
     return lvgl_ppa_rotate(ctx->ppa_handle, in_buff, w, h, rotation, color_format, false);
 }
 
+// Returns NULL when the buffer can't be allocated
+static uint8_t* lvgl_display_get_rotate_buf(struct LvglDisplayCtx* ctx) {
+    if (ctx->rotate_buf == NULL) {
+        ctx->rotate_buf = lvgl_display_alloc_buffer(ctx->buf_size_bytes, ctx->prefer_external_ram);
+        if (ctx->rotate_buf == NULL) {
+            LOG_E(TAG, "Failed to allocate the rotation buffer");
+        }
+    }
+    return (uint8_t*)ctx->rotate_buf;
+}
+
+// Frees the buffers of software rotation when the display is no longer rotated
+static void lvgl_display_free_rotate_bufs(struct LvglDisplayCtx* ctx) {
+    if (ctx->rotate_buf != NULL) {
+        lvgl_display_free_buffer(ctx->rotate_buf);
+        ctx->rotate_buf = NULL;
+    }
+    if (ctx->ppa_handle != NULL) {
+        lvgl_ppa_delete(ctx->ppa_handle);
+        ctx->ppa_handle = NULL;
+    }
+}
+
 static bool i1_get(const uint8_t* buf, int32_t stride, int32_t x, int32_t y) {
     return (buf[y * stride + x / 8] & (0x80 >> (x % 8))) != 0;
 }
@@ -302,6 +328,9 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
 
     lv_display_rotation_t rotation = lv_display_get_rotation(disp);
     bool rotating = ctx->sw_rotate && rotation != LV_DISPLAY_ROTATION_0;
+    if (!rotating) {
+        lvgl_display_free_rotate_bufs(ctx);
+    }
 
     if (is_i1 && ctx->render_mode != LV_DISPLAY_RENDER_MODE_FULL) {
         // Each I1 area starts with its 8-byte palette (2 x lv_color32_t)
@@ -324,14 +353,19 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
         if (ppa_out != NULL) {
             color_map = (uint8_t*)ppa_out;
         } else {
+            uint8_t* rotate_buf = lvgl_display_get_rotate_buf(ctx);
+            if (rotate_buf == NULL) {
+                lv_display_flush_ready(disp);
+                return;
+            }
             uint32_t w_stride = lv_draw_buf_width_to_stride(w, color_format);
             uint32_t h_stride = lv_draw_buf_width_to_stride(h, color_format);
             if (rotation == LV_DISPLAY_ROTATION_180) {
-                lvgl_display_sw_rotate(color_map, (uint8_t*)ctx->rotate_buf, w, h, w_stride, w_stride, rotation, color_format);
+                lvgl_display_sw_rotate(color_map, rotate_buf, w, h, w_stride, w_stride, rotation, color_format);
             } else {
-                lvgl_display_sw_rotate(color_map, (uint8_t*)ctx->rotate_buf, w, h, w_stride, h_stride, rotation, color_format);
+                lvgl_display_sw_rotate(color_map, rotate_buf, w, h, w_stride, h_stride, rotation, color_format);
             }
-            color_map = (uint8_t*)ctx->rotate_buf;
+            color_map = rotate_buf;
         }
         lv_area_t rotated_area = { x1, y1, x2, y2 };
         lv_display_rotate_area(disp, &rotated_area);
@@ -386,10 +420,15 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
                 if (ppa_out != NULL) {
                     fb_base = (uint8_t*)ppa_out;
                 } else {
+                    uint8_t* rotate_buf = lvgl_display_get_rotate_buf(ctx);
+                    if (rotate_buf == NULL) {
+                        lv_display_flush_ready(disp);
+                        return;
+                    }
                     uint32_t src_stride = lv_draw_buf_width_to_stride(logical_w, color_format);
                     uint32_t dest_stride = lv_draw_buf_width_to_stride(hres, color_format);
-                    lvgl_display_sw_rotate(fb_base, (uint8_t*)ctx->rotate_buf, logical_w, logical_h, src_stride, dest_stride, rotation, color_format);
-                    fb_base = (uint8_t*)ctx->rotate_buf;
+                    lvgl_display_sw_rotate(fb_base, rotate_buf, logical_w, logical_h, src_stride, dest_stride, rotation, color_format);
+                    fb_base = rotate_buf;
                 }
             }
 
@@ -534,18 +573,7 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     }
 
     ctx->buf_size_bytes = buf_size_bytes;
-
-    if (ctx->sw_rotate) {
-        ctx->rotate_buf = lvgl_display_alloc_buffer(buf_size_bytes, config->prefer_external_ram);
-        if (ctx->rotate_buf == NULL) {
-            if (ctx->owns_buffers) {
-                lvgl_display_free_buffer(ctx->buf1);
-                lvgl_display_free_buffer(ctx->buf2);
-            }
-            delete wrapper;
-            return ERROR_OUT_OF_MEMORY;
-        }
-    }
+    ctx->prefer_external_ram = config->prefer_external_ram;
 
     lv_display_t* disp = lv_display_create(hres, vres);
     if (disp == NULL) {
@@ -553,7 +581,6 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
             lvgl_display_free_buffer(ctx->buf1);
             lvgl_display_free_buffer(ctx->buf2);
         }
-        lvgl_display_free_buffer(ctx->rotate_buf);
         delete wrapper;
         return ERROR_OUT_OF_MEMORY;
     }
@@ -590,6 +617,23 @@ bool lvgl_display_is_software_rotated(lv_display_t* display) {
         return false;
     }
     return ((struct LvglDisplayCtx*)wrapper->context)->sw_rotate;
+}
+
+bool lvgl_display_has_internal_rotate_buffer(lv_display_t* display) {
+#ifdef ESP_PLATFORM
+    if (display == NULL) {
+        return false;
+    }
+    auto* wrapper = (struct LvglDeviceContext*)lv_display_get_driver_data(display);
+    if (wrapper == NULL) {
+        return false;
+    }
+    auto* ctx = (struct LvglDisplayCtx*)wrapper->context;
+    return (ctx->rotate_buf != NULL && esp_ptr_internal(ctx->rotate_buf)) || lvgl_ppa_uses_internal_memory(ctx->ppa_handle);
+#else
+    (void)display;
+    return false;
+#endif
 }
 
 void lvgl_display_remove(lv_display_t* display) {

@@ -36,6 +36,10 @@ struct St7701DsiInternal {
     uint8_t frame_buffer_count;
     size_t frame_buffer_size_bytes;
     SemaphoreHandle_t frame_complete_semaphore;
+    // Signaled by on_color_trans_done when a draw buffer has been copied into the frame buffer.
+    // With DMA2D the copy finishes after esp_lcd_panel_draw_bitmap() returns, and the caller
+    // reuses the draw buffer as soon as draw_bitmap() returns.
+    SemaphoreHandle_t copy_done_semaphore;
     st7701_lcd_init_cmd_t* parsed_init_cmds;
 };
 
@@ -43,6 +47,18 @@ static bool on_refresh_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data
     auto* internal = static_cast<St7701DsiInternal*>(user_ctx);
     BaseType_t high_task_woken = pdFALSE;
     xSemaphoreGiveFromISR(internal->frame_complete_semaphore, &high_task_woken);
+    return high_task_woken == pdTRUE;
+}
+
+static bool on_color_trans_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t*, void* user_ctx) {
+    auto* internal = static_cast<St7701DsiInternal*>(user_ctx);
+    // Called from the DMA2D interrupt, or from the drawing task when the CPU copies
+    if (!xPortInIsrContext()) {
+        xSemaphoreGive(internal->copy_done_semaphore);
+        return false;
+    }
+    BaseType_t high_task_woken = pdFALSE;
+    xSemaphoreGiveFromISR(internal->copy_done_semaphore, &high_task_woken);
     return high_task_woken == pdTRUE;
 }
 
@@ -263,7 +279,14 @@ static error_t start_device(Device* device) {
     }
 
     internal->frame_complete_semaphore = xSemaphoreCreateBinary();
-    if (internal->frame_complete_semaphore == nullptr) {
+    internal->copy_done_semaphore = xSemaphoreCreateBinary();
+    if (internal->frame_complete_semaphore == nullptr || internal->copy_done_semaphore == nullptr) {
+        if (internal->frame_complete_semaphore != nullptr) {
+            vSemaphoreDelete(internal->frame_complete_semaphore);
+        }
+        if (internal->copy_done_semaphore != nullptr) {
+            vSemaphoreDelete(internal->copy_done_semaphore);
+        }
         esp_lcd_panel_del(internal->panel_handle);
         esp_lcd_panel_io_del(internal->io_handle);
         esp_lcd_del_dsi_bus(internal->dsi_bus_handle);
@@ -275,9 +298,11 @@ static error_t start_device(Device* device) {
 
     esp_lcd_dpi_panel_event_callbacks_t callbacks = {};
     callbacks.on_frame_buf_complete = on_refresh_done;
+    callbacks.on_color_trans_done = on_color_trans_done;
     if (esp_lcd_dpi_panel_register_event_callbacks(internal->panel_handle, &callbacks, internal) != ESP_OK) {
         LOG_E(TAG, "Failed to register panel event callbacks");
         vSemaphoreDelete(internal->frame_complete_semaphore);
+        vSemaphoreDelete(internal->copy_done_semaphore);
         esp_lcd_panel_del(internal->panel_handle);
         esp_lcd_panel_io_del(internal->io_handle);
         esp_lcd_del_dsi_bus(internal->dsi_bus_handle);
@@ -327,6 +352,7 @@ static error_t stop_device(Device* device) {
     }
 
     vSemaphoreDelete(internal->frame_complete_semaphore);
+    vSemaphoreDelete(internal->copy_done_semaphore);
     free(internal->parsed_init_cmds);
     free(internal);
     device_set_driver_data(device, nullptr);
@@ -359,13 +385,22 @@ static bool st7701_dsi_color_data_is_frame_buffer(const St7701DsiInternal* inter
 static error_t st7701_dsi_draw_bitmap(Device* device, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end, const void* color_data) {
     auto* internal = static_cast<St7701DsiInternal*>(device_get_driver_data(device));
 
-    bool wait_for_scanout = !GET_CONFIG(device)->allow_tearing && st7701_dsi_color_data_is_frame_buffer(internal, color_data);
+    bool is_frame_buffer = st7701_dsi_color_data_is_frame_buffer(internal, color_data);
+    bool wait_for_scanout = !GET_CONFIG(device)->allow_tearing && is_frame_buffer;
     if (wait_for_scanout) {
         xSemaphoreTake(internal->frame_complete_semaphore, 0); 
+    }
+    if (!is_frame_buffer) {
+        xSemaphoreTake(internal->copy_done_semaphore, 0);
     }
 
     if (esp_lcd_panel_draw_bitmap(internal->panel_handle, x_start, y_start, x_end, y_end, color_data) != ESP_OK) {
         return ERROR_RESOURCE;
+    }
+
+    // The caller reuses color_data after this returns, so the copy must be complete
+    if (!is_frame_buffer) {
+        xSemaphoreTake(internal->copy_done_semaphore, portMAX_DELAY);
     }
 
     if (wait_for_scanout) {

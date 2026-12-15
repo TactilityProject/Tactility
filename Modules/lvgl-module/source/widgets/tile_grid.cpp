@@ -8,7 +8,6 @@
 #include <lvgl/grid_navigation.h>
 #include <lvgl/theme.h>
 #include <lvgl/widgets/badge.h>
-#include <lvgl/widgets/card.h>
 #include <lvgl/widgets/icon_button.h>
 #include <lvgl/widgets/page_indicator.h>
 
@@ -20,6 +19,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+
+// Not static: the theme styles the tiles of LVGL_TILE_GRID_STYLE_CARD by this class
+extern "C" const lv_obj_class_t lvgl_tile_card_class = {
+    .base_class = &lv_obj_class,
+    .constructor_cb = nullptr,
+    .destructor_cb = nullptr,
+    .event_cb = nullptr,
+    .user_data = nullptr,
+    .name = "tile_card",
+    .width_def = 0,
+    .height_def = 0,
+    .editable = LV_OBJ_CLASS_EDITABLE_INHERIT,
+    .group_def = LV_OBJ_CLASS_GROUP_DEF_INHERIT,
+    .instance_size = 0,
+    .theme_inheritable = LV_OBJ_CLASS_THEME_INHERITABLE_FALSE
+};
 
 namespace {
 
@@ -392,7 +407,8 @@ lv_obj_t* createTile(TileGrid* self, const LvglTileGridItem& item, const PageLay
     const bool card = self->style == LVGL_TILE_GRID_STYLE_CARD;
     lv_obj_t* tile;
     if (card) {
-        tile = lvgl_card_create(self->tiles);
+        tile = lv_obj_class_create_obj(&lvgl_tile_card_class, self->tiles);
+        lv_obj_class_init_obj(tile);
         lv_obj_set_size(tile, layout.tileWidth, layout.tileHeight);
         lv_obj_set_style_pad_all(tile, layout.pad, LV_STATE_DEFAULT);
         lv_obj_set_style_pad_column(tile, layout.pad, LV_STATE_DEFAULT);

@@ -213,8 +213,10 @@ def write_core_variables(output_file, device_properties: dict):
         output_file.write("CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y\n")
         # ESP-IDF 6.1 defaults to requiring chip rev >=v3.1; boards in this repo (e.g. m5stack-tab5)
         # ship v1.0 silicon, which that bootloader refuses to boot.
-        output_file.write("CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y\n")
-        output_file.write("CONFIG_ESP32P4_REV_MIN_100=y\n")
+        # Boards with v3.x silicon set hardware.esp32p4RevisionV3 and keep the ESP-IDF default.
+        if not get_boolean_property_or_false(device_properties, "hardware.esp32p4RevisionV3"):
+            output_file.write("CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y\n")
+            output_file.write("CONFIG_ESP32P4_REV_MIN_100=y\n")
         # The ECDSA peripheral doesn't exist on that silicon. Without this, every TLS handshake logs an error before
         # falling back to software verification.
         output_file.write("CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY=n\n")

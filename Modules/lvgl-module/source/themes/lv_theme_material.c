@@ -14,6 +14,7 @@ extern const lv_obj_class_t lvgl_icon_button_filled_class;
 extern const lv_obj_class_t lvgl_icon_button_tonal_class;
 extern const lv_obj_class_t lvgl_sliderbox_class;
 extern const lv_obj_class_t lvgl_card_class;
+extern const lv_obj_class_t lvgl_tile_card_class;
 extern const lv_obj_class_t lvgl_focus_container_class;
 extern const lv_obj_class_t lvgl_chip_class;
 extern const lv_obj_class_t lvgl_badge_class;
@@ -31,6 +32,8 @@ extern const lv_obj_class_t lvgl_tabs_class;
 extern const lv_obj_class_t lvgl_tabs_tab_class;
 extern const lv_obj_class_t lvgl_statusline_class;
 extern const lv_obj_class_t lvgl_statusline_dot_class;
+extern lv_color_t lvgl_theme_neutral_tone(lv_color_t hue_source, int32_t chroma, lv_color_t grey);
+extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 
 #define NEUTRAL_4 lv_color_hex(0x0E0E0E)
 #define NEUTRAL_6 lv_color_hex(0x131313)
@@ -43,6 +46,7 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define NEUTRAL_50 lv_color_hex(0x777777)
 #define NEUTRAL_60 lv_color_hex(0x919191)
 #define NEUTRAL_80 lv_color_hex(0xC6C6C6)
+#define NEUTRAL_87 lv_color_hex(0xDBDBDB)
 #define NEUTRAL_90 lv_color_hex(0xE2E2E2)
 #define NEUTRAL_92 lv_color_hex(0xE8E8E8)
 #define NEUTRAL_94 lv_color_hex(0xEEEEEE)
@@ -50,8 +54,8 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define NEUTRAL_96 lv_color_hex(0xF3F3F3)
 #define NEUTRAL_98 lv_color_hex(0xFAFAFA)
 #define NEUTRAL_100 lv_color_hex(0xFFFFFF)
-#define TINT_NEUTRAL (10)
-#define TINT_NEUTRAL_VARIANT (20)
+#define TINT_NEUTRAL (theme->config.surface_tint)
+#define TINT_NEUTRAL_VARIANT (theme->config.surface_tint * 2)
 #define CORNER_NONE 0
 #define CORNER_EXTRA_SMALL (LV_DPX_CALC(theme->disp_dpi, 4))
 #define CORNER_SMALL (LV_DPX_CALC(theme->disp_dpi, 8))
@@ -74,31 +78,28 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define DURATION_SHORT 100
 #define DURATION_MEDIUM 250
 #define DURATION_LONG 500
-#define COLOR_PRIMARY (theme->config.is_dark ? lv_color_mix(theme->config.color_primary, lv_color_white(), 140) : theme->config.color_primary)
-#define COLOR_ON_PRIMARY (theme->config.is_dark ? lv_color_mix(theme->config.color_primary, lv_color_black(), LV_OPA_50) : lv_color_white())
-#define COLOR_PRIMARY_CONTAINER (theme->config.is_dark ? lv_color_mix(theme->config.color_primary, lv_color_black(), LV_OPA_70) : lv_color_mix(theme->config.color_primary, lv_color_white(), 64))
-#define COLOR_ON_PRIMARY_CONTAINER (theme->config.is_dark ? lv_color_mix(theme->config.color_primary, lv_color_white(), LV_OPA_20) : lv_color_mix(theme->config.color_primary, lv_color_black(), LV_OPA_60))
-#define COLOR_SECONDARY (theme->config.is_dark ? lv_color_mix(theme->config.color_secondary, lv_color_white(), 140) : theme->config.color_secondary)
-#define COLOR_ON_SECONDARY (theme->config.is_dark ? lv_color_mix(theme->config.color_secondary, lv_color_black(), LV_OPA_50) : lv_color_white())
-#define COLOR_SECONDARY_CONTAINER (theme->config.is_dark ? lv_color_mix(theme->config.color_secondary, lv_color_black(), LV_OPA_70) : lv_color_mix(theme->config.color_secondary, lv_color_white(), 64))
-#define COLOR_ON_SECONDARY_CONTAINER (theme->config.is_dark ? lv_color_mix(theme->config.color_secondary, lv_color_white(), LV_OPA_20) : lv_color_mix(theme->config.color_secondary, lv_color_black(), LV_OPA_60))
-#define COLOR_ERROR (theme->config.is_dark ? lv_color_mix(theme->config.color_error, lv_color_white(), 140) : theme->config.color_error)
-#define COLOR_ON_ERROR (theme->config.is_dark ? lv_color_mix(theme->config.color_error, lv_color_black(), LV_OPA_50) : lv_color_white())
-#define DARK_BACKGROUND lv_color_hex(0x21222B)
-#define COLOR_SURFACE (theme->config.surface_override ? theme->config.color_surface : theme->config.is_dark ? lv_color_mix(lv_color_hex(0x000000), DARK_BACKGROUND, LV_OPA_20) : lv_color_mix(theme->config.color_primary, NEUTRAL_98, TINT_NEUTRAL))
-#define COLOR_ON_SURFACE (lv_color_mix(theme->config.color_primary, theme->config.is_dark ? NEUTRAL_90 : NEUTRAL_10, TINT_NEUTRAL))
-#define COLOR_ON_SURFACE_VARIANT (lv_color_mix(theme->config.color_primary, theme->config.is_dark ? NEUTRAL_80 : NEUTRAL_30, TINT_NEUTRAL_VARIANT))
-#define SURFACE_LIFT (theme->config.is_dark ? lv_color_hex(0xFFFFFF) : lv_color_hex(0x000000))
-#define SURFACE_SINK (theme->config.is_dark ? lv_color_hex(0x000000) : lv_color_hex(0xFFFFFF))
-#define COLOR_SURFACE_CONTAINER_LOWEST (theme->config.surface_override ? lv_color_mix(SURFACE_SINK, theme->config.color_surface, 64) : theme->config.is_dark ? lv_color_mix(lv_color_hex(0x000000), DARK_BACKGROUND, 89) : lv_color_mix(theme->config.color_primary, NEUTRAL_100, TINT_NEUTRAL))
-#define COLOR_SURFACE_CONTAINER_LOW (theme->config.surface_override ? lv_color_mix(SURFACE_LIFT, theme->config.color_surface, theme->config.is_dark ? 10 : 5) : theme->config.is_dark ? DARK_BACKGROUND : lv_color_mix(theme->config.color_primary, NEUTRAL_96, TINT_NEUTRAL))
-#define COLOR_SURFACE_CONTAINER (theme->config.surface_override ? lv_color_mix(SURFACE_LIFT, theme->config.color_surface, theme->config.is_dark ? 15 : 10) : theme->config.is_dark ? lv_color_mix(lv_color_hex(0xFFFFFF), DARK_BACKGROUND, 8) : lv_color_mix(theme->config.color_primary, NEUTRAL_94, TINT_NEUTRAL))
-#define COLOR_SURFACE_CONTAINER_HIGH (theme->config.surface_override ? lv_color_mix(SURFACE_LIFT, theme->config.color_surface, theme->config.is_dark ? 28 : 15) : theme->config.is_dark ? lv_color_mix(lv_color_hex(0xFFFFFF), DARK_BACKGROUND, 20) : lv_color_mix(theme->config.color_primary, NEUTRAL_92, TINT_NEUTRAL))
-#define COLOR_SURFACE_CONTAINER_HIGHEST (theme->config.surface_override ? lv_color_mix(SURFACE_LIFT, theme->config.color_surface, theme->config.is_dark ? 41 : 20) : theme->config.is_dark ? lv_color_mix(lv_color_hex(0xFFFFFF), DARK_BACKGROUND, 33) : lv_color_mix(theme->config.color_primary, NEUTRAL_90, TINT_NEUTRAL))
-#define COLOR_OUTLINE (lv_color_mix(theme->config.color_primary, theme->config.is_dark ? NEUTRAL_60 : NEUTRAL_50, TINT_NEUTRAL_VARIANT))
-#define COLOR_OUTLINE_VARIANT (lv_color_mix(theme->config.color_primary, theme->config.is_dark ? NEUTRAL_30 : NEUTRAL_80, TINT_NEUTRAL_VARIANT))
-#define COLOR_INVERSE_SURFACE (lv_color_mix(theme->config.color_primary, theme->config.is_dark ? NEUTRAL_90 : NEUTRAL_20, TINT_NEUTRAL))
-#define COLOR_INVERSE_ON_SURFACE (lv_color_mix(theme->config.color_primary, theme->config.is_dark ? NEUTRAL_20 : NEUTRAL_95, TINT_NEUTRAL))
+#define COLOR_PRIMARY (lvgl_theme_palette_tone(theme->config.color_primary, theme->config.is_dark ? 80 : 40))
+#define COLOR_ON_PRIMARY (lvgl_theme_palette_tone(theme->config.color_primary, theme->config.is_dark ? 20 : 100))
+#define COLOR_PRIMARY_CONTAINER (lvgl_theme_palette_tone(theme->config.color_primary, theme->config.is_dark ? 30 : 90))
+#define COLOR_ON_PRIMARY_CONTAINER (lvgl_theme_palette_tone(theme->config.color_primary, theme->config.is_dark ? 90 : 10))
+#define COLOR_SECONDARY (lvgl_theme_palette_tone(theme->config.color_secondary, theme->config.is_dark ? 80 : 40))
+#define COLOR_ON_SECONDARY (lvgl_theme_palette_tone(theme->config.color_secondary, theme->config.is_dark ? 20 : 100))
+#define COLOR_SECONDARY_CONTAINER (lvgl_theme_palette_tone(theme->config.color_secondary, theme->config.is_dark ? 30 : 90))
+#define COLOR_ON_SECONDARY_CONTAINER (lvgl_theme_palette_tone(theme->config.color_secondary, theme->config.is_dark ? 90 : 10))
+#define COLOR_ERROR (lvgl_theme_palette_tone(theme->config.color_error, theme->config.is_dark ? 80 : 40))
+#define COLOR_ON_ERROR (lvgl_theme_palette_tone(theme->config.color_error, theme->config.is_dark ? 20 : 100))
+#define COLOR_SURFACE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_10 : NEUTRAL_98))
+#define COLOR_ON_SURFACE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_90 : NEUTRAL_10))
+#define COLOR_ON_SURFACE_VARIANT (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL_VARIANT, theme->config.is_dark ? NEUTRAL_80 : NEUTRAL_30))
+#define COLOR_SURFACE_CONTAINER_LOWEST (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_6 : NEUTRAL_100))
+#define COLOR_SURFACE_CONTAINER_LOW (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_12 : NEUTRAL_87))
+#define COLOR_SURFACE_CONTAINER (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_17 : NEUTRAL_94))
+#define COLOR_SURFACE_CONTAINER_HIGH (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_22 : NEUTRAL_92))
+#define COLOR_SURFACE_CONTAINER_HIGHEST (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_30 : NEUTRAL_90))
+#define COLOR_OUTLINE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL_VARIANT, theme->config.is_dark ? NEUTRAL_60 : NEUTRAL_50))
+#define COLOR_OUTLINE_VARIANT (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL_VARIANT, theme->config.is_dark ? NEUTRAL_30 : NEUTRAL_80))
+#define COLOR_INVERSE_SURFACE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_90 : NEUTRAL_20))
+#define COLOR_INVERSE_ON_SURFACE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_20 : NEUTRAL_95))
 #define COLOR_SCRIM lv_color_black()
 #define SHAPE_CONTROL (theme->config.size == 100 ? CORNER_FULL : CORNER_COMPACT + (((CORNER_EXTRA_LARGE - CORNER_COMPACT) * theme->config.size) / 100))
 #define SHAPE_CONTAINER (CORNER_COMPACT + (((CORNER_MEDIUM - CORNER_COMPACT) * theme->config.size) / 100))
@@ -142,17 +143,18 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define CONTAINER_SHAPE SHAPE_CONTAINER
 #define CONTAINER_PAD DENSITY_CONTAINER_PAD
 #define CONTAINER_GAP DENSITY_CONTAINER_GAP
-#define CARD_COLOR COLOR_SURFACE_CONTAINER_HIGH
+#define CARD_COLOR (theme->config.is_dark ? COLOR_SURFACE_CONTAINER : COLOR_SURFACE_CONTAINER_LOWEST)
 #define CARD_TEXT_COLOR COLOR_ON_SURFACE
 #define CARD_BORDER_COLOR COLOR_OUTLINE_VARIANT
 #define CARD_BORDER_WIDTH DENSITY_CONTAINER_BORDER
 #define CARD_SHAPE SHAPE_CONTAINER
 #define CARD_PAD DENSITY_CONTAINER_PAD
 #define CARD_GAP DENSITY_CONTAINER_GAP
+#define TILE_CARD_COLOR (theme->config.is_dark ? CARD_COLOR : lvgl_theme_palette_tone(theme->config.color_primary, 80))
 #define CHIP_LABEL_COLOR COLOR_ON_SURFACE_VARIANT
 #define CHIP_BORDER_COLOR COLOR_OUTLINE
-#define CHIP_SELECTED_COLOR COLOR_SECONDARY_CONTAINER
-#define CHIP_SELECTED_LABEL_COLOR COLOR_ON_SECONDARY_CONTAINER
+#define CHIP_SELECTED_COLOR COLOR_SECONDARY
+#define CHIP_SELECTED_LABEL_COLOR COLOR_ON_SECONDARY
 #define CHIP_SHAPE (CORNER_COMPACT + (((CORNER_SMALL - CORNER_COMPACT) * theme->config.size) / 100))
 #define CHIP_PAD_HOR (3 + (((SPACE_4 - 3) * theme->config.spacing) / 100))
 #define CHIP_PAD_VER (2 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 2) * theme->config.spacing) / 100))
@@ -160,7 +162,7 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define PAGE_INDICATOR_DOT_SIZE (6 + (((LV_DPX_CALC(theme->disp_dpi, 8) - 6) * theme->config.size) / 100))
 #define PAGE_INDICATOR_GAP (4 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 4) * theme->config.spacing) / 100))
 #define STEP_INDICATOR_FINISHED_COLOR COLOR_SECONDARY
-#define STEP_INDICATOR_UNFINISHED_COLOR (lv_color_mix(lv_color_black(), COLOR_SECONDARY, LV_OPA_50))
+#define STEP_INDICATOR_UNFINISHED_COLOR COLOR_SECONDARY_CONTAINER
 #define STEP_INDICATOR_THICKNESS (LV_DPX_CALC(theme->disp_dpi, 6))
 #define STEP_INDICATOR_MARGIN (LV_DPX_CALC(theme->disp_dpi, 6))
 #define STEP_INDICATOR_GAP STEP_INDICATOR_MARGIN
@@ -387,6 +389,7 @@ typedef struct {
     lv_style_t screen;
     lv_style_t container;
     lv_style_t card;
+    lv_style_t tile_card;
     lv_style_t page_indicator;
 #if LV_USE_LABEL
     lv_style_t page_indicator_label;
@@ -715,8 +718,7 @@ static bool config_equals(const lv_theme_material_config_t * a, const lv_theme_m
            lv_color_eq(a->color_primary, b->color_primary) &&
            lv_color_eq(a->color_secondary, b->color_secondary) &&
            lv_color_eq(a->color_error, b->color_error) &&
-           a->surface_override == b->surface_override &&
-           lv_color_eq(a->color_surface, b->color_surface) &&
+           a->surface_tint == b->surface_tint &&
            a->font_small == b->font_small &&
            a->font_normal == b->font_normal &&
            a->font_large == b->font_large;
@@ -827,6 +829,9 @@ static void style_init(my_theme_t * theme)
     lv_style_set_radius(&theme->styles.card, CARD_SHAPE);
     lv_style_set_pad_all(&theme->styles.card, CARD_PAD);
     lv_style_set_pad_gap(&theme->styles.card, CARD_GAP);
+
+    style_init_reset(&theme->styles.tile_card);
+    lv_style_set_bg_color(&theme->styles.tile_card, TILE_CARD_COLOR);
 
     style_init_reset(&theme->styles.page_indicator);
     lv_style_set_bg_opa(&theme->styles.page_indicator, LV_OPA_TRANSP);
@@ -1659,9 +1664,8 @@ void lv_theme_material_config_init(lv_theme_material_config_t * config)
     config->animations_enabled = true;
     config->color_primary = lv_color_hex(0x00BBFF);
     config->color_secondary = lv_color_hex(0xEE81C3);
-    config->color_error = lv_color_hex(0xEF6C00);
-    config->surface_override = false;
-    config->color_surface = lv_color_hex(0x000000);
+    config->color_error = lv_color_hex(0xF44336);
+    config->surface_tint = 24;
     config->font_small = LV_FONT_DEFAULT;
     config->font_normal = LV_FONT_DEFAULT;
     config->font_large = LV_FONT_DEFAULT;
@@ -2167,6 +2171,14 @@ static void theme_apply(lv_theme_t * th, lv_obj_t * obj)
         lv_obj_add_style(obj, &theme->styles.card, 0);
         lv_obj_add_style(obj, &theme->styles.focus_ring, LV_STATE_FOCUS_KEY);
         lv_obj_add_style(obj, &theme->styles.scrollbar, LV_PART_SCROLLBAR);
+        return;
+    }
+    if(lv_obj_check_type(obj, &lvgl_tile_card_class)) {
+        /* tile_card */
+        lv_obj_add_style(obj, &theme->styles.card, 0);
+        lv_obj_add_style(obj, &theme->styles.focus_ring, LV_STATE_FOCUS_KEY);
+        lv_obj_add_style(obj, &theme->styles.scrollbar, LV_PART_SCROLLBAR);
+        lv_obj_add_style(obj, &theme->styles.tile_card, 0);
         return;
     }
     if(lv_obj_check_type(obj, &lvgl_focus_container_class)) {
