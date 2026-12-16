@@ -704,7 +704,8 @@ void app_manager_install_path_scan(void) {
     mutex_unlock(&registry.mutex);
 }
 
-error_t app_manager_install_path_uninstall(const char* app_id) {
+/** Stops the apps of a scanned package, unloads its modules and removes its registrations */
+static error_t unregister_scanned_package(const char* app_id, std::string& path) {
     auto& registry = install_path_registry();
 
     mutex_lock(&registry.mutex);
@@ -715,7 +716,7 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
     }
 
     const auto* manifests = &iterator->second->owned.manifests;
-    auto path = iterator->second->path;
+    path = iterator->second->path;
     mutex_unlock(&registry.mutex);
 
     // Mirrors stop_all_instances_of() in app_install.cpp. Collect under ledger.mutex, stop
@@ -755,6 +756,27 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         app_manager_remove(manifest.id);
     }
     app_manager_remove_package(app_id);
+    return ERROR_NONE;
+}
+
+error_t app_manager_install_path_release(const char* package_id) {
+    std::string path;
+    const error_t error = unregister_scanned_package(package_id, path);
+    if (error == ERROR_NONE) {
+        auto& registry = install_path_registry();
+        mutex_lock(&registry.mutex);
+        registry.scanned.erase(package_id);
+        mutex_unlock(&registry.mutex);
+    }
+    return error;
+}
+
+error_t app_manager_install_path_uninstall(const char* app_id) {
+    std::string path;
+    const error_t error = unregister_scanned_package(app_id, path);
+    if (error != ERROR_NONE) {
+        return error;
+    }
 
     // Delete before erasing the scan record, so a failed deletion still leaves the
     // entry discoverable for a retry.
@@ -762,6 +784,7 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         return ERROR_RESOURCE;
     }
 
+    auto& registry = install_path_registry();
     mutex_lock(&registry.mutex);
     registry.scanned.erase(app_id);
     mutex_unlock(&registry.mutex);

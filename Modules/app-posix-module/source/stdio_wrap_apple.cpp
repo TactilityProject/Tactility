@@ -63,5 +63,6 @@ TT_DYLD_INTERPOSE(__wrap_fread, fread)
 TT_DYLD_INTERPOSE(__wrap_feof, feof)
 TT_DYLD_INTERPOSE(__wrap_ferror, ferror)
 TT_DYLD_INTERPOSE(__wrap_clearerr, clearerr)
+TT_DYLD_INTERPOSE(__wrap_ungetc, ungetc)
 
 #endif // __APPLE__

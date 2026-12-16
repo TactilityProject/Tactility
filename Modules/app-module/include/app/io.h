@@ -69,6 +69,20 @@ error_t app_io_bind_self(int fd, const struct AppFileOps* ops, void* object);
  */
 error_t app_io_set_cr_translation(AppInstanceId app_instance_id, bool enabled);
 
+/**
+ * Reports how many of the last bytes that the calling app instance read from its stdin weren't used, e.g. because it
+ * read ahead for the programs that it runs. The program that runs the instance can then pass them on to another one.
+ * @retval ERROR_NOT_FOUND the calling task isn't an app instance with a running parent
+ * @retval ERROR_NONE on success
+ */
+error_t app_io_set_unused_input(size_t size);
+
+/**
+ * Call this from the parent once the result of the child arrived, and before it starts another one.
+ * @return the size that the child reported with app_io_set_unused_input(), or 0
+ */
+size_t app_io_get_unused_input(AppInstanceId child_id);
+
 #ifdef __cplusplus
 }
 #endif

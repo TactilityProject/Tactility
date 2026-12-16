@@ -251,6 +251,10 @@ int getchar() {
     return __wrap_getchar();
 }
 
+int ungetc(int c, FILE* stream) {
+    return __wrap_ungetc(c, stream);
+}
+
 int fgetc(FILE* stream) {
     return __wrap_fgetc(stream);
 }

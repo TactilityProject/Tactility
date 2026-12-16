@@ -227,7 +227,7 @@ FILE* app_fdopen(int fd, const char* mode) {
 }
 
 int app_fclose(FILE* file) {
-    if (file == stdin) {
+    if (app_scheduler_owns_file(file)) {
         // The scheduler frees this stream when the app ends
         return close(fileno(file));
     }

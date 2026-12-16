@@ -16,6 +16,7 @@
 #include <Tactility/app/shell/ShellBridge.h>
 
 #include <app/env.h>
+#include <app/scheduler.h>
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -67,8 +68,8 @@ static bool is_per_instance(const char* name)
 
 const char* sh_port_getenv(const char* name)
 {
-    const char* value = is_per_instance(name) ? app_env_get(name) : NULL;
-    return value ? value : getenv(name);
+    if (is_per_instance(name) && app_scheduler_current_app_id() != 0) return app_env_get(name);
+    return getenv(name);
 }
 
 void sh_port_setenv(const char* name, const char* value)

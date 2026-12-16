@@ -501,13 +501,12 @@ static error_t install_package(const char* source_path) {
     // here (register_installed_package_locked() below still defends against a stale registration
     // per individual id, e.g. one left by app_manager_install_path_scan()'s separate registry).
     error_t replace_result = uninstall_locked(package.id);
-    // Modules of a package that was registered by a scan are not part of the install registry
+    // A package that was registered by a scan is not part of the install registry
     if (replace_result == ERROR_NOT_FOUND) {
-        // Its apps can use its modules
-        for (const auto& binding : app_bindings) {
-            stop_all_instances_of(binding.manifest.id);
+        replace_result = app_manager_install_path_release(package.id);
+        if (replace_result == ERROR_NOT_FOUND) {
+            replace_result = ERROR_NONE;
         }
-        replace_result = app_module_loader_unload_package(package.id);
     }
     if (replace_result != ERROR_NONE) {
         LOG_E(TAG, "Install failed: the installed %s can't be replaced: %s", package.id, error_to_string(replace_result));
@@ -573,11 +572,11 @@ error_t app_uninstall(const char* app_id) {
     auto& registry = install_registry();
     mutex_lock(&registry.mutex);
     error_t error = uninstall_locked(app_id);
-    mutex_unlock(&registry.mutex);
-
     if (error == ERROR_NOT_FOUND) {
+        // With the registry locked, because an install can replace a scanned package
         error = app_manager_install_path_uninstall(app_id);
     }
+    mutex_unlock(&registry.mutex);
 
     if (error == ERROR_NONE) {
         LOG_I(TAG, "Uninstalled %s", app_id);

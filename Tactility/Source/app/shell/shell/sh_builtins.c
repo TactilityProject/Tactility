@@ -385,12 +385,12 @@ static int builtin_read(sh_state *st, int argc, char **argv)
     char *esc = malloc(cap);
     int status = 0;
     int c;
-    while ((c = fgetc(stdin)) != EOF) {
+    while ((c = shell_bridge_read_char()) != EOF) {
         if (c == '\n') { status = 0; goto done; }
         if (c == '\0') continue;
         int e = 0;
         if (!rflag && c == '\\') {
-            int nx = fgetc(stdin);
+            int nx = shell_bridge_read_char();
             if (nx == EOF) { status = 1; goto done; }   // trailing backslash dropped
             if (nx == '\n') continue;                    // line continuation
             c = nx;

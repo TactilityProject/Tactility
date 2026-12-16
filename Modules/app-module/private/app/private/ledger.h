@@ -88,6 +88,13 @@ struct AppInstanceRecord {
 
     /** Terminal local flags set via tcsetattr(). With ISIG, the shell sends Ctrl+C to the app as SIGINT. */
     tcflag_t termios_lflag = ISIG;
+
+    /**
+     * What the last child that called app_io_set_unused_input() (app/io.h) reported.
+     * Kept by the parent, because the record of a child can be gone once its result arrives.
+     */
+    AppInstanceId unused_input_child_id = 0;
+    size_t unused_input = 0;
 };
 
 /** A registered installed package - see app_manager_add_package() (app/manager.h). */

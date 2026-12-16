@@ -578,6 +578,11 @@ void __real_clearerr(FILE* stream) {
     real(stream);
 }
 
+int __real_ungetc(int c, FILE* stream) {
+    static auto real = reinterpret_cast<int (*)(int, FILE*)>(dlsym(RTLD_NEXT, "ungetc"));
+    return real(c, stream);
+}
+
 int __real_fgetc(FILE* stream) {
     static auto real = reinterpret_cast<int (*)(FILE*)>(dlsym(RTLD_NEXT, "fgetc"));
     return real(stream);
@@ -636,8 +641,15 @@ int formatTo(int fd, const char* format, va_list args) {
 // The indicators of feof(stdin) and ferror(stdin). Every app has its own thread, while they share the stream of libc.
 thread_local bool isStdinAtEnd = false;
 thread_local bool hasStdinError = false;
+// The character of ungetc(stdin), or EOF without one
+thread_local int stdinPushedBack = EOF;
 
 ssize_t readFromStdin(void* buffer, size_t size) {
+    if (stdinPushedBack != EOF && size > 0) {
+        *static_cast<unsigned char*>(buffer) = static_cast<unsigned char>(stdinPushedBack);
+        stdinPushedBack = EOF;
+        return 1;
+    }
     const ssize_t result = __wrap_read(STDIN_FILENO, buffer, size);
     if (result == 0) {
         isStdinAtEnd = true;
@@ -773,6 +785,18 @@ void __wrap_clearerr(FILE* stream) {
         return;
     }
     __real_clearerr(stream);
+}
+
+int __wrap_ungetc(int c, FILE* stream) {
+    if (stream != originalStdin) {
+        return __real_ungetc(c, stream);
+    }
+    if (c == EOF || stdinPushedBack != EOF) {
+        return EOF;
+    }
+    stdinPushedBack = static_cast<unsigned char>(c);
+    isStdinAtEnd = false;
+    return stdinPushedBack;
 }
 
 int __wrap_fgetc(FILE* stream) {

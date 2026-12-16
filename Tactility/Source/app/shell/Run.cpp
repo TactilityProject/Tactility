@@ -18,11 +18,14 @@
 #include <tactility/filesystem/fs.h>
 #include <tactility/freertos/task.h>
 #include <tactility/log.h>
+#include <tactility/Memory.hpp>
+#include <tactility/std/vector.hpp>
 
 #include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -58,6 +61,11 @@ int runScript(const char* resolvedPath, int argc, char** argv) {
     const int status = Shell::runScriptSource(source, argc, argv);
     free(source);
     return status;
+}
+
+bool isOwnInputData() {
+    termios attributes {};
+    return tcgetattr(STDIN_FILENO, &attributes) == 0 && (attributes.c_iflag & ICRNL) == 0;
 }
 
 namespace {
@@ -173,10 +181,49 @@ struct StoredInput {
 // Of the shell that runs on this thread, nullptr without one
 thread_local StoredInput* storedInput = nullptr;
 
-/** Whether the shell that started this one redirected its stdin. Only known once stdin is readable, see app_io_set_cr_translation(). */
-bool isOwnInputData() {
-    termios attributes {};
-    return tcgetattr(STDIN_FILENO, &attributes) == 0 && (attributes.c_iflag & ICRNL) == 0;
+constexpr size_t MAX_KEYS = 4096;
+
+/**
+ * The keys that this shell read from its terminal while a command ran. runApp() keeps what it passed on to the command
+ * at the start, because the command can leave some of it unread. nullptr without keys.
+ */
+thread_local tt::std::vector<char>* keys = nullptr;
+
+/** @param[in,out] passedOn the number of keys that the command got */
+void addKey(char key, size_t& passedOn) {
+    if (keys == nullptr) {
+        keys = tt::newObject<tt::std::vector<char>>();
+        if (keys == nullptr) {
+            return;
+        }
+    }
+    if (keys->size() >= MAX_KEYS && passedOn > MAX_KEYS / 2) {
+        // The command most likely read the oldest ones
+        const size_t excess = passedOn - MAX_KEYS / 2;
+        keys->erase(keys->begin(), keys->begin() + static_cast<ptrdiff_t>(excess));
+        passedOn -= excess;
+    }
+    if (keys->size() < MAX_KEYS) {
+        keys->push_back(key);
+    }
+}
+
+void removeKeys(size_t count) {
+    if (keys == nullptr) {
+        return;
+    }
+    if (count < keys->size()) {
+        keys->erase(keys->begin(), keys->begin() + static_cast<ptrdiff_t>(count));
+    } else {
+        tt::deleteObject(keys);
+        keys = nullptr;
+    }
+}
+
+void passOnKeys(AppStream& stream, size_t& passedOn) {
+    if (keys != nullptr && passedOn < keys->size()) {
+        passedOn += app_stream_write(&stream, keys->data() + passedOn, keys->size() - passedOn);
+    }
 }
 
 /** Doesn't use the C library for stdin, because that can end the shell for a signal while a child uses its streams */
@@ -248,9 +295,12 @@ void feedInput(RedirectedInput& input, AppStream& stream) {
     }
 }
 
-/** Gives back what the child didn't read, so `while read line; do command; done < file` reads every line */
-void returnUnreadInput(RedirectedInput& input, AppStream& stream) {
-    long unread = static_cast<long>(input.length - input.offset);
+/**
+ * Gives back what the child didn't read, so `while read line; do command; done < file` reads every line.
+ * @param[in] unused what the child read without using it
+ */
+void returnUnreadInput(RedirectedInput& input, AppStream& stream, size_t unused) {
+    long unread = static_cast<long>(input.length - input.offset + unused);
     size_t n;
     while ((n = app_stream_read(&stream, input.chunk, input.chunkSize)) > 0) {
         unread += static_cast<long>(n);
@@ -353,7 +403,14 @@ int runApp(AppStartContext& context) {
     bool isHungUp = false;
     // Whether the hangup signal arrived as an event, which doesn't end this shell
     bool isSignalTaken = false;
+    bool isInputLost = false;
+    size_t passedOnKeys = 0;
+    const auto dropKeys = [&] {
+        removeKeys(MAX_KEYS);
+        passedOnKeys = 0;
+    };
     const auto hangUp = [&] {
+        dropKeys();
         app_stream_close(&stdinStream);
         // A child that doesn't stop at the end of its input, like an editor, stops at the hangup
         app_signal_send(childId, SIGHUP);
@@ -371,13 +428,18 @@ int runApp(AppStartContext& context) {
 
         if (isInputRedirected) {
             feedInput(input, stdinStream);
+        } else {
+            passOnKeys(stdinStream, passedOnKeys);
         }
 
         bool waited = false;
         if (hasKeys) {
-            const error_t awaited = app_io_await(STDIN_FILENO, APP_FILE_WAIT_READABLE, pdMS_TO_TICKS(APP_PUMP_INTERVAL_MS));
+            app_io_await(STDIN_FILENO, APP_FILE_WAIT_READABLE, pdMS_TO_TICKS(APP_PUMP_INTERVAL_MS));
             waited = true;
-            if (awaited == ERROR_NONE && isOwnInputData()) {
+            // Awaiting can also succeed for data that was read before, and reading would then block
+            uint32_t state = 0;
+            const bool isReadable = app_io_poll(STDIN_FILENO, &state) == ERROR_NONE && (state & APP_FILE_READABLE) != 0;
+            if (isReadable && isOwnInputData()) {
                 hasKeys = false;
                 if (!isInputRedirected) {
                     if (storeOwnInput(input.chunk, input.chunkSize)) {
@@ -386,16 +448,20 @@ int runApp(AppStartContext& context) {
                         app_io_set_cr_translation(childId, false);
                     } else {
                         app_stream_close(&stdinStream);
+                        isInputLost = true;
                     }
                 }
-            } else if (awaited == ERROR_NONE) {
+            } else if (isReadable) {
                 char ch = 0;
                 const ssize_t n = app_io_read(STDIN_FILENO, &ch, 1);
                 if (n == 1 && ch == CTRL_C && app_signal_is_isig_set(childId)) {
+                    // Like a terminal, this drops what was typed before
+                    dropKeys();
                     app_signal_send(childId, SIGINT);
                 } else if (n == 1) {
+                    addKey(ch, passedOnKeys);
                     if (!isInputRedirected) {
-                        app_stream_write(&stdinStream, &ch, 1);
+                        passOnKeys(stdinStream, passedOnKeys);
                     }
                 } else {
                     // Our own stdin hung up (touch-to-exit): propagate to the child the same way.
@@ -427,7 +493,14 @@ int runApp(AppStartContext& context) {
     drainOutput(stderrStream, stderr, stderrFd, drain, sizeof(drain));
 
     if (isInputRedirected) {
-        returnUnreadInput(input, stdinStream);
+        returnUnreadInput(input, stdinStream, app_io_get_unused_input(childId));
+    } else {
+        size_t unread = app_io_get_unused_input(childId);
+        size_t n;
+        while ((n = app_stream_read(&stdinStream, drain, sizeof(drain))) > 0) {
+            unread += n;
+        }
+        removeKeys(passedOnKeys - std::min(unread, passedOnKeys));
     }
 
     // Must run before app_manager_stop() reaps the child: only app_stream_unsubscribe() guarantees
@@ -452,16 +525,38 @@ int runApp(AppStartContext& context) {
         app_signal_send(app_scheduler_current_app_id(), SIGHUP);
     }
 
-    return childResult;
+    // A child can succeed without its input
+    return isInputLost && childResult == 0 ? 1 : childResult;
 }
 
 } // namespace
 
+int takeUnreadKey() {
+    if (keys == nullptr) {
+        return -1;
+    }
+    const auto key = static_cast<unsigned char>(keys->front());
+    removeKeys(1);
+    return key;
+}
+
+extern "C" int shell_bridge_read_char(void) {
+    const int unreadKey = sh_stream_fd(STDIN_FILENO) == STDIN_FILENO ? takeUnreadKey() : -1;
+    return unreadKey >= 0 ? unreadKey : fgetc(stdin);
+}
+
 void releaseStoredInput() {
+    if (keys != nullptr) {
+        app_io_set_unused_input(keys->size());
+        removeKeys(MAX_KEYS);
+    }
     if (storedInput == nullptr) {
         return;
     }
     stdin = storedInput->originalStdin;
+    const long position = ftell(storedInput->file);
+    fseek(storedInput->file, 0, SEEK_END);
+    app_io_set_unused_input(static_cast<size_t>(ftell(storedInput->file) - position));
     fclose(storedInput->file);
     remove(storedInput->path);
     free(storedInput);

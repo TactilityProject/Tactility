@@ -113,8 +113,9 @@ void runInWindow(Device* display, const char* scriptPath) {
 void runFullscreen(Device* display, const char* scriptPath) {
     // Stop LVGL, because terminal has custom rendering
     auto lvgl_active = module_is_started(&lvgl_module);
-    if (lvgl_active) {
-        module_stop(&lvgl_module);
+    if (lvgl_active && module_stop(&lvgl_module) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to stop LVGL");
+        return;
     }
 
     TerminalRendererPpa ppaRenderer;

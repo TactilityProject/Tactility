@@ -27,6 +27,9 @@ int shell_bridge_run_command(int argc, char** argv, int* found);
  */
 int shell_bridge_more(int argc, char** argv);
 
+/** Like fgetc(stdin), but takes the keys first that were typed while a command ran, when stdin isn't redirected */
+int shell_bridge_read_char(void);
+
 /** Writes a scratch file path for pipeline staging. `which` (0/1) selects between two names. */
 void shell_bridge_temp_path(int which, char* buf, int bufsz);
 

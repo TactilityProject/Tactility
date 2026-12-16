@@ -144,9 +144,10 @@ error_t module_add(Module* module) {
     }
     if (!exists) {
         ledger.modules.push_back(module);
-        if (module->internal != nullptr) {
-            module->internal->added = true;
-        }
+    }
+    // A module can be constructed after it was added
+    if (module->internal != nullptr) {
+        module->internal->added = true;
     }
     mutex_unlock(&ledger.mutex);
     return exists ? ERROR_INVALID_STATE : ERROR_NONE;

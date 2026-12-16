@@ -5,6 +5,7 @@
 #include <app/loader.h>
 #include <app/manager.h>
 #include <app/package_manifest.h>
+#include <app/private/manager_internal.h>
 #include <app/private/module_loader.h>
 #include <app/private/resources.h>
 #include <app/private/scheduler.h>
@@ -269,6 +270,45 @@ TEST_CASE("a scanned package with a module that doesn't load can be uninstalled"
     CHECK_EQ(count_failures("test.module.broken"), 0);
     CHECK_FALSE(std::filesystem::exists(package_path));
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a scan doesn't remove the package that replaced a scanned one") {
+    path_loader();
+    char root[] = "/tmp/app_module_scan_test_XXXXXX";
+    REQUIRE(mkdtemp(root) != nullptr);
+    const std::string package_path = std::string(root) + "/test.module.replaced";
+    std::filesystem::create_directory(package_path);
+    std::ofstream(package_path + "/manifest.properties")
+        << "manifest.version=0.3\n"
+           "id=test.module.replaced\n"
+           "version.name=1.0.0\n"
+           "version.code=1\n"
+           "target.sdk=" TT_VERSION "\n"
+           "target.platforms=all\n"
+           "module.0.binary=missing\n"
+           "app.0.id=test.module.replaced.old\n"
+           "app.0.name=Old\n"
+           "app.0.binary=main\n";
+    REQUIRE_EQ(app_manager_install_path_add(root), ERROR_NONE);
+    app_manager_install_path_scan();
+    PackageSummary package;
+    REQUIRE_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NONE);
+
+    CHECK_EQ(app_manager_install_path_release("test.module.replaced"), ERROR_NONE);
+    AppManifest manifest;
+    CHECK_EQ(app_manager_find_manifest("test.module.replaced.old", &manifest), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NOT_FOUND);
+    CHECK_EQ(count_failures("test.module.replaced"), 0);
+    CHECK(std::filesystem::exists(package_path));
+    CHECK_EQ(app_manager_install_path_release("test.module.replaced"), ERROR_NOT_FOUND);
+
+    PackageManifest replacement {};
+    strcpy(replacement.id, "test.module.replaced");
+    REQUIRE_EQ(app_manager_add_package(&replacement, nullptr, 0), ERROR_NONE);
+    std::filesystem::remove_all(root);
+    app_manager_install_path_scan();
+    CHECK_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NONE);
+    app_manager_remove_package("test.module.replaced");
 }
 
 TEST_CASE("what a module acquires while an app starts or stops it isn't attributed to the app") {

@@ -158,6 +158,7 @@ bool handleFrame(Bridge& bridge, const DevelopmentFrame& frame) {
             if (frame.length == 4) {
                 const auto columns = static_cast<uint16_t>((frame.payload[0] << 8) | frame.payload[1]);
                 const auto rows = static_cast<uint16_t>((frame.payload[2] << 8) | frame.payload[3]);
+                app_stream_set_window_size(bridge.stdinStream, columns, rows);
                 app_stream_set_window_size(bridge.stdoutStream, columns, rows);
             }
             return true;

@@ -10,6 +10,7 @@
 #include <app/private/scheduler.h>
 #include <app/private/stream_internal.h>
 #include <app/scheduler.h>
+#include <app/io.h>
 #include <app/signal.h>
 #include <app/stream.h>
 
@@ -339,6 +340,11 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
 #ifdef ESP_PLATFORM
     if (ctx->stdinStream != nullptr) {
         stdin = ctx->sharedStdin;
+        // With ungetc(), the rest of the buffer is counted in _ur
+        const int unused = ctx->stdinStream->_r + (ctx->stdinStream->_ub._base != nullptr ? ctx->stdinStream->_ur : 0);
+        if (unused > 0) {
+            app_io_set_unused_input(static_cast<size_t>(unused));
+        }
         // The fd table closes the fd
         ctx->stdinStream->_close = nullptr;
         fclose(ctx->stdinStream);
@@ -675,6 +681,15 @@ void app_memory_record_free(size_t size) {
         ctx->allocCount--;
         ctx->allocBytes -= static_cast<int64_t>(size);
     }
+}
+
+bool app_scheduler_owns_file(const FILE* file) {
+#ifdef ESP_PLATFORM
+    return app_scheduler_is_main_task() && file != nullptr && current_task_context->stdinStream == file;
+#else
+    (void)file;
+    return false;
+#endif
 }
 
 bool app_scheduler_is_main_task(void) {

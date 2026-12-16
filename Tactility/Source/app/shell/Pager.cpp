@@ -1,4 +1,5 @@
 #include <Tactility/app/shell/Pager.h>
+#include <Tactility/app/shell/Run.h>
 #include <Tactility/app/shell/ShellBridge.h>
 
 #include <app/io.h>
@@ -29,16 +30,24 @@ bool isWide(uint32_t character) {
 }
 
 int readTerminalKey(void*) {
+    const int unreadKey = takeUnreadKey();
+    if (unreadKey >= 0) {
+        return unreadKey;
+    }
     unsigned char key;
     return read(STDIN_FILENO, &key, 1) == 1 ? key : -1;
 }
 
-void copy(FILE* input) {
+/** @return false when reading or writing failed */
+bool copy(FILE* input) {
     char buffer[256];
     size_t length;
     while ((length = fread(buffer, 1, sizeof(buffer), input)) > 0) {
-        fwrite(buffer, 1, length, stdout);
+        if (fwrite(buffer, 1, length, stdout) != length) {
+            return false;
+        }
     }
+    return ferror(input) == 0 && fflush(stdout) == 0;
 }
 
 constexpr auto* HELP =
@@ -304,26 +313,33 @@ bool Pager::show(FILE* newInput) {
     }
 }
 
+/** Whether the stdin of the shell itself is a file or a pipe. The shell that started this one tells that right after the start. */
+static bool isShellInputData() {
+    app_io_await(STDIN_FILENO, APP_FILE_WAIT_READABLE, pdMS_TO_TICKS(1000));
+    return isOwnInputData();
+}
+
 extern "C" int shell_bridge_more(int argc, char** argv) {
-    if (argc < 2 && sh_stream_fd(STDIN_FILENO) == STDIN_FILENO) {
+    AppWindowSize size {};
+    const bool hasKeys = app_io_ioctl(STDIN_FILENO, APP_IOCTL_GET_WINDOW_SIZE, &size) == ERROR_NONE;
+    // A file or a pipe has no window size, but a terminal can lack one too
+    if (argc < 2 && sh_stream_fd(STDIN_FILENO) == STDIN_FILENO && (hasKeys || !isShellInputData())) {
         fputs("usage: more [file...]\n", stderr);
         return 1;
     }
 
-    AppWindowSize size {};
     // Both the output and the keys have to be those of a terminal
-    const bool isTerminal = sh_stream_fd(STDOUT_FILENO) >= 0 &&
-        app_io_ioctl(STDIN_FILENO, APP_IOCTL_GET_WINDOW_SIZE, &size) == ERROR_NONE &&
-        app_io_ioctl(STDOUT_FILENO, APP_IOCTL_GET_WINDOW_SIZE, &size) == ERROR_NONE && size.rows >= 2 && size.columns >= 2;
+    const int outputFd = sh_stream_fd(STDOUT_FILENO);
+    const bool isTerminal = hasKeys && outputFd >= 0 &&
+        app_io_ioctl(outputFd, APP_IOCTL_GET_WINDOW_SIZE, &size) == ERROR_NONE && size.rows >= 2 && size.columns >= 2;
     Pager pager(size.columns, size.rows, readTerminalKey, nullptr);
 
     if (argc < 2) {
         if (isTerminal) {
             pager.show(stdin);
-        } else {
-            copy(stdin);
+            return ferror(stdin) == 0 ? 0 : 1;
         }
-        return 0;
+        return copy(stdin) ? 0 : 1;
     }
 
     int status = 0;
@@ -341,8 +357,11 @@ extern "C" int shell_bridge_more(int argc, char** argv) {
         bool isQuit = false;
         if (isTerminal) {
             isQuit = !pager.show(file);
-        } else {
-            copy(file);
+            if (ferror(file) != 0) {
+                status = 1;
+            }
+        } else if (!copy(file)) {
+            status = 1;
         }
         fclose(file);
         if (isQuit) {

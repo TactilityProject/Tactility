@@ -555,6 +555,13 @@ ExecGroup::~ExecGroup()
     // Restore. Option changes (set -e/-u) inside a subshell must not leak out.
     free_vars(st.vars);
     st.vars = savedVars;
+    for (const sh_var* v = st.subshell_env; v; v = v->next) {
+        if (v->value) sh_port_setenv(v->name, v->value);
+        else sh_port_unsetenv(v->name);
+    }
+    free_vars(st.subshell_env);
+    st.subshell_env = savedEnvironment;
+    st.in_subshell = savedInSubshell;
     free_positional(st.pos, st.npos);
     st.pos = savedPositional;
     st.npos = savedPositionalCount;
@@ -580,6 +587,10 @@ Step ExecGroup::step(Machine& m)
     // Subshell ( list ): snapshot vars, positional params, cwd, and control
     // flags; run isolated; the destructor restores everything but the resulting $?.
     savedVars = clone_vars(st.vars);
+    savedEnvironment = st.subshell_env;
+    savedInSubshell = st.in_subshell;
+    st.subshell_env = nullptr;
+    st.in_subshell = 1;
     savedPositional = st.pos;
     savedPositionalCount = st.npos;
     savedArg0 = st.arg0 ? strdup(st.arg0) : nullptr;
@@ -718,7 +729,7 @@ Step ExecSimple::step(Machine& m)
             // A prefix binding is exported to the command's environment (POSIX);
             // setenv so the child inherits it. Restored afterwards.
             const char* value = sh_get(&st, bindings.back().name.c_str());
-            sh_port_setenv(bindings.back().name.c_str(), value ? value : "");
+            sh_setenv(&st, bindings.back().name.c_str(), value ? value : "");
             index++;
             break;
         }

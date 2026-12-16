@@ -22,6 +22,8 @@ static int same_dir(const char *a, const char *b)
 void sh_state_init(sh_state *st)
 {
     st->vars = NULL;
+    st->in_subshell = 0;
+    st->subshell_env = NULL;
     st->last_status = 0;
     st->opt_errexit = 0;
     st->opt_nounset = 0;
@@ -67,6 +69,9 @@ void sh_state_init(sh_state *st)
     // targets like `>$TMP/out` resolve.
     const char *tmp = getenv("TMP");
     if (tmp) sh_set(st, "TMP", tmp);
+
+    const char *bin = getenv("BIN");
+    if (bin) sh_set(st, "BIN", bin);
 
     // $SH points at the shell binary in the spec harness; cases invoke it as
     // `$SH -c ...` to test recursive/self invocation. Seed it from the
@@ -238,13 +243,32 @@ const char *sh_get(sh_state *st, const char *name)
     return v ? v->value : NULL;
 }
 
+void sh_setenv(sh_state *st, const char *name, const char *value)
+{
+    if (st->in_subshell) {
+        sh_var *old = st->subshell_env;
+        while (old && strcmp(old->name, name) != 0) old = old->next;
+        if (!old) {
+            const char *old_value = sh_port_getenv(name);
+            old = malloc(sizeof(*old));
+            old->name = strdup(name);
+            old->value = old_value ? strdup(old_value) : NULL;
+            old->exported = 0;
+            old->next = st->subshell_env;
+            st->subshell_env = old;
+        }
+    }
+    if (value) sh_port_setenv(name, value);
+    else sh_port_unsetenv(name);
+}
+
 void sh_set(sh_state *st, const char *name, const char *value)
 {
     sh_var *v = find(st, name);
     if (v) {
         free(v->value);
         v->value = strdup(value);
-        if (v->exported) sh_port_setenv(name, value);
+        if (v->exported) sh_setenv(st, name, value);
         return;
     }
     v = malloc(sizeof(*v));
@@ -267,7 +291,7 @@ void sh_export(sh_state *st, const char *name)
         return;   // no value yet; don't seed the env with an empty string
     }
     v->exported = 1;
-    sh_port_setenv(name, v->value);
+    sh_setenv(st, name, v->value);
 }
 
 void sh_unset(sh_state *st, const char *name)
@@ -277,7 +301,7 @@ void sh_unset(sh_state *st, const char *name)
         if (strcmp((*pp)->name, name) == 0) {
             sh_var *dead = *pp;
             *pp = dead->next;
-            if (dead->exported) sh_port_unsetenv(name);
+            if (dead->exported) sh_setenv(st, name, NULL);
             free(dead->name);
             free(dead->value);
             free(dead);

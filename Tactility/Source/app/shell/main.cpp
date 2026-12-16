@@ -118,7 +118,15 @@ int main(int argc, char* argv[]) {
     // `exit` ends it too: the interpreter's own builtin (sh_builtins.c) sets a flag that Shell::execute()
     // has no way to unwind past on its own, so it's checked here after every line.
     char c;
-    while (read(STDIN_FILENO, &c, 1) == 1) {
+    const auto readKey = [&c] {
+        const int unreadKey = takeUnreadKey();
+        if (unreadKey >= 0) {
+            c = static_cast<char>(unreadKey);
+            return true;
+        }
+        return read(STDIN_FILENO, &c, 1) == 1;
+    };
+    while (readKey()) {
         const char* line = nullptr;
         if (editor->feed(c, &line)) {
             Shell::execute(interpreter, line);

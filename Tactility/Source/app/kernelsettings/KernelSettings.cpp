@@ -47,7 +47,7 @@ struct Context {
     uint32_t appInstanceId = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t actionBit = 0;
-    // The module that the action dialog is shown for
+    // The module that the action dialog is shown for, until its result is handled
     std::atomic<int32_t> selectedIndex { -1 };
     // Set by the action dialog and applied by appMain, because starting and stopping modules can take the LVGL lock
     std::atomic<int32_t> toggleIndex { -1 };
@@ -96,10 +96,11 @@ void onBackPressed(lv_event_t* event) {
 // Runs on the dialog's task
 void onActionSelected(int32_t actionIndex, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
+    const int32_t index = ctx->selectedIndex.exchange(-1);
     if (actionIndex == 0) {
-        ctx->toggleIndex = ctx->selectedIndex.load();
+        ctx->toggleIndex = index;
     } else if (actionIndex == 1) {
-        ctx->infoIndex = ctx->selectedIndex.load();
+        ctx->infoIndex = index;
     } else {
         return;
     }
@@ -112,6 +113,11 @@ void onModulePressed(lv_event_t* event) {
     const auto index = reinterpret_cast<uintptr_t>(lv_obj_get_user_data(row));
     const auto& entry = ctx->entries[index];
 
+    // The dialog disappears before its result arrives
+    if (ctx->selectedIndex >= 0) {
+        return;
+    }
+
     // There is no module to start or stop
     if (entry.failure == Failure::LoadFailed) {
         ctx->infoIndex = static_cast<int32_t>(index);
@@ -122,7 +128,9 @@ void onModulePressed(lv_event_t* event) {
     const std::vector<std::string> labels { entry.started ? tr("Stop") : tr("Start"), tr("Package info") };
     const std::vector<const char*> icons { entry.started ? LVGL_ICON_SHARED_POWER_SETTINGS_NEW : LVGL_ICON_SHARED_PLAY_ARROW, LVGL_ICON_SHARED_INFO };
     ctx->selectedIndex = static_cast<int32_t>(index);
-    dialog::selection(ctx->appInstanceId, entry.name, labels, icons, onActionSelected, ctx);
+    if (dialog::selection(ctx->appInstanceId, entry.name, labels, icons, onActionSelected, ctx) != ERROR_NONE) {
+        ctx->selectedIndex = -1;
+    }
 }
 
 void createRow(lv_obj_t* list, Context* ctx, size_t index) {
@@ -294,17 +302,17 @@ void showPackage(const Context& ctx, int32_t index) {
 
     struct Search {
         const std::string& packageId;
-        std::string appId;
+        std::string id;
     } search { ctx.entries[index].packageId, {} };
     app_manager_for_each_package([](const AppPackage* package, void* context) {
         auto* search = static_cast<Search*>(context);
-        if (search->packageId == package->package.id && package->app_id_count > 0) {
-            search->appId = package->app_ids[0];
+        if (search->packageId == package->package.id) {
+            search->id = package->app_id_count > 0 ? package->app_ids[0] : package->package.id;
         }
     }, &search);
 
-    if (!search.appId.empty()) {
-        appdetails::start(search.appId);
+    if (!search.id.empty()) {
+        appdetails::start(search.id);
     }
 }
 

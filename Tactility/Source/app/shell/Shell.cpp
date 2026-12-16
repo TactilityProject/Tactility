@@ -339,13 +339,15 @@ int runScriptSource(const char* source, int argc, char** argv) {
     // Scripts run on their own interpreter state rather than the session's: each runs in its own
     // `sh` app instance, and a fresh state keeps it independent of the interactive session.
     //
-    // The consequence is that a script only sees the session's exported variables, and can't modify any. `.` and
+    // The consequence is that a script only sees the exported variables that sh_state_init() takes from the environment,
+    // and can't modify any of the session's. `.` and
     // `source` remain the way to run something in the current shell, which is what they are for.
-    sh_state scriptState;
-    sh_state_init(&scriptState);
 
     // Otherwise `read` can take more than its line, which the next command then doesn't get
     setvbuf(stdin, nullptr, _IONBF, 0);
+
+    sh_state scriptState;
+    sh_state_init(&scriptState);
 
     const int status = sh_run_string_args(&scriptState, source, argc, argv);
 

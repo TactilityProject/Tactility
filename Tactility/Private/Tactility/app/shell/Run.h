@@ -31,7 +31,20 @@ int runInstalled(const char* id, const char* resolvedPath, int argc, char** argv
  */
 int runFromMemory(const char* id, int argc, char** argv);
 
-/** Deletes the temporary file with the shell's own stdin, if a command needed one. Call it on the shell's thread when the shell ends. */
+/** Whether the shell that started this one redirected its stdin. Only known once stdin is readable, see app_io_set_cr_translation(). */
+bool isOwnInputData();
+
+/**
+ * Takes the oldest key that was typed while a command ran and that the command didn't read.
+ * Whatever reads the shell's own stdin must use these keys first.
+ * @return -1 without such a key
+ */
+int takeUnreadKey();
+
+/**
+ * Deletes the temporary file with the shell's own stdin, if a command needed one, and leaves the input that wasn't read
+ * to the shell that started this one. Call it on the shell's thread when the shell ends.
+ */
 void releaseStoredInput();
 
 void endLineIfNeeded();

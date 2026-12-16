@@ -58,6 +58,19 @@ TEST_CASE("Module registration") {
     CHECK_EQ(module_remove(&module), ERROR_NONE);
 }
 
+TEST_CASE("A module that was added before it was constructed can be ensured") {
+    static int symbol = 1;
+    static const struct ModuleSymbol symbols[] = { DEFINE_MODULE_SYMBOL(symbol), MODULE_SYMBOL_TERMINATOR };
+    struct Module module = { .name = "test", .start = test_start, .stop = test_stop, .symbols = symbols, .internal = nullptr };
+
+    REQUIRE_EQ(module_add(&module), ERROR_NONE);
+    CHECK_EQ(module_ensure_added(&module), ERROR_NONE);
+    CHECK_EQ(module_ensure_added(&module), ERROR_NONE);
+    uintptr_t address = 0;
+    CHECK(module_resolve_symbol_global("symbol", &address));
+    CHECK_EQ(module_ensure_destructed(&module), ERROR_NONE);
+}
+
 static int indexed_symbol_one = 1;
 static int indexed_symbol_two = 2;
 
