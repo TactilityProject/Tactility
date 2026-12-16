@@ -304,8 +304,35 @@ void TerminalRenderer::clearPanelOnce() {
         present(y, std::min(frameHeight, y + cellHeight));
     }
     currentRowYOffset = 0;
+    marginColour = 0x0000;
 
     finishFrame();
+}
+
+bool TerminalRenderer::paintMargins() {
+    uint16_t colour = paletteColour(VTERM_ATTR_BG(VTERM_DEFAULT_ATTR));
+    if (monochrome && colour != 0x0000) {
+        colour = 0xFFFF;
+    }
+    if (colour == marginColour) {
+        return false;
+    }
+    marginColour = colour;
+
+    // The rows are painted into this buffer too, but only their cells, so they keep this colour at the left and right
+    for (int y = 0; y < cellHeight; y++) {
+        for (int x = 0; x < frameWidth; x++) {
+            pixel_buffer_set_pixel_rgb565(frameBuffer, x, y, colour, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
+        }
+    }
+    const auto presentMargin = [this](int yStart, int yEnd) {
+        for (int y = yStart; y < yEnd; y += cellHeight) {
+            present(y, std::min(yEnd, y + cellHeight));
+        }
+    };
+    presentMargin(0, originY);
+    presentMargin(originY + rowCount * cellHeight, frameHeight);
+    return true;
 }
 
 bool TerminalRenderer::allocateFullFrameBufferIfNeeded() {
@@ -423,6 +450,11 @@ void TerminalRenderer::render(bool force) {
     const vterm_cell_t* cells = vterm_get_direct_buffer();
     if (cells == nullptr || frameBuffer == nullptr || shadow == nullptr) {
         return;
+    }
+
+    // Every row includes the margins at its left and right
+    if (paintMargins()) {
+        force = true;
     }
 
     // vterm tracks whether the active VT's cells or cursor changed since the last call; when

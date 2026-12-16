@@ -80,5 +80,10 @@ size_t __wrap_fwrite(const void* data, size_t size, size_t count, FILE* stream);
 int __wrap_getchar();
 int __wrap_fgetc(FILE* stream);
 char* __wrap_fgets(char* buffer, int size, FILE* stream);
+size_t __wrap_fread(void* data, size_t size, size_t count, FILE* stream);
+int __wrap_feof(FILE* stream);
+int __wrap_ferror(FILE* stream);
+void __wrap_clearerr(FILE* stream);
+int __wrap_ungetc(int c, FILE* stream);
 }
 

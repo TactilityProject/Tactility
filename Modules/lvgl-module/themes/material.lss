@@ -50,6 +50,7 @@
 @widget pathbar_button: lvgl_pathbar_button_class;
 @widget tabs: lvgl_tabs_class;
 @widget tabs_tab: lvgl_tabs_tab_class;
+@widget statusbar: lvgl_statusbar_class;
 @widget statusline: lvgl_statusline_class;
 @widget statusline_dot: lvgl_statusline_dot_class;
 
@@ -69,7 +70,7 @@
 @neutral-50: #777777;
 @neutral-60: #919191;
 @neutral-80: #C6C6C6;
-@neutral-87: #DBDBDB;
+@neutral-84: #D1D1D1;
 @neutral-90: #E2E2E2;
 @neutral-92: #E8E8E8;
 @neutral-94: #EEEEEE;
@@ -131,15 +132,17 @@
 @color-on-error: palette-tone($colorError, if($isDark, 20, 100));
 
 // Surfaces: neutral tones tinted with the primary color.
-// The low container tone (the background of apps) is the darkest container in both modes, so cards and other containers stand out from it.
+// The low container tone is the background of apps. Cards are lighter than it in both modes. The highest tone is for widgets on cards.
 @color-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-10, @neutral-98));
 @color-on-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-90, @neutral-10));
 @color-on-surface-variant: neutral-tone($colorPrimary, @tint-neutral-variant, if($isDark, @neutral-80, @neutral-30));
 @color-surface-container-lowest: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-6, @neutral-100));
-@color-surface-container-low: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-12, @neutral-87));
+@color-surface-container-low: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-12, @neutral-92));
 @color-surface-container: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-17, @neutral-94));
 @color-surface-container-high: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-22, @neutral-92));
 @color-surface-container-highest: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-30, @neutral-90));
+// A bar next to an app: about the same step from the background in both modes, darker in light mode and lighter in dark mode
+@color-surface-bar: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-20, @neutral-84));
 @color-outline: neutral-tone($colorPrimary, @tint-neutral-variant, if($isDark, @neutral-60, @neutral-50));
 @color-outline-variant: neutral-tone($colorPrimary, @tint-neutral-variant, if($isDark, @neutral-30, @neutral-80));
 @color-inverse-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-90, @neutral-20));
@@ -375,6 +378,7 @@
 
 // Menu: Material 3 menu (dropdown list)
 @menu-color: @color-surface-container;
+@menu-border-color: @color-outline-variant;
 @menu-text-color: @color-on-surface;
 @menu-shape: @shape-menu;
 @menu-pad: ((1) + ((@space-2) - (1)) * $spacing / 100);
@@ -431,6 +435,9 @@
 @tab-selected-label-color: @color-on-secondary-container;
 @tab-page-pad: @density-container-pad;
 
+// Statusbar (lvgl_statusbar_create): shows the background, except as a strip at the side of the display
+@statusbar-side-color: @color-surface-bar;
+
 // Statusline (lvgl_statusline_create): one line of small text with a dot that shows the level of the status
 @statusline-text-color: @color-on-surface-variant;
 @statusline-ok-color: if($isDark, lighten(green, 2), darken(green, 1));
@@ -452,7 +459,7 @@
 @tabs-icon-gap: ((2) + ((@space-1) - (2)) * $spacing / 100);
 
 // Dialog (message box)
-@dialog-color: @color-surface-container-high;
+@dialog-color: if($isDark, @color-surface-container-high, @color-surface-container-lowest);
 @dialog-text-color: @color-on-surface-variant;
 @dialog-title-color: @color-on-surface;
 @dialog-shape: @shape-dialog;
@@ -491,7 +498,7 @@
 @chart-indicator-color: @color-primary;
 
 // Calendar
-@calendar-color: @color-surface-container-high;
+@calendar-color: if($isDark, @color-surface-container-high, @color-surface-container-lowest);
 @calendar-shape: ((@corner-compact) + ((@corner-large) - (@corner-compact)) * $size / 100);
 @calendar-pad: ((2) + ((@space-2) - (2)) * $spacing / 100);
 @calendar-day-text-color: @color-on-surface;
@@ -1053,6 +1060,8 @@ spinbox_cursor {
 menu {
     bgColor: @menu-color;
     bgOpa: cover;
+    borderColor: @menu-border-color;
+    borderWidth: @density-border;
     textColor: @menu-text-color;
     radius: @menu-shape;
     padAll: @menu-pad;
@@ -1187,6 +1196,11 @@ tabview_tab_selected {
 
 tabview_page {
     padAll: @tab-page-pad;
+}
+
+statusbar_side {
+    bgColor: @statusbar-side-color;
+    bgOpa: cover;
 }
 
 statusline {
@@ -1705,6 +1719,11 @@ apply(warning_badge) {
 // Focusable images, e.g. the statusbar icons
 apply(image) {
     focus_ring_inset: state.focusKey;
+}
+
+// The strip at the side of the display
+apply(statusbar) {
+    statusbar_side: state.user1;
 }
 
 apply(statusline) {

@@ -39,12 +39,6 @@ public:
         pendingPixels_ += (backwards ? lines : -lines) * cellHeight;
     }
 
-    /**
-     * @return true when the touch that is pressed or was released last moved, so it was a drag rather than a tap
-     * @warning Caller must hold the LVGL lock.
-     */
-    bool wasDragged() const { return dragged_; }
-
 protected:
     void beginFrame() override;
     void endFrame() override;
@@ -62,9 +56,6 @@ private:
     std::atomic<int> requestedPixelOffset_ = 0;
     // The offset that is shown. Owned by the LVGL lock.
     int pixelOffset_ = 0;
-    // How far the touch moved since it was pressed, to tell a drag from a tap
-    int dragDistance_ = 0;
-    bool dragged_ = false;
     // Fingers down and their mean y at the previous drag event
     uint8_t dragFingers_ = 0;
     int32_t dragY_ = 0;

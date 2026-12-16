@@ -81,6 +81,45 @@ AppFdTable* current_app_fd_table() {
 
 extern "C" {
 
+error_t app_io_set_unused_input(size_t size) {
+    const AppInstanceId app_id = app_scheduler_current_app_id();
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto child = ledger.instances.find(app_id);
+    auto parent = child != ledger.instances.end() ? ledger.instances.find(child->second.parent_id) : ledger.instances.end();
+    const bool found = parent != ledger.instances.end();
+    if (found) {
+        parent->second.unused_input_child_id = app_id;
+        parent->second.unused_input = size;
+    }
+    mutex_unlock(&ledger.mutex);
+    return found ? ERROR_NONE : ERROR_NOT_FOUND;
+}
+
+size_t app_io_get_unused_input(AppInstanceId child_id) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto parent = ledger.instances.find(app_scheduler_current_app_id());
+    const bool found = parent != ledger.instances.end() && parent->second.unused_input_child_id == child_id;
+    const size_t size = found ? parent->second.unused_input : 0;
+    mutex_unlock(&ledger.mutex);
+    return size;
+}
+
+error_t app_io_set_cr_translation(AppInstanceId app_instance_id, bool enabled) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    const bool found = iterator != ledger.instances.end();
+    if (found && enabled) {
+        iterator->second.termios_iflag |= ICRNL;
+    } else if (found) {
+        iterator->second.termios_iflag &= ~static_cast<tcflag_t>(ICRNL);
+    }
+    mutex_unlock(&ledger.mutex);
+    return found ? ERROR_NONE : ERROR_NOT_FOUND;
+}
+
 ssize_t app_io_read(int fd, void* buffer, size_t size) {
     AppFdTable* table = current_app_fd_table();
     AppFile file {};

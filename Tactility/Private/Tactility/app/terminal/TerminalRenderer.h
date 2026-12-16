@@ -207,6 +207,15 @@ protected:
     /** Alpha (0-255) of each printable ASCII glyph, cellWidth x cellHeight per glyph */
     uint8_t* glyphMasks = nullptr;
 
+    // The colour of the frame around the grid, as last painted
+    uint16_t marginColour = 0x0000;
+
+    /**
+     * Paints the frame around the grid in the background colour, if that colour changed.
+     * @return true when it changed, which requires repainting every row
+     */
+    bool paintMargins();
+
     /** Rasterizes the printable ASCII glyphs into glyphMasks */
     bool createGlyphMasks();
 

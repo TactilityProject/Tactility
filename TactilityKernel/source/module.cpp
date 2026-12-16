@@ -144,9 +144,10 @@ error_t module_add(Module* module) {
     }
     if (!exists) {
         ledger.modules.push_back(module);
-        if (module->internal != nullptr) {
-            module->internal->added = true;
-        }
+    }
+    // A module can be constructed after it was added
+    if (module->internal != nullptr) {
+        module->internal->added = true;
     }
     mutex_unlock(&ledger.mutex);
     return exists ? ERROR_INVALID_STATE : ERROR_NONE;
@@ -306,14 +307,20 @@ error_t module_construct_add_start(Module* module) {
     return module_start(module);
 }
 
-error_t module_ensure_started(Module* module) {
+error_t module_ensure_added(Module* module) {
     if (module->internal == nullptr) {
         error_t result = module_construct(module);
         if (result != ERROR_NONE) { return result; }
     }
 
-    error_t add_result = module_add(module);
-    if (add_result != ERROR_NONE && add_result != ERROR_INVALID_STATE) { return add_result; }
+    // It returns an error when the module was already added
+    const error_t result = module_add(module);
+    return result == ERROR_INVALID_STATE ? ERROR_NONE : result;
+}
+
+error_t module_ensure_started(Module* module) {
+    const error_t add_result = module_ensure_added(module);
+    if (add_result != ERROR_NONE) { return add_result; }
 
     if (!module->internal->started) {
         error_t result = module_start(module);

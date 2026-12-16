@@ -62,6 +62,11 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out) {
     app_manager_for_each_package([](const AppPackage* package, void* context) {
         auto* search = static_cast<Search*>(context);
         if (search->found) return;
+        if (package->app_id_count == 0 && search->appId == package->package.id) {
+            search->found = true;
+            search->out = { package->package.id, {} };
+            return;
+        }
         for (size_t i = 0; i < package->app_id_count; i++) {
             if (search->appId == package->app_ids[i]) {
                 search->found = true;
@@ -169,6 +174,10 @@ struct State {
     bool hasNotifications = false;
     bool notificationsEnabled = true;
 };
+
+bool hasApps(const State& state) {
+    return state.builtIn || !state.package.appIds.empty();
+}
 
 struct Context {
     AppInstanceId appInstanceId = 0;
@@ -289,7 +298,11 @@ State loadState(const ::std::string& appId) {
     }
 
     char installPath[256];
-    const bool hasInstallPath = !state.builtIn && app_paths_get_install_directory(appId.c_str(), installPath, sizeof(installPath)) == ERROR_NONE;
+    bool hasInstallPath = !state.builtIn && app_paths_get_install_directory(appId.c_str(), installPath, sizeof(installPath)) == ERROR_NONE;
+    if (!hasApps(state)) {
+        struct stat info {};
+        hasInstallPath = app_get_install_path(appId.c_str(), installPath, sizeof(installPath)) == ERROR_NONE && stat(installPath, &info) == 0;
+    }
     if (state.builtIn) {
         state.version = i18n::format(tr("Part of Tactility {}"), { TT_VERSION });
         state.storage.push_back({ tr("Data"), formatSize(state.dataSize), false });
@@ -303,7 +316,9 @@ State loadState(const ::std::string& appId) {
         }
     }
 
-    state.about.insert(state.about.begin(), { tr("App ID"), appId, false });
+    if (hasApps(state)) {
+        state.about.insert(state.about.begin(), { tr("App ID"), appId, false });
+    }
     if (!state.builtIn) {
         state.about.push_back({ tr("Package"), state.package.id, false });
         if (state.package.appIds.size() > 1) {
@@ -473,16 +488,18 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_column(actions, spacing, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(actions, spacing, LV_STATE_DEFAULT);
 
-    if (state.compatible || state.needsUpdate) {
+    if (hasApps(state) && (state.compatible || state.needsUpdate)) {
         auto* open = lvgl_icon_button_create_variant(actions, LVGL_ICON_BUTTON_FILLED);
         lv_obj_add_event_cb(open, onOpenPressed, LV_EVENT_SHORT_CLICKED, ctx);
         lv_label_set_text(lv_label_create(open), tr("Open"));
     }
-    auto* clearButton = lvgl_text_button_create(actions);
-    lv_obj_add_event_cb(clearButton, onClearDataPressed, LV_EVENT_SHORT_CLICKED, ctx);
-    lv_label_set_text(lv_label_create(clearButton), tr("Clear data"));
-    if (state.dataSize == 0 || ctx->busy) {
-        lv_obj_add_state(clearButton, LV_STATE_DISABLED);
+    if (hasApps(state)) {
+        auto* clearButton = lvgl_text_button_create(actions);
+        lv_obj_add_event_cb(clearButton, onClearDataPressed, LV_EVENT_SHORT_CLICKED, ctx);
+        lv_label_set_text(lv_label_create(clearButton), tr("Clear data"));
+        if (state.dataSize == 0 || ctx->busy) {
+            lv_obj_add_state(clearButton, LV_STATE_DISABLED);
+        }
     }
     if (!state.builtIn) {
         auto* uninstall = lvgl_text_button_create(actions);

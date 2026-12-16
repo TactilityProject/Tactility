@@ -30,6 +30,7 @@ extern const lv_obj_class_t lvgl_text_button_class;
 extern const lv_obj_class_t lvgl_pathbar_button_class;
 extern const lv_obj_class_t lvgl_tabs_class;
 extern const lv_obj_class_t lvgl_tabs_tab_class;
+extern const lv_obj_class_t lvgl_statusbar_class;
 extern const lv_obj_class_t lvgl_statusline_class;
 extern const lv_obj_class_t lvgl_statusline_dot_class;
 extern lv_color_t lvgl_theme_neutral_tone(lv_color_t hue_source, int32_t chroma, lv_color_t grey);
@@ -46,7 +47,7 @@ extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 #define NEUTRAL_50 lv_color_hex(0x777777)
 #define NEUTRAL_60 lv_color_hex(0x919191)
 #define NEUTRAL_80 lv_color_hex(0xC6C6C6)
-#define NEUTRAL_87 lv_color_hex(0xDBDBDB)
+#define NEUTRAL_84 lv_color_hex(0xD1D1D1)
 #define NEUTRAL_90 lv_color_hex(0xE2E2E2)
 #define NEUTRAL_92 lv_color_hex(0xE8E8E8)
 #define NEUTRAL_94 lv_color_hex(0xEEEEEE)
@@ -92,10 +93,11 @@ extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 #define COLOR_ON_SURFACE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_90 : NEUTRAL_10))
 #define COLOR_ON_SURFACE_VARIANT (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL_VARIANT, theme->config.is_dark ? NEUTRAL_80 : NEUTRAL_30))
 #define COLOR_SURFACE_CONTAINER_LOWEST (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_6 : NEUTRAL_100))
-#define COLOR_SURFACE_CONTAINER_LOW (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_12 : NEUTRAL_87))
+#define COLOR_SURFACE_CONTAINER_LOW (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_12 : NEUTRAL_92))
 #define COLOR_SURFACE_CONTAINER (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_17 : NEUTRAL_94))
 #define COLOR_SURFACE_CONTAINER_HIGH (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_22 : NEUTRAL_92))
 #define COLOR_SURFACE_CONTAINER_HIGHEST (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_30 : NEUTRAL_90))
+#define COLOR_SURFACE_BAR (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_20 : NEUTRAL_84))
 #define COLOR_OUTLINE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL_VARIANT, theme->config.is_dark ? NEUTRAL_60 : NEUTRAL_50))
 #define COLOR_OUTLINE_VARIANT (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL_VARIANT, theme->config.is_dark ? NEUTRAL_30 : NEUTRAL_80))
 #define COLOR_INVERSE_SURFACE (lvgl_theme_neutral_tone(theme->config.color_primary, TINT_NEUTRAL, theme->config.is_dark ? NEUTRAL_90 : NEUTRAL_20))
@@ -264,6 +266,7 @@ extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 #define SPINBOX_CURSOR_COLOR COLOR_PRIMARY
 #define SPINBOX_CURSOR_TEXT_COLOR COLOR_ON_PRIMARY
 #define MENU_COLOR COLOR_SURFACE_CONTAINER
+#define MENU_BORDER_COLOR COLOR_OUTLINE_VARIANT
 #define MENU_TEXT_COLOR COLOR_ON_SURFACE
 #define MENU_SHAPE SHAPE_MENU
 #define MENU_PAD (1 + (((SPACE_2 - 1) * theme->config.spacing) / 100))
@@ -310,6 +313,7 @@ extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 #define TAB_SELECTED_COLOR COLOR_SECONDARY_CONTAINER
 #define TAB_SELECTED_LABEL_COLOR COLOR_ON_SECONDARY_CONTAINER
 #define TAB_PAGE_PAD DENSITY_CONTAINER_PAD
+#define STATUSBAR_SIDE_COLOR COLOR_SURFACE_BAR
 #define STATUSLINE_TEXT_COLOR COLOR_ON_SURFACE_VARIANT
 #define STATUSLINE_OK_COLOR (theme->config.is_dark ? lv_palette_lighten(LV_PALETTE_GREEN, 2) : lv_palette_darken(LV_PALETTE_GREEN, 1))
 #define STATUSLINE_WARNING_COLOR (theme->config.is_dark ? lv_palette_lighten(LV_PALETTE_ORANGE, 2) : lv_palette_darken(LV_PALETTE_ORANGE, 1))
@@ -326,7 +330,7 @@ extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 #define TABS_PAD_HOR (3 + (((SPACE_4 - 3) * theme->config.spacing) / 100))
 #define TABS_PAD_VER (4 + (((SPACE_3 - 4) * theme->config.spacing) / 100))
 #define TABS_ICON_GAP (2 + (((SPACE_1 - 2) * theme->config.spacing) / 100))
-#define DIALOG_COLOR COLOR_SURFACE_CONTAINER_HIGH
+#define DIALOG_COLOR (theme->config.is_dark ? COLOR_SURFACE_CONTAINER_HIGH : COLOR_SURFACE_CONTAINER_LOWEST)
 #define DIALOG_TEXT_COLOR COLOR_ON_SURFACE_VARIANT
 #define DIALOG_TITLE_COLOR COLOR_ON_SURFACE
 #define DIALOG_SHAPE SHAPE_DIALOG
@@ -355,7 +359,7 @@ extern lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
 #define CHART_SERIES_WIDTH (1 + (((LV_DPX_CALC(theme->disp_dpi, 2) - 1) * theme->config.size) / 100))
 #define CHART_POINT_SIZE (3 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 3) * theme->config.size) / 100))
 #define CHART_INDICATOR_COLOR COLOR_PRIMARY
-#define CALENDAR_COLOR COLOR_SURFACE_CONTAINER_HIGH
+#define CALENDAR_COLOR (theme->config.is_dark ? COLOR_SURFACE_CONTAINER_HIGH : COLOR_SURFACE_CONTAINER_LOWEST)
 #define CALENDAR_SHAPE (CORNER_COMPACT + (((CORNER_LARGE - CORNER_COMPACT) * theme->config.size) / 100))
 #define CALENDAR_PAD (2 + (((SPACE_2 - 2) * theme->config.spacing) / 100))
 #define CALENDAR_DAY_TEXT_COLOR COLOR_ON_SURFACE
@@ -561,6 +565,7 @@ typedef struct {
 #if LV_USE_TABVIEW
     lv_style_t tabview_page;
 #endif
+    lv_style_t statusbar_side;
     lv_style_t statusline;
     lv_style_t statusline_dot;
     lv_style_t statusline_dot_warning;
@@ -1233,6 +1238,8 @@ static void style_init(my_theme_t * theme)
     style_init_reset(&theme->styles.menu);
     lv_style_set_bg_color(&theme->styles.menu, MENU_COLOR);
     lv_style_set_bg_opa(&theme->styles.menu, LV_OPA_COVER);
+    lv_style_set_border_color(&theme->styles.menu, MENU_BORDER_COLOR);
+    lv_style_set_border_width(&theme->styles.menu, DENSITY_BORDER);
     lv_style_set_text_color(&theme->styles.menu, MENU_TEXT_COLOR);
     lv_style_set_radius(&theme->styles.menu, MENU_SHAPE);
     lv_style_set_pad_all(&theme->styles.menu, MENU_PAD);
@@ -1372,6 +1379,10 @@ static void style_init(my_theme_t * theme)
     style_init_reset(&theme->styles.tabview_page);
     lv_style_set_pad_all(&theme->styles.tabview_page, TAB_PAGE_PAD);
 #endif
+
+    style_init_reset(&theme->styles.statusbar_side);
+    lv_style_set_bg_color(&theme->styles.statusbar_side, STATUSBAR_SIDE_COLOR);
+    lv_style_set_bg_opa(&theme->styles.statusbar_side, LV_OPA_COVER);
 
     style_init_reset(&theme->styles.statusline);
     lv_style_set_bg_opa(&theme->styles.statusline, LV_OPA_TRANSP);
@@ -2125,6 +2136,11 @@ static void theme_apply(lv_theme_t * th, lv_obj_t * obj)
         return;
     }
 #endif
+    if(lv_obj_check_type(obj, &lvgl_statusbar_class)) {
+        /* statusbar */
+        lv_obj_add_style(obj, &theme->styles.statusbar_side, LV_STATE_USER_1);
+        return;
+    }
     if(lv_obj_check_type(obj, &lvgl_statusline_class)) {
         /* statusline */
         lv_obj_add_style(obj, &theme->styles.statusline, 0);

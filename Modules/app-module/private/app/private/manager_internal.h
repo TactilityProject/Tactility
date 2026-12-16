@@ -35,6 +35,15 @@ bool app_package_manifest_is_runnable(const struct PackageManifest* manifest);
 /** Keeps the apps of a registered package from starting, because its modules failed to load. */
 void app_manager_set_package_modules_failed(const char* package_id);
 
+/**
+ * Forgets a package that app_manager_install_path_scan() registered, because an installed one replaces it: stops its
+ * apps, unloads its modules and removes its registrations. Its files stay.
+ * @retval ERROR_NOT_FOUND no scan registered this package
+ * @retval ERROR_NONE on success
+ * @return otherwise the reason why its modules can't be unloaded, with its registrations still in place
+ */
+error_t app_manager_install_path_release(const char* package_id);
+
 /** Registers the AppManifestBinding::extensions of an app that was added with app_manager_add(). */
 void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding);
 

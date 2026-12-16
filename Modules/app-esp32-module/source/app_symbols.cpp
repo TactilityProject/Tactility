@@ -227,6 +227,10 @@ FILE* app_fdopen(int fd, const char* mode) {
 }
 
 int app_fclose(FILE* file) {
+    if (app_scheduler_owns_file(file)) {
+        // The scheduler frees this stream when the app ends
+        return close(fileno(file));
+    }
     app_resources_untrack_file(file);
     return fclose(file);
 }

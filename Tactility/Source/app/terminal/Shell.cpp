@@ -64,7 +64,7 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     const AppWindowSize windowSize { static_cast<uint16_t>(columns), static_cast<uint16_t>(rows) };
 
     AppStreamBinding bindings[] = {
-        { STDIN_FILENO, &stdinStream, buffers->stdinBuffer, sizeof(buffers->stdinBuffer), &eventGroup, {}, -1 },
+        { STDIN_FILENO, &stdinStream, buffers->stdinBuffer, sizeof(buffers->stdinBuffer), &eventGroup, windowSize, -1 },
         { STDOUT_FILENO, &stdoutStream, buffers->stdoutBuffer, sizeof(buffers->stdoutBuffer), &eventGroup, windowSize, STDERR_FILENO },
     };
 

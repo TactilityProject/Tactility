@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <Tactility/app/shell/shell/sh_stdio.h>
+
 extern "C" {
 
 void sh_fields_init(sh_fields* f) { f->items = nullptr; f->count = 0; f->cap = 0; }

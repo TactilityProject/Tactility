@@ -101,18 +101,17 @@ void init() {
     app_dir_set_cwd("/");
 }
 
-const char* cwd() {
+void cwd(char* out, size_t outSize) {
     // The shell's cwd lives in app-module (app/dir.h), inherited by every app instance the shell
     // starts (coreutils included), so `cd` here is what keeps `pwd` and e.g. bare `ls` agreeing.
-    static char buffer[FILE_MAX_PATH_STRING_LENGTH];
-    if (app_dir_get_cwd(buffer, sizeof(buffer)) != ERROR_NONE) {
-        return "/";
+    if (app_dir_get_cwd(out, outSize) != ERROR_NONE) {
+        snprintf(out, outSize, "/");
     }
-    return buffer;
 }
 
 bool resolvePath(const char* path, char* out, size_t outSize) {
-    const char* current = cwd();
+    char current[FILE_MAX_PATH_STRING_LENGTH];
+    cwd(current, sizeof(current));
 
     if (path == nullptr || path[0] == '\0') {
         snprintf(out, outSize, "%s", current);

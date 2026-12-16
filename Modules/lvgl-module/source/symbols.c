@@ -2,6 +2,7 @@
 #include <lvgl/binfont.h>
 #include <lvgl/fonts.h>
 #include <lvgl/lvgl.h>
+#include <lvgl/listener.h>
 #include <lvgl/module.h>
 
 #include <lvgl/devices/display.h>
@@ -51,6 +52,9 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_run_on_task),
     DEFINE_MODULE_SYMBOL(lvgl_is_running),
     DEFINE_MODULE_SYMBOL(lvgl_get_ui_density),
+    // lvgl_listener
+    DEFINE_MODULE_SYMBOL(lvgl_listener_add),
+    DEFINE_MODULE_SYMBOL(lvgl_listener_remove),
     // lvgl_module
     DEFINE_MODULE_SYMBOL(lvgl_module),
     DEFINE_MODULE_SYMBOL(lvgl_module_configure),
@@ -347,6 +351,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lv_obj_set_press_lock),
     DEFINE_MODULE_SYMBOL(lv_obj_is_layout_positioned),
     DEFINE_MODULE_SYMBOL(lv_obj_mark_layout_as_dirty),
+    DEFINE_MODULE_SYMBOL(lv_obj_get_style_bg_color),
     DEFINE_MODULE_SYMBOL(lv_obj_get_style_layout),
     DEFINE_MODULE_SYMBOL(lv_obj_update_layout),
     DEFINE_MODULE_SYMBOL(lv_obj_set_scroll_dir),
@@ -445,9 +450,12 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lv_obj_get_style_text_color),
     DEFINE_MODULE_SYMBOL(lv_obj_set_style_max_width),
     DEFINE_MODULE_SYMBOL(lv_obj_get_style_text_font),
+    DEFINE_MODULE_SYMBOL(lv_obj_get_style_pad_column),
+    DEFINE_MODULE_SYMBOL(lv_obj_get_style_pad_left),
     DEFINE_MODULE_SYMBOL(lv_obj_add_style),
     DEFINE_MODULE_SYMBOL(lv_obj_remove_style),
     DEFINE_MODULE_SYMBOL(lv_obj_check_type),
+    DEFINE_MODULE_SYMBOL(lv_obj_has_class),
     DEFINE_MODULE_SYMBOL(lv_obj_is_in_widget_tree),
     DEFINE_MODULE_SYMBOL(lv_obj_get_event_count),
     DEFINE_MODULE_SYMBOL(lv_obj_get_event_dsc),
