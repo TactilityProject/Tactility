@@ -39,6 +39,7 @@ void crypt_ed25519_sign(
  * @param[in] message can be NULL when @a length is 0
  * @return true when the owner of the public key signed the message.
  * A signature with an S value that isn't in its shortest form is rejected, so nobody can change a signature into another valid one.
+ * A public key of low order is rejected, because anyone can make a signature for it.
  */
 bool crypt_ed25519_verify(
     const uint8_t public_key[CRYPT_ED25519_KEY_SIZE],

@@ -5,7 +5,12 @@
 #include <mbedtls/platform_util.h>
 #include <psa/crypto.h>
 
+#include <cstdint>
 #include <cstring>
+
+extern "C" {
+#include <ge.h>
+}
 
 namespace {
 
@@ -22,6 +27,22 @@ bool is_below_group_order(const uint8_t scalar[32]) {
         }
     }
     return false;
+}
+
+/** Anyone can make a signature for a key of low order. Such a key multiplied by 8 is the identity point, which has x = 0. */
+bool is_low_order(const uint8_t publicKey[32]) {
+    ge_p3 point;
+    if (ge_frombytes_negate_vartime(&point, publicKey) != 0) {
+        return false;
+    }
+    ge_p2 multiple;
+    ge_p3_to_p2(&multiple, &point);
+    for (int i = 0; i < 3; i++) {
+        ge_p1p1 doubled;
+        ge_p2_dbl(&doubled, &multiple);
+        ge_p1p1_to_p2(&multiple, &doubled);
+    }
+    return fe_isnonzero(multiple.X) == 0;
 }
 
 struct ExpandedKey {
@@ -69,7 +90,7 @@ bool crypt_ed25519_verify(
     size_t length,
     const uint8_t signature[CRYPT_ED25519_SIGNATURE_SIZE]
 ) {
-    return is_below_group_order(signature + 32) &&
+    return is_below_group_order(signature + 32) && !is_low_order(public_key) &&
         ed25519_verify(signature, static_cast<const uint8_t*>(message), length, public_key) == 1;
 }
 

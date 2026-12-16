@@ -75,6 +75,35 @@ TEST_CASE("crypt_ed25519_verify rejects a signature with the group order added t
     CHECK_FALSE(crypt_ed25519_verify(publicKey.data(), nullptr, 0, signature.data()));
 }
 
+TEST_CASE("crypt_ed25519_verify rejects public keys of low order") {
+    // R is the identity point and S is 0
+    Bytes signature(CRYPT_ED25519_SIGNATURE_SIZE);
+    signature[0] = 1;
+    for (const char* key : {
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"
+    }) {
+        Bytes publicKey = fromHex(key);
+        for (const uint8_t sign : { 0x00, 0x80 }) {
+            publicKey[31] = static_cast<uint8_t>((publicKey[31] & 0x7f) | sign);
+            // A key of order 8 accepts this signature for about 1 in 8 messages
+            int accepted = 0;
+            for (int i = 0; i < 256; i++) {
+                const uint8_t message = static_cast<uint8_t>(i);
+                accepted += crypt_ed25519_verify(publicKey.data(), &message, 1, signature.data());
+            }
+            CAPTURE(key);
+            CAPTURE(sign);
+            CHECK_EQ(accepted, 0);
+        }
+    }
+}
+
 TEST_CASE("X25519 matches RFC 7748") {
     const Bytes alicePrivate = fromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
     const Bytes bobPrivate = fromHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
