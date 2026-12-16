@@ -2,6 +2,10 @@
 
 #include <cstddef>
 
+extern "C" {
+#include <Tactility/app/shell/shell/sh.h>
+}
+
 /**
  * Command registry and dispatcher.
  *
@@ -20,24 +24,15 @@ struct Command {
     const char* path;
 };
 
-/** Registers the builtin command set. */
-void init();
-
-/** Silences and releases the audio device, if the shell ever started it. */
-void shutdown();
+/**
+ * Prepares the working directory and the state of a session: its variables, functions, positional parameters and $?.
+ * Every shell has its own state, because several can run at the same time.
+ * @param[out] interpreter release it with sh_state_free()
+ */
+void init(sh_state& interpreter);
 
 /** Runs `line` through the shell interpreter: expansion, redirection, pipelines and control flow. */
-void execute(const char* line);
-
-/**
- * True once the interpreter has run the `exit` builtin (sh_builtins.c sets this; not a command in
- * Shell's own table). main()'s input loop checks this after each execute() call, since the
- * interpreter itself has no way to unwind past sh_run_string() and stop reading more input.
- */
-bool shouldExit();
-
-/** The status `exit` was given (0 if none), valid once shouldExit() is true. */
-int exitCode();
+void execute(sh_state& interpreter, const char* line);
 
 /**
  * Looks up and runs a single builtin with an already-expanded argv.

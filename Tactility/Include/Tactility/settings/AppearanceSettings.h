@@ -36,7 +36,7 @@ struct AppearanceSettings {
     std::optional<uint32_t> secondaryColor;
     std::optional<uint32_t> errorColor;
     /** How strongly the primary colour tints the surfaces, from 0 (low) to SURFACE_TINT_LEVEL_COUNT - 1 (high). See getSurfaceTintChroma(). */
-    uint8_t surfaceTintLevel = 1;
+    uint8_t surfaceTintLevel = 2;
 
     bool operator==(const AppearanceSettings&) const = default;
 };

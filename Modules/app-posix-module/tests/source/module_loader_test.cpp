@@ -3,7 +3,13 @@
 
 #include <app/install.h>
 #include <app/loader.h>
+#include <app/manager.h>
+#include <app/package_manifest.h>
 #include <app/private/module_loader.h>
+#include <app/private/resources.h>
+#include <app/private/scheduler.h>
+#include <app/resources.h>
+#include <app/start.h>
 
 #include <service/manager.h>
 
@@ -12,6 +18,10 @@
 #include <tactility/module.h>
 
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -21,6 +31,8 @@ namespace {
 
 std::atomic<int> g_starts { 0 };
 std::atomic<int> g_stops { 0 };
+// The app that tracked resources are attributed to while the module starts or stops
+AppInstanceId g_owner_in_module = 0;
 
 const AppLoaderApi& path_loader() {
     if (service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID) == nullptr) {
@@ -45,6 +57,7 @@ Module* hold_fixture(AppRuntime* out_runtime) {
 // Called by the dlopen()ed module fixture
 extern "C" void module_fixture_event(bool started) {
     (started ? g_starts : g_stops)++;
+    g_owner_in_module = app_resources_current_app();
 }
 
 TEST_CASE("loader get_module returns the module main() returned") {
@@ -120,6 +133,22 @@ TEST_CASE("module loader keeps a module that is in use loaded") {
     path_loader().unload(holder);
 }
 
+static int count_failures(const char* package_id) {
+    struct Search {
+        const char* package_id;
+        int count;
+    } search { package_id, 0 };
+    app_module_for_each_failure([](const AppModuleFailure* failure, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (strcmp(failure->package_id, search->package_id) == 0) {
+            CHECK_EQ(std::string(failure->binary), "missing");
+            CHECK_NE(failure->error, ERROR_NONE);
+            search->count++;
+        }
+    }, &search);
+    return search.count;
+}
+
 TEST_CASE("module loader leaves nothing running when a binary is missing") {
     path_loader();
     const int starts_before = g_starts;
@@ -129,8 +158,11 @@ TEST_CASE("module loader leaves nothing running when a binary is missing") {
     CHECK_EQ(g_starts - starts_before, 1);
     CHECK_EQ(g_stops - stops_before, 1);
 
+    CHECK_EQ(count_failures("test.module.partial"), 1);
+
     // The failed attempt must not have left the package registered
     CHECK_EQ(app_module_loader_load_package("test.module.partial", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_NONE);
+    CHECK_EQ(count_failures("test.module.partial"), 0);
     app_module_loader_unload_package("test.module.partial");
 }
 
@@ -193,4 +225,77 @@ TEST_CASE("app_module_set_started starts and stops a loaded module by name") {
     app_module_loader_unload_package("test.module.toggle");
     // Once unloaded, the module can't be reached anymore
     CHECK_EQ(app_module_set_started("test.module.toggle", "module-fixture", true), ERROR_NOT_FOUND);
+}
+
+TEST_CASE("a scanned package with a module that doesn't load can be uninstalled") {
+    path_loader();
+    char root[] = "/tmp/app_module_scan_test_XXXXXX";
+    REQUIRE(mkdtemp(root) != nullptr);
+    const std::string package_path = std::string(root) + "/test.module.broken";
+    std::filesystem::create_directory(package_path);
+    std::ofstream(package_path + "/manifest.properties")
+        << "manifest.version=0.3\n"
+           "id=test.module.broken\n"
+           "version.name=1.0.0\n"
+           "version.code=1\n"
+           "target.sdk=" TT_VERSION "\n"
+           "target.platforms=all\n"
+           "module.0.binary=missing\n"
+           "app.0.id=test.module.broken.app\n"
+           "app.0.name=Broken\n"
+           "app.0.binary=main\n";
+
+    REQUIRE_EQ(app_manager_install_path_add(root), ERROR_NONE);
+    app_manager_install_path_scan();
+
+    bool is_compatible = false;
+    app_manager_for_each_package([](const AppPackage* package, void* context) {
+        if (strcmp(package->package.id, "test.module.broken") == 0) {
+            *static_cast<bool*>(context) = package->compatible;
+        }
+    }, &is_compatible);
+    CHECK(is_compatible);
+    CHECK_EQ(count_failures("test.module.broken"), 1);
+
+    // The app needs the module
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.module.broken.app", &context), ERROR_NONE);
+    AppInstanceId instance_id = 0;
+    CHECK_EQ(app_start_with_context(&context, &instance_id), ERROR_NOT_SUPPORTED);
+
+    CHECK_EQ(app_uninstall("test.module.broken"), ERROR_NONE);
+    PackageSummary package;
+    CHECK_EQ(app_manager_find_package("test.module.broken", &package), ERROR_NOT_FOUND);
+    CHECK_EQ(count_failures("test.module.broken"), 0);
+    CHECK_FALSE(std::filesystem::exists(package_path));
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("what a module acquires while an app starts or stops it isn't attributed to the app") {
+    path_loader();
+    constexpr AppInstanceId app_id = 987654;
+    REQUIRE_EQ(app_resources_register(app_id), ERROR_NONE);
+
+    app_scheduler_set_current_app_id(app_id);
+    CHECK_EQ(app_resources_current_app(), app_id);
+
+    g_owner_in_module = app_id;
+    REQUIRE_EQ(app_module_loader_load_package("test.module.owner", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_NONE);
+    CHECK_EQ(g_owner_in_module, 0);
+
+    g_owner_in_module = app_id;
+    REQUIRE_EQ(app_module_set_started("test.module.owner", "module-fixture", false), ERROR_NONE);
+    CHECK_EQ(g_owner_in_module, 0);
+
+    g_owner_in_module = app_id;
+    REQUIRE_EQ(app_module_set_started("test.module.owner", "module-fixture", true), ERROR_NONE);
+    CHECK_EQ(g_owner_in_module, 0);
+
+    g_owner_in_module = app_id;
+    REQUIRE_EQ(app_module_loader_unload_package("test.module.owner"), ERROR_NONE);
+    CHECK_EQ(g_owner_in_module, 0);
+
+    CHECK_EQ(app_resources_current_app(), app_id);
+    app_scheduler_set_current_app_id(0);
+    app_resources_release(app_id);
 }

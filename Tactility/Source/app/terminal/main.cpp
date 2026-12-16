@@ -19,7 +19,6 @@
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
 #include <tactility/module.h>
-#include <lvgl/devices/indev.h>
 #include <lvgl/module.h>
 #include <lvgl/widgets/toolbar.h>
 #include <lvgl_window_manager/system_bars.h>
@@ -36,7 +35,6 @@ namespace {
 struct WindowContext {
     TerminalRendererLvgl renderer {};
     AppInstanceId appInstanceId;
-    lv_obj_t* toolbar = nullptr;
 };
 
 // The toolbar's default action closes the topmost app instance, which is the shell app rather than this one.
@@ -57,14 +55,6 @@ void onNextPage(void* userData) {
     static_cast<WindowContext*>(userData)->renderer.requestPageScroll(false);
 }
 
-// A tap shows or hides the toolbar. Dragging scrolls the history instead.
-void onCanvasClicked(lv_event_t* event) {
-    auto* ctx = static_cast<WindowContext*>(lv_event_get_user_data(event));
-    if (!ctx->renderer.wasDragged()) {
-        lv_obj_set_hidden(ctx->toolbar, !lv_obj_is_hidden(ctx->toolbar));
-    }
-}
-
 void createWidgets(lv_obj_t* root, void* userData) {
     auto* ctx = static_cast<WindowContext*>(userData);
 
@@ -72,24 +62,16 @@ void createWidgets(lv_obj_t* root, void* userData) {
     lv_obj_set_style_pad_all(root, 0, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(root, 0, LV_STATE_DEFAULT);
 
+    auto* toolbar = lvgl_toolbar_create(root, tr("Terminal"));
+    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, ctx);
+    lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, nullptr);
+
     auto* canvas = lv_canvas_create(root);
     lv_obj_set_width(canvas, LV_PCT(100));
     lv_obj_set_flex_grow(canvas, 1);
-
-    // The toolbar only offers touch buttons. It's hidden to give the terminal all the room, and touching the terminal shows it on top.
-    if (lvgl_indev_exists(LV_INDEV_TYPE_POINTER)) {
-        auto* toolbar = lvgl_toolbar_create(root, tr("Terminal"));
-        lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, ctx);
-        lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, nullptr);
-        lv_obj_set_floating(toolbar, true);
-        lv_obj_align(toolbar, LV_ALIGN_TOP_MID, 0, 0);
-        lv_obj_set_hidden(toolbar, true);
-        lv_obj_set_clickable(canvas, true);
-        // Dragging scrolls the terminal's history, not the window
-        lv_obj_remove_flag(canvas, LV_OBJ_FLAG_SCROLL_CHAIN);
-        ctx->toolbar = toolbar;
-        lv_obj_add_event_cb(canvas, onCanvasClicked, LV_EVENT_SHORT_CLICKED, ctx);
-    }
+    lv_obj_set_clickable(canvas, true);
+    // Dragging scrolls the terminal's history, not the window
+    lv_obj_remove_flag(canvas, LV_OBJ_FLAG_SCROLL_CHAIN);
 
     ctx->renderer.attachCanvas(canvas);
 

@@ -255,6 +255,22 @@ int fgetc(FILE* stream) {
     return __wrap_fgetc(stream);
 }
 
+size_t fread(void* data, size_t size, size_t count, FILE* stream) {
+    return __wrap_fread(data, size, count, stream);
+}
+
+int feof(FILE* stream) noexcept {
+    return __wrap_feof(stream);
+}
+
+int ferror(FILE* stream) noexcept {
+    return __wrap_ferror(stream);
+}
+
+void clearerr(FILE* stream) noexcept {
+    __wrap_clearerr(stream);
+}
+
 char* fgets(char* buffer, int size, FILE* stream) {
     return __wrap_fgets(buffer, size, stream);
 }

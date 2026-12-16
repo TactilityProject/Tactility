@@ -59,5 +59,9 @@ TT_DYLD_INTERPOSE(__wrap_fwrite, fwrite)
 TT_DYLD_INTERPOSE(__wrap_getchar, getchar)
 TT_DYLD_INTERPOSE(__wrap_fgetc, fgetc)
 TT_DYLD_INTERPOSE(__wrap_fgets, fgets)
+TT_DYLD_INTERPOSE(__wrap_fread, fread)
+TT_DYLD_INTERPOSE(__wrap_feof, feof)
+TT_DYLD_INTERPOSE(__wrap_ferror, ferror)
+TT_DYLD_INTERPOSE(__wrap_clearerr, clearerr)
 
 #endif // __APPLE__

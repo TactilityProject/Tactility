@@ -5,8 +5,8 @@
  * (the esp_console registry plus its ELF loader) and keeps its cwd in breezy_vfs. Neither exists
  * here: commands live in Shell's own table and the working directory belongs to ShellFs.
  *
- * sh_redir.c is used unchanged: it implements redirection by swapping the stdin/stdout/stderr
- * FILE* lvalues rather than juggling file descriptors, which works as long as stdio actually points
+ * sh_redir.c implements redirection by swapping the streams of the calling thread (see sh_stdio.h)
+ * rather than juggling file descriptors, which works as long as stdio actually points
  * at the terminal app running this one. app_start_for_result_with_streams() arranges that, piping
  * this app's fd 0/1/2 before its task begins.
  */
@@ -15,7 +15,12 @@
 
 #include <Tactility/app/shell/ShellBridge.h>
 
+#include <app/env.h>
+
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int sh_port_run_external(int argc, char** argv, int* found)
@@ -39,8 +44,9 @@ void sh_port_tmpfile(int which, char* buf, int bufsz)
      * on `which` itself, only on every call getting a distinct path.
      */
     (void)which;
-    static int next_id = 0;
-    shell_bridge_temp_path(next_id++, buf, bufsz);
+    // Shared by all shells, which can run at the same time and use the same directory
+    static atomic_int next_id = 0;
+    shell_bridge_temp_path(atomic_fetch_add(&next_id, 1), buf, bufsz);
 }
 
 int sh_port_chdir(const char* path)
@@ -51,4 +57,28 @@ int sh_port_chdir(const char* path)
 void sh_port_getcwd(char* buf, int bufsz)
 {
     shell_bridge_getcwd(buf, bufsz);
+}
+
+// All apps share the environment of the C library, but every session has its own home directory
+static bool is_per_instance(const char* name)
+{
+    return strcmp(name, "HOME") == 0;
+}
+
+const char* sh_port_getenv(const char* name)
+{
+    const char* value = is_per_instance(name) ? app_env_get(name) : NULL;
+    return value ? value : getenv(name);
+}
+
+void sh_port_setenv(const char* name, const char* value)
+{
+    if (is_per_instance(name) && app_env_set(name, value, true) == ERROR_NONE) return;
+    setenv(name, value, 1);
+}
+
+void sh_port_unsetenv(const char* name)
+{
+    if (is_per_instance(name) && app_env_unset(name) == ERROR_NONE) return;
+    unsetenv(name);
 }

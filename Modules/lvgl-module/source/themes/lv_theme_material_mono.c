@@ -30,6 +30,7 @@ extern const lv_obj_class_t lvgl_text_button_class;
 extern const lv_obj_class_t lvgl_pathbar_button_class;
 extern const lv_obj_class_t lvgl_tabs_class;
 extern const lv_obj_class_t lvgl_tabs_tab_class;
+extern const lv_obj_class_t lvgl_statusbar_class;
 extern const lv_obj_class_t lvgl_statusline_class;
 extern const lv_obj_class_t lvgl_statusline_dot_class;
 
@@ -208,6 +209,7 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define TAB_PAD (2 + (((SPACE_1 - 2) * theme->config.spacing) / 100))
 #define TAB_SHAPE SHAPE_CONTROL
 #define TAB_PAGE_PAD DENSITY_CONTAINER_PAD
+#define STATUSBAR_SIDE_COLOR (lv_color_mix(lv_color_black(), COLOR_SURFACE, LV_OPA_20))
 #define STATUSLINE_DOT_SIZE (5 + (((LV_DPX_CALC(theme->disp_dpi, 7) - 5) * theme->config.size) / 100))
 #define STATUSLINE_PAD_HOR (4 + (((SPACE_3 - 4) * theme->config.spacing) / 100))
 #define STATUSLINE_PAD_VER (LV_DPX_CALC(theme->disp_dpi, 4) + (1 + (((SPACE_1 - 1) * theme->config.spacing) / 100)))
@@ -365,6 +367,7 @@ typedef struct {
 #if LV_USE_TABVIEW
     lv_style_t tabview_page;
 #endif
+    lv_style_t statusbar_side;
     lv_style_t statusline;
     lv_style_t statusline_dot;
     lv_style_t statusline_dot_warning;
@@ -1013,6 +1016,10 @@ static void style_init(my_theme_t * theme)
     style_init_reset(&theme->styles.tabview_page);
     lv_style_set_pad_all(&theme->styles.tabview_page, TAB_PAGE_PAD);
 #endif
+
+    style_init_reset(&theme->styles.statusbar_side);
+    lv_style_set_bg_color(&theme->styles.statusbar_side, STATUSBAR_SIDE_COLOR);
+    lv_style_set_bg_opa(&theme->styles.statusbar_side, LV_OPA_COVER);
 
     style_init_reset(&theme->styles.statusline);
     lv_style_set_bg_opa(&theme->styles.statusline, LV_OPA_TRANSP);
@@ -1674,6 +1681,11 @@ static void theme_apply(lv_theme_t * th, lv_obj_t * obj)
     if(lv_obj_check_type(obj, &lvgl_warning_badge_class)) {
         /* warning_badge */
         lv_obj_add_style(obj, &theme->styles.warning_badge, 0);
+        return;
+    }
+    if(lv_obj_check_type(obj, &lvgl_statusbar_class)) {
+        /* statusbar */
+        lv_obj_add_style(obj, &theme->styles.statusbar_side, LV_STATE_USER_1);
         return;
     }
     if(lv_obj_check_type(obj, &lvgl_statusline_class)) {

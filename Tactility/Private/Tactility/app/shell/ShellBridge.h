@@ -20,6 +20,13 @@ extern "C" {
  */
 int shell_bridge_run_command(int argc, char** argv, int* found);
 
+/**
+ * Runs `more [file...]`, which shows files or stdin one screen at a time.
+ * A builtin, because it reads the keys from the terminal while stdin can be redirected.
+ * @return the exit status
+ */
+int shell_bridge_more(int argc, char** argv);
+
 /** Writes a scratch file path for pipeline staging. `which` (0/1) selects between two names. */
 void shell_bridge_temp_path(int which, char* buf, int bufsz);
 

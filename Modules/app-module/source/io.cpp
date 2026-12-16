@@ -81,6 +81,20 @@ AppFdTable* current_app_fd_table() {
 
 extern "C" {
 
+error_t app_io_set_cr_translation(AppInstanceId app_instance_id, bool enabled) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    const bool found = iterator != ledger.instances.end();
+    if (found && enabled) {
+        iterator->second.termios_iflag |= ICRNL;
+    } else if (found) {
+        iterator->second.termios_iflag &= ~static_cast<tcflag_t>(ICRNL);
+    }
+    mutex_unlock(&ledger.mutex);
+    return found ? ERROR_NONE : ERROR_NOT_FOUND;
+}
+
 ssize_t app_io_read(int fd, void* buffer, size_t size) {
     AppFdTable* table = current_app_fd_table();
     AppFile file {};

@@ -45,6 +45,7 @@
 @widget pathbar_button: lvgl_pathbar_button_class;
 @widget tabs: lvgl_tabs_class;
 @widget tabs_tab: lvgl_tabs_tab_class;
+@widget statusbar: lvgl_statusbar_class;
 @widget statusline: lvgl_statusline_class;
 @widget statusline_dot: lvgl_statusline_dot_class;
 
@@ -302,6 +303,9 @@
 @tab-pad: ((2) + ((@space-1) - (2)) * $spacing / 100);
 @tab-shape: @shape-control;
 @tab-page-pad: @density-container-pad;
+
+// Statusbar (lvgl_statusbar_create): shows the background, except as a strip at the side of the display
+@statusbar-side-color: mix(black, @color-surface, 20%);
 
 // Statusline (lvgl_statusline_create): the levels are shapes, as there are no colours.
 // OK is a filled circle, a warning an outlined circle and an error a filled square.
@@ -866,6 +870,11 @@ tabview_page {
     padAll: @tab-page-pad;
 }
 
+statusbar_side {
+    bgColor: @statusbar-side-color;
+    bgOpa: cover;
+}
+
 statusline {
     bgOpa: transp;
     textColor: @color-on-surface;
@@ -1311,6 +1320,11 @@ apply(badge) {
 
 apply(warning_badge) {
     warning_badge: default;
+}
+
+// The strip at the side of the display
+apply(statusbar) {
+    statusbar_side: state.user1;
 }
 
 apply(statusline) {

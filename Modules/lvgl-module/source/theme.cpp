@@ -3,6 +3,7 @@
 #include <lvgl/theme_private.h>
 
 #include <lvgl/lvgl.h>
+#include <lvgl_private.h>
 #include <tactility/log.h>
 
 #include "themes/lv_theme_material.h"
@@ -39,6 +40,9 @@ static uint16_t launcher_icon_spacing_scale = CONFIG_TT_LAUNCHER_ICON_SPACING_SC
 static uint16_t launcher_icon_spacing_scale = 100;
 #endif
 static ActiveTheme active_theme = ActiveTheme::None;
+// The primary and secondary role of the material theme, which lv_theme_get_color_primary() and lv_theme_get_color_secondary() return
+static lv_color_t role_primary;
+static lv_color_t role_secondary;
 
 void lvgl_theme_get_default_settings(LvglThemeSettings* settings) {
     lv_theme_material_config_t material_config;
@@ -136,6 +140,28 @@ void lvgl_theme_deinit() {
     active_theme = ActiveTheme::None;
 }
 
+static void apply_role_colors() {
+    lv_theme_t* theme = lv_theme_material_get();
+    if (theme != nullptr) {
+        theme->color_primary = role_primary;
+        theme->color_secondary = role_secondary;
+    }
+}
+
+static void on_resolution_changed(lv_event_t* event);
+
+// The theme initializes itself again when the resolution changes, which resets its colours to the seed colours.
+// It also moves its own callback to the end of the list, so this one has to follow it every time.
+static void follow_resolution_changes(lv_display_t* display) {
+    lv_display_remove_event_cb_with_user_data(display, on_resolution_changed, nullptr);
+    lv_display_add_event_cb(display, on_resolution_changed, LV_EVENT_RESOLUTION_CHANGED, nullptr);
+}
+
+static void on_resolution_changed(lv_event_t* event) {
+    apply_role_colors();
+    follow_resolution_changes(static_cast<lv_display_t*>(lv_event_get_target(event)));
+}
+
 lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDisplay, bool supportsAnimations) {
     LvglThemeSettings settings;
     lvgl_theme_get_settings(&settings);
@@ -170,6 +196,12 @@ lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDispla
         config.color_error = settings.color_error;
         config.surface_tint = settings.surface_tint;
         theme = lv_theme_material_init(display, &config);
+        // The tones of @color-primary and @color-secondary in material.lss
+        const int32_t tone = settings.is_dark ? 80 : 40;
+        role_primary = lvgl_theme_palette_tone(settings.color_primary, tone);
+        role_secondary = lvgl_theme_palette_tone(settings.color_secondary, tone);
+        apply_role_colors();
+        follow_resolution_changes(display);
     }
     active_theme = required_theme;
 

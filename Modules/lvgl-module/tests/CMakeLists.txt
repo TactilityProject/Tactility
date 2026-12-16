@@ -6,6 +6,7 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/source/*.
 add_executable(LvglModuleTests EXCLUDE_FROM_ALL
     ${TEST_SOURCES}
     ${PROJECT_SOURCE_DIR}/../source/insets_math.cpp
+    ${PROJECT_SOURCE_DIR}/../source/listener.cpp
     ${PROJECT_SOURCE_DIR}/../source/widgets/qr.cpp
     ${PROJECT_SOURCE_DIR}/../source/widgets/tabs.cpp
     ${PROJECT_SOURCE_DIR}/../source/widgets/badge.cpp

@@ -226,7 +226,7 @@ void runShell(DevelopmentSession* session, AppInstanceId self, Events& events) {
     AppStream stdoutStream {};
     const AppWindowSize windowSize { session->hello.columns, session->hello.rows };
     AppStreamBinding bindings[] = {
-        { STDIN_FILENO, &stdinStream, buffers->stdinBuffer, sizeof(buffers->stdinBuffer), &events.group, {}, -1 },
+        { STDIN_FILENO, &stdinStream, buffers->stdinBuffer, sizeof(buffers->stdinBuffer), &events.group, windowSize, -1 },
         { STDOUT_FILENO, &stdoutStream, buffers->stdoutBuffer, sizeof(buffers->stdoutBuffer), &events.group, windowSize, STDERR_FILENO },
     };
 

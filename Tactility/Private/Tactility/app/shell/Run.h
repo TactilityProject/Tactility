@@ -31,4 +31,7 @@ int runInstalled(const char* id, const char* resolvedPath, int argc, char** argv
  */
 int runFromMemory(const char* id, int argc, char** argv);
 
+/** Deletes the temporary file with the shell's own stdin, if a command needed one. Call it on the shell's thread when the shell ends. */
+void releaseStoredInput();
+
 void endLineIfNeeded();

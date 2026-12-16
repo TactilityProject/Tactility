@@ -136,23 +136,14 @@ void TerminalRendererLvgl::onCanvasEvent(lv_event_t* event) {
     int32_t y = 0;
     const uint8_t fingers = getFingers(lv_event_get_indev(event), y);
     const bool gestureStarts = lv_event_get_code(event) == LV_EVENT_PRESSED && fingers <= 1;
-    if (gestureStarts) {
-        self->dragDistance_ = 0;
-        self->dragged_ = false;
-    }
     // A finger that comes or goes moves the mean, which isn't a drag
     if (gestureStarts || fingers != self->dragFingers_) {
         self->dragFingers_ = fingers;
         self->dragY_ = y;
         return;
     }
-    const int32_t delta = y - self->dragY_;
+    self->pendingPixels_ += y - self->dragY_;
     self->dragY_ = y;
-    self->pendingPixels_ += delta;
-    self->dragDistance_ += delta < 0 ? -delta : delta;
-    if (self->dragDistance_ >= LV_DPX(8)) {
-        self->dragged_ = true;
-    }
 }
 
 void TerminalRendererLvgl::present(int yStart, int yEnd) {

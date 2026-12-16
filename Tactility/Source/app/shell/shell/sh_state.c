@@ -42,7 +42,7 @@ void sh_state_init(sh_state *st)
 
     // Seed directory-related vars so tilde/cd/pwd have sane defaults. Prefer the
     // real environment on host; fall back to the actual cwd for PWD.
-    const char *home = getenv("HOME");
+    const char *home = sh_port_getenv("HOME");
     if (home) sh_set(st, "HOME", home);
     // Establish the logical cwd. The physical cwd (sh_port_getcwd) is the source
     // of truth: on device it is the VFS's own tracked cwd, and $PWD is a stale
@@ -244,7 +244,7 @@ void sh_set(sh_state *st, const char *name, const char *value)
     if (v) {
         free(v->value);
         v->value = strdup(value);
-        if (v->exported) setenv(name, value, 1);
+        if (v->exported) sh_port_setenv(name, value);
         return;
     }
     v = malloc(sizeof(*v));
@@ -267,7 +267,7 @@ void sh_export(sh_state *st, const char *name)
         return;   // no value yet; don't seed the env with an empty string
     }
     v->exported = 1;
-    setenv(name, v->value, 1);
+    sh_port_setenv(name, v->value);
 }
 
 void sh_unset(sh_state *st, const char *name)
@@ -277,7 +277,7 @@ void sh_unset(sh_state *st, const char *name)
         if (strcmp((*pp)->name, name) == 0) {
             sh_var *dead = *pp;
             *pp = dead->next;
-            if (dead->exported) unsetenv(name);
+            if (dead->exported) sh_port_unsetenv(name);
             free(dead->name);
             free(dead->value);
             free(dead);

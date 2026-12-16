@@ -373,7 +373,12 @@ error_t uninstall_locked(const std::string& package_id) {
         return ERROR_NOT_FOUND;
     }
 
-    // First, because a module that is in use makes the whole uninstall fail before anything changed
+    // First, because the apps of a package can use its modules
+    for (const auto& manifest : iterator->second->owned.manifests) {
+        stop_all_instances_of(manifest.id);
+    }
+
+    // Before the rest, because a module that is in use makes the uninstall fail before anything is removed
     error_t unload_result = app_module_loader_unload_package(package_id);
     if (unload_result != ERROR_NONE) {
         return unload_result;
@@ -384,6 +389,7 @@ error_t uninstall_locked(const std::string& package_id) {
         if (manifest.location.type != APP_LOCATION_PATH) {
             continue;
         }
+        // An app can be started again while the modules are unloaded
         stop_all_instances_of(manifest.id);
         app_manager_remove(manifest.id);
     }
@@ -497,6 +503,10 @@ static error_t install_package(const char* source_path) {
     error_t replace_result = uninstall_locked(package.id);
     // Modules of a package that was registered by a scan are not part of the install registry
     if (replace_result == ERROR_NOT_FOUND) {
+        // Its apps can use its modules
+        for (const auto& binding : app_bindings) {
+            stop_all_instances_of(binding.manifest.id);
+        }
         replace_result = app_module_loader_unload_package(package.id);
     }
     if (replace_result != ERROR_NONE) {

@@ -19,17 +19,11 @@
 #include <cstring>
 #include <vector>
 
-extern "C" {
-#include <Tactility/app/shell/shell/sh.h>
-}
-
 #include <Tactility/app/shell/ShellBridge.h>
 
-namespace {
+#include <Tactility/app/shell/shell/sh_stdio.h>
 
-// Interpreter state: variables, functions, positional params, $?. Lives for the whole session so
-// that `X=1` at the prompt is still set on the next line.
-sh_state interpreter;
+namespace {
 
 // Relays a Shell::Command, built on the fly from a registered AppManifest, out to forEachCommand()'s
 // own caller-supplied callback.
@@ -42,15 +36,19 @@ struct CommandRelay {
 
 namespace Shell {
 
-void init() {
+void init(sh_state& interpreter) {
     ShellFs::init();
     sh_state_init(&interpreter);
 
     // The interpreter keeps its own idea of the working directory ($PWD, `cd -`), so seed it from
     // ShellFs rather than letting the two disagree from the first command. HOME is what a bare
     // `cd` returns to, and the interpreter treats it as an error when unset.
-    sh_set(&interpreter, "PWD", ShellFs::cwd());
-    sh_set(&interpreter, "HOME", ShellFs::cwd());
+    char cwd[FILE_MAX_PATH_STRING_LENGTH];
+    ShellFs::cwd(cwd, sizeof(cwd));
+    sh_set(&interpreter, "PWD", cwd);
+    sh_set(&interpreter, "HOME", cwd);
+    // Scripts run as their own app instance, which inherits the environment
+    sh_export(&interpreter, "HOME");
     sh_set(&interpreter, "PS1", "$ ");
 
     // TODO: Iterate over installed applications, and/or search across PATH variable entries
@@ -59,10 +57,6 @@ void init() {
     // echo/cd/pwd/test/exit are provided by the interpreter itself (sh_builtins.c) and are matched
     // before it ever consults our table, which is correct, since `cd` has to change the shell's
     // own state rather than a child's. Ours were removed to avoid dead code that looks live.
-}
-
-void shutdown() {
-    sh_state_free(&interpreter);
 }
 
 void forEachCommand(void* context, void (*callback)(const Command&, void*)) {
@@ -219,7 +213,7 @@ bool complete(const char* line, char* outSuffix, size_t suffixSize, bool* outLis
         }
         namePart = slash + 1;
     } else {
-        snprintf(directory, sizeof(directory), "%s", ShellFs::cwd());
+        ShellFs::cwd(directory, sizeof(directory));
     }
 
     candidates.word = namePart;
@@ -345,39 +339,26 @@ int runScriptSource(const char* source, int argc, char** argv) {
     // Scripts run on their own interpreter state rather than the session's: each runs in its own
     // `sh` app instance, and a fresh state keeps it independent of the interactive session.
     //
-    // The consequence is that a script cannot see or modify the session's variables. `.` and
+    // The consequence is that a script only sees the session's exported variables, and can't modify any. `.` and
     // `source` remain the way to run something in the current shell, which is what they are for.
     sh_state scriptState;
     sh_state_init(&scriptState);
 
-    // Carry the environment-ish basics across so scripts see a sane world.
-    if (const char* home = sh_get(&interpreter, "HOME")) {
-        sh_set(&scriptState, "HOME", home);
-    }
-    if (const char* bin = sh_get(&interpreter, "BIN")) {
-        sh_set(&scriptState, "BIN", bin);
-    }
-    sh_set(&scriptState, "PWD", ShellFs::cwd());
+    // Otherwise `read` can take more than its line, which the next command then doesn't get
+    setvbuf(stdin, nullptr, _IONBF, 0);
 
     const int status = sh_run_string_args(&scriptState, source, argc, argv);
 
     sh_state_free(&scriptState);
+    releaseStoredInput();
     return status;
 }
 
-void execute(const char* line) {
+void execute(sh_state& interpreter, const char* line) {
     // Everything goes through the shell interpreter, so a bare "ls" and a full
     // `for f in *.txt; do wc -l $f; done` take the same path. It calls back into runCommand()
     // via sh_port_run_external() once a command line has been expanded.
     sh_run_string(&interpreter, line);
-}
-
-bool shouldExit() {
-    return interpreter.exiting != 0;
-}
-
-int exitCode() {
-    return interpreter.exit_code;
 }
 
 } // namespace Shell
@@ -405,7 +386,8 @@ void shell_bridge_temp_path(int which, char* buf, int bufsz) {
     if (paths_get_temp_path(directory, sizeof(directory)) == ERROR_NONE) {
         snprintf(buf, bufsz, "%s/.sh_pipe_%d", directory, which);
     } else {
-        snprintf(buf, bufsz, "%s/.sh_pipe_%d", ShellFs::cwd(), which);
+        ShellFs::cwd(directory, sizeof(directory));
+        snprintf(buf, bufsz, "%s/.sh_pipe_%d", directory, which);
     }
 }
 
@@ -414,7 +396,7 @@ int shell_bridge_chdir(const char* path) {
 }
 
 void shell_bridge_getcwd(char* buf, int bufsz) {
-    snprintf(buf, bufsz, "%s", ShellFs::cwd());
+    ShellFs::cwd(buf, static_cast<size_t>(bufsz));
 }
 
 int shell_bridge_resolve(const char* path, char* buf, int bufsz) {
