@@ -1,0 +1,174 @@
+/dts-v1/;
+
+/include/ "dts/esp32s31.dtsi"
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/battery.h>
+#include <tactility/bindings/battery_sense.h>
+#include <tactility/bindings/esp32_adc_oneshot.h>
+#include <tactility/bindings/esp32_i2c_master.h>
+#include <tactility/bindings/esp32_i2s.h>
+#include <tactility/bindings/esp32_pwm_ledc.h>
+#include <tactility/bindings/esp32_sdmmc.h>
+#include <tactility/bindings/esp32_uart.h>
+#include <tactility/bindings/esp32_usbdevice.h>
+#include <tactility/bindings/pwm_backlight.h>
+
+#include <bindings/es8389.h>
+#include <bindings/gt911.h>
+#include <bindings/rgb_display.h>
+#include <bindings/rx8025t.h>
+
+/*
+ * Not yet described:
+ *  - Boot button on GPIO61
+ *  - Expansion header H1: GPIO8 to GPIO15, GPIO18 and GPIO19
+ */
+/ {
+	compatible = "root";
+	model = "Guition JC8048F550C-I-W-Y";
+
+	// MCLK (GPIO55) is unused, because the codec gets its clock from BCLK
+	i2s0 {
+		compatible = "espressif,esp32-i2s";
+		port = <I2S_NUM_0>;
+		pin-bclk = <&gpio0 54 GPIO_FLAG_NONE>;
+		pin-ws = <&gpio0 47 GPIO_FLAG_NONE>;
+		pin-data-out = <&gpio0 56 GPIO_FLAG_NONE>;
+		pin-data-in = <&gpio0 16 GPIO_FLAG_NONE>;
+	};
+
+	i2c_internal {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_0>;
+		clock-frequency = <400000>;
+		pin-sda = <&gpio0 2 GPIO_FLAG_NONE>;
+		pin-scl = <&gpio0 3 GPIO_FLAG_NONE>;
+
+		// Reset is wired to GPIO60
+		touch0 {
+			compatible = "goodix,gt911";
+			reg = <0x5D>;
+			x-max = <800>;
+			y-max = <480>;
+		};
+
+		es8389 {
+			compatible = "everest,es8389";
+			reg = <0x10>;
+			i2s = <&i2s0>;
+			pin-pa = <&gpio0 42 GPIO_FLAG_NONE>;
+			// The DAC reference needs 4 slots per frame, but the I2S controller sends 2
+			no-dac-ref;
+		};
+
+		rx8025t {
+			compatible = "epson,rx8025t";
+			reg = <0x32>;
+		};
+	};
+
+	battery {
+		compatible = "simple-battery";
+	};
+
+	adc0 {
+		compatible = "espressif,esp32-adc-oneshot";
+		unit-id = <ADC_UNIT_2>;
+		channels = <ADC_CHANNEL_7 ADC_ATTEN_DB_0 ADC_BITWIDTH_DEFAULT>;
+	};
+
+	// The ADC returns 0 to 4393 for -2 V to 2 V, so 4095 steps are 3729 mV.
+	// The voltage divider is 100k/68k.
+	battery-sense {
+		compatible = "battery-sense";
+		io-channel = <&adc0 0>;
+		reference-voltage-mv = <3729>;
+		raw-offset = <2196>;
+		multiplier = <2471>;
+		monitored-battery = <&battery>;
+	};
+
+	sdmmc0 {
+		compatible = "espressif,esp32-sdmmc";
+		pin-clk = <&gpio0 24 GPIO_FLAG_NONE>;
+		pin-cmd = <&gpio0 25 GPIO_FLAG_NONE>;
+		pin-d0 = <&gpio0 20 GPIO_FLAG_NONE>;
+		pin-d1 = <&gpio0 21 GPIO_FLAG_NONE>;
+		pin-d2 = <&gpio0 22 GPIO_FLAG_NONE>;
+		pin-d3 = <&gpio0 23 GPIO_FLAG_NONE>;
+		bus-width = <4>;
+		slot = <SDMMC_HOST_SLOT_0>;
+	};
+
+	uart1 {
+		compatible = "espressif,esp32-uart";
+		port = <UART_NUM_1>;
+		pin-tx = <&gpio0 53 GPIO_FLAG_NONE>;
+		pin-rx = <&gpio0 52 GPIO_FLAG_NONE>;
+	};
+
+	// High-speed USB-C port
+	usbdevice0 {
+		compatible = "espressif,esp32-usbdevice";
+
+		usbdevicemsc0 {
+			compatible = "espressif,esp32-usbdevice-msc";
+		};
+	};
+
+	display_backlight_pwm {
+		compatible = "espressif,esp32-pwm-ledc";
+		pin = <&gpio0 17 GPIO_FLAG_NONE>;
+		period-ns = <50000>;
+		ledc-timer = <0>;
+		ledc-channel = <0>;
+	};
+
+	display_backlight {
+		compatible = "pwm-backlight";
+		// Turned on during the boot process, when the display has content
+		status = "disabled";
+		pwm = <&display_backlight_pwm>;
+	};
+
+	display0 {
+		compatible = "espressif,esp32-rgb-display";
+		horizontal-resolution = <800>;
+		vertical-resolution = <480>;
+		pixel-clock-hz = <24000000>;
+		hsync-pulse-width = <4>;
+		hsync-back-porch = <8>;
+		hsync-front-porch = <8>;
+		vsync-pulse-width = <4>;
+		vsync-back-porch = <8>;
+		vsync-front-porch = <8>;
+		pclk-active-neg;
+		num-fbs = <2>;
+		double-fb;
+		// The image shifts permanently when other PSRAM traffic starves the display.
+		// Bounce buffers can not recover from that on the ESP32-S31, larger bursts make it less likely.
+		psram-trans-align = <128>;
+		pin-hsync = <&gpio0 44 GPIO_FLAG_NONE>;
+		pin-vsync = <&gpio0 45 GPIO_FLAG_NONE>;
+		pin-de = <&gpio0 43 GPIO_FLAG_NONE>;
+		pin-pclk = <&gpio0 40 GPIO_FLAG_NONE>;
+		pin-data0 = <&gpio0 36 GPIO_FLAG_NONE>; // B3
+		pin-data1 = <&gpio0 37 GPIO_FLAG_NONE>; // B4
+		pin-data2 = <&gpio0 38 GPIO_FLAG_NONE>; // B5
+		pin-data3 = <&gpio0 39 GPIO_FLAG_NONE>; // B6
+		pin-data4 = <&gpio0 46 GPIO_FLAG_NONE>; // B7
+		pin-data5 = <&gpio0 7 GPIO_FLAG_NONE>; // G2
+		pin-data6 = <&gpio0 35 GPIO_FLAG_NONE>; // G3
+		pin-data7 = <&gpio0 51 GPIO_FLAG_NONE>; // G4
+		pin-data8 = <&gpio0 50 GPIO_FLAG_NONE>; // G5
+		pin-data9 = <&gpio0 49 GPIO_FLAG_NONE>; // G6
+		pin-data10 = <&gpio0 48 GPIO_FLAG_NONE>; // G7
+		pin-data11 = <&gpio0 4 GPIO_FLAG_NONE>; // R3
+		pin-data12 = <&gpio0 5 GPIO_FLAG_NONE>; // R4
+		pin-data13 = <&gpio0 0 GPIO_FLAG_NONE>; // R5
+		pin-data14 = <&gpio0 1 GPIO_FLAG_NONE>; // R6
+		pin-data15 = <&gpio0 6 GPIO_FLAG_NONE>; // R7
+		backlight = <&display_backlight>;
+	};
+};

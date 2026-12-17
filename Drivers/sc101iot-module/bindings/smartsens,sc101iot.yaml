@@ -1,0 +1,53 @@
+description: SmartSens SC101IOT 1MP DVP camera sensor
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "smartsens,sc101iot"
+
+properties:
+  rotation-offset:
+    type: int
+    enum: [ 0, 90, 180, 270 ]
+    default: 0
+    description: Counterclockwise rotation in degrees that puts the picture upright.
+  pin-d0:
+    type: phandles
+    required: true
+  pin-d1:
+    type: phandles
+    required: true
+  pin-d2:
+    type: phandles
+    required: true
+  pin-d3:
+    type: phandles
+    required: true
+  pin-d4:
+    type: phandles
+    required: true
+  pin-d5:
+    type: phandles
+    required: true
+  pin-d6:
+    type: phandles
+    required: true
+  pin-d7:
+    type: phandles
+    required: true
+  pin-vsync:
+    type: phandles
+    required: true
+  pin-de:
+    type: phandles
+    required: true
+  pin-pclk:
+    type: phandles
+    required: true
+  pin-reset:
+    type: phandles
+    required: true
+    description: Reset pin. Asserted while the camera is closed.
+  pin-power-down:
+    type: phandles
+    required: true
+    description: Power-down pin. Asserted while the camera is closed.

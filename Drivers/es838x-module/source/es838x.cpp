@@ -28,6 +28,14 @@ constexpr uint32_t NATIVE_SAMPLE_RATE = 44100;
 constexpr uint32_t PREROLL_MS = 60;
 // The output is muted for this long before the codec is closed, so the DAC doesn't power down while it's audible
 constexpr uint32_t MUTE_BEFORE_CLOSE_MS = 10;
+// The size of the buffers on the stack that convert between 16 and 32 bit samples
+constexpr size_t CONVERT_SAMPLES = 128;
+
+constexpr float ES8388_INPUT_GAIN_MAX_DB = 24.0f;
+constexpr float ES8389_INPUT_GAIN_MAX_DB = 36.0f;
+
+constexpr int ES8389_REG_DAC_FORMAT_MUTE = 0x40;
+constexpr uint8_t ES8389_DAC_MUTE_MASK = 0x03;
 
 struct Es838xData {
     const audio_codec_ctrl_if_t* ctrl_if = nullptr;
@@ -36,6 +44,9 @@ struct Es838xData {
     const audio_codec_if_t* codec_if = nullptr;
     esp_codec_dev_handle_t codec_device = nullptr;
     bool is_es8388 = false;
+    bool no_dac_ref = false;
+    /** The codec is opened with 32 bit samples for a stream with 16 bit samples */
+    bool is_widened = false;
     uint8_t output_volume_register = 0;
     bool is_open = false;
     /** The requested output mute state, which the codec has to be returned to after the preroll */
@@ -76,12 +87,73 @@ void set_analog_outputs(Es838xData* data) {
     }
 }
 
+/** The output mute of the codec library mutes the ADC of the ES8389 instead of its DAC */
+error_t set_output_mute(Es838xData* data, bool muted) {
+    if (data->is_es8388) {
+        return esp_codec_dev_set_out_mute(data->codec_device, muted) == ESP_CODEC_DEV_OK ? ERROR_NONE : ERROR_RESOURCE;
+    }
+    uint8_t value = 0;
+    if (data->ctrl_if->read_reg(data->ctrl_if, ES8389_REG_DAC_FORMAT_MUTE, 1, &value, 1) != ESP_CODEC_DEV_OK) {
+        return ERROR_RESOURCE;
+    }
+    value = muted ? (value | ES8389_DAC_MUTE_MASK) : (value & ~ES8389_DAC_MUTE_MASK);
+    return data->ctrl_if->write_reg(data->ctrl_if, ES8389_REG_DAC_FORMAT_MUTE, 1, &value, 1) == ESP_CODEC_DEV_OK ? ERROR_NONE : ERROR_RESOURCE;
+}
+
+/** @return the number of bytes of 16 bit samples that were read, or a negative error code */
+int read_widened(Es838xData* data, int16_t* samples, size_t size) {
+    int32_t wide[CONVERT_SAMPLES];
+    size_t remaining = size / sizeof(int16_t);
+    size_t done = 0;
+    while (remaining > 0) {
+        const size_t count = std::min(remaining, CONVERT_SAMPLES);
+        const int result = esp_codec_dev_read(data->codec_device, wide, static_cast<int>(count * sizeof(int32_t)));
+        if (result < 0) {
+            return done > 0 ? static_cast<int>(done * sizeof(int16_t)) : result;
+        }
+        const size_t received = static_cast<size_t>(result) / sizeof(int32_t);
+        for (size_t i = 0; i < received; i++) {
+            samples[done + i] = static_cast<int16_t>(wide[i] >> 16);
+        }
+        done += received;
+        remaining -= received;
+        if (received < count) {
+            break;
+        }
+    }
+    return static_cast<int>(done * sizeof(int16_t));
+}
+
+/** @return the number of bytes of 16 bit samples that were written, or a negative error code */
+int write_widened(Es838xData* data, const int16_t* samples, size_t size) {
+    int32_t wide[CONVERT_SAMPLES];
+    size_t remaining = size / sizeof(int16_t);
+    size_t done = 0;
+    while (remaining > 0) {
+        const size_t count = std::min(remaining, CONVERT_SAMPLES);
+        for (size_t i = 0; i < count; i++) {
+            wide[i] = static_cast<int32_t>(samples[done + i]) * 65536;
+        }
+        const int result = esp_codec_dev_write(data->codec_device, wide, static_cast<int>(count * sizeof(int32_t)));
+        if (result < 0) {
+            return done > 0 ? static_cast<int>(done * sizeof(int16_t)) : result;
+        }
+        const size_t sent = static_cast<size_t>(result) / sizeof(int32_t);
+        done += sent;
+        remaining -= sent;
+        if (sent < count) {
+            break;
+        }
+    }
+    return static_cast<int>(done * sizeof(int16_t));
+}
+
 /**
  * The codec unmutes its DAC while opening, which is audible as a pop once the clocks and the analog output
  * start up. The output is muted while silence is clocked in, and then returned to the requested mute state.
  */
 bool start_output_silently(Es838xData* data, const esp_codec_dev_sample_info_t& sample_info) {
-    esp_codec_dev_set_out_mute(data->codec_device, true);
+    set_output_mute(data, true);
 
     // Written in small pieces, so no memory has to be allocated
     const size_t frame_size = static_cast<size_t>(sample_info.bits_per_sample / 8) * sample_info.channel;
@@ -96,7 +168,7 @@ bool start_output_silently(Es838xData* data, const esp_codec_dev_sample_info_t& 
         remaining -= std::min(static_cast<size_t>(written), remaining);
     }
 
-    esp_codec_dev_set_out_mute(data->codec_device, data->output_muted);
+    set_output_mute(data, data->output_muted);
     if (data->output_callback != nullptr) {
         data->output_callback(true, data->output_callback_user_data);
     }
@@ -109,7 +181,7 @@ void close_codec(Es838xData* data) {
         if (data->output_callback != nullptr) {
             data->output_callback(false, data->output_callback_user_data);
         }
-        esp_codec_dev_set_out_mute(data->codec_device, true);
+        set_output_mute(data, true);
         delay_millis(MUTE_BEFORE_CLOSE_MS);
     }
     esp_codec_dev_close(data->codec_device);
@@ -143,7 +215,14 @@ error_t open(Device* device, const struct AudioCodecStreamConfig* config) {
         return same_config ? ERROR_NONE : ERROR_RESOURCE;
     }
 
-    if (esp_codec_dev_open(data->codec_device, &sample_info) != ESP_CODEC_DEV_OK) {
+    // The ADC of the ES8389 outputs noise at 44.1 and 48 kHz with 32 bit clock cycles per frame, which 16 bit samples result in
+    data->is_widened = !data->is_es8388 && data->no_dac_ref && sample_info.bits_per_sample == 16;
+    esp_codec_dev_sample_info_t codec_sample_info = sample_info;
+    if (data->is_widened) {
+        codec_sample_info.bits_per_sample = 32;
+    }
+
+    if (esp_codec_dev_open(data->codec_device, &codec_sample_info) != ESP_CODEC_DEV_OK) {
         LOG_E(TAG, "Failed to open codec device");
         return ERROR_RESOURCE;
     }
@@ -153,11 +232,13 @@ error_t open(Device* device, const struct AudioCodecStreamConfig* config) {
     data->open_sample_info = sample_info;
     if (has_output(config->direction)) {
         set_analog_outputs(data);
-        if (!start_output_silently(data, sample_info)) {
+        if (!start_output_silently(data, codec_sample_info)) {
             LOG_E(TAG, "Failed to start the output");
             close_codec(data);
             return ERROR_RESOURCE;
         }
+    } else if (!data->is_es8388) {
+        set_output_mute(data, true);
     }
     return ERROR_NONE;
 }
@@ -185,7 +266,9 @@ error_t read(Device* device, void* buffer, size_t size, size_t* bytes_read, Tick
     // esp_codec_dev_read returns the number of bytes read (>= 0) on success, or a negative
     // ESP_CODEC_DEV_* error code on failure -- it does NOT return ESP_CODEC_DEV_OK (0) for
     // a successful nonzero-length read.
-    int result = esp_codec_dev_read(data->codec_device, buffer, (int) size);
+    int result = data->is_widened
+        ? read_widened(data, static_cast<int16_t*>(buffer), size)
+        : esp_codec_dev_read(data->codec_device, buffer, (int) size);
     if (result < 0) {
         return ERROR_RESOURCE;
     }
@@ -204,13 +287,19 @@ error_t write(Device* device, const void* buffer, size_t size, size_t* bytes_wri
     // esp_codec_dev_write returns the number of bytes written (>= 0) on success, or a negative
     // ESP_CODEC_DEV_* error code on failure -- it does NOT return ESP_CODEC_DEV_OK (0) for
     // a successful nonzero-length write.
-    int result = esp_codec_dev_write(data->codec_device, const_cast<void*>(buffer), (int) size);
+    int result = data->is_widened
+        ? write_widened(data, static_cast<const int16_t*>(buffer), size)
+        : esp_codec_dev_write(data->codec_device, const_cast<void*>(buffer), (int) size);
     if (result < 0) {
         return ERROR_RESOURCE;
     }
 
     *bytes_written = (size_t) result;
     return ERROR_NONE;
+}
+
+float get_input_gain_max_db(const Es838xData* data) {
+    return data->is_es8388 ? ES8388_INPUT_GAIN_MAX_DB : ES8389_INPUT_GAIN_MAX_DB;
 }
 
 error_t set_volume(Device* device, AudioCodecDirection direction, float volume_percent) {
@@ -229,8 +318,7 @@ error_t set_volume(Device* device, AudioCodecDirection direction, float volume_p
     }
 
     if (direction == AUDIO_CODEC_DIR_INPUT) {
-        // ES838x ADC gain range is roughly 0..24 dB; map 0..100% linearly onto it.
-        float db = (volume_percent / 100.0f) * 24.0f;
+        float db = (volume_percent / 100.0f) * get_input_gain_max_db(data);
         return (esp_codec_dev_set_in_gain(data->codec_device, db) == ESP_CODEC_DEV_OK) ? ERROR_NONE : ERROR_RESOURCE;
     }
 
@@ -257,7 +345,7 @@ error_t get_volume(Device* device, AudioCodecDirection direction, float* volume_
         if (esp_codec_dev_get_in_gain(data->codec_device, &db) != ESP_CODEC_DEV_OK) {
             return ERROR_RESOURCE;
         }
-        *volume_percent = (db / 24.0f) * 100.0f;
+        *volume_percent = (db / get_input_gain_max_db(data)) * 100.0f;
         return ERROR_NONE;
     }
 
@@ -272,7 +360,11 @@ error_t set_mute(Device* device, AudioCodecDirection direction, bool muted) {
 
     if (direction == AUDIO_CODEC_DIR_OUTPUT) {
         data->output_muted = muted;
-        return (esp_codec_dev_set_out_mute(data->codec_device, muted) == ESP_CODEC_DEV_OK) ? ERROR_NONE : ERROR_RESOURCE;
+        // The output of the ES8389 stays muted while only the input is open
+        if (!data->is_es8388 && (!data->is_open || !has_output(data->open_direction))) {
+            return ERROR_NONE;
+        }
+        return set_output_mute(data, muted);
     }
 
     if (direction == AUDIO_CODEC_DIR_INPUT) {
@@ -289,6 +381,10 @@ error_t get_mute(Device* device, AudioCodecDirection direction, bool* muted) {
     }
 
     if (direction == AUDIO_CODEC_DIR_OUTPUT) {
+        if (!data->is_es8388) {
+            *muted = data->output_muted;
+            return ERROR_NONE;
+        }
         return (esp_codec_dev_get_out_mute(data->codec_device, muted) == ESP_CODEC_DEV_OK) ? ERROR_NONE : ERROR_RESOURCE;
     }
 
@@ -390,6 +486,7 @@ error_t start_codec(Device* device, const StartParams& params) {
     }
 
     data->is_es8388 = params.variant == Variant::Es8388;
+    data->no_dac_ref = params.no_dac_ref;
     if (data->is_es8388) {
         const int32_t gain = std::clamp(params.output_gain_db, ES8388_OUTPUT_GAIN_MIN_DB, ES8388_OUTPUT_GAIN_MAX_DB);
         if (gain != params.output_gain_db) {

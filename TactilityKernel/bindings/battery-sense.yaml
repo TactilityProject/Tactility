@@ -23,3 +23,9 @@ properties:
     description: >
       The "simple-battery" node used to compute POWER_SUPPLY_PROP_CAPACITY, e.g. `<&battery>`.
       Without it, the battery is estimated as a 1S LiPo.
+  raw-offset:
+    type: int
+    default: 0
+    description: |
+      The raw ADC value at 0 V, for ADCs that also measure negative voltages.
+      adc_mv = (raw - raw-offset) * reference-voltage-mv / 4095.

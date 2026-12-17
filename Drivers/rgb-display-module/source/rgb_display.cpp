@@ -5,6 +5,8 @@
 #include <drivers/rgb_display.h>
 #include <drivers/software_pixel_mapper.h>
 
+#include "rgb_display_recovery.h"
+
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -46,6 +48,9 @@ struct RgbDisplayInternal {
     // pixel_mapper_data. Null when no conversion is active.
     const struct SoftwarePixelMapper* pixel_mapper;
     SoftwarePixelMapperData pixel_mapper_data;
+#if RGB_DISPLAY_HAS_RECOVERY
+    RgbDisplayRecovery* recovery;
+#endif
 };
 
 // esp_lcd_rgb_panel's draw_bitmap() has a zero-copy path when color_data is one of the panel's
@@ -64,6 +69,18 @@ static bool IRAM_ATTR on_frame_buf_complete(esp_lcd_panel_handle_t, const esp_lc
     xSemaphoreGiveFromISR(internal->frame_complete_semaphore, &high_task_woken);
     return high_task_woken == pdTRUE;
 }
+
+#if RGB_DISPLAY_HAS_RECOVERY
+static bool IRAM_ATTR on_vsync(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t*, void* user_ctx) {
+    rgb_display_recovery_on_vsync(static_cast<RgbDisplayInternal*>(user_ctx)->recovery);
+    return false;
+}
+
+// The restart can drop the event that draw_bitmap() waits for. It starts with the current frame buffer, so the other one is free.
+static void on_recovered(void* context) {
+    xSemaphoreGive(static_cast<RgbDisplayInternal*>(context)->frame_complete_semaphore);
+}
+#endif
 
 static int pin_or_unused(const GpioPinSpec& pin) {
     return pin.gpio_controller == nullptr ? -1 : static_cast<int>(pin.pin);
@@ -280,8 +297,22 @@ static error_t start(Device* device) {
 
     esp_lcd_rgb_panel_event_callbacks_t callbacks = {};
     callbacks.on_frame_buf_complete = on_frame_buf_complete;
+#if RGB_DISPLAY_HAS_RECOVERY
+    internal->recovery = rgb_display_recovery_create(internal->panel_handle, on_recovered, internal);
+    if (internal->recovery == nullptr) {
+        LOG_E(TAG, "Failed to create recovery");
+        vSemaphoreDelete(internal->frame_complete_semaphore);
+        esp_lcd_panel_del(internal->panel_handle);
+        free(internal);
+        return ERROR_RESOURCE;
+    }
+    callbacks.on_vsync = on_vsync;
+#endif
     if (esp_lcd_rgb_panel_register_event_callbacks(internal->panel_handle, &callbacks, internal) != ESP_OK) {
         LOG_E(TAG, "Failed to register panel event callbacks");
+#if RGB_DISPLAY_HAS_RECOVERY
+        rgb_display_recovery_destroy(internal->recovery);
+#endif
         vSemaphoreDelete(internal->frame_complete_semaphore);
         esp_lcd_panel_del(internal->panel_handle);
         free(internal);
@@ -294,6 +325,16 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<RgbDisplayInternal*>(device_get_driver_data(device));
+
+#if RGB_DISPLAY_HAS_RECOVERY
+    if (internal->recovery != nullptr) {
+        esp_lcd_rgb_panel_event_callbacks_t callbacks = {};
+        callbacks.on_frame_buf_complete = on_frame_buf_complete;
+        esp_lcd_rgb_panel_register_event_callbacks(internal->panel_handle, &callbacks, internal);
+        rgb_display_recovery_destroy(internal->recovery);
+        internal->recovery = nullptr;
+    }
+#endif
 
     if (internal->panel_handle != nullptr) {
         if (esp_lcd_panel_del(internal->panel_handle) != ESP_OK) {

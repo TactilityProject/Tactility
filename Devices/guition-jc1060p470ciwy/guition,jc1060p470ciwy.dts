@@ -14,10 +14,12 @@
 #include <tactility/bindings/pwm_backlight.h>
 #include <bindings/jd9165.h>
 #include <bindings/gt911.h>
+#include <bindings/es8311.h>
+#include <bindings/ov02c10.h>
+#include <bindings/rx8025t.h>
 
 /**
  * For future reference:
- *  - ES8311 on I2C with PA PIN at GPIO 11
  *  - Built-in led at GPIO 26
  *  - Boot button at GPIO 21
  *  - LCD reset: GPIO 0 (matches P4 EV board reset line - deprecated HAL's old Display.cpp
@@ -36,6 +38,16 @@
 		compatible = "espressif,esp32-ble";
 	};
 
+	i2s0 {
+		compatible = "espressif,esp32-i2s";
+		port = <I2S_NUM_0>;
+		pin-bclk = <&gpio0 12 GPIO_FLAG_NONE>;
+		pin-ws = <&gpio0 10 GPIO_FLAG_NONE>;
+		pin-data-out = <&gpio0 9 GPIO_FLAG_NONE>;
+		pin-data-in = <&gpio0 48 GPIO_FLAG_NONE>;
+		pin-mclk = <&gpio0 13 GPIO_FLAG_NONE>;
+	};
+
 	i2c_internal {
 		compatible = "espressif,esp32-i2c-master";
 		port = <I2C_NUM_0>;
@@ -49,16 +61,26 @@
 			x-max = <1024>;
 			y-max = <600>;
 		};
-	};
 
-	i2s0 {
-		compatible = "espressif,esp32-i2s";
-		port = <I2S_NUM_0>;
-		pin-bclk = <&gpio0 12 GPIO_FLAG_NONE>;
-		pin-ws = <&gpio0 10 GPIO_FLAG_NONE>;
-		pin-data-out = <&gpio0 9 GPIO_FLAG_NONE>;
-		pin-data-in = <&gpio0 48 GPIO_FLAG_NONE>;
-		pin-mclk = <&gpio0 13 GPIO_FLAG_NONE>;
+		// Speaker (via an NS4150 amplifier) and microphone
+		es8311 {
+			compatible = "everest,es8311";
+			reg = <0x18>;
+			i2s = <&i2s0>;
+			pin-pa = <&gpio0 11 GPIO_FLAG_NONE>;
+			no-dac-ref;
+		};
+
+		// Optional camera module with its own clock
+		ov02c10 {
+			compatible = "ovti,ov02c10";
+			reg = <0x36>;
+		};
+
+		rx8025t {
+			compatible = "epson,rx8025t";
+			reg = <0x32>;
+		};
 	};
 
 	sdcard {
