@@ -16,6 +16,7 @@
 #include <esp_heap_caps.h>
 #include <esp_video_device.h>
 #include <esp_video_init.h>
+#include <esp_video_ioctl.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -24,7 +25,7 @@
 #include <sys/errno.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/poll.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -329,32 +330,40 @@ static error_t release_frame(CameraHandle handle) {
     return ERROR_NONE;
 }
 
+/** Waits with VIDIOC_DQBUF, because poll() on an esp_video device always waits for the full timeout. */
+static error_t dequeue_buffer(int fd, uint32_t timeout_ms, v4l2_buffer* buffer) {
+    timeval timeout = {};
+    timeout.tv_sec = timeout_ms / 1000;
+    timeout.tv_usec = (timeout_ms % 1000) * 1000;
+    *buffer = {};
+    buffer->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buffer->memory = V4L2_MEMORY_MMAP;
+    if (ioctl(fd, VIDIOC_S_DQBUF_TIMEOUT, &timeout) != 0 || ioctl(fd, VIDIOC_DQBUF, buffer) != 0) {
+        if (errno == ETIMEDOUT) {
+            return ERROR_TIMEOUT;
+        }
+        LOG_E(TAG, "Failed to get a frame: %d", errno);
+        return ERROR_RESOURCE;
+    }
+    return ERROR_NONE;
+}
+
 static error_t dequeue_frame(Sc101iotStream* stream, uint32_t timeout_ms) {
     const TickType_t start_time = xTaskGetTickCount();
     const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
     while (true) {
         const TickType_t elapsed = xTaskGetTickCount() - start_time;
-        pollfd poll_fd = {};
-        poll_fd.fd = stream->fd;
-        poll_fd.events = POLLIN;
-        int poll_result = poll(&poll_fd, 1, elapsed < timeout ? static_cast<int>(pdTICKS_TO_MS(timeout - elapsed)) : 0);
-        if (poll_result == 0) {
-            return ERROR_TIMEOUT;
-        }
-
-        v4l2_buffer buffer = {};
-        buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        buffer.memory = V4L2_MEMORY_MMAP;
-        if (poll_result < 0 || ioctl(stream->fd, VIDIOC_DQBUF, &buffer) != 0) {
-            LOG_E(TAG, "Failed to get a frame: %d", errno);
-            return ERROR_RESOURCE;
+        v4l2_buffer buffer;
+        error_t error = dequeue_buffer(stream->fd, elapsed < timeout ? pdTICKS_TO_MS(timeout - elapsed) : 0, &buffer);
+        if (error != ERROR_NONE) {
+            return error;
         }
         stream->dequeued_buffer = static_cast<int>(buffer.index);
         if (dvp_is_frame_complete(stream->buffers[buffer.index])) {
             return ERROR_NONE;
         }
 
-        error_t error = release_frame(stream);
+        error = release_frame(stream);
         if (error != ERROR_NONE) {
             return error;
         }

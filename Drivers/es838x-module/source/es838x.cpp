@@ -153,7 +153,9 @@ int write_widened(Es838xData* data, const int16_t* samples, size_t size) {
  * start up. The output is muted while silence is clocked in, and then returned to the requested mute state.
  */
 bool start_output_silently(Es838xData* data, const esp_codec_dev_sample_info_t& sample_info) {
-    set_output_mute(data, true);
+    if (set_output_mute(data, true) != ERROR_NONE) {
+        return false;
+    }
 
     // Written in small pieces, so no memory has to be allocated
     const size_t frame_size = static_cast<size_t>(sample_info.bits_per_sample / 8) * sample_info.channel;
@@ -168,7 +170,9 @@ bool start_output_silently(Es838xData* data, const esp_codec_dev_sample_info_t& 
         remaining -= std::min(static_cast<size_t>(written), remaining);
     }
 
-    set_output_mute(data, data->output_muted);
+    if (set_output_mute(data, data->output_muted) != ERROR_NONE) {
+        return false;
+    }
     if (data->output_callback != nullptr) {
         data->output_callback(true, data->output_callback_user_data);
     }
@@ -237,8 +241,10 @@ error_t open(Device* device, const struct AudioCodecStreamConfig* config) {
             close_codec(data);
             return ERROR_RESOURCE;
         }
-    } else if (!data->is_es8388) {
-        set_output_mute(data, true);
+    } else if (!data->is_es8388 && set_output_mute(data, true) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to mute the output");
+        close_codec(data);
+        return ERROR_RESOURCE;
     }
     return ERROR_NONE;
 }
@@ -359,12 +365,17 @@ error_t set_mute(Device* device, AudioCodecDirection direction, bool muted) {
     }
 
     if (direction == AUDIO_CODEC_DIR_OUTPUT) {
-        data->output_muted = muted;
-        // The output of the ES8389 stays muted while only the input is open
-        if (!data->is_es8388 && (!data->is_open || !has_output(data->open_direction))) {
-            return ERROR_NONE;
+        if (!data->is_open || !has_output(data->open_direction)) {
+            // Applied when the output is opened
+            data->output_muted = muted;
+            // The output of the ES8389 stays muted while only the input is open
+            return data->is_es8388 ? set_output_mute(data, muted) : ERROR_NONE;
         }
-        return set_output_mute(data, muted);
+        const error_t error = set_output_mute(data, muted);
+        if (error == ERROR_NONE) {
+            data->output_muted = muted;
+        }
+        return error;
     }
 
     if (direction == AUDIO_CODEC_DIR_INPUT) {

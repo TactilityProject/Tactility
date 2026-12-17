@@ -13,6 +13,7 @@
 #include <esp_heap_caps.h>
 #include <esp_video_device.h>
 #include <esp_video_init.h>
+#include <esp_video_ioctl.h>
 #include <freertos/FreeRTOS.h>
 
 #include <fcntl.h>
@@ -20,7 +21,7 @@
 #include <sys/errno.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/poll.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -44,6 +45,7 @@ static constexpr size_t FRAME_SIZE = FRAME_WIDTH * FRAME_HEIGHT * 2;
 
 struct Ov02c10Stream : CameraHandleData {
     int fd = -1;
+    bool is_streaming = false;
     uint32_t sensor_width = 0;
     uint32_t sensor_height = 0;
     uint8_t* buffers[VIDEO_BUFFER_COUNT] = {};
@@ -79,8 +81,11 @@ static error_t close_stream(CameraHandle handle) {
         ppa_unregister_client(stream->ppa);
     }
     if (stream->fd >= 0) {
-        int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        ioctl(stream->fd, VIDIOC_STREAMOFF, &type);
+        // Other handles share the device, so a failed open must not stop their stream
+        if (stream->is_streaming) {
+            int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+            ioctl(stream->fd, VIDIOC_STREAMOFF, &type);
+        }
         for (int i = 0; i < VIDEO_BUFFER_COUNT; i++) {
             if (stream->buffers[i] != nullptr) {
                 munmap(stream->buffers[i], stream->buffer_lengths[i]);
@@ -183,6 +188,7 @@ static bool start_video(Ov02c10Stream* stream) {
         LOG_E(TAG, "Failed to start streaming");
         return false;
     }
+    stream->is_streaming = true;
     return true;
 }
 
@@ -249,23 +255,31 @@ static error_t release_frame(CameraHandle handle) {
     return ERROR_NONE;
 }
 
+/** Waits with VIDIOC_DQBUF, because poll() on an esp_video device always waits for the full timeout. */
+static error_t dequeue_buffer(int fd, uint32_t timeout_ms, v4l2_buffer* buffer) {
+    timeval timeout = {};
+    timeout.tv_sec = timeout_ms / 1000;
+    timeout.tv_usec = (timeout_ms % 1000) * 1000;
+    *buffer = {};
+    buffer->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buffer->memory = V4L2_MEMORY_MMAP;
+    if (ioctl(fd, VIDIOC_S_DQBUF_TIMEOUT, &timeout) != 0 || ioctl(fd, VIDIOC_DQBUF, buffer) != 0) {
+        if (errno == ETIMEDOUT) {
+            return ERROR_TIMEOUT;
+        }
+        LOG_E(TAG, "Failed to get a frame: %d", errno);
+        return ERROR_RESOURCE;
+    }
+    return ERROR_NONE;
+}
+
 static error_t get_frame(CameraHandle handle, uint8_t** out_frame, size_t* out_length, uint32_t timeout_ms, uint32_t* out_width, uint32_t* out_height) {
     auto* stream = static_cast<Ov02c10Stream*>(handle);
 
-    pollfd poll_fd = {};
-    poll_fd.fd = stream->fd;
-    poll_fd.events = POLLIN;
-    int poll_result = poll(&poll_fd, 1, static_cast<int>(timeout_ms));
-    if (poll_result == 0) {
-        return ERROR_TIMEOUT;
-    }
-
-    v4l2_buffer buffer = {};
-    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    buffer.memory = V4L2_MEMORY_MMAP;
-    if (poll_result < 0 || ioctl(stream->fd, VIDIOC_DQBUF, &buffer) != 0) {
-        LOG_E(TAG, "Failed to get a frame: %d", errno);
-        return ERROR_RESOURCE;
+    v4l2_buffer buffer;
+    error_t dequeue_error = dequeue_buffer(stream->fd, timeout_ms, &buffer);
+    if (dequeue_error != ERROR_NONE) {
+        return dequeue_error;
     }
     stream->dequeued_buffer = static_cast<int>(buffer.index);
 

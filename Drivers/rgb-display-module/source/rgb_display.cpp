@@ -152,6 +152,12 @@ static error_t cache_frame_buffers(RgbDisplayInternal* internal, const RgbDispla
     return ERROR_NONE;
 }
 
+static void destroy_pixel_mapper(RgbDisplayInternal* internal) {
+    if (internal->pixel_mapper != nullptr) {
+        internal->pixel_mapper->destroy(internal->pixel_mapper_data);
+    }
+}
+
 static error_t start(Device* device) {
     const auto* config = GET_CONFIG(device);
 
@@ -291,6 +297,7 @@ static error_t start(Device* device) {
     internal->frame_complete_semaphore = xSemaphoreCreateBinary();
     if (internal->frame_complete_semaphore == nullptr) {
         esp_lcd_panel_del(internal->panel_handle);
+        destroy_pixel_mapper(internal);
         free(internal);
         return ERROR_OUT_OF_MEMORY;
     }
@@ -303,6 +310,7 @@ static error_t start(Device* device) {
         LOG_E(TAG, "Failed to create recovery");
         vSemaphoreDelete(internal->frame_complete_semaphore);
         esp_lcd_panel_del(internal->panel_handle);
+        destroy_pixel_mapper(internal);
         free(internal);
         return ERROR_RESOURCE;
     }
@@ -315,6 +323,7 @@ static error_t start(Device* device) {
 #endif
         vSemaphoreDelete(internal->frame_complete_semaphore);
         esp_lcd_panel_del(internal->panel_handle);
+        destroy_pixel_mapper(internal);
         free(internal);
         return ERROR_RESOURCE;
     }
@@ -345,9 +354,7 @@ static error_t stop(Device* device) {
     }
 
     vSemaphoreDelete(internal->frame_complete_semaphore);
-    if (internal->pixel_mapper != nullptr) {
-        internal->pixel_mapper->destroy(internal->pixel_mapper_data);
-    }
+    destroy_pixel_mapper(internal);
     free(internal);
     device_set_driver_data(device, nullptr);
     return ERROR_NONE;
@@ -406,10 +413,20 @@ static error_t rgb_display_draw_bitmap(Device* device, int32_t x_start, int32_t 
 
     bool wait_for_scanout = rgb_display_color_data_is_frame_buffer(internal, source_data);
     if (wait_for_scanout) {
+#if RGB_DISPLAY_HAS_RECOVERY
+        // A restart signals the semaphore too, which must not happen between clearing it and submitting the frame buffer
+        rgb_display_recovery_lock(internal->recovery);
+#endif
         xSemaphoreTake(internal->frame_complete_semaphore, 0); // clear any already-pending signal
     }
 
-    if (esp_lcd_panel_draw_bitmap(internal->panel_handle, x_start, y_start, x_end, y_end, source_data) != ESP_OK) {
+    const esp_err_t draw_result = esp_lcd_panel_draw_bitmap(internal->panel_handle, x_start, y_start, x_end, y_end, source_data);
+#if RGB_DISPLAY_HAS_RECOVERY
+    if (wait_for_scanout) {
+        rgb_display_recovery_unlock(internal->recovery);
+    }
+#endif
+    if (draw_result != ESP_OK) {
         return ERROR_RESOURCE;
     }
 

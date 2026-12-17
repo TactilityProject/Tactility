@@ -187,9 +187,21 @@ static int get_para_value(esp_cam_sensor_device_t* device, uint32_t id, void* va
         case ESP_CAM_SENSOR_EXPOSURE_VAL:
             *static_cast<uint32_t*>(value) = get_sensor(device)->exposure;
             return ESP_OK;
+        case ESP_CAM_SENSOR_EXPOSURE_US:
+            *static_cast<uint32_t*>(value) = lines_to_exposure_time(get_sensor(device)->exposure);
+            return ESP_OK;
         case ESP_CAM_SENSOR_GAIN:
             *static_cast<uint32_t*>(value) = get_sensor(device)->gain_index;
             return ESP_OK;
+        case ESP_CAM_SENSOR_GROUP_EXP_GAIN: {
+            const auto* sensor = get_sensor(device);
+            *static_cast<esp_cam_sensor_gh_exp_gain_t*>(value) = {
+                .exposure_us = static_cast<uint32_t>(lines_to_exposure_time(sensor->exposure)),
+                .exposure_val = sensor->exposure,
+                .gain_index = sensor->gain_index
+            };
+            return ESP_OK;
+        }
         default:
             return ESP_ERR_NOT_SUPPORTED;
     }
