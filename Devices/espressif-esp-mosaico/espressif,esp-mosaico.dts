@@ -20,6 +20,7 @@
 #include <bindings/co5300_backlight.h>
 #include <bindings/cst9220.h>
 #include <bindings/es8311.h>
+#include <bindings/sc101iot.h>
 #include <bindings/spi_nand.h>
 
 /*
@@ -136,6 +137,36 @@
 		};
 	};
 
+	/* I2C bus of the module slots */
+	i2c1 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_1>;
+		clock-frequency = <100000>;
+		pin-sda = <&gpio0 0 GPIO_FLAG_PULL_UP>;
+		pin-scl = <&gpio0 1 GPIO_FLAG_PULL_UP>;
+
+		/* Camera module V1.4, only fits the left slot. The module has its own clock and is
+		 * detected when the camera is opened, so the pins stay free for other modules. */
+		sc101iot {
+			compatible = "smartsens,sc101iot";
+			reg = <0x68>;
+			rotation-offset = <90>;
+			pin-d0 = <&gpio0 16 GPIO_FLAG_NONE>;
+			pin-d1 = <&gpio0 15 GPIO_FLAG_NONE>;
+			pin-d2 = <&gpio0 33 GPIO_FLAG_NONE>;
+			pin-d3 = <&gpio0 4 GPIO_FLAG_NONE>;
+			pin-d4 = <&gpio0 14 GPIO_FLAG_NONE>;
+			pin-d5 = <&gpio0 12 GPIO_FLAG_NONE>;
+			pin-d6 = <&gpio0 18 GPIO_FLAG_NONE>;
+			pin-d7 = <&gpio0 13 GPIO_FLAG_NONE>;
+			pin-vsync = <&gpio0 55 GPIO_FLAG_NONE>;
+			pin-de = <&gpio0 19 GPIO_FLAG_NONE>;
+			pin-pclk = <&gpio0 17 GPIO_FLAG_NONE>;
+			pin-reset = <&gpio0 53 GPIO_FLAG_ACTIVE_LOW>;
+			pin-power-down = <&gpio0 48 GPIO_FLAG_NONE>;
+		};
+	};
+
 	/*
 	 * CO5300 QSPI display on SPI2. v1.2 uses SCL=42 / RST=44; v1.0 swaps those two.
 	 * D0..D3 are 36/51/35/9, CS=50, TE=43 (frame-sync input for tear-free updates).
@@ -150,6 +181,8 @@
 		pin-wp = <&gpio0 35 GPIO_FLAG_NONE>;
 		pin-hd = <&gpio0 9 GPIO_FLAG_NONE>;
 		max-transfer-size = <65536>;
+		/* The camera needs a DMA channel: the display, the NAND and the crypto hardware use all of them. */
+		tx-only;
 
 		display@0 {
 			compatible = "chipone,co5300";
