@@ -229,8 +229,8 @@ static void lvgl_display_aligned_invalidate_area_event_cb(lv_event_t* e) {
     if (ctx->requires_even_area) {
         area->x1 &= ~1;
         area->y1 &= ~1;
-        area->x2 |= 1;
-        area->y2 |= 1;
+        area->x2 = LV_MIN(area->x2 | 1, lv_display_get_horizontal_resolution(disp) - 1);
+        area->y2 = LV_MIN(area->y2 | 1, lv_display_get_vertical_resolution(disp) - 1);
     }
 }
 

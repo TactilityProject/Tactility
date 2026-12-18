@@ -144,6 +144,19 @@ static lv_indev_t* lvgl_find_indev_by_device(struct Device* device) {
     return nullptr;
 }
 
+// Slow panels cause taps to be missed due to the long update time, prevent that
+// Scroll momentum is disabled because every step of it redraws the scrolled area
+static void lvgl_pointer_apply_display_timing(lv_display_t* display, lv_indev_t* const* slots) {
+    auto* wrapper = static_cast<struct LvglDeviceContext*>(lv_display_get_driver_data(display));
+    if (wrapper == nullptr || !display_has_capability(wrapper->device, DISPLAY_CAPABILITY_SLOW_REFRESH)) {
+        return;
+    }
+    for (uint8_t slot = 0; slot < LVGL_POINTER_MAX_SLOTS; slot++) {
+        lv_indev_set_long_press_time(slots[slot], 2000);
+        lv_indev_set_scroll_throw(slots[slot], 100);
+    }
+}
+
 static void lvgl_bind_input_device(struct Device* device, lv_display_t* display) {
     const struct DeviceType* type = device_get_type(device);
     if (type == &KEYBOARD_TYPE) {
@@ -163,6 +176,8 @@ static void lvgl_bind_input_device(struct Device* device, lv_display_t* display)
         lv_indev_t* indevs[LVGL_POINTER_MAX_SLOTS];
         if (lvgl_pointer_add(device, display, LVGL_POINTER_MAX_SLOTS, indevs) != ERROR_NONE) {
             LOG_E(TAG, "Failed to bind %s to LVGL", device->name);
+        } else if (display != nullptr) {
+            lvgl_pointer_apply_display_timing(display, indevs);
         }
     }
 }
@@ -288,7 +303,6 @@ void lvgl_devices_attach() {
     lvgl_lock();
 
     lv_disp_t* lvgl_display = NULL;
-    bool display_updates_slowly = false;
 
     struct LvglDeviceList display_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE };
     device_for_each_of_type(&DISPLAY_TYPE, &display_devices, lvgl_device_list_collect);
@@ -370,7 +384,6 @@ void lvgl_devices_attach() {
             // refresh behavior.
             if (lvgl_display == NULL) {
                 lvgl_display = added_display;
-                display_updates_slowly = display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_SLOW_REFRESH);
             }
         } else {
             LOG_E(TAG, "Failed to bind %s to LVGL", kernel_display_device->name);
@@ -393,13 +406,8 @@ void lvgl_devices_attach() {
         lv_indev_t* lvgl_pointer_slots[LVGL_POINTER_MAX_SLOTS];
         if (lvgl_pointer_add(kernel_pointer_device, lvgl_display, LVGL_POINTER_MAX_SLOTS, lvgl_pointer_slots) == ERROR_NONE) {
             LOG_I(TAG, "Bound %s to LVGL (%d touch slots)", kernel_pointer_device->name, (int)LVGL_POINTER_MAX_SLOTS);
-            // Slow panels cause taps to be missed due to the long update time, prevent that
-            // Scroll momentum is disabled because every step of it redraws the scrolled area
-            if (display_updates_slowly) {
-                for (uint8_t slot = 0; slot < LVGL_POINTER_MAX_SLOTS; slot++) {
-                    lv_indev_set_long_press_time(lvgl_pointer_slots[slot], 2000);
-                    lv_indev_set_scroll_throw(lvgl_pointer_slots[slot], 100);
-                }
+            if (lvgl_display != NULL) {
+                lvgl_pointer_apply_display_timing(lvgl_display, lvgl_pointer_slots);
             }
         } else {
             LOG_E(TAG, "Failed to bind %s to LVGL", kernel_pointer_device->name);
