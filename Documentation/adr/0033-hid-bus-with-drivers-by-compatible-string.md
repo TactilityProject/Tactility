@@ -27,5 +27,5 @@ The kernel's generic driver (`hid,generic`) creates a keyboard and a mouse child
 - A module adds support for a device with a driver for its compatible string, without changes to the transports.
 - The keyboards and mice of both transports go through `lvgl-module`. `UsbHidInput`, `USB_HOST_HID_TYPE` and `usb_host_hid.h` are gone.
 - The mouse wheel is part of `MouseApi` (`read_wheel`). `lvgl-module` sends it as arrow keys and the secondary button as Escape, also for BLE mice.
-- A driver that is added after a device connected is only used once the device connects again.
+- When a more specific driver is added, devices on the generic driver are bound to it. A device whose children are still in use stays on the generic driver until it connects again.
 - BLE devices that send several report characteristics without report ids are decoded as one report.

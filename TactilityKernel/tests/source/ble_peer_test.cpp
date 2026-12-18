@@ -244,7 +244,7 @@ TEST_CASE("ble_peer_add_start prefers the driver of a 128-bit service") {
 
 TEST_CASE("ble_peer_add_start fails without a driver for the services") {
     DriverFixture drivers;
-    Peer peer({ "1800", "180f" });
+    Peer peer({ "1800", "1819" });
     CHECK_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NOT_FOUND);
 }
 
@@ -325,7 +325,7 @@ TEST_CASE("ble_peer link functions check their arguments and go through the tran
 TEST_CASE("ble_peer_is_supported finds a driver for an advertised service") {
     DriverFixture drivers;
     BleUuid services[2];
-    ble_uuid_from_16(0x180F, &services[0]);
+    ble_uuid_from_16(0x1819, &services[0]);
     ble_uuid_from_16(0x180D, &services[1]);
     CHECK(ble_peer_is_supported(services, 2));
     CHECK_FALSE(ble_peer_is_supported(services, 1));

@@ -23,24 +23,3 @@ msgstr "Zoeken stoppen"
 
 msgid "Unknown ({}) {}%"
 msgstr "Onbekend ({}) {}%"
-
-msgid "Pairing"
-msgstr "Koppelen"
-
-msgid "Type {} on {}"
-msgstr "Typ {} op {}"
-
-msgid "Does {} show {}?"
-msgstr "Toont {} {}?"
-
-msgid "Enter the passkey that {} shows"
-msgstr "Voer de code in die {} toont"
-
-msgid "Yes"
-msgstr "Ja"
-
-msgid "No"
-msgstr "Nee"
-
-msgid "Pairing with {} failed"
-msgstr "Koppelen met {} mislukt"

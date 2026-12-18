@@ -344,3 +344,18 @@ msgstr "업데이트 채널 '개발'의 이름이 '스냅샷'으로 바뀌었습
 
 msgid "Some apps don't work with this firmware. Update them in App Hub."
 msgstr "일부 앱이 이 펌웨어에서 작동하지 않습니다. App Hub에서 업데이트하세요."
+
+msgid "Pairing"
+msgstr "페어링"
+
+msgid "Type {} on {}"
+msgstr "{}을(를) {}에서 입력하세요"
+
+msgid "Does {} show {}?"
+msgstr "{}에 {}이(가) 표시됩니까?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "{}에 표시된 패스키를 입력하세요"
+
+msgid "Pairing with {} failed"
+msgstr "{}와(과) 페어링하지 못했습니다"

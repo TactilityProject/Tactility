@@ -420,6 +420,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // drivers/power_supply
     DEFINE_MODULE_SYMBOL(power_supply_supports_property),
     DEFINE_MODULE_SYMBOL(power_supply_get_property),
+    DEFINE_MODULE_SYMBOL(power_supply_powers_system),
     DEFINE_MODULE_SYMBOL(power_supply_supports_charge_control),
     DEFINE_MODULE_SYMBOL(power_supply_is_allowed_to_charge),
     DEFINE_MODULE_SYMBOL(power_supply_set_allowed_to_charge),
@@ -526,6 +527,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(bluetooth_host_connect_any),
     DEFINE_MODULE_SYMBOL(bluetooth_pair_respond),
     DEFINE_MODULE_SYMBOL(bluetooth_set_pair_agent),
+    DEFINE_MODULE_SYMBOL(bluetooth_get_connected_peers),
     DEFINE_MODULE_SYMBOL(bluetooth_event_subscribe),
     DEFINE_MODULE_SYMBOL(bluetooth_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(bluetooth_event_poll),

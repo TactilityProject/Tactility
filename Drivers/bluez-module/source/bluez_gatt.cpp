@@ -731,3 +731,9 @@ void bluez_gatt_sync(BluezGatt* gatt, const BluezConnectedPeer* peers, size_t co
         }
     }
 }
+
+void bluez_gatt_retry_unsupported(BluezGatt* gatt) {
+    gatt->unsupported.erase(std::remove_if(gatt->unsupported.begin(), gatt->unsupported.end(), [](const UnsupportedPeer& peer) {
+        return peer.retryAt == 0;
+    }), gatt->unsupported.end());
+}

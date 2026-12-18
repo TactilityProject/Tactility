@@ -50,6 +50,12 @@ error_t ble_central_connect(struct Device* device, const BtAddr addr);
 error_t ble_central_disconnect(const BtAddr addr);
 
 /**
+ * Lists the peripherals that are connected and bound to a driver.
+ * @param[in,out] count the capacity of out, then the number of addresses that were written
+ */
+error_t ble_central_get_connected_peers(BtAddr* out, size_t* count);
+
+/**
  * Connects to the first of these bonded peripherals that advertises, with the filter accept list
  * instead of a scan. Pending until one connects, or until a scan, ble_central_connect() or another
  * call cancels it.

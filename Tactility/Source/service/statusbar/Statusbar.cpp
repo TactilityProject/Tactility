@@ -108,7 +108,7 @@ static const char* getPowerStatusIcon() {
     // TODO: Support multiple power devices?
     Device* power = nullptr;
     device_for_each_of_type(&POWER_SUPPLY_TYPE, &power, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_CAPACITY)) {
+        if (device_is_ready(device) && power_supply_powers_system(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_CAPACITY)) {
             *static_cast<Device**>(context) = device;
             return false;
         }

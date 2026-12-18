@@ -58,7 +58,9 @@ struct Context {
 
 bool collectDevice(::Device* device, void* context) {
     auto* devices = static_cast<std::vector<::Device*>*>(context);
-    devices->push_back(device);
+    if (power_supply_powers_system(device)) {
+        devices->push_back(device);
+    }
     return true;
 }
 
@@ -75,6 +77,8 @@ void setPropertyLabelText(lv_obj_t* label, PowerSupplyProperty property, const P
             break;
         case POWER_SUPPLY_PROP_CURRENT:
             lv_label_set_text(label, i18n::format(tr("Current: {} mA"), { std::to_string(value.int_value) }).c_str());
+            break;
+        case POWER_SUPPLY_PROP_SCOPE:
             break;
     }
 }

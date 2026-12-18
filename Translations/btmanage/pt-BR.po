@@ -23,24 +23,3 @@ msgstr "Parar busca"
 
 msgid "Unknown ({}) {}%"
 msgstr "Desconhecido ({}) {}%"
-
-msgid "Pairing"
-msgstr "Parear"
-
-msgid "Type {} on {}"
-msgstr "Digite {} em {}"
-
-msgid "Does {} show {}?"
-msgstr "{} mostra {}?"
-
-msgid "Enter the passkey that {} shows"
-msgstr "Digite a senha que {} mostra"
-
-msgid "Yes"
-msgstr "Sim"
-
-msgid "No"
-msgstr "Não"
-
-msgid "Pairing with {} failed"
-msgstr "Falha ao parear com {}"

@@ -92,7 +92,7 @@ const MockAttribute GAMEPAD_ATTRIBUTES[] = {
     { 0x0022, PNP_ID, sizeof(PNP_ID) },
 };
 
-// Only a battery service, which no driver supports
+// Only a battery service
 constexpr uint8_t BATTERY_LEVEL[] = { 80 };
 const BleGattDescriptor BATTERY_LEVEL_DESCRIPTORS[] = {
     { uuid16(UUID_CCCD), 0x0033 },
@@ -568,6 +568,22 @@ error_t apiHostConnectAny(Device* device, const BtAddr* addrs, size_t count) {
     return ERROR_NOT_FOUND;
 }
 
+error_t apiGetConnectedPeers(Device* device, BtAddr* out, size_t* count) {
+    auto* ctx = GET_CTX(device);
+    if (ctx == nullptr || count == nullptr || (out == nullptr && *count > 0)) return ERROR_INVALID_ARGUMENT;
+    size_t written = 0;
+    mutex_lock(&ctx->mutex);
+    for (size_t index = 0; index < MOCK_PEER_COUNT && written < *count; index++) {
+        const MockPeerState& state = ctx->peers[index];
+        if ((state.connectedProfiles & (1 << BT_PROFILE_CENTRAL)) != 0 && state.deviceAdded) {
+            memcpy(out[written++], MOCK_PEERS[index].addr, sizeof(BtAddr));
+        }
+    }
+    mutex_unlock(&ctx->mutex);
+    *count = written;
+    return ERROR_NONE;
+}
+
 error_t apiEventSubscribe(Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
@@ -685,6 +701,7 @@ const BluetoothApi mock_bluetooth_api = {
     .host_connect_any = apiHostConnectAny,
     .pair_respond = nullptr,
     .set_pair_agent = nullptr,
+    .get_connected_peers = apiGetConnectedPeers,
 };
 
 // ---- Driver lifecycle ----

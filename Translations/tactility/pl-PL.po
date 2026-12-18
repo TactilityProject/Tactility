@@ -338,3 +338,18 @@ msgstr "Kanał aktualizacji Develop nazywa się teraz Snapshot."
 
 msgid "Some apps don't work with this firmware. Update them in App Hub."
 msgstr "Niektóre aplikacje nie działają z tym oprogramowaniem. Zaktualizuj je w App Hub."
+
+msgid "Pairing"
+msgstr "Parowanie"
+
+msgid "Type {} on {}"
+msgstr "Wpisz {} na {}"
+
+msgid "Does {} show {}?"
+msgstr "Czy {} pokazuje {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Wpisz klucz wyświetlany przez {}"
+
+msgid "Pairing with {} failed"
+msgstr "Parowanie z {} nie powiodło się"

@@ -317,6 +317,78 @@ TEST_CASE("hid_device_add_start prefers a driver of the vendor over the generic 
     CHECK_EQ(driver_remove_destruct(&vendor_driver), ERROR_NONE);
 }
 
+static Driver product_driver = {
+    .name = "hid_test_product",
+    .compatible = (const char*[]) { "hid,4321:0001", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &VENDOR_API,
+    .device_type = &HID_DEVICE_TYPE,
+    .internal = nullptr,
+};
+
+static Driver busy_vendor_driver = {
+    .name = "hid_test_busy_vendor",
+    .compatible = (const char*[]) { "hid,4322", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &VENDOR_API,
+    .device_type = &HID_DEVICE_TYPE,
+    .internal = nullptr,
+};
+
+TEST_CASE("a HID device on the generic driver moves to a driver of its product that is added later") {
+    HidDeviceConfig config = {
+        .info = { HID_BUS_BLUETOOTH, 0x4321, 0x0001, 1 },
+        .report_descriptor = nullptr,
+        .report_descriptor_length = 0,
+        .transport = nullptr,
+        .transport_context = nullptr,
+    };
+    Device hid = { .name = "hid_test_late0", .config = &config };
+    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Driver* generic = device_get_driver(&hid);
+    CHECK(get_started("hid_test_late0_keyboard") != nullptr);
+
+    REQUIRE_EQ(driver_construct_add(&product_driver), ERROR_NONE);
+    CHECK_EQ(device_get_driver(&hid), &product_driver);
+    CHECK(device_is_ready(&hid));
+    CHECK(get_started("hid_test_late0_keyboard") == nullptr);
+    vendor_input_device = nullptr;
+    const uint8_t report[] = { 1 };
+    hid_report_input(&hid, 0, report, sizeof(report));
+    CHECK_EQ(vendor_input_device, &hid);
+    CHECK_NE(device_get_driver(&hid), generic);
+
+    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&product_driver), ERROR_NONE);
+}
+
+TEST_CASE("a HID device keeps the generic driver while one of its children is in use") {
+    HidDeviceConfig config = {
+        .info = { HID_BUS_USB, 0x4322, 0x0001, 1 },
+        .report_descriptor = nullptr,
+        .report_descriptor_length = 0,
+        .transport = nullptr,
+        .transport_context = nullptr,
+    };
+    Device hid = { .name = "hid_test_busy0", .config = &config };
+    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Driver* generic = device_get_driver(&hid);
+    Device* keyboard = nullptr;
+    REQUIRE_EQ(device_get_by_name("hid_test_busy0_keyboard", &keyboard), ERROR_NONE);
+
+    REQUIRE_EQ(driver_construct_add(&busy_vendor_driver), ERROR_NONE);
+    CHECK_EQ(device_get_driver(&hid), generic);
+    CHECK(device_is_ready(&hid));
+
+    device_put(keyboard);
+    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&busy_vendor_driver), ERROR_NONE);
+}
+
 // Keyboard with its LEDs in byte 1 of a 2 byte output report, and a mouse without a wheel
 // that sends its buttons in report 1 and its movement in report 2
 static const uint8_t SPLIT_DESCRIPTOR[] = {

@@ -59,6 +59,10 @@ struct GattOp {
 /** The longest attribute value */
 constexpr size_t GATT_MAX_ATTRIBUTE_SIZE = 512;
 
+constexpr size_t GATT_DATABASE_HASH_SIZE = 16;
+
+constexpr uint16_t GATT_UUID_SERVICE_CHANGED = 0x2A05;
+
 /** For the stack: completes the procedure and drops the reference of the stack */
 void gatt_op_finish(GattOp* op, GattStatus status);
 
@@ -77,6 +81,8 @@ struct GattClientApi {
     GattStatus (*discover_descriptors)(uint16_t conn, uint16_t value_handle, uint16_t end, GattOp* op);
     /** Reads the whole value into GattOp::value */
     GattStatus (*read)(uint16_t conn, uint16_t handle, GattOp* op);
+    /** Reads the value of the first attribute with the 16-bit UUID into GattOp::value */
+    GattStatus (*read_by_uuid16)(uint16_t conn, uint16_t uuid, GattOp* op);
     /** Writes a value of any length with response. Without op nobody waits for the response. */
     GattStatus (*write)(uint16_t conn, uint16_t handle, const uint8_t* data, size_t length, GattOp* op);
     GattStatus (*write_no_response)(uint16_t conn, uint16_t handle, const uint8_t* data, size_t length);
@@ -103,10 +109,37 @@ struct GattClient {
     std::vector<BleGattService> services;
     std::vector<BleGattCharacteristic> characteristics;
     std::vector<BleGattDescriptor> descriptors;
+    // The Database Hash (0x2B2A) of the database, when the peer has one
+    bool hasDatabaseHash = false;
+    uint8_t databaseHash[GATT_DATABASE_HASH_SIZE] = {};
 };
 
 /** Discovers the primary services with their characteristics and descriptors */
 GattStatus gatt_client_discover(GattClient* client, TickType_t timeout);
+
+/**
+ * Takes the database from the cache when it's still valid, or discovers it.
+ * The cache is valid when the peer's Database Hash equals the cached one, or when neither has
+ * one and the peer is bonded, as a bonded peer indicates Service Changed instead.
+ * @param[in] cache the data of gatt_client_save_database(), or nullptr
+ * @param[out] out_from_cache whether the cached database is used
+ */
+GattStatus gatt_client_restore_or_discover(GattClient* client, const std::vector<uint8_t>* cache, bool bonded, TickType_t timeout, bool* out_from_cache);
+
+/** Serializes the database with its hash */
+std::vector<uint8_t> gatt_client_save_database(const GattClient* client);
+
+/**
+ * Restores the database and its hash from the data of gatt_client_save_database()
+ * @return false when the data isn't valid, which leaves the database empty
+ */
+bool gatt_client_load_database(GattClient* client, const uint8_t* data, size_t length);
+
+/** @return the value handle of the first characteristic with the 16-bit UUID, or 0 */
+uint16_t gatt_client_find_characteristic(const GattClient* client, uint16_t uuid);
+
+/** Enables the indications of Service Changed, when the peer has it */
+void gatt_client_subscribe_service_changed(GattClient* client, TickType_t timeout);
 
 /** Exchanges the MTU, the result is ignored */
 void gatt_client_exchange_mtu(GattClient* client, TickType_t timeout);

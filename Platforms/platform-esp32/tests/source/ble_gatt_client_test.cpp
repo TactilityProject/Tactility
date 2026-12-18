@@ -16,6 +16,7 @@ struct FakeStack {
     std::map<uint16_t, std::vector<GattFoundCharacteristic>> characteristics; // by service start
     std::map<uint16_t, std::vector<BleGattDescriptor>> descriptors; // by value handle
     std::map<uint16_t, std::vector<uint8_t>> values;
+    std::map<uint16_t, std::vector<uint8_t>> valuesByUuid;
 
     GattClient* client = nullptr;
     // The number of reads that fail for lack of security before the link is encrypted
@@ -28,6 +29,7 @@ struct FakeStack {
     GattOp* hungOp = nullptr;
 
     int reads = 0;
+    int serviceDiscoveries = 0;
     int securityInitiations = 0;
     std::vector<std::pair<uint16_t, uint16_t>> descriptorRanges;
     uint16_t writtenHandle = 0;
@@ -53,6 +55,7 @@ GattStatus fakeExchangeMtu(uint16_t, GattOp* op) {
 }
 
 GattStatus fakeDiscoverServices(uint16_t, GattOp* op) {
+    fake->serviceDiscoveries++;
     op->services = fake->services;
     return complete(op);
 }
@@ -77,6 +80,15 @@ GattStatus fakeRead(uint16_t, uint16_t handle, GattOp* op) {
     }
     auto value = fake->values.find(handle);
     if (value == fake->values.end()) {
+        return complete(op, GattStatus::NotFound);
+    }
+    op->value = value->second;
+    return complete(op);
+}
+
+GattStatus fakeReadByUuid16(uint16_t, uint16_t uuid, GattOp* op) {
+    auto value = fake->valuesByUuid.find(uuid);
+    if (value == fake->valuesByUuid.end()) {
         return complete(op, GattStatus::NotFound);
     }
     op->value = value->second;
@@ -139,6 +151,7 @@ const GattClientApi FAKE_API = {
     .discover_characteristics = fakeDiscoverCharacteristics,
     .discover_descriptors = fakeDiscoverDescriptors,
     .read = fakeRead,
+    .read_by_uuid16 = fakeReadByUuid16,
     .write = fakeWrite,
     .write_no_response = fakeWriteNoResponse,
     .initiate_security = fakeInitiateSecurity,
@@ -334,4 +347,141 @@ TEST_CASE("The transport reports the link and refuses operations once it's gone"
     CHECK_EQ(GATT_CLIENT_TRANSPORT.read(&fixture.client, 3, value, sizeof(value), &length, pdMS_TO_TICKS(100)), ERROR_INVALID_STATE);
     CHECK_EQ(GATT_CLIENT_TRANSPORT.get_rssi(&fixture.client, &rssi), ERROR_INVALID_STATE);
     CHECK_EQ(GATT_CLIENT_TRANSPORT.disconnect(&fixture.client), ERROR_INVALID_STATE);
+}
+
+TEST_CASE("gatt_client_discover skips the descriptors of a characteristic whose value ends the service") {
+    Fixture fixture;
+    fixture.stack.characteristics[11] = { { uuid16(0x2A00), 14, 15, BLE_GATT_PROPERTY_WRITE } };
+    REQUIRE_EQ(gatt_client_discover(&fixture.client, pdMS_TO_TICKS(100)), GattStatus::Ok);
+    CHECK_EQ(fixture.stack.descriptorRanges, std::vector<std::pair<uint16_t, uint16_t>>({ { 3, 4 }, { 6, 10 } }));
+    CHECK_EQ(fixture.client.services[1].characteristics[0].descriptor_count, 0);
+}
+
+namespace {
+
+const std::vector<uint8_t> HASH_A(GATT_DATABASE_HASH_SIZE, 0xAA);
+const std::vector<uint8_t> HASH_B(GATT_DATABASE_HASH_SIZE, 0xBB);
+
+/** The database of the fixture, as cached with the hash, or without one */
+std::vector<uint8_t> cachedDatabase(const std::vector<uint8_t>* hash) {
+    Fixture fixture;
+    if (hash != nullptr) {
+        fixture.stack.valuesByUuid[0x2B2A] = *hash;
+    }
+    bool from_cache = true;
+    REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, nullptr, false, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+    CHECK_FALSE(from_cache);
+    return gatt_client_save_database(&fixture.client);
+}
+
+} // namespace
+
+TEST_CASE("A saved database loads with the same structure, pointers and hash") {
+    Fixture fixture;
+    fixture.stack.valuesByUuid[0x2B2A] = HASH_A;
+    bool from_cache = true;
+    REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, nullptr, true, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+    CHECK(fixture.client.hasDatabaseHash);
+    const std::vector<uint8_t> data = gatt_client_save_database(&fixture.client);
+
+    GattClient loaded;
+    REQUIRE(gatt_client_load_database(&loaded, data.data(), data.size()));
+    CHECK(loaded.hasDatabaseHash);
+    CHECK_EQ(std::vector<uint8_t>(loaded.databaseHash, loaded.databaseHash + GATT_DATABASE_HASH_SIZE), HASH_A);
+    REQUIRE_EQ(loaded.services.size(), 2);
+    CHECK(ble_uuid_equals(&loaded.services[1].uuid, &fixture.client.services[1].uuid));
+    const BleGattService& heart_rate = loaded.services[0];
+    REQUIRE_EQ(heart_rate.characteristic_count, 2);
+    CHECK_EQ(heart_rate.characteristics, loaded.characteristics.data());
+    CHECK_EQ(heart_rate.characteristics[0].properties, BLE_GATT_PROPERTY_NOTIFY | BLE_GATT_PROPERTY_READ);
+    REQUIRE_EQ(heart_rate.characteristics[1].descriptor_count, 2);
+    CHECK_EQ(heart_rate.characteristics[1].descriptors[1].handle, 8);
+    CHECK_EQ(loaded.services[1].characteristics[0].handle, 13);
+}
+
+TEST_CASE("Loading rejects damaged data and leaves the database empty") {
+    std::vector<uint8_t> data = cachedDatabase(nullptr);
+    GattClient loaded;
+    CHECK_FALSE(gatt_client_load_database(&loaded, data.data(), data.size() - 1));
+    CHECK(loaded.services.empty());
+    data.push_back(0);
+    CHECK_FALSE(gatt_client_load_database(&loaded, data.data(), data.size()));
+    data.pop_back();
+    data[0] = 0xFF;
+    CHECK_FALSE(gatt_client_load_database(&loaded, data.data(), data.size()));
+    CHECK(loaded.characteristics.empty());
+}
+
+TEST_CASE("The cache is used when the Database Hash is unchanged") {
+    const std::vector<uint8_t> cache = cachedDatabase(&HASH_A);
+    Fixture fixture;
+    fixture.stack.valuesByUuid[0x2B2A] = HASH_A;
+    bool from_cache = false;
+    REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, &cache, false, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+    CHECK(from_cache);
+    CHECK_EQ(fixture.stack.serviceDiscoveries, 0);
+    CHECK_EQ(fixture.client.services.size(), 2);
+}
+
+TEST_CASE("The database is discovered when the Database Hash changed or disappeared") {
+    const std::vector<uint8_t> cache = cachedDatabase(&HASH_A);
+    Fixture fixture;
+    bool from_cache = true;
+
+    SUBCASE("changed") {
+        fixture.stack.valuesByUuid[0x2B2A] = HASH_B;
+        REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, &cache, true, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+        CHECK(fixture.client.hasDatabaseHash);
+        CHECK_EQ(std::vector<uint8_t>(fixture.client.databaseHash, fixture.client.databaseHash + GATT_DATABASE_HASH_SIZE), HASH_B);
+    }
+    SUBCASE("disappeared") {
+        REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, &cache, true, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+        CHECK_FALSE(fixture.client.hasDatabaseHash);
+    }
+    CHECK_FALSE(from_cache);
+    CHECK_EQ(fixture.stack.serviceDiscoveries, 1);
+}
+
+TEST_CASE("Without a Database Hash the cache is only used for a bonded peer") {
+    const std::vector<uint8_t> cache = cachedDatabase(nullptr);
+    Fixture fixture;
+    bool from_cache = false;
+
+    SUBCASE("bonded") {
+        REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, &cache, true, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+        CHECK(from_cache);
+        CHECK_EQ(fixture.stack.serviceDiscoveries, 0);
+    }
+    SUBCASE("not bonded") {
+        REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, &cache, false, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+        CHECK_FALSE(from_cache);
+        CHECK_EQ(fixture.stack.serviceDiscoveries, 1);
+    }
+    SUBCASE("the peer got a hash") {
+        fixture.stack.valuesByUuid[0x2B2A] = HASH_A;
+        REQUIRE_EQ(gatt_client_restore_or_discover(&fixture.client, &cache, true, pdMS_TO_TICKS(100), &from_cache), GattStatus::Ok);
+        CHECK_FALSE(from_cache);
+        CHECK_EQ(fixture.stack.serviceDiscoveries, 1);
+    }
+}
+
+TEST_CASE("Service Changed is found and its indications are enabled") {
+    Fixture fixture;
+    fixture.stack.services.push_back({ uuid16(0x1801), 16, 19 });
+    fixture.stack.characteristics[16] = { { uuid16(GATT_UUID_SERVICE_CHANGED), 17, 18, BLE_GATT_PROPERTY_INDICATE } };
+    fixture.stack.descriptors[18] = { descriptor(0x2902, 19) };
+    REQUIRE_EQ(gatt_client_discover(&fixture.client, pdMS_TO_TICKS(100)), GattStatus::Ok);
+
+    CHECK_EQ(gatt_client_find_characteristic(&fixture.client, GATT_UUID_SERVICE_CHANGED), 18);
+    gatt_client_subscribe_service_changed(&fixture.client, pdMS_TO_TICKS(100));
+    CHECK_EQ(fixture.stack.writtenHandle, 19);
+    CHECK_EQ(fixture.stack.written, std::vector<uint8_t>({ 0x02, 0x00 }));
+}
+
+TEST_CASE("Without Service Changed nothing is written") {
+    Fixture fixture;
+    REQUIRE_EQ(gatt_client_discover(&fixture.client, pdMS_TO_TICKS(100)), GattStatus::Ok);
+    CHECK_EQ(gatt_client_find_characteristic(&fixture.client, GATT_UUID_SERVICE_CHANGED), 0);
+    gatt_client_subscribe_service_changed(&fixture.client, pdMS_TO_TICKS(100));
+    CHECK_EQ(fixture.stack.writtenHandle, 0);
 }

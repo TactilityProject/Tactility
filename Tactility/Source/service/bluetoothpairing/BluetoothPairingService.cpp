@@ -1,0 +1,325 @@
+#include <Tactility/app/dialog/Dialog.h>
+#include <Tactility/i18n/Localisation.h>
+
+#include <app/manager.h>
+#include <bluetooth/bluetooth_service.h>
+#include <localisation/tr.h>
+#include <service/manifest.h>
+
+#include <tactility/Memory.hpp>
+#include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/task_event_group.h>
+#include <tactility/concurrent/thread.h>
+#include <tactility/device.h>
+#include <tactility/drivers/bluetooth.h>
+#include <tactility/log.h>
+#include <tactility/string/Format.hpp>
+#include <tactility/time.h>
+
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <utility>
+
+namespace tt::service::bluetoothpairing {
+
+constexpr auto* TAG = "BluetoothPairing";
+constexpr size_t THREAD_STACK_SIZE = 4096;
+// A dialog whose app closed never answers, so its prompt ends after this time
+constexpr TickType_t PROMPT_TIMEOUT = pdMS_TO_TICKS(60000);
+
+struct State {
+    Device* device = nullptr;
+    Thread* thread = nullptr;
+    std::atomic<bool> running { false };
+    TaskEventGroup eventGroup {};
+    BtEventSubscription eventSub {};
+    bool subscribed = false;
+    uint32_t stopBit = 0;
+    uint32_t answerBit = 0;
+    // Only used by the service thread
+    bool agentRegistered = false;
+
+    // Guards the fields below. Set while a dialog waits for an answer, until the service thread sent it.
+    Mutex mutex {};
+    bool promptOpen = false;
+    TickType_t promptTick = 0;
+    BtAddr promptAddr {};
+    bool answered = false;
+    bool accepted = false;
+    uint32_t passkey = 0;
+};
+
+static bool findName(const BluetoothPeer* peer, void* context) {
+    auto* lookup = static_cast<std::pair<const uint8_t*, std::string*>*>(context);
+    if (memcmp(peer->addr, lookup->first, BT_ADDR_LEN) == 0 && peer->name[0] != '\0') {
+        *lookup->second = peer->name;
+        return false;
+    }
+    return true;
+}
+
+static std::string getPeerName(const BtAddr addr) {
+    std::string name;
+    std::pair<const uint8_t*, std::string*> lookup { addr, &name };
+    bluetooth_service_for_each_scan_result(&lookup, findName);
+    if (name.empty()) {
+        bluetooth_service_for_each_paired_peer(&lookup, findName);
+    }
+    if (name.empty()) {
+        name = tt::string::format("%02x:%02x:%02x:%02x:%02x:%02x", addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+    }
+    return name;
+}
+
+static bool getTopmostApp(AppInstanceId* outId) {
+    return app_manager_get_topmost_instance_id(outId) == ERROR_NONE;
+}
+
+/** Runs on the task of the dialog */
+static void answer(State* state, bool accepted, uint32_t passkey) {
+    mutex_lock(&state->mutex);
+    if (state->promptOpen) {
+        state->answered = true;
+        state->accepted = accepted;
+        state->passkey = passkey;
+    }
+    mutex_unlock(&state->mutex);
+    task_event_group_signal(&state->eventGroup, state->answerBit);
+}
+
+static void reject(State* state, const BtAddr addr) {
+    if (bluetooth_pair_respond(state->device, addr, false, 0) != ERROR_NONE) {
+        LOG_W(TAG, "Pairing rejection not accepted");
+    }
+}
+
+static void closePrompt(State* state) {
+    mutex_lock(&state->mutex);
+    state->promptOpen = false;
+    state->answered = false;
+    mutex_unlock(&state->mutex);
+}
+
+static void onPairRequest(State* state, const BtPairRequestData& request) {
+    const auto name = getPeerName(request.addr);
+    const auto passkey = tt::string::format("%06lu", static_cast<unsigned long>(request.passkey));
+
+    AppInstanceId appId = 0;
+    const bool hasApp = getTopmostApp(&appId);
+
+    if (request.action == BT_PAIR_ACTION_DISPLAY_PASSKEY) {
+        if (hasApp) {
+            app::dialog::alert(appId, tr("Pairing"), i18n::format(tr("Type {} on {}"), { passkey, name }));
+        }
+        return;
+    }
+
+    // An answer belongs to the request that its dialog shows, so a request that can't be shown is rejected
+    mutex_lock(&state->mutex);
+    const bool busy = state->promptOpen && static_cast<int32_t>(get_ticks() - state->promptTick) < static_cast<int32_t>(PROMPT_TIMEOUT);
+    if (!busy) {
+        state->promptOpen = true;
+        state->promptTick = get_ticks();
+        memcpy(state->promptAddr, request.addr, BT_ADDR_LEN);
+        state->answered = false;
+    }
+    mutex_unlock(&state->mutex);
+    if (busy) {
+        reject(state, request.addr);
+        return;
+    }
+
+    error_t error = ERROR_INVALID_STATE;
+    if (hasApp && request.action == BT_PAIR_ACTION_CONFIRM_PASSKEY) {
+        error = app::dialog::alert(appId, tr("Pairing"), i18n::format(tr("Does {} show {}?"), { name, passkey }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
+            answer(static_cast<State*>(userData), button == 0, 0);
+        }, state);
+    } else if (hasApp) {
+        error = app::dialog::input(appId, tr("Pairing"), i18n::format(tr("Enter the passkey that {} shows"), { name }), "", [](bool confirmed, const char* text, void* userData) {
+            char* end = nullptr;
+            const unsigned long value = confirmed && text != nullptr ? strtoul(text, &end, 10) : 0;
+            const bool valid = confirmed && end != text && *end == '\0' && value < 1000000;
+            answer(static_cast<State*>(userData), valid, static_cast<uint32_t>(value));
+        }, state);
+    }
+    if (error != ERROR_NONE) {
+        closePrompt(state);
+        reject(state, request.addr);
+    }
+}
+
+static void sendAnswer(State* state) {
+    mutex_lock(&state->mutex);
+    const bool answered = state->answered;
+    BtAddr addr;
+    memcpy(addr, state->promptAddr, BT_ADDR_LEN);
+    const bool accepted = state->accepted;
+    const uint32_t passkey = state->passkey;
+    if (answered) {
+        state->answered = false;
+        state->promptOpen = false;
+    }
+    mutex_unlock(&state->mutex);
+    if (answered && bluetooth_pair_respond(state->device, addr, accepted, passkey) != ERROR_NONE) {
+        LOG_W(TAG, "Pairing answer not accepted");
+    }
+}
+
+static void onPairResult(State* state, const BtPairResultData& result) {
+    mutex_lock(&state->mutex);
+    const bool prompted = state->promptOpen && memcmp(state->promptAddr, result.addr, BT_ADDR_LEN) == 0;
+    mutex_unlock(&state->mutex);
+    if (prompted) {
+        closePrompt(state);
+    }
+    AppInstanceId appId = 0;
+    if ((result.result == BT_PAIR_RESULT_FAILED || result.result == BT_PAIR_RESULT_REJECTED) && getTopmostApp(&appId)) {
+        app::dialog::alert(appId, tr("Pairing"), i18n::format(tr("Pairing with {} failed"), { getPeerName(result.addr) }));
+    }
+}
+
+/** Registers the pairing agent while the radio is on */
+static void syncAgent(State* state) {
+    BtRadioState radioState = BT_RADIO_STATE_OFF;
+    const bool on = bluetooth_get_radio_state(state->device, &radioState) == ERROR_NONE && radioState == BT_RADIO_STATE_ON;
+    if (on == state->agentRegistered) {
+        return;
+    }
+    if (bluetooth_set_pair_agent(state->device, on) == ERROR_NONE) {
+        state->agentRegistered = on;
+    } else if (on) {
+        LOG_W(TAG, "Pairing agent not registered");
+    } else {
+        state->agentRegistered = false;
+    }
+    if (!on) {
+        closePrompt(state);
+    }
+}
+
+static int32_t threadMain(void* context) {
+    auto* state = static_cast<State*>(context);
+    syncAgent(state);
+    while (state->running.load()) {
+        task_event_group_wait_any(&state->eventGroup, nullptr, portMAX_DELAY);
+        if (!state->running.load()) {
+            break;
+        }
+        sendAnswer(state);
+        BtEvent event {};
+        while (bluetooth_event_poll(&state->eventSub, &event) == ERROR_NONE) {
+            switch (event.type) {
+                case BT_EVENT_RADIO_STATE_CHANGED:
+                    syncAgent(state);
+                    break;
+                case BT_EVENT_PAIR_REQUEST:
+                    onPairRequest(state, event.pair_request);
+                    break;
+                case BT_EVENT_PAIR_RESULT:
+                    onPairResult(state, event.pair_result);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+    if (state->agentRegistered) {
+        bluetooth_set_pair_agent(state->device, false);
+        state->agentRegistered = false;
+    }
+    return 0;
+}
+
+static void releaseResources(State* state) {
+    if (state->subscribed) {
+        bluetooth_event_unsubscribe(state->device, &state->eventSub);
+        state->subscribed = false;
+    }
+    if (state->stopBit != 0) {
+        task_event_group_release_bit(&state->eventGroup, state->stopBit);
+        state->stopBit = 0;
+    }
+    if (state->answerBit != 0) {
+        task_event_group_release_bit(&state->eventGroup, state->answerBit);
+        state->answerBit = 0;
+    }
+    task_event_group_destruct(&state->eventGroup);
+    if (state->device != nullptr) {
+        device_put(state->device);
+        state->device = nullptr;
+    }
+}
+
+static void* createService(const ::ServiceManifest* /*manifest*/) {
+    auto* state = tt::newObject<State>();
+    if (state != nullptr) {
+        mutex_construct(&state->mutex);
+    }
+    return state;
+}
+
+static void destroyService(const ::ServiceManifest* /*manifest*/, void* data) {
+    auto* state = static_cast<State*>(data);
+    if (state == nullptr) {
+        return;
+    }
+    mutex_destruct(&state->mutex);
+    tt::deleteObject(state);
+}
+
+static error_t onStart(::ServiceInstance* /*instance*/, void* data) {
+    auto* state = static_cast<State*>(data);
+    if (state == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    if (device_get_first_by_type(&BLUETOOTH_TYPE, &state->device) != ERROR_NONE) {
+        state->device = nullptr;
+        return ERROR_NOT_FOUND;
+    }
+    task_event_group_construct(&state->eventGroup);
+    if (task_event_group_claim_bit(&state->eventGroup, &state->stopBit) != ERROR_NONE ||
+        task_event_group_claim_bit(&state->eventGroup, &state->answerBit) != ERROR_NONE) {
+        releaseResources(state);
+        return ERROR_RESOURCE;
+    }
+    if (bluetooth_event_subscribe(state->device, &state->eventSub, &state->eventGroup) != ERROR_NONE) {
+        releaseResources(state);
+        return ERROR_RESOURCE;
+    }
+    state->subscribed = true;
+    state->running.store(true);
+    state->thread = thread_alloc_full("bt_pairing", THREAD_STACK_SIZE, threadMain, state, -1);
+    if (state->thread == nullptr || thread_start(state->thread) != ERROR_NONE) {
+        if (state->thread != nullptr) {
+            thread_free(state->thread);
+            state->thread = nullptr;
+        }
+        state->running.store(false);
+        releaseResources(state);
+        return ERROR_RESOURCE;
+    }
+    return ERROR_NONE;
+}
+
+static void onStop(::ServiceInstance* /*instance*/, void* data) {
+    auto* state = static_cast<State*>(data);
+    state->running.store(false);
+    task_event_group_signal(&state->eventGroup, state->stopBit);
+    thread_join(state->thread, portMAX_DELAY, pdMS_TO_TICKS(10));
+    thread_free(state->thread);
+    state->thread = nullptr;
+    closePrompt(state);
+    releaseResources(state);
+}
+
+extern const ::ServiceManifest manifest = {
+    .id = "tactility.bluetoothpairing",
+    .create_service = createService,
+    .destroy_service = destroyService,
+    .on_start = onStart,
+    .on_stop = onStop
+};
+
+} // namespace tt::service::bluetoothpairing

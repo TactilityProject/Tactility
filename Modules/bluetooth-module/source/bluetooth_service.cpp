@@ -36,6 +36,10 @@ constexpr size_t THREAD_STACK_SIZE = 6144;
 constexpr TickType_t THREAD_POLL_INTERVAL = pdMS_TO_TICKS(250);
 // Scans repeat while the radio is on, so new devices show up without opening the app
 constexpr TickType_t AUTO_SCAN_INTERVAL = pdMS_TO_TICKS(10000);
+// Connection events can be lost when the event queue is full, so connected_peers is compared with the driver
+constexpr TickType_t RESYNC_INTERVAL = pdMS_TO_TICKS(5000);
+// More than the connections that a driver supports
+constexpr size_t RESYNC_PEER_CAPACITY = 16;
 
 struct ConnectedPeer {
     BtAddr addr;
@@ -76,6 +80,9 @@ struct BluetoothService {
     bool connect_any_pending = false;
     // An auto-connect setting changed, so the peripherals that are waited for change too
     std::atomic<bool> auto_connect_changed { false };
+    TickType_t next_resync_tick = 0;
+    // A difference is fixed when the next comparison finds it too, as events that were queued meanwhile can explain it
+    bool resync_mismatch = false;
 };
 
 static BluetoothService* service = nullptr;
@@ -455,6 +462,53 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
     }
 }
 
+/** Applies the connection events that were lost, for differences that two comparisons in a row found */
+static void resync_connected_peers(BluetoothService* data) {
+    BtAddr driver_peers[RESYNC_PEER_CAPACITY];
+    size_t count = RESYNC_PEER_CAPACITY;
+    if (bluetooth_get_connected_peers(data->device, driver_peers, &count) != ERROR_NONE) {
+        return;
+    }
+
+    mutex_lock(&data->mutex);
+    const tt::std::vector<ConnectedPeer> known = data->connected_peers;
+    mutex_unlock(&data->mutex);
+
+    tt::std::vector<BtProfileStateData> fixes;
+    for (size_t i = 0; i < count; i++) {
+        if (!contains_peer(known, driver_peers[i])) {
+            BtProfileStateData state {};
+            memcpy(state.addr, driver_peers[i], BT_ADDR_LEN);
+            state.profile = BT_PROFILE_CENTRAL;
+            state.state = BT_PROFILE_STATE_CONNECTED;
+            fixes.push_back(state);
+        }
+    }
+    for (const auto& peer : known) {
+        bool listed = false;
+        for (size_t i = 0; i < count && !listed; i++) {
+            listed = addr_equals(peer.addr, driver_peers[i]);
+        }
+        if (!listed) {
+            BtProfileStateData state {};
+            memcpy(state.addr, peer.addr, BT_ADDR_LEN);
+            state.profile = BT_PROFILE_CENTRAL;
+            state.state = BT_PROFILE_STATE_IDLE;
+            fixes.push_back(state);
+        }
+    }
+
+    if (fixes.empty() || !data->resync_mismatch) {
+        data->resync_mismatch = !fixes.empty();
+        return;
+    }
+    data->resync_mismatch = false;
+    LOG_W(TAG, "Connected peers out of sync, %u fixed", static_cast<unsigned>(fixes.size()));
+    for (const auto& state : fixes) {
+        on_profile_state_changed(data, state);
+    }
+}
+
 // endregion
 
 // region Service
@@ -485,6 +539,11 @@ static int32_t thread_main(void* context) {
 
         if (data->auto_scan_pending && static_cast<int32_t>(get_ticks() - data->next_auto_scan_tick) >= 0) {
             run_auto_scan(data);
+        }
+
+        if (static_cast<int32_t>(get_ticks() - data->next_resync_tick) >= 0) {
+            data->next_resync_tick = get_ticks() + RESYNC_INTERVAL;
+            resync_connected_peers(data);
         }
 
         // Nothing happens while the radio is off. Events that arrive meanwhile wait for the next thread.
@@ -592,6 +651,7 @@ static error_t attach_device(BluetoothService* data, Device* device) {
     data->auto_scan_enabled = false;
     data->auto_scan_pending = false;
     data->connect_any_pending = false;
+    data->resync_mismatch = false;
     mutex_lock(&data->mutex);
     data->connected_peers.clear();
     data->scan_results.clear();

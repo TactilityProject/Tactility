@@ -275,7 +275,7 @@ bool ble_hid_switch_profile(struct Device* device, BleHidProfile profile) {
     if (profile == current_hid_profile) return true;
     LOG_I(TAG, "switchGattProfile: %d -> %d", (int)current_hid_profile, (int)profile);
 
-    // A scan or the name resolution it starts holds the GAP procedure slot.
+    // A scan holds the GAP procedure slot.
     if (ble_gap_disc_active()) {
         ble_gap_disc_cancel();
         if (ble_get_scan_active(device)) {

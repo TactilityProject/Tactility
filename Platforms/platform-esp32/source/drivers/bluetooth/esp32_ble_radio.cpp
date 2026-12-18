@@ -45,14 +45,14 @@ constexpr uint64_t ADV_ON_SYNC_DELAY_US = 100'000;
 
 // The context of the NimBLE host callbacks, whose signature (on_sync, on_reset) can't carry a
 // Device*. All other callbacks receive Device* via their void* arg parameter.
-static BleCtx* s_ctx = nullptr;
+static std::atomic<BleCtx*> s_ctx {nullptr};
 
 static void on_sync();
 static void on_reset(int reason);
 static void host_task(void* param);
 
 void ble_radio_attach(BleCtx* ctx) {
-    s_ctx = ctx;
+    s_ctx.store(ctx);
 }
 
 // ---- NimBLE host sync / reset callbacks ----
@@ -130,7 +130,6 @@ bool ble_identity_apply_pending(struct Device* device) {
     // link was authenticated against the old set, and an active profile owns the identity.
     const bool idle = admission_paused && !ble_gap_adv_active() && !ble_gap_disc_active() && !ble_gap_conn_active() &&
                       ctx->conn_count.load() == 0 &&
-                      ctx->name_res_conn_handle.load() == BLE_HS_CONN_HANDLE_NONE &&
                       !ctx->spp_active.load() && !ctx->midi_active.load() && !ctx->hid_active.load() &&
                       !ble_central_is_active(device);
     if (!idle) {
@@ -168,28 +167,16 @@ bool ble_identity_apply_pending(struct Device* device) {
 }
 
 bool ble_prepare_profile_start(struct Device* device) {
-    BleCtx* ctx = ble_get_ctx(device);
     ble_central_cancel_connect_any(true);
-    // Name resolution keeps opening central connections to read peer names.
     ble_scan_abort(device);
 
-    // A cancelled connect attempt clears asynchronously on the NimBLE host task, and an open
-    // name-read link is terminated the same way. Runs on the caller's task, never on the host
-    // task. The GATT switch and the bond swap both need no link at all.
+    // A cancelled scan or connect attempt clears asynchronously on the NimBLE host task. Runs on
+    // the caller's task, never on the host task. The GATT switch and the bond swap need neither.
     const int64_t deadline = esp_timer_get_time() + 500'000;
-    uint16_t terminated_link = BLE_HS_CONN_HANDLE_NONE;
-    while (ble_gap_conn_active() || ble_gap_disc_active() ||
-           ctx->name_res_conn_handle.load() != BLE_HS_CONN_HANDLE_NONE) {
-        uint16_t name_res_link = ctx->name_res_conn_handle.load();
-        if (name_res_link != BLE_HS_CONN_HANDLE_NONE && name_res_link != terminated_link) {
-            // The link may have completed after ble_scan_abort(), end it now.
-            ble_gap_terminate(name_res_link, BLE_ERR_REM_USER_CONN_TERM);
-            terminated_link = name_res_link;
-        }
+    while (ble_gap_conn_active() || ble_gap_disc_active()) {
         if (esp_timer_get_time() > deadline) {
-            LOG_W(TAG, "profile start: GAP still busy after 500 ms (disc=%d conn=%d name_res=%d)",
-                  (int)ble_gap_disc_active(), (int)ble_gap_conn_active(),
-                  (int)(ctx->name_res_conn_handle.load() != BLE_HS_CONN_HANDLE_NONE));
+            LOG_W(TAG, "profile start: GAP still busy after 500 ms (disc=%d conn=%d)",
+                  (int)ble_gap_disc_active(), (int)ble_gap_conn_active());
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -202,7 +189,7 @@ static void on_sync() {
              nus_tx_handle, midi_io_handle,
              hid_kb_input_handle, hid_consumer_input_handle,
              hid_mouse_input_handle, hid_gamepad_input_handle);
-    BleCtx* ctx = s_ctx;
+    BleCtx* ctx = s_ctx.load();
     if (ctx == nullptr) return;
 
     // Must happen before ble_hs_util_ensure_addr()/ble_hs_id_infer_auto() below: they cache
@@ -265,7 +252,7 @@ static void giveup_event_cb(struct ble_npl_event* ev) {
 
 static void on_reset(int reason) {
     LOG_W(TAG, "NimBLE host reset (reason=%d)", reason);
-    BleCtx* ctx = s_ctx;
+    BleCtx* ctx = s_ctx.load();
     if (ctx == nullptr) return;
 
     if (ctx->radio_state.load() == BT_RADIO_STATE_ON_PENDING) {
@@ -292,8 +279,9 @@ static void host_task(void* param) {
     // a fresh HCI-ack-wait timeout can still queue and run ble_hs_ev_reset in that gap,
     // racing against deinit freeing ble_hs_timer's callout (crash: ble_hs_timer_sched ->
     // ble_npl_callout_is_active on a freed/zeroed callout).
-    if (s_ctx != nullptr && s_ctx->host_task_done_sem != nullptr) {
-        xSemaphoreGive(s_ctx->host_task_done_sem);
+    BleCtx* ctx = s_ctx.load();
+    if (ctx != nullptr && ctx->host_task_done_sem != nullptr) {
+        xSemaphoreGive(ctx->host_task_done_sem);
     }
     // nimble_port_deinit() is called by ble_radio_disable() after nimble_port_stop() returns.
     // Delete this task directly instead of calling nimble_port_freertos_deinit(): that helper
@@ -355,8 +343,6 @@ void ble_radio_enable(BleCtx* ctx) {
     const char* identity = (ctx->identity[0] != '\0') ? ctx->identity : ctx->device_name;
     const uint32_t identity_hash = ble_identity_hash(identity);
     ctx->conn_count.store(0);
-    ctx->name_res_abort.store(false);
-    ctx->name_res_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     if (!scan_alloc_failed) {
         if (ble_identity_bond_slot_activate(identity_hash)) {
             ctx->identity_hash = identity_hash;
@@ -587,8 +573,6 @@ void ble_radio_disable(BleCtx* ctx) {
     // No link survives a host restart, so linked state has to be cleared here too.
     ctx->central_active.store(false);
     ctx->conn_count.store(0);
-    ctx->name_res_abort.store(false);
-    ctx->name_res_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     ctx->link_encrypted.store(false);
     ctx->pending_reset_count.store(0);
     mutex_lock(&ctx->pairing_mutex);

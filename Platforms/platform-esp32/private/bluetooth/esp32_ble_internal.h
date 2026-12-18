@@ -54,7 +54,7 @@ struct BleCtx {
     // Radio / scan state (atomic — read from multiple tasks)
     std::atomic<BtRadioState> radio_state;
     std::atomic<bool>         scan_active;
-    // Set while a peripheral is connecting or connected, to prevent a simultaneous central connection during name resolution
+    // Set while the central has peers that are connecting or connected
     std::atomic<bool>         central_active;
 
     // Event subscriptions (guarded by subscriptionsMutex)
@@ -77,10 +77,6 @@ struct BleCtx {
     // Established links in either role, maintained from the GAP connect and disconnect events.
     // Tells an idle radio from one in use before swapping the bond set.
     std::atomic<int>      conn_count;
-    // Blocks the background scan's name resolution from starting another central connection.
-    std::atomic<bool>     name_res_abort;
-    // Link opened by name resolution to read a peer's GAP name, NONE when no read is in flight.
-    std::atomic<uint16_t> name_res_conn_handle;
     std::atomic<int>      pending_reset_count;
 
     // Timers
@@ -157,15 +153,14 @@ void ble_set_scan_active(struct Device* device, bool v);
 void ble_scan_clear_results(struct Device* device);
 
 /**
- * Stop the background scan and its name-resolution chain and cancel a connection attempt in
- * flight. A profile start needs an idle GAP, and name resolution keeps opening short-lived
- * central connections. Does not wait for the cancel, see ble_prepare_profile_start().
+ * Stop the background scan and cancel a connection attempt in flight. A profile start needs an
+ * idle GAP. Does not wait for the cancel, see ble_prepare_profile_start().
  */
 void ble_scan_abort(struct Device* device);
 
 /**
- * Prepare the radio for a peripheral profile start. Aborts the background scan and name
- * resolution, then waits off the host task until the GAP is idle.
+ * Prepare the radio for a peripheral profile start. Aborts the background scan, then waits off
+ * the host task until the GAP is idle.
  * @return false when the GAP is still busy after the timeout, the caller may still try.
  */
 bool ble_prepare_profile_start(struct Device* device);
@@ -255,7 +250,6 @@ error_t ble_pairing_respond(struct Device* device, const BtAddr addr, bool accep
 error_t ble_pairing_set_agent(struct Device* device, bool registered);
 
 int  ble_gap_disc_event_handler(struct ble_gap_event* event, void* arg);
-void ble_resolve_next_unnamed_peer(struct Device* device, size_t start_idx);
 
 // ---- Child driver definitions (one per profile sub-module) ----
 extern struct Driver esp32_ble_serial_driver;

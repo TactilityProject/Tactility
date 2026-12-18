@@ -393,8 +393,6 @@ static error_t api_scan_start(struct Device* device) {
     // Discovery can't run while a connection is being made
     ble_central_cancel_connect_any(false);
     ble_scan_clear_results(device);
-    // A new scan is a new name-resolution round.
-    ctx->name_res_abort.store(false);
 
     struct ble_gap_disc_params disc_params = {};
     disc_params.passive         = 0;
@@ -471,6 +469,10 @@ static error_t api_host_connect(struct Device* device, const BtAddr addr) {
 
 static error_t api_host_disconnect(struct Device* /*device*/, const BtAddr addr) {
     return ble_central_disconnect(addr);
+}
+
+static error_t api_get_connected_peers(struct Device* /*device*/, BtAddr* out, size_t* count) {
+    return ble_central_get_connected_peers(out, count);
 }
 
 static error_t api_host_connect_any(struct Device* device, const BtAddr* addrs, size_t count) {
@@ -627,6 +629,7 @@ const BluetoothApi nimble_bluetooth_api = {
     .host_connect_any       = api_host_connect_any,
     .pair_respond           = api_pair_respond,
     .set_pair_agent         = api_set_pair_agent,
+    .get_connected_peers    = api_get_connected_peers,
 };
 
 // ---- Driver definitions ----
@@ -679,8 +682,6 @@ static error_t esp32_ble_start_device(struct Device* device) {
     ctx->hid_active.store(false);
     ctx->link_encrypted.store(false);
     ctx->conn_count.store(0);
-    ctx->name_res_abort.store(false);
-    ctx->name_res_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     ctx->pending_reset_count.store(0);
     ctx->midi_keepalive_timer = nullptr;
     ctx->adv_restart_timer    = nullptr;

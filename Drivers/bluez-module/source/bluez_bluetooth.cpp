@@ -14,6 +14,7 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/driver_listener.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
@@ -152,6 +153,8 @@ struct BluezCtx {
     bool signal_filter_added = false;
     // Set when a signal tells that the state of BlueZ changed
     std::atomic<bool> dirty { true };
+    // Set when a driver for peers was added, so the peers without one are tried again
+    std::atomic<bool> peer_drivers_added { false };
 
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
@@ -866,6 +869,9 @@ void on_peer_bound(void* context, const BtAddr addr, bool bound) {
 
 /** Gives the GATT client the connected peers. Without the D-Bus lock, as the drivers of the peers use it. */
 void sync_peer_devices(BluezCtx* ctx) {
+    if (ctx->peer_drivers_added.exchange(false)) {
+        bluez_gatt_retry_unsupported(ctx->gatt);
+    }
     ctx->connected_paths.clear();
     ctx->connected_names.clear();
     ctx->connected_peers.clear();
@@ -893,6 +899,69 @@ void wake_worker(BluezCtx* ctx) {
     const uint64_t one = 1;
     if (write(ctx->wake_fd, &one, sizeof(one)) < 0) {
         // The counter is full, so the worker wakes anyway
+    }
+}
+
+// The device whose worker is woken when a driver for peers is added
+struct DriverWatch {
+    Mutex mutex = {};
+    BluezCtx* ctx = nullptr;
+
+    DriverWatch() { mutex_construct(&mutex); }
+};
+
+DriverWatch& driver_watch() {
+    static DriverWatch instance;
+    return instance;
+}
+
+bool is_peer_driver(const Driver* driver) {
+    const size_t prefix_length = strlen(BLE_PEER_COMPATIBLE_SERVICE_PREFIX);
+    for (const char** compatible = driver->compatible; compatible != nullptr && *compatible != nullptr; compatible++) {
+        if (strncmp(*compatible, BLE_PEER_COMPATIBLE_SERVICE_PREFIX, prefix_length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Runs on the task that added the driver, so the worker does the work
+void on_driver_event(Driver* driver, DriverEvent event, void*) {
+    if (event != DRIVER_EVENT_ADDED || !is_peer_driver(driver)) {
+        return;
+    }
+    DriverWatch& watch = driver_watch();
+    mutex_lock(&watch.mutex);
+    if (watch.ctx != nullptr) {
+        watch.ctx->peer_drivers_added.store(true);
+        wake_worker(watch.ctx);
+    }
+    mutex_unlock(&watch.mutex);
+}
+
+void watch_drivers(BluezCtx* ctx) {
+    DriverWatch& watch = driver_watch();
+    mutex_lock(&watch.mutex);
+    const bool first = watch.ctx == nullptr;
+    if (first) {
+        watch.ctx = ctx;
+    }
+    mutex_unlock(&watch.mutex);
+    if (first) {
+        driver_listener_add(on_driver_event, nullptr);
+    }
+}
+
+void unwatch_drivers(BluezCtx* ctx) {
+    DriverWatch& watch = driver_watch();
+    mutex_lock(&watch.mutex);
+    const bool watching = watch.ctx == ctx;
+    if (watching) {
+        watch.ctx = nullptr;
+    }
+    mutex_unlock(&watch.mutex);
+    if (watching) {
+        driver_listener_remove(on_driver_event, nullptr);
     }
 }
 
@@ -1347,6 +1416,28 @@ error_t api_set_pair_agent(Device* device, bool registered) {
     return error;
 }
 
+error_t api_get_connected_peers(Device* device, BtAddr* out, size_t* count) {
+    auto* ctx = GET_CTX(device);
+    if (ctx == nullptr) return ERROR_INVALID_STATE;
+    size_t written = 0;
+    mutex_lock(&ctx->mutex);
+    for (size_t i = 0; i < ctx->snapshot.peer_count && written < *count; i++) {
+        const Peer& peer = ctx->snapshot.peers[i];
+        if (peer.is_hid && peer.record.connected) {
+            memcpy(out[written++], peer.record.addr, BT_ADDR_LEN);
+        }
+    }
+    for (const auto& bound_peer : ctx->bound_peers) {
+        if (written == *count) {
+            break;
+        }
+        memcpy(out[written++], bound_peer.addr, BT_ADDR_LEN);
+    }
+    mutex_unlock(&ctx->mutex);
+    *count = written;
+    return ERROR_NONE;
+}
+
 const BluetoothApi bluez_bluetooth_api = {
     .get_radio_state = api_get_radio_state,
     .set_radio_enabled = api_set_radio_enabled,
@@ -1369,6 +1460,7 @@ const BluetoothApi bluez_bluetooth_api = {
     .host_connect_any = nullptr,
     .pair_respond = api_pair_respond,
     .set_pair_agent = api_set_pair_agent,
+    .get_connected_peers = api_get_connected_peers,
 };
 
 // endregion
@@ -1474,6 +1566,7 @@ error_t start_device(Device* device) {
         destroy_ctx(ctx);
         return ERROR_RESOURCE;
     }
+    watch_drivers(ctx);
     return ERROR_NONE;
 }
 
@@ -1482,6 +1575,8 @@ error_t stop_device(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_NONE;
 
+    // Before the wake fd closes
+    unwatch_drivers(ctx);
     ctx->running = false;
     wake_worker(ctx);
     thread_join(ctx->thread, portMAX_DELAY, millis_to_ticks(10));
