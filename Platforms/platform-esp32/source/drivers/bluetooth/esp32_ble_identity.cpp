@@ -10,6 +10,8 @@
 #include <tactility/file_ops.h>
 
 #include <esp_err.h>
+#include <host/ble_hs.h>
+#include <host/ble_store.h>
 #include <nvs.h>
 
 #include <cstdio>
@@ -28,6 +30,10 @@
  *
  * Bond sets are swapped wholesale between IDF's "nimble_bond" namespace and one
  * "btid_<hash>" archive namespace per identity.
+ *
+ * The central role connects from the public address under every identity. The bonds with its
+ * peripherals have a copy in "btid_central", which is left out of the archives and written
+ * to the active set after every swap.
  */
 
 constexpr auto* TAG = "esp32_ble_id";
@@ -43,6 +49,10 @@ constexpr const char* META_KEY_OWNER  = "owner";
 
 /** Owner marker written while a bond-set switch is in progress (never a valid identity hash). */
 constexpr uint32_t OWNER_TRANSITION = 0xFFFFFFFFu;
+
+/** Namespace with the bonds of the central role: "o<addr>" and "p<addr>" hold our and the peer's keys */
+constexpr const char* CENTRAL_NAMESPACE = "btid_central";
+constexpr size_t MAX_CENTRAL_BONDS = CONFIG_BT_NIMBLE_MAX_BONDS;
 
 /** "btid_" + 8 hex digits + NUL. Fits NVS_NS_NAME_MAX_SIZE (16). */
 constexpr size_t SLOT_NAMESPACE_SIZE = 16;
@@ -91,12 +101,64 @@ bool clear_namespace(const char* name) {
     return err == ESP_OK;
 }
 
+void get_central_key(char prefix, const uint8_t addr[BT_ADDR_LEN], char out[NVS_KEY_NAME_MAX_SIZE]) {
+    snprintf(out, NVS_KEY_NAME_MAX_SIZE, "%c%02x%02x%02x%02x%02x%02x", prefix, addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
+}
+
+/** Reads the records of the central namespace with this prefix ('o' or 'p') */
+size_t read_central_records(char prefix, ble_store_value_sec out[MAX_CENTRAL_BONDS]) {
+    nvs_handle_t handle;
+    if (nvs_open(CENTRAL_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+        return 0;
+    }
+    size_t count = 0;
+    nvs_iterator_t iterator = nullptr;
+    esp_err_t err = nvs_entry_find_in_handle(handle, NVS_TYPE_BLOB, &iterator);
+    while (err == ESP_OK && count < MAX_CENTRAL_BONDS) {
+        nvs_entry_info_t info;
+        nvs_entry_info(iterator, &info);
+        size_t length = sizeof(ble_store_value_sec);
+        if (info.key[0] == prefix && nvs_get_blob(handle, info.key, &out[count], &length) == ESP_OK &&
+            length == sizeof(ble_store_value_sec)) {
+            count++;
+        }
+        err = nvs_entry_next(&iterator);
+    }
+    nvs_release_iterator(iterator);
+    nvs_close(handle);
+    return count;
+}
+
+/** The records of both prefixes, as a peer can have only one of them */
+struct CentralPeers {
+    ble_store_value_sec records[2 * MAX_CENTRAL_BONDS];
+    size_t count;
+};
+
+/** Whether the blob is a record of the bond store that belongs to a peripheral of the central role */
+bool is_central_record(const char* key, const uint8_t* blob, size_t length, const CentralPeers& central) {
+    // These records start with the address of the peer
+    const bool keyed_by_peer = strncmp(key, "our_sec_", 8) == 0 || strncmp(key, "peer_sec_", 9) == 0 || strncmp(key, "cccd_sec_", 9) == 0;
+    if (!keyed_by_peer || length < sizeof(ble_addr_t)) {
+        return false;
+    }
+    ble_addr_t addr;
+    memcpy(&addr, blob, sizeof(addr));
+    for (size_t i = 0; i < central.count; i++) {
+        if (ble_addr_cmp(&central.records[i].peer_addr, &addr) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * Replace the contents of @a dst_name with a copy of every blob in @a src_name.
+ * @param[in] skip_central leave out the records of the central role's peripherals, or nullptr
  * @return false when @a src_name does not exist or a read or write failed. @a dst_name is then
  *         cleared, which is the desired state for an identity that never paired.
  */
-bool copy_namespace(const char* src_name, const char* dst_name) {
+bool copy_namespace(const char* src_name, const char* dst_name, const CentralPeers* skip_central = nullptr) {
     nvs_handle_t src;
     if (nvs_open(src_name, NVS_READONLY, &src) != ESP_OK) {
         return false;
@@ -157,8 +219,14 @@ bool copy_namespace(const char* src_name, const char* dst_name) {
             buffer   = grown;
             capacity = length;
         }
-        if (nvs_get_blob(src, keys[i], buffer, &length) != ESP_OK ||
-            nvs_set_blob(dst, keys[i], buffer, length) != ESP_OK) {
+        if (nvs_get_blob(src, keys[i], buffer, &length) != ESP_OK) {
+            ok = false;
+            break;
+        }
+        if (skip_central != nullptr && is_central_record(keys[i], buffer, length, *skip_central)) {
+            continue;
+        }
+        if (nvs_set_blob(dst, keys[i], buffer, length) != ESP_OK) {
             ok = false;
             break;
         }
@@ -239,7 +307,10 @@ static bool activate_bond_slot(uint32_t identity_hash) {
     if (owner != OWNER_TRANSITION) {
         char slot[SLOT_NAMESPACE_SIZE];
         get_slot_namespace(owner, slot);
-        if (!copy_namespace(BOND_NAMESPACE, slot)) {
+        CentralPeers central;
+        central.count = read_central_records('o', central.records);
+        central.count += read_central_records('p', central.records + central.count);
+        if (!copy_namespace(BOND_NAMESPACE, slot, &central)) {
             LOG_E(TAG, "failed to archive bonds of identity %08lx; keeping its slot active",
                   (unsigned long)owner);
             return false;
@@ -313,6 +384,138 @@ bool ble_run_file_operation(file_ops_work_fn_t work, void* context) {
     }
     task_event_group_destruct(&group);
     return queued;
+}
+
+// region Bonds of the central role
+
+namespace {
+
+bool is_same_record(const ble_store_value_sec& a, const ble_store_value_sec& b) {
+    return a.ltk_present == b.ltk_present && a.irk_present == b.irk_present && a.key_size == b.key_size &&
+           a.ediv == b.ediv && a.rand_num == b.rand_num &&
+           memcmp(a.ltk, b.ltk, sizeof(a.ltk)) == 0 && memcmp(a.irk, b.irk, sizeof(a.irk)) == 0;
+}
+
+/** Writes the record unless the namespace has the same one */
+void save_central_record(nvs_handle_t handle, char prefix, const ble_store_value_sec& record) {
+    char key[NVS_KEY_NAME_MAX_SIZE];
+    get_central_key(prefix, record.peer_addr.val, key);
+    ble_store_value_sec stored;
+    size_t length = sizeof(stored);
+    if (nvs_get_blob(handle, key, &stored, &length) == ESP_OK && length == sizeof(stored) &&
+        ble_addr_cmp(&stored.peer_addr, &record.peer_addr) == 0 && is_same_record(stored, record)) {
+        return;
+    }
+    if (nvs_set_blob(handle, key, &record, sizeof(record)) != ESP_OK) {
+        LOG_W(TAG, "could not save a central bond");
+    }
+}
+
+bool is_bonded(const ble_addr_t& addr) {
+    ble_store_key_sec key = {};
+    key.peer_addr = addr;
+    ble_store_value_sec value;
+    return ble_store_read_our_sec(&key, &value) == 0;
+}
+
+/** Makes room for a new peer by removing the ones whose bond the store dropped */
+void evict_central_records(nvs_handle_t handle, const ble_addr_t& keep) {
+    ble_store_value_sec records[MAX_CENTRAL_BONDS];
+    const size_t count = read_central_records('o', records);
+    if (count < MAX_CENTRAL_BONDS) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const ble_addr_t& addr = records[i].peer_addr;
+        if (ble_addr_cmp(&addr, &keep) != 0 && !is_bonded(addr)) {
+            char key[NVS_KEY_NAME_MAX_SIZE];
+            get_central_key('o', addr.val, key);
+            nvs_erase_key(handle, key);
+            get_central_key('p', addr.val, key);
+            nvs_erase_key(handle, key);
+        }
+    }
+}
+
+} // namespace
+
+void ble_central_bonds_save(const ble_addr_t* peer_addr) {
+    ble_store_key_sec key = {};
+    key.peer_addr = *peer_addr;
+    ble_store_value_sec ours;
+    ble_store_value_sec theirs;
+    const bool has_ours = ble_store_read_our_sec(&key, &ours) == 0;
+    const bool has_theirs = ble_store_read_peer_sec(&key, &theirs) == 0;
+    if (!has_ours && !has_theirs) {
+        return;
+    }
+    nvs_handle_t handle;
+    if (nvs_open(CENTRAL_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        LOG_W(TAG, "could not open the central bonds");
+        return;
+    }
+    evict_central_records(handle, *peer_addr);
+    if (has_ours) {
+        save_central_record(handle, 'o', ours);
+    }
+    if (has_theirs) {
+        save_central_record(handle, 'p', theirs);
+    }
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
+void ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]) {
+    nvs_handle_t handle;
+    if (nvs_open(CENTRAL_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    char key[NVS_KEY_NAME_MAX_SIZE];
+    get_central_key('o', addr, key);
+    const bool erased_ours = nvs_erase_key(handle, key) == ESP_OK;
+    get_central_key('p', addr, key);
+    const bool erased_theirs = nvs_erase_key(handle, key) == ESP_OK;
+    if (erased_ours || erased_theirs) {
+        nvs_commit(handle);
+    }
+    nvs_close(handle);
+}
+
+namespace {
+
+void install_central_bonds(void*) {
+    ble_store_value_sec records[MAX_CENTRAL_BONDS];
+    ble_store_value_sec stored;
+    size_t count = read_central_records('o', records);
+    for (size_t i = 0; i < count; i++) {
+        ble_store_key_sec key = {};
+        key.peer_addr = records[i].peer_addr;
+        if (ble_store_read_our_sec(&key, &stored) != 0 || !is_same_record(stored, records[i])) {
+            if (ble_store_write_our_sec(&records[i]) != 0) {
+                LOG_W(TAG, "could not install a central bond");
+            }
+        }
+    }
+    count = read_central_records('p', records);
+    for (size_t i = 0; i < count; i++) {
+        ble_store_key_sec key = {};
+        key.peer_addr = records[i].peer_addr;
+        if (ble_store_read_peer_sec(&key, &stored) != 0 || !is_same_record(stored, records[i])) {
+            if (ble_store_write_peer_sec(&records[i]) != 0) {
+                LOG_W(TAG, "could not install a central bond");
+            }
+        }
+    }
+}
+
+} // namespace
+
+// endregion
+
+void ble_central_bonds_install() {
+    if (!ble_run_file_operation(install_central_bonds, nullptr)) {
+        LOG_E(TAG, "could not install the central bonds");
+    }
 }
 
 bool ble_identity_bond_slot_activate(uint32_t identity_hash) {

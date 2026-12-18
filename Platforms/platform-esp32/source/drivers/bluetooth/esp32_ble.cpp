@@ -141,7 +141,8 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
             // Skip during shutdown — ble_gatts_reset() is unsafe while nimble_port_stop() runs.
             if (was_hid && !ctx->hid_active.load() && current_hid_profile != BleHidProfile::None &&
                 ctx->radio_state.load() != BT_RADIO_STATE_OFF_PENDING) {
-                if (!ble_hid_switch_profile(ctx->hid_device_child, BleHidProfile::None)) {
+                // With a peripheral connected the GATT can't change, and the HID services stay until the next start
+                if (!ble_central_is_active(device) && !ble_hid_switch_profile(ctx->hid_device_child, BleHidProfile::None)) {
                     LOG_E(TAG, "disconnect: switch to None failed — GATT state inconsistent");
                 }
             }
@@ -451,7 +452,9 @@ static error_t api_unpair(struct Device* device, const BtAddr addr) {
     memcpy(ble_addr.val, addr, BT_ADDR_LEN);
     // Deleting a bond persists the store to NVS
     if (!ble_run_file_operation([](void* context) {
-        ble_store_util_delete_peer(static_cast<ble_addr_t*>(context));
+        auto* peer_addr = static_cast<ble_addr_t*>(context);
+        ble_store_util_delete_peer(peer_addr);
+        ble_central_bonds_remove(peer_addr->val);
     }, &ble_addr)) {
         return ERROR_RESOURCE;
     }

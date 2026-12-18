@@ -261,31 +261,29 @@ static bool connect_saved_central_peers(BluetoothService* data) {
 }
 
 static void auto_start_profiles(BluetoothService* data) {
+    // HID device profiles are not auto-started. The identity, address and bond set belong
+    // to the app that starts the profile, so a service start would expose the current
+    // identity as a keyboard with no app behind it. A paired host reconnects once an app
+    // starts the profile.
+    if (bluetooth_settings_get_spp_auto_start()) {
+        LOG_I(TAG, "Auto-starting SPP server");
+        if (Device* serial = bluetooth_serial_get()) {
+            bluetooth_serial_start(serial);
+            device_put(serial);
+        }
+    }
+    if (bluetooth_settings_get_midi_auto_start()) {
+        LOG_I(TAG, "Auto-starting MIDI server");
+        if (Device* midi = bluetooth_midi_get()) {
+            bluetooth_midi_start(midi);
+            device_put(midi);
+        }
+    }
+    // After the profiles, as their start ends a wait for saved peripherals
     AutoConnectQuery query = get_auto_connect_query();
-    if (!query.central.empty()) {
-        if (!connect_saved_central_peers(data)) {
-            LOG_I(TAG, "Central auto-connect peer found, starting scan");
-            bluetooth_scan_start(data->device);
-        }
-    } else {
-        // HID device profiles are not auto-started. The identity, address and bond set belong
-        // to the app that starts the profile, so a service start would expose the current
-        // identity as a keyboard with no app behind it. A paired host reconnects once an app
-        // starts the profile.
-        if (bluetooth_settings_get_spp_auto_start()) {
-            LOG_I(TAG, "Auto-starting SPP server");
-            if (Device* serial = bluetooth_serial_get()) {
-                bluetooth_serial_start(serial);
-                device_put(serial);
-            }
-        }
-        if (bluetooth_settings_get_midi_auto_start()) {
-            LOG_I(TAG, "Auto-starting MIDI server");
-            if (Device* midi = bluetooth_midi_get()) {
-                bluetooth_midi_start(midi);
-                device_put(midi);
-            }
-        }
+    if (!query.central.empty() && !connect_saved_central_peers(data)) {
+        LOG_I(TAG, "Central auto-connect peer found, starting scan");
+        bluetooth_scan_start(data->device);
     }
 }
 
@@ -293,12 +291,6 @@ static void auto_start_profiles(BluetoothService* data) {
 // The next one is connected when this one is. When none appeared, the driver waits for them to
 // advertise, or a scan searches again, until the peripherals power on.
 static void auto_connect_central(BluetoothService* data) {
-    // A peripheral profile owns the radio and its identity, and bonds are stored per identity,
-    // so a host connect here would authenticate against the wrong bond set.
-    if (bluetooth_is_peripheral_active(data->device)) {
-        return;
-    }
-
     mutex_lock(&data->mutex);
     tt::std::vector<ConnectedPeer> connected = data->connected_peers;
     tt::std::vector<BluetoothPeer> scanned = data->scan_results;
@@ -391,7 +383,7 @@ static void on_profile_state_changed(BluetoothService* data, const BtProfileStat
         }
     } else if (state.state == BT_PROFILE_STATE_IDLE && state.profile == BT_PROFILE_CENTRAL) {
         // Search again when a peer wants to be auto-connected. After a scan, auto_connect_central() runs when it finishes.
-        if (data->managed && !bluetooth_is_peripheral_active(data->device) && !connect_saved_central_peers(data) &&
+        if (data->managed && !connect_saved_central_peers(data) &&
             has_unconnected_central_peer(data) && !bluetooth_is_scanning(data->device)) {
             bluetooth_scan_start(data->device);
         }
@@ -533,7 +525,7 @@ static int32_t thread_main(void* context) {
             on_bluetooth_event(data, event);
         }
 
-        if (data->auto_connect_changed.exchange(false) && data->connect_any_pending && !bluetooth_is_peripheral_active(data->device)) {
+        if (data->auto_connect_changed.exchange(false) && data->connect_any_pending) {
             connect_saved_central_peers(data);
         }
 

@@ -198,6 +198,22 @@ bool ble_identity_derive_addr(uint32_t identity_hash, const uint8_t base[BT_ADDR
 bool ble_identity_bond_slot_activate(uint32_t identity_hash);
 
 /**
+ * Copies the bond with a peripheral of the central role from the bond store to the central bonds,
+ * which every identity uses. No-op without a bond.
+ * Writes NVS, so only on the NimBLE host task or the file operations task.
+ */
+void ble_central_bonds_save(const ble_addr_t* peer_addr);
+
+/** Removes a peripheral from the central bonds. Writes NVS, see ble_central_bonds_save(). */
+void ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]);
+
+/**
+ * Writes the central bonds to the bond store, on the file operations task.
+ * Called after the store loaded a bond set.
+ */
+void ble_central_bonds_install();
+
+/**
  * Run @a work on the file operations task and wait until it has finished. Flash and NVS writes
  * must not run on tasks with a stack in external RAM, which includes the LVGL task.
  * @warning Must not be called from the file operations task or while holding a lock that @a work takes.

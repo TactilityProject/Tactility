@@ -389,11 +389,29 @@ void ble_hid_init_gatt() {
 // All functions receive the HID device child Device* and operate on BleHidDeviceCtx
 // stored as its driver data.
 
+static BleHidProfile hid_profile_of(enum BtHidDeviceMode mode) {
+    switch (mode) {
+        case BT_HID_DEVICE_MODE_MOUSE:
+            return BleHidProfile::Mouse;
+        case BT_HID_DEVICE_MODE_KEYBOARD_MOUSE:
+            return BleHidProfile::KbMouse;
+        case BT_HID_DEVICE_MODE_GAMEPAD:
+            return BleHidProfile::Gamepad;
+        default:
+            return BleHidProfile::KbConsumer;
+    }
+}
+
 static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode) {
     // A wait for bonded peers holds a central peer without a link
     ble_central_cancel_connect_any(true);
-    // NimBLE cannot change GATT services while a link exists.
-    if (ble_central_is_active(device)) {
+    // NimBLE cannot change GATT services while a link exists. Peripherals are disconnected for
+    // the change, and connect again when they are found afterwards.
+    struct AdmissionPause {
+        AdmissionPause() { ble_central_pause_admission(); }
+        ~AdmissionPause() { ble_central_resume_admission(); }
+    } admission_pause;
+    if (hid_profile_of(mode) != current_hid_profile && !ble_central_disconnect_all()) {
         LOG_W(TAG, "Can't start the HID device while a peripheral is connected");
         return ERROR_INVALID_STATE;
     }
@@ -410,23 +428,19 @@ static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode
     hid_ctx->hid_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     device_set_driver_data(device, hid_ctx);
 
-    BleHidProfile profile;
+    const BleHidProfile profile = hid_profile_of(mode);
     uint16_t appearance;
     switch (mode) {
         case BT_HID_DEVICE_MODE_MOUSE:
-            profile    = BleHidProfile::Mouse;
             appearance = 0x03C2;
             break;
         case BT_HID_DEVICE_MODE_KEYBOARD_MOUSE:
-            profile    = BleHidProfile::KbMouse;
             appearance = 0x03C0;
             break;
         case BT_HID_DEVICE_MODE_GAMEPAD:
-            profile    = BleHidProfile::Gamepad;
             appearance = 0x03C4;
             break;
         default: // BT_HID_DEVICE_MODE_KEYBOARD
-            profile    = BleHidProfile::KbConsumer;
             appearance = 0x03C1;
             break;
     }

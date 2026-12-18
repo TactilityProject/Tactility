@@ -102,6 +102,8 @@ struct CentralState {
     std::atomic<bool> connectingAny {false};
     // Set when the wait for any of several peers is cancelled, so it isn't continued
     std::atomic<bool> connectAnyCancelled {false};
+    // Set once the bonds of the saved peers were copied to the central bonds
+    std::atomic<bool> bondsSaved {false};
     // Peers whose driver failed to start are left out of waits until then. Guarded by mutex.
     struct Backoff {
         BtAddr addr;
@@ -119,7 +121,7 @@ static bool hostRunning() {
 
 // Connections only start while admission is open and not paused, see ble_central_close_admission()
 static std::atomic<bool> s_admissionOpen {false};
-static std::atomic<bool> s_admissionPaused {false};
+static std::atomic<int> s_admissionPauses {0};
 static std::atomic<int> s_admitted {0};
 
 /** Counts a call that may start a connection for as long as it runs */
@@ -127,7 +129,7 @@ class Admission {
 public:
     Admission() {
         s_admitted.fetch_add(1);
-        admitted = s_admissionOpen.load() && !s_admissionPaused.load();
+        admitted = s_admissionOpen.load() && s_admissionPauses.load() == 0;
     }
     ~Admission() {
         s_admitted.fetch_sub(1);
@@ -955,7 +957,7 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             peer->initiating.store(false);
             // The fast period of a wait for bonded peers ended
             if (event->connect.status == BLE_HS_ETIMEOUT && !peer->addressKnown &&
-                !s_state->connectAnyCancelled.load() && s_admissionOpen.load() && !s_admissionPaused.load()) {
+                !s_state->connectAnyCancelled.load() && s_admissionOpen.load() && s_admissionPauses.load() == 0) {
                 peer->initiating.store(true);
                 const int rc = connectToAcceptList(peer, false);
                 if (rc == 0) {
@@ -996,6 +998,11 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             ble_pairing_forget(s_state->bleDevice, event->enc_change.conn_handle);
             if (event->enc_change.status == 0) {
                 peer->client.encrypted.store(true);
+                // The bond is used under every identity
+                ble_gap_conn_desc desc;
+                if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 && desc.sec_state.bonded) {
+                    ble_central_bonds_save(&desc.peer_id_addr);
+                }
                 firePairResult(peer->addr, BT_PAIR_RESULT_SUCCESS);
             } else {
                 LOG_W(TAG, "%s encryption failed status=%d", peer->deviceName, event->enc_change.status);
@@ -1016,6 +1023,7 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             ble_gap_conn_desc desc;
             if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
                 ble_store_util_delete_peer(&desc.peer_id_addr);
+                ble_central_bonds_remove(desc.peer_id_addr.val);
                 // It may have changed its database while it had no bond
                 forgetDatabase(desc.peer_id_addr.val);
             }
@@ -1122,12 +1130,43 @@ bool ble_central_close_admission() {
 }
 
 bool ble_central_pause_admission() {
-    s_admissionPaused.store(true);
+    s_admissionPauses.fetch_add(1);
     return waitForAdmitted();
 }
 
 void ble_central_resume_admission() {
-    s_admissionPaused.store(false);
+    s_admissionPauses.fetch_sub(1);
+}
+
+bool ble_central_disconnect_all() {
+    if (!hostRunning()) {
+        return true;
+    }
+    ble_central_cancel_connect_any(true);
+    const auto is_linked = [] {
+        const bool linked_before = s_state->connecting.load();
+        if (linked_before) {
+            ble_gap_conn_cancel();
+        }
+        bool linked = linked_before;
+        mutex_lock(&s_state->mutex);
+        for (CentralPeer* peer : s_state->peers) {
+            if (peer != nullptr && peer->client.connected.load()) {
+                terminate(peer);
+                linked = true;
+            }
+        }
+        mutex_unlock(&s_state->mutex);
+        return linked;
+    };
+    const TickType_t start = xTaskGetTickCount();
+    while (is_linked()) {
+        if (xTaskGetTickCount() - start >= 2 * CANCEL_TIMEOUT) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
 }
 
 void ble_central_stop_worker() {
@@ -1244,12 +1283,17 @@ static error_t addPeer(const BtAddr addr, CentralPeer** out_peer) {
         peer->addressKnown = false;
     }
 
+    // An active peripheral profile keeps one connection for its host
+    const BleCtx* ctx = ble_get_ctx(s_state->bleDevice);
+    const size_t reserved = (ctx->hid_active.load() || ctx->spp_active.load() || ctx->midi_active.load()) ? 1 : 0;
+
     mutex_lock(&s_state->mutex);
     error_t error = ERROR_NONE;
     auto* free_slot = std::find(std::begin(s_state->peers), std::end(s_state->peers), nullptr);
+    const size_t used = MAX_PEERS - static_cast<size_t>(std::count(std::begin(s_state->peers), std::end(s_state->peers), nullptr));
     if (addr != nullptr && findPeerByAddress(addr) != nullptr) {
         error = ERROR_INVALID_STATE;
-    } else if (free_slot == std::end(s_state->peers)) {
+    } else if (free_slot == std::end(s_state->peers) || used + reserved >= MAX_PEERS) {
         error = ERROR_RESOURCE;
     } else {
         peer->slot = static_cast<uint8_t>(free_slot - std::begin(s_state->peers));
@@ -1360,6 +1404,14 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
     // A peer that isn't on the list would only be found by a scan, which this wait would prevent
     if (accepted.empty() || !all_bonded) {
         return ERROR_NOT_FOUND;
+    }
+    // Bonds from before the central bonds existed are only in the set of the active identity
+    if (!s_state->bondsSaved.exchange(true)) {
+        ble_run_file_operation([](void* context) {
+            for (const ble_addr_t& addr : *static_cast<std::vector<ble_addr_t>*>(context)) {
+                ble_central_bonds_save(&addr);
+            }
+        }, &accepted);
     }
 
     error_t error = beginConnect(device);

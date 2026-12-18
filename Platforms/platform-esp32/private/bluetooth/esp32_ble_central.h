@@ -39,8 +39,15 @@ bool ble_central_close_admission();
  */
 bool ble_central_pause_admission();
 
-/** Ends ble_central_pause_admission() */
+/** Ends ble_central_pause_admission(). Pauses are counted. */
 void ble_central_resume_admission();
+
+/**
+ * Disconnects every peripheral and waits for it, for a change that needs a radio without connections.
+ * Pause admission first, so that none connects again. Not on the NimBLE host task.
+ * @return false when a peripheral was still connected after the timeout
+ */
+bool ble_central_disconnect_all();
 
 /** Removes the peer devices and stops the worker. Called when the NimBLE host has stopped. */
 void ble_central_stop_worker();

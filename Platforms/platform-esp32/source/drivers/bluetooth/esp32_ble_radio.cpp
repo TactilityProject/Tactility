@@ -126,12 +126,12 @@ bool ble_identity_apply_pending(struct Device* device) {
     // A background scan is not a profile, abort it so it does not hold the GAP or the identity.
     ble_scan_abort(device);
 
-    // The bond set and the address only change while nothing is connected or active. A live
-    // link was authenticated against the old set, and an active profile owns the identity.
+    // The bond set and the address only change while no host is connected and no profile is active.
+    // A live link to a host was authenticated against the old set, and an active profile owns the identity.
+    // Connected peripherals of the central role stay, as their bonds are in every set.
     const bool idle = admission_paused && !ble_gap_adv_active() && !ble_gap_disc_active() && !ble_gap_conn_active() &&
                       ctx->conn_count.load() == 0 &&
-                      !ctx->spp_active.load() && !ctx->midi_active.load() && !ctx->hid_active.load() &&
-                      !ble_central_is_active(device);
+                      !ctx->spp_active.load() && !ctx->midi_active.load() && !ctx->hid_active.load();
     if (!idle) {
         xSemaphoreGive(ctx->gap_mutex);
         ble_central_resume_admission();
@@ -151,6 +151,7 @@ bool ble_identity_apply_pending(struct Device* device) {
     }
     // Drop the cached NVS records and load the newly active bond set.
     ble_store_config_init();
+    ble_central_bonds_install();
 
     ctx->identity_hash = pending_hash;
     strncpy(ctx->identity_resolved, pending, BLE_IDENTITY_MAX);
@@ -429,6 +430,7 @@ void ble_radio_enable(BleCtx* ctx) {
     ble_hs_cfg.store_read_cb   = ble_store_config_read;
     ble_hs_cfg.store_write_cb  = ble_store_config_write;
     ble_hs_cfg.store_delete_cb = ble_store_config_delete;
+    ble_central_bonds_install();
 
     // Clear any stale "value_changed" flags left in NVS CCCD records.
     // Old firmware called ble_svc_gatt_changed(0, 0xFFFF) from switchGattProfile(),
