@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/hid.h>
 
+#include <cstdint>
 #include <cstring>
 
 namespace {
@@ -58,7 +59,7 @@ struct LocalState {
 struct ReportOffset {
     HidReportType type;
     uint8_t report_id;
-    uint16_t bits;
+    uint32_t bits;
 };
 
 struct Parser {
@@ -85,7 +86,7 @@ uint32_t extended_usage(const Parser& parser, uint32_t value, uint8_t size) {
     return size == 4 ? value : HID_USAGE_ID(parser.global.usage_page, value);
 }
 
-uint16_t* find_offset(Parser& parser, HidReportType type, uint8_t report_id) {
+uint32_t* find_offset(Parser& parser, HidReportType type, uint8_t report_id) {
     for (size_t i = 0; i < parser.offset_count; i++) {
         if (parser.offsets[i].type == type && parser.offsets[i].report_id == report_id) {
             return &parser.offsets[i].bits;
@@ -116,12 +117,12 @@ void add_field(HidField* out, size_t max, size_t& count, const HidField& field) 
 void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidField* out, size_t max, size_t& count) {
     const auto& global = parser.global;
     const auto& local = parser.local;
-    uint16_t* offset = find_offset(parser, type, global.report_id);
+    uint32_t* offset = find_offset(parser, type, global.report_id);
     if (offset == nullptr) {
         return;
     }
-    const uint16_t start = *offset;
-    *offset = static_cast<uint16_t>(start + global.report_size * global.report_count);
+    const uint32_t start = *offset;
+    *offset = start + static_cast<uint32_t>(global.report_size) * global.report_count;
 
     if ((flags & MAIN_FLAG_CONSTANT) != 0 || global.report_size == 0 || global.report_count == 0) {
         return;
@@ -142,14 +143,23 @@ void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidFiel
     if ((flags & MAIN_FLAG_VARIABLE) != 0 && !has_range && local.usage_count > 0) {
         // One field per listed usage. Values past the last usage repeat it.
         for (uint16_t i = 0; i < global.report_count; i++) {
+            const uint32_t bit_offset = start + static_cast<uint32_t>(i) * global.report_size;
+            if (bit_offset > UINT16_MAX) {
+                break;
+            }
             uint32_t usage = local.usages[i < local.usage_count ? i : local.usage_count - 1];
             field.usage_page = static_cast<uint16_t>(usage >> 16);
             field.usage_min = static_cast<uint16_t>(usage);
             field.usage_max = field.usage_min;
-            field.bit_offset = static_cast<uint16_t>(start + i * global.report_size);
+            field.bit_offset = static_cast<uint16_t>(bit_offset);
             field.count = 1;
             add_field(out, max, count, field);
         }
+        return;
+    }
+
+    // HidField can't hold the offset
+    if (start > UINT16_MAX) {
         return;
     }
 
@@ -168,17 +178,12 @@ void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidFiel
     field.usage_page = static_cast<uint16_t>(first >> 16);
     field.usage_min = static_cast<uint16_t>(first);
     field.usage_max = static_cast<uint16_t>(last);
-    field.bit_offset = start;
+    field.bit_offset = static_cast<uint16_t>(start);
     field.count = global.report_count;
     add_field(out, max, count, field);
 }
 
-} // namespace
-
-extern "C" {
-
-size_t hid_descriptor_parse(const uint8_t* descriptor, size_t length, HidField* out_fields, size_t max_fields) {
-    Parser parser;
+size_t parse(Parser& parser, const uint8_t* descriptor, size_t length, HidField* out_fields, size_t max_fields) {
     size_t count = 0;
     size_t i = 0;
 
@@ -265,6 +270,26 @@ size_t hid_descriptor_parse(const uint8_t* descriptor, size_t length, HidField* 
         }
     }
     return count;
+}
+
+} // namespace
+
+extern "C" {
+
+size_t hid_descriptor_parse(const uint8_t* descriptor, size_t length, HidField* out_fields, size_t max_fields) {
+    Parser parser;
+    return parse(parser, descriptor, length, out_fields, max_fields);
+}
+
+size_t hid_descriptor_get_report_length(const uint8_t* descriptor, size_t length, HidReportType type, uint8_t report_id) {
+    Parser parser;
+    parse(parser, descriptor, length, nullptr, 0);
+    for (size_t i = 0; i < parser.offset_count; i++) {
+        if (parser.offsets[i].type == type && parser.offsets[i].report_id == report_id) {
+            return (parser.offsets[i].bits + 7) / 8;
+        }
+    }
+    return 0;
 }
 
 bool hid_descriptor_uses_report_ids(const uint8_t* descriptor, size_t length) {

@@ -30,6 +30,7 @@ struct FakeGatt {
     std::vector<uint8_t> written;
     bool writtenWithResponse = true;
     TickType_t writeTimeout = 1;
+    bool notifyFails = false;
 };
 
 error_t fakeRead(void* context, uint16_t handle, uint8_t* data, size_t capacity, size_t* out_length, TickType_t) {
@@ -53,8 +54,14 @@ error_t fakeWrite(void* context, uint16_t handle, const uint8_t* data, size_t le
 }
 
 error_t fakeSetNotify(void* context, uint16_t handle, bool enabled, TickType_t) {
+    auto* gatt = static_cast<FakeGatt*>(context);
+    if (gatt->notifyFails) {
+        return ERROR_TIMEOUT;
+    }
     if (enabled) {
-        static_cast<FakeGatt*>(context)->subscribed.push_back(handle);
+        gatt->subscribed.push_back(handle);
+    } else {
+        std::erase(gatt->subscribed, handle);
     }
     return ERROR_NONE;
 }
@@ -186,13 +193,32 @@ struct HidPeer {
     }
 };
 
+/** Removes the vendor driver when a test ends, also after a failed REQUIRE */
+struct VendorDriverGuard {
+    VendorDriverGuard() { REQUIRE_EQ(driver_construct_add(&vendorDriver), ERROR_NONE); }
+    ~VendorDriverGuard() { driver_remove_destruct(&vendorDriver); }
+};
+
+/** Stops a started peer before its storage goes out of scope */
+struct PeerGuard {
+    Device* device;
+    bool started = false;
+    ~PeerGuard() {
+        if (started) {
+            ble_peer_stop_remove(device);
+        }
+    }
+};
+
 } // namespace
 
 TEST_CASE("hid_over_gatt adds a HID device with the report map and the ids of the peer") {
     vendorLog = {};
-    REQUIRE_EQ(driver_construct_add(&vendorDriver), ERROR_NONE);
+    VendorDriverGuard driverGuard;
     HidPeer peer;
+    PeerGuard peerGuard { &peer.device };
     REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
+    peerGuard.started = true;
     CHECK_EQ(std::string(device_get_driver(&peer.device)->name), "hid_over_gatt");
 
     REQUIRE(vendorLog.device != nullptr);
@@ -222,8 +248,21 @@ TEST_CASE("hid_over_gatt adds a HID device with the report map and the ids of th
         CHECK_EQ(hid_send_report(vendorLog.device, HID_REPORT_FEATURE, 1, leds, sizeof(leds)), ERROR_NOT_FOUND);
     }
 
+    peerGuard.started = false;
     REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
     Device* hid = nullptr;
     CHECK_NE(device_get_by_name("hog_test_peer_hid", &hid), ERROR_NONE);
-    driver_remove_destruct(&vendorDriver);
+    // The link stays up, so the notifications are disabled
+    CHECK(peer.gatt.subscribed.empty());
+}
+
+TEST_CASE("hid_over_gatt refuses a peer when no input report can be subscribed to") {
+    vendorLog = {};
+    VendorDriverGuard driverGuard;
+    HidPeer peer;
+    peer.gatt.notifyFails = true;
+    CHECK_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_RESOURCE);
+    CHECK(vendorLog.device == nullptr);
+    Device* hid = nullptr;
+    CHECK_NE(device_get_by_name("hog_test_peer_hid", &hid), ERROR_NONE);
 }

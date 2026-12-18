@@ -73,10 +73,18 @@ static GattStatus runOp(Start start, TickType_t timeout, GattOp** out) {
     return status;
 }
 
-/** Pairs or encrypts the link, and waits until it's encrypted */
-static bool secureLink(GattClient* client) {
+/**
+ * Pairs or encrypts the link, and waits until it's encrypted.
+ * @param wasEncrypted whether the link was encrypted when the failed procedure started
+ */
+static bool secureLink(GattClient* client, bool wasEncrypted) {
     if (client->encrypted.load()) {
-        return false;
+        // Encrypted while the procedure failed
+        if (wasEncrypted) {
+            return false;
+        }
+        vTaskDelay(client->encryptedSettleTime);
+        return true;
     }
     const GattStatus status = client->api->initiate_security(client->connHandle.load());
     if (status != GattStatus::Ok && status != GattStatus::Busy) {
@@ -97,8 +105,9 @@ static bool secureLink(GattClient* client) {
 /** Runs a procedure, and once more after securing the link when the peer requires it */
 template <typename Start>
 static GattStatus runSecuredOp(GattClient* client, Start start, TickType_t timeout, GattOp** out) {
+    const bool wasEncrypted = client->encrypted.load();
     GattStatus status = runOp(start, timeout, out);
-    if (status == GattStatus::InsufficientSecurity && secureLink(client)) {
+    if (status == GattStatus::InsufficientSecurity && secureLink(client, wasEncrypted)) {
         status = runOp(start, timeout, out);
     }
     return status;

@@ -49,6 +49,9 @@ void bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile);
 
 void bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile);
 
+/** Saves whether a saved peer is connected automatically, and stops waiting for it when not. */
+void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled);
+
 /** Removes the bond with the peer and forgets the saved device. */
 void bluetooth_service_unpair(const BtAddr addr);
 

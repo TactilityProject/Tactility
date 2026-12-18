@@ -316,3 +316,112 @@ TEST_CASE("hid_device_add_start prefers a driver of the vendor over the generic 
     CHECK_EQ(hid_device_stop_remove(&other_hid), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&vendor_driver), ERROR_NONE);
 }
+
+// Keyboard with its LEDs in byte 1 of a 2 byte output report, and a mouse without a wheel
+// that sends its buttons in report 1 and its movement in report 2
+static const uint8_t SPLIT_DESCRIPTOR[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x03,
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x91, 0x01,
+    0x05, 0x08, 0x19, 0x01, 0x29, 0x03, 0x95, 0x03, 0x75, 0x01, 0x91, 0x02,
+    0x95, 0x01, 0x75, 0x0D, 0x91, 0x01,
+    0xC0,
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x01,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x05, 0x81, 0x03,
+    0x85, 0x02, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
+    0xC0,
+};
+
+TEST_CASE("hid_descriptor_get_report_length counts the padding of a report") {
+    CHECK_EQ(hid_descriptor_get_report_length(SPLIT_DESCRIPTOR, sizeof(SPLIT_DESCRIPTOR), HID_REPORT_OUTPUT, 3), 3);
+    CHECK_EQ(hid_descriptor_get_report_length(SPLIT_DESCRIPTOR, sizeof(SPLIT_DESCRIPTOR), HID_REPORT_INPUT, 2), 2);
+    CHECK_EQ(hid_descriptor_get_report_length(SPLIT_DESCRIPTOR, sizeof(SPLIT_DESCRIPTOR), HID_REPORT_FEATURE, 1), 0);
+    CHECK_EQ(hid_descriptor_get_report_length(KEYBOARD_DESCRIPTOR, sizeof(KEYBOARD_DESCRIPTOR), HID_REPORT_OUTPUT, 0), 1);
+}
+
+TEST_CASE("hid_descriptor_parse leaves out fields beyond the offsets of HidField") {
+    // 258 values of 255 bits as padding, then one byte of data
+    static const uint8_t descriptor[] = {
+        0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x75, 0xFF, 0x96, 0x02, 0x01, 0x81, 0x01,
+        0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x15, 0x00, 0x25, 0x65, 0x75, 0x08, 0x95, 0x01, 0x81, 0x00, 0xC0,
+    };
+    HidField fields[4];
+    CHECK_EQ(hid_descriptor_parse(descriptor, sizeof(descriptor), fields, 4), 0);
+}
+
+TEST_CASE("generic HID driver keeps held controls of other reports and sends the whole LED report") {
+    FakeTransport transport;
+    HidDeviceConfig config = {
+        .info = { HID_BUS_USB, 0, 0, 0 },
+        .report_descriptor = SPLIT_DESCRIPTOR,
+        .report_descriptor_length = sizeof(SPLIT_DESCRIPTOR),
+        .transport = &FAKE_TRANSPORT_API,
+        .transport_context = &transport,
+    };
+    Device hid = { .name = "hid_test_split", .config = &config };
+    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+
+    // Num Lock is bit 0 of byte 1
+    CHECK_EQ(transport.sent_count, 1);
+    CHECK_EQ(transport.sent_id, 3);
+    REQUIRE_EQ(transport.sent_length, 3);
+    CHECK_EQ(transport.sent_data[0], 0x00);
+    CHECK_EQ(transport.sent_data[1], 0x01);
+
+    Device* mouse = get_started("hid_test_split_mouse");
+    REQUIRE(mouse != nullptr);
+    const uint8_t left_button[] = { 0x01 };
+    hid_report_input(&hid, 1, left_button, sizeof(left_button));
+    const uint8_t move[] = { 0x04, 0x02 };
+    hid_report_input(&hid, 2, move, sizeof(move));
+    bool pressed = false;
+    CHECK_EQ(mouse_get_button_pressed(mouse, 0, &pressed), ERROR_NONE);
+    CHECK(pressed);
+    const uint8_t no_buttons[] = { 0x00 };
+    hid_report_input(&hid, 1, no_buttons, sizeof(no_buttons));
+    CHECK_EQ(mouse_get_button_pressed(mouse, 0, &pressed), ERROR_NONE);
+    CHECK_FALSE(pressed);
+
+    int32_t wheel = 5;
+    CHECK_EQ(mouse_read_wheel(mouse, &wheel), ERROR_NOT_SUPPORTED);
+    CHECK_EQ(wheel, 0);
+
+    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+}
+
+TEST_CASE("hid_device_stop_remove finishes once a held child is released") {
+    FakeTransport transport;
+    HidDeviceConfig config = {
+        .info = { HID_BUS_USB, 0, 0, 0 },
+        .report_descriptor = KEYBOARD_DESCRIPTOR,
+        .report_descriptor_length = sizeof(KEYBOARD_DESCRIPTOR),
+        .transport = &FAKE_TRANSPORT_API,
+        .transport_context = &transport,
+    };
+    Device hid = { .name = "hid_test_held", .config = &config };
+    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* keyboard = nullptr;
+    REQUIRE_EQ(device_get_by_name("hid_test_held_keyboard", &keyboard), ERROR_NONE);
+
+    CHECK_NE(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK(device_is_ready(&hid));
+    device_put(keyboard);
+    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_FALSE(device_is_constructed(&hid));
+}
+
+static int duplicate_calls = 0;
+
+static void on_duplicate_key(Device*, uint16_t, bool, void*) {
+    duplicate_calls++;
+}
+
+TEST_CASE("hid_consumer_key_callback_remove removes every registration of a callback") {
+    REQUIRE_EQ(hid_consumer_key_callback_add(on_duplicate_key, nullptr), ERROR_NONE);
+    REQUIRE_EQ(hid_consumer_key_callback_add(on_duplicate_key, nullptr), ERROR_NONE);
+    CHECK_EQ(hid_consumer_key_callback_remove(on_duplicate_key, nullptr), ERROR_NONE);
+    duplicate_calls = 0;
+    hid_emit_consumer_key(nullptr, HID_CONSUMER_USAGE_PLAY_PAUSE, true);
+    CHECK_EQ(duplicate_calls, 0);
+}

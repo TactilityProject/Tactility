@@ -120,20 +120,21 @@ void SoundService::onMediaKey(uint16_t usage) {
 bool SoundService::onStart(ServiceContext& serviceContext) {
     mediaKeyThread = std::make_unique<DispatcherThread>("media_keys", 3072);
     mediaKeyThread->start();
-    if (hid_consumer_key_callback_add(&onMediaKeyCallback, this) != ERROR_NONE) {
-        LOG_W(TAG, "Failed to listen to media keys");
-    }
 
     findStreamDevice();
 
     if (streamDevice == nullptr) {
         LOG_W(TAG, "No audio stream device found; service is unavailable");
-        return true;
+    } else {
+        // Reads the settings file
+        sound_apply_settings();
+        audio_stream_set_change_callback(streamDevice, &onDriverChangedCallback, this);
     }
 
-    // Reads the settings file
-    sound_apply_settings();
-    audio_stream_set_change_callback(streamDevice, &onDriverChangedCallback, this);
+    // Media keys use the stream device, so they are handled once it is set up
+    if (hid_consumer_key_callback_add(&onMediaKeyCallback, this) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to listen to media keys");
+    }
 
     return true;
 }

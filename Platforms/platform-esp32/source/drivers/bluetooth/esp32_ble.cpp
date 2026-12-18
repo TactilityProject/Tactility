@@ -391,7 +391,7 @@ static error_t api_scan_start(struct Device* device) {
     }
 
     // Discovery can't run while a connection is being made
-    ble_central_cancel_connect_any();
+    ble_central_cancel_connect_any(false);
     ble_scan_clear_results(device);
     // A new scan is a new name-resolution round.
     ctx->name_res_abort.store(false);
@@ -655,6 +655,8 @@ static void destroy_child_device(struct Device*& child) {
     child = nullptr;
 }
 
+static error_t esp32_ble_stop_device(struct Device* device);
+
 static error_t esp32_ble_start_device(struct Device* device) {
     BleCtx* ctx = new BleCtx();
     ctx->radio_mutex = xSemaphoreCreateMutex();
@@ -719,6 +721,12 @@ static error_t esp32_ble_start_device(struct Device* device) {
     device_set_driver_data(device, ctx);
     ble_radio_attach(ctx);
 
+    const error_t central_error = ble_central_init(device);
+    if (central_error != ERROR_NONE) {
+        esp32_ble_stop_device(device);
+        return central_error;
+    }
+
     // Create child devices for the serial, MIDI and HID device profiles.
     // device_start() on each child will invoke start_device (for serial/midi)
     // which initialises their driver data (BleSppCtx / BleMidiCtx).
@@ -726,7 +734,7 @@ static error_t esp32_ble_start_device(struct Device* device) {
     create_child_device(device, "ble_midi",       &esp32_ble_midi_driver,       ctx->midi_child);
     create_child_device(device, "ble_hid_device", &esp32_ble_hid_device_driver, ctx->hid_device_child);
 
-    return ble_central_init(device);
+    return ERROR_NONE;
 }
 
 static error_t esp32_ble_stop_device(struct Device* device) {
@@ -736,7 +744,6 @@ static error_t esp32_ble_stop_device(struct Device* device) {
     // Destroy child devices before stopping the radio and freeing the context.
     // device_stop() on each child will invoke stop_device (for serial/midi/hid)
     // which frees their driver data.
-    ble_central_deinit();
     destroy_child_device(ctx->hid_device_child);
     destroy_child_device(ctx->midi_child);
     destroy_child_device(ctx->serial_child);
@@ -746,6 +753,8 @@ static error_t esp32_ble_stop_device(struct Device* device) {
         ble_radio_disable(ctx);
         xSemaphoreGive(ctx->radio_mutex);
     }
+    // After the host stopped, as its callbacks use the central state
+    ble_central_deinit();
 
     if (ctx->scan_mutex != nullptr) {
         vSemaphoreDelete(ctx->scan_mutex);

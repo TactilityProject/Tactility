@@ -24,6 +24,7 @@ constexpr size_t KEY_QUEUE_SIZE = 16;
 constexpr size_t LED_REPORT_MAX = 8;
 constexpr uint8_t MOUSE_BUTTON_COUNT = 3;
 constexpr size_t NAME_SIZE = 32;
+constexpr size_t REPORT_ID_COUNT = 256;
 
 constexpr uint16_t KEY_ERROR_UNDEFINED = 0x03;
 constexpr uint16_t KEY_CAPS_LOCK = 0x39;
@@ -48,6 +49,10 @@ struct GenericHid {
     Device* hid = nullptr;
     HidField fields[MAX_FIELDS] = {};
     size_t field_count = 0;
+    // The output report of the keyboard LEDs
+    bool has_led_report = false;
+    uint8_t led_report_id = 0;
+    size_t led_report_length = 0;
 
     Device keyboard = {};
     char keyboard_name[NAME_SIZE] = {};
@@ -56,10 +61,13 @@ struct GenericHid {
     KeyboardKeyData key_queue[KEY_QUEUE_SIZE] = {};
     uint8_t key_head = 0;
     uint8_t key_count = 0;
+    // Keys and modifiers are held per report id, as a device can send them in different reports
     uint16_t pressed_usages[MAX_KEYS] = {};
     // The key published on press, so the release reports the same key when Shift changed in between
     uint32_t pressed_keys[MAX_KEYS] = {};
+    uint8_t pressed_report_ids[MAX_KEYS] = {};
     size_t pressed_count = 0;
+    uint8_t modifiers[REPORT_ID_COUNT] = {};
     bool caps_lock = false;
     bool num_lock = true;
     bool scroll_lock = false;
@@ -71,8 +79,11 @@ struct GenericHid {
     std::atomic<int32_t> mouse_dy {0};
     std::atomic<int32_t> mouse_wheel {0};
     std::atomic<uint8_t> mouse_buttons {0};
+    bool mouse_has_wheel = false;
+    uint8_t mouse_buttons_by_report[REPORT_ID_COUNT] = {};
 
     uint16_t consumer_usages[MAX_CONSUMER_USAGES] = {};
+    uint8_t consumer_report_ids[MAX_CONSUMER_USAGES] = {};
     size_t consumer_count = 0;
 };
 
@@ -127,40 +138,31 @@ void push_key(GenericHid& context, uint32_t key, bool pressed, uint16_t usage, u
 }
 
 void send_leds(GenericHid& context) {
-    for (size_t i = 0; i < context.field_count; i++) {
-        const auto& field = context.fields[i];
-        if (field.type != HID_REPORT_OUTPUT || field.usage_page != HID_PAGE_LED || !is_keyboard_application(field.application)) {
-            continue;
-        }
-        // Every LED field of this report goes into one report
-        uint8_t report[LED_REPORT_MAX] = {};
-        size_t length = 0;
-        for (size_t j = 0; j < context.field_count; j++) {
-            const auto& led = context.fields[j];
-            if (led.type != HID_REPORT_OUTPUT || led.report_id != field.report_id) {
-                continue;
-            }
-            for (uint16_t k = 0; k < led.count; k++) {
-                const uint32_t bit = led.bit_offset + static_cast<uint32_t>(k) * led.bit_size;
-                if (bit / 8 >= LED_REPORT_MAX) {
-                    break;
-                }
-                if (bit / 8 + 1 > length) {
-                    length = bit / 8 + 1;
-                }
-                const uint16_t usage = hid_field_get_usage(&led, k, 0);
-                const bool on = led.usage_page == HID_PAGE_LED && (
-                    (usage == LED_NUM_LOCK && context.num_lock) ||
-                    (usage == LED_CAPS_LOCK && context.caps_lock) ||
-                    (usage == LED_SCROLL_LOCK && context.scroll_lock));
-                if (on && led.bit_size == 1) {
-                    report[bit / 8] |= 1 << (bit % 8);
-                }
-            }
-        }
-        hid_send_report(context.hid, HID_REPORT_OUTPUT, field.report_id, report, length);
+    // A report that doesn't fit isn't sent truncated
+    if (!context.has_led_report || context.led_report_length > LED_REPORT_MAX) {
         return;
     }
+    uint8_t report[LED_REPORT_MAX] = {};
+    for (size_t j = 0; j < context.field_count; j++) {
+        const auto& led = context.fields[j];
+        if (led.type != HID_REPORT_OUTPUT || led.report_id != context.led_report_id || led.usage_page != HID_PAGE_LED || led.bit_size != 1) {
+            continue;
+        }
+        for (uint16_t k = 0; k < led.count; k++) {
+            const uint32_t bit = led.bit_offset + k;
+            if (bit / 8 >= context.led_report_length) {
+                break;
+            }
+            const uint16_t usage = hid_field_get_usage(&led, k, 0);
+            const bool on = (usage == LED_NUM_LOCK && context.num_lock) ||
+                (usage == LED_CAPS_LOCK && context.caps_lock) ||
+                (usage == LED_SCROLL_LOCK && context.scroll_lock);
+            if (on) {
+                report[bit / 8] |= 1 << (bit % 8);
+            }
+        }
+    }
+    hid_send_report(context.hid, HID_REPORT_OUTPUT, context.led_report_id, report, context.led_report_length);
 }
 
 /** @return true when the key toggles a lock instead of typing */
@@ -204,9 +206,17 @@ void handle_keyboard_report(GenericHid& context, uint8_t report_id, const uint8_
     if (!has_keyboard_fields || !context.keyboard_added) {
         return;
     }
+    context.modifiers[report_id] = modifier;
+    modifier = 0;
+    for (uint8_t report_modifier : context.modifiers) {
+        modifier |= report_modifier;
+    }
 
-    // Releases
+    // Releases of the keys of this report
     for (size_t i = 0; i < context.pressed_count; i++) {
+        if (context.pressed_report_ids[i] != report_id) {
+            continue;
+        }
         bool still_pressed = false;
         for (size_t j = 0; j < usage_count; j++) {
             if (usages[j] == context.pressed_usages[i]) {
@@ -219,18 +229,43 @@ void handle_keyboard_report(GenericHid& context, uint8_t report_id, const uint8_
         }
     }
 
-    // Presses
+    // Only the keys that fit in the pressed list are pressed, so each press gets a release
+    size_t room = MAX_KEYS;
+    for (size_t i = 0; i < context.pressed_count; i++) {
+        if (context.pressed_report_ids[i] != report_id) {
+            room--;
+        }
+    }
     uint32_t keys[MAX_KEYS] = {};
+    bool held[MAX_KEYS] = {};
+    bool kept[MAX_KEYS] = {};
+    // Held keys keep their place first
     for (size_t i = 0; i < usage_count; i++) {
-        bool was_pressed = false;
         for (size_t j = 0; j < context.pressed_count; j++) {
-            if (context.pressed_usages[j] == usages[i]) {
+            if (context.pressed_report_ids[j] == report_id && context.pressed_usages[j] == usages[i]) {
                 keys[i] = context.pressed_keys[j];
-                was_pressed = true;
+                held[i] = true;
                 break;
             }
         }
-        if (was_pressed || handle_lock_key(context, usages[i])) {
+        if (!held[i]) {
+            continue;
+        }
+        if (room > 0) {
+            kept[i] = true;
+            room--;
+        } else if (keys[i] != 0) {
+            push_key(context, keys[i], false, usages[i], modifier);
+        }
+    }
+    // Presses
+    for (size_t i = 0; i < usage_count; i++) {
+        if (held[i] || room == 0) {
+            continue;
+        }
+        kept[i] = true;
+        room--;
+        if (handle_lock_key(context, usages[i])) {
             continue;
         }
         keys[i] = keyboard_key_from_hid_usage(modifier, static_cast<uint8_t>(usages[i]), context.caps_lock, context.num_lock);
@@ -239,9 +274,25 @@ void handle_keyboard_report(GenericHid& context, uint8_t report_id, const uint8_
         }
     }
 
-    memcpy(context.pressed_usages, usages, sizeof(usages));
-    memcpy(context.pressed_keys, keys, sizeof(keys));
-    context.pressed_count = usage_count;
+    // The keys of other reports stay held
+    size_t count = 0;
+    for (size_t i = 0; i < context.pressed_count; i++) {
+        if (context.pressed_report_ids[i] != report_id) {
+            context.pressed_usages[count] = context.pressed_usages[i];
+            context.pressed_keys[count] = context.pressed_keys[i];
+            context.pressed_report_ids[count] = context.pressed_report_ids[i];
+            count++;
+        }
+    }
+    for (size_t i = 0; i < usage_count; i++) {
+        if (kept[i]) {
+            context.pressed_usages[count] = usages[i];
+            context.pressed_keys[count] = keys[i];
+            context.pressed_report_ids[count] = report_id;
+            count++;
+        }
+    }
+    context.pressed_count = count;
 }
 
 error_t generic_keyboard_read_key(Device* device, KeyboardKeyData* data) {
@@ -273,6 +324,7 @@ void handle_mouse_report(GenericHid& context, uint8_t report_id, const uint8_t* 
         return;
     }
     bool has_mouse_fields = false;
+    bool has_button_fields = false;
     uint8_t buttons = 0;
     int32_t dx = 0;
     int32_t dy = 0;
@@ -288,6 +340,7 @@ void handle_mouse_report(GenericHid& context, uint8_t report_id, const uint8_t* 
             const int32_t value = hid_field_get_value(&field, data, length, k);
             const uint16_t usage = hid_field_get_usage(&field, k, value);
             if (field.usage_page == HID_PAGE_BUTTON) {
+                has_button_fields = true;
                 if (value != 0 && usage >= 1 && usage <= MOUSE_BUTTON_COUNT) {
                     buttons |= 1 << (usage - 1);
                 }
@@ -304,7 +357,15 @@ void handle_mouse_report(GenericHid& context, uint8_t report_id, const uint8_t* 
     if (!has_mouse_fields) {
         return;
     }
-    context.mouse_buttons.store(buttons);
+    // Buttons of other reports stay held, e.g. while a report of its own moves the mouse
+    if (has_button_fields) {
+        context.mouse_buttons_by_report[report_id] = buttons;
+        uint8_t all_buttons = 0;
+        for (uint8_t report_buttons : context.mouse_buttons_by_report) {
+            all_buttons |= report_buttons;
+        }
+        context.mouse_buttons.store(all_buttons);
+    }
     context.mouse_dx.fetch_add(dx);
     context.mouse_dy.fetch_add(dy);
     context.mouse_wheel.fetch_add(wheel);
@@ -323,7 +384,12 @@ error_t generic_mouse_get_button_pressed(Device* device, uint8_t index, bool* ou
 }
 
 error_t generic_mouse_read_wheel(Device* device, int32_t* out_delta) {
-    *out_delta = get_context(device)->mouse_wheel.exchange(0);
+    auto* context = get_context(device);
+    if (!context->mouse_has_wheel) {
+        *out_delta = 0;
+        return ERROR_NOT_SUPPORTED;
+    }
+    *out_delta = context->mouse_wheel.exchange(0);
     return ERROR_NONE;
 }
 
@@ -365,6 +431,9 @@ void handle_consumer_report(GenericHid& context, uint8_t report_id, const uint8_
     }
 
     for (size_t i = 0; i < context.consumer_count; i++) {
+        if (context.consumer_report_ids[i] != report_id) {
+            continue;
+        }
         bool still_pressed = false;
         for (size_t j = 0; j < usage_count; j++) {
             if (usages[j] == context.consumer_usages[i]) {
@@ -376,20 +445,55 @@ void handle_consumer_report(GenericHid& context, uint8_t report_id, const uint8_
             hid_emit_consumer_key(context.hid, context.consumer_usages[i], false);
         }
     }
+    // Only the usages that fit in the list are pressed, so each press gets a release
+    size_t room = MAX_CONSUMER_USAGES;
+    for (size_t i = 0; i < context.consumer_count; i++) {
+        if (context.consumer_report_ids[i] != report_id) {
+            room--;
+        }
+    }
+    bool held[MAX_CONSUMER_USAGES] = {};
+    bool kept[MAX_CONSUMER_USAGES] = {};
     for (size_t i = 0; i < usage_count; i++) {
-        bool was_pressed = false;
         for (size_t j = 0; j < context.consumer_count; j++) {
-            if (context.consumer_usages[j] == usages[i]) {
-                was_pressed = true;
+            if (context.consumer_report_ids[j] == report_id && context.consumer_usages[j] == usages[i]) {
+                held[i] = true;
                 break;
             }
         }
-        if (!was_pressed) {
+        if (!held[i]) {
+            continue;
+        }
+        if (room > 0) {
+            kept[i] = true;
+            room--;
+        } else {
+            hid_emit_consumer_key(context.hid, usages[i], false);
+        }
+    }
+    for (size_t i = 0; i < usage_count; i++) {
+        if (!held[i] && room > 0) {
+            kept[i] = true;
+            room--;
             hid_emit_consumer_key(context.hid, usages[i], true);
         }
     }
-    memcpy(context.consumer_usages, usages, sizeof(usages));
-    context.consumer_count = usage_count;
+    size_t count = 0;
+    for (size_t i = 0; i < context.consumer_count; i++) {
+        if (context.consumer_report_ids[i] != report_id) {
+            context.consumer_usages[count] = context.consumer_usages[i];
+            context.consumer_report_ids[count] = context.consumer_report_ids[i];
+            count++;
+        }
+    }
+    for (size_t i = 0; i < usage_count; i++) {
+        if (kept[i]) {
+            context.consumer_usages[count] = usages[i];
+            context.consumer_report_ids[count] = report_id;
+            count++;
+        }
+    }
+    context.consumer_count = count;
 }
 
 // endregion
@@ -421,11 +525,18 @@ error_t add_child(GenericHid& context, Device& child, char* name, const char* su
     return error;
 }
 
-void remove_child(Device& child, bool& added) {
-    if (added) {
-        hid_device_stop_remove(&child);
-        added = false;
+/** Keeps the child when a reference to it is held, so it can be removed again later */
+error_t remove_child(Device& child, bool& added) {
+    if (!added) {
+        return ERROR_NONE;
     }
+    const error_t error = hid_device_stop_remove(&child);
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Failed to remove %s: %s", child.name, error_to_string(error));
+        return error;
+    }
+    added = false;
+    return ERROR_NONE;
 }
 
 // endregion
@@ -468,8 +579,18 @@ static error_t start_device(Device* device) {
     bool has_keyboard = false;
     bool has_mouse = false;
     for (size_t i = 0; i < context->field_count; i++) {
-        has_keyboard |= is_keyboard_field(context->fields[i]);
-        has_mouse |= is_mouse_field(context->fields[i]);
+        const auto& field = context->fields[i];
+        has_keyboard |= is_keyboard_field(field);
+        has_mouse |= is_mouse_field(field);
+        if (is_mouse_field(field) && (field.flags & HID_FIELD_FLAG_RELATIVE) != 0 && field.usage_page == HID_PAGE_GENERIC_DESKTOP &&
+            field.usage_min <= HID_USAGE_GENERIC_DESKTOP_WHEEL && field.usage_max >= HID_USAGE_GENERIC_DESKTOP_WHEEL) {
+            context->mouse_has_wheel = true;
+        }
+        if (!context->has_led_report && field.type == HID_REPORT_OUTPUT && field.usage_page == HID_PAGE_LED && is_keyboard_application(field.application)) {
+            context->has_led_report = true;
+            context->led_report_id = field.report_id;
+            context->led_report_length = hid_descriptor_get_report_length(descriptor, descriptor_length, HID_REPORT_OUTPUT, field.report_id);
+        }
     }
 
     device_set_driver_data(device, context);
@@ -485,8 +606,12 @@ static error_t start_device(Device* device) {
 
 static error_t stop_device(Device* device) {
     auto* context = get_context(device);
-    remove_child(context->keyboard, context->keyboard_added);
-    remove_child(context->mouse, context->mouse_added);
+    // The children live in the context, which stays until no references to them are held
+    const error_t keyboard_error = remove_child(context->keyboard, context->keyboard_added);
+    const error_t mouse_error = remove_child(context->mouse, context->mouse_added);
+    if (keyboard_error != ERROR_NONE || mouse_error != ERROR_NONE) {
+        return ERROR_RESOURCE_BUSY;
+    }
     // Media keys held while the device goes away would stay pressed
     for (size_t i = 0; i < context->consumer_count; i++) {
         hid_emit_consumer_key(context->hid, context->consumer_usages[i], false);

@@ -375,6 +375,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(hid_consumer_key_callback_remove),
     DEFINE_MODULE_SYMBOL(hid_emit_consumer_key),
     DEFINE_MODULE_SYMBOL(hid_descriptor_parse),
+    DEFINE_MODULE_SYMBOL(hid_descriptor_get_report_length),
     DEFINE_MODULE_SYMBOL(hid_descriptor_uses_report_ids),
     DEFINE_MODULE_SYMBOL(hid_field_get_value),
     DEFINE_MODULE_SYMBOL(hid_field_get_usage),

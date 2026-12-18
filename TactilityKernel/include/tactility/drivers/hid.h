@@ -112,6 +112,7 @@ error_t hid_device_add_start(struct Device* device, struct Device* parent);
 
 /**
  * @brief Stops, removes and destructs a device that was created with hid_device_add_start().
+ * @retval ERROR_RESOURCE_BUSY the device is removed, but a reference to it is held: call again after it was released
  */
 error_t hid_device_stop_remove(struct Device* device);
 
@@ -158,7 +159,7 @@ typedef void (*HidConsumerKeyCallback)(struct Device* device, uint16_t usage, bo
 error_t hid_consumer_key_callback_add(HidConsumerKeyCallback callback, void* context);
 
 /**
- * @brief Removes a callback. It isn't called anymore once this returns.
+ * @brief Removes a callback, also when it was added more than once. It isn't called anymore once this returns.
  * @retval ERROR_NOT_FOUND the callback wasn't added with this context
  */
 error_t hid_consumer_key_callback_remove(HidConsumerKeyCallback callback, void* context);
@@ -203,6 +204,8 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
  * A Variable item with a list of usages is split into one field per usage (e.g. X, Y and Wheel).
  * A Variable item with a usage range stays one field: value i has usage usage_min + i (e.g. buttons).
  * An Array item stays one field: each value selects a usage of usage_min..usage_max (e.g. keys).
+ * An Array item with a list of usages is read as the range from the first to the last usage of the list.
+ * Fields that start at a bit offset beyond 65535 are left out.
  */
 struct HidField {
     enum HidReportType type;
@@ -228,6 +231,11 @@ struct HidField {
  * @return the number of fields in the descriptor, which can be more than @a max_fields
  */
 size_t hid_descriptor_parse(const uint8_t* descriptor, size_t length, struct HidField* out_fields, size_t max_fields);
+
+/**
+ * @return the length in bytes of a report, padding included and without its report id, or 0 when the descriptor has no such report
+ */
+size_t hid_descriptor_get_report_length(const uint8_t* descriptor, size_t length, enum HidReportType type, uint8_t report_id);
 
 /**
  * @return true when the descriptor declares report ids, so every report starts with its id

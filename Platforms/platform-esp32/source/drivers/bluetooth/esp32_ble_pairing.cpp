@@ -114,29 +114,39 @@ error_t ble_pairing_respond(struct Device* device, const BtAddr addr, bool accep
     if (ctx->radio_state.load() != BT_RADIO_STATE_ON) {
         return ERROR_INVALID_STATE;
     }
-    if (accept && passkey >= PASSKEY_LIMIT) {
-        return ERROR_INVALID_ARGUMENT;
-    }
     mutex_lock(&ctx->pairing_mutex);
-    BlePendingPairing found = {};
-    found.conn_handle = BLE_HS_CONN_HANDLE_NONE;
-    for (auto& pending : ctx->pending_pairings) {
-        if (pending.conn_handle != BLE_HS_CONN_HANDLE_NONE && memcmp(pending.addr, addr, BT_ADDR_LEN) == 0) {
-            found = pending;
-            pending.conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    BlePendingPairing* pending = nullptr;
+    for (auto& candidate : ctx->pending_pairings) {
+        if (candidate.conn_handle != BLE_HS_CONN_HANDLE_NONE && memcmp(candidate.addr, addr, BT_ADDR_LEN) == 0) {
+            pending = &candidate;
             break;
         }
     }
-    mutex_unlock(&ctx->pairing_mutex);
-    if (found.conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+    if (pending == nullptr) {
+        mutex_unlock(&ctx->pairing_mutex);
         return ERROR_NOT_FOUND;
     }
+    // The request stays pending, so a wrong passkey can be entered again
+    if (pending->action == BLE_SM_IOACT_INPUT && accept && passkey >= PASSKEY_LIMIT) {
+        mutex_unlock(&ctx->pairing_mutex);
+        return ERROR_INVALID_ARGUMENT;
+    }
+    const BlePendingPairing found = *pending;
 
     if (found.action == BLE_SM_IOACT_INPUT && !accept) {
         // A passkey entry can't be declined, so the pairing ends with the link
-        ble_gap_terminate(found.conn_handle, BLE_ERR_AUTH_FAIL);
+        const int rc = ble_gap_terminate(found.conn_handle, BLE_ERR_AUTH_FAIL);
+        if (rc != 0 && rc != BLE_HS_ENOTCONN) {
+            mutex_unlock(&ctx->pairing_mutex);
+            return ERROR_RESOURCE;
+        }
+        pending->conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        mutex_unlock(&ctx->pairing_mutex);
         return ERROR_NONE;
     }
+    pending->conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    mutex_unlock(&ctx->pairing_mutex);
+
     ble_sm_io io = {};
     io.action = found.action;
     if (found.action == BLE_SM_IOACT_NUMCMP) {

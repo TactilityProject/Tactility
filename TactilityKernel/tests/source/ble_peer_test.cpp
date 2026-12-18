@@ -216,6 +216,7 @@ TEST_CASE("ble_uuid_parse rejects text that is not a UUID") {
     CHECK_FALSE(ble_uuid_parse("180g", &uuid));
     CHECK_FALSE(ble_uuid_parse("6e400001b5a3-f393-e0a9-e50e24dcca9e0", &uuid));
     CHECK_FALSE(ble_uuid_parse("6e400001-b5a3-f393-e0a9-e50e24dcca9", &uuid));
+    CHECK_FALSE(ble_uuid_parse("0000180d----00001000800000805f9b34fb", &uuid));
 }
 
 TEST_CASE("ble_peer_add_start binds the driver of a service and passes notifications") {

@@ -118,7 +118,9 @@ bool ble_identity_apply_pending(struct Device* device) {
     }
 
     // Waiting for bonded peripherals is not a connection, end it so it does not hold the identity
-    ble_central_cancel_connect_any();
+    ble_central_cancel_connect_any(true);
+    // No connection may start between the check below and the switch of the bond set
+    const bool admission_paused = ble_central_pause_admission();
     xSemaphoreTake(ctx->gap_mutex, portMAX_DELAY);
 
     // A background scan is not a profile, abort it so it does not hold the GAP or the identity.
@@ -126,13 +128,14 @@ bool ble_identity_apply_pending(struct Device* device) {
 
     // The bond set and the address only change while nothing is connected or active. A live
     // link was authenticated against the old set, and an active profile owns the identity.
-    const bool idle = !ble_gap_adv_active() && !ble_gap_disc_active() && !ble_gap_conn_active() &&
+    const bool idle = admission_paused && !ble_gap_adv_active() && !ble_gap_disc_active() && !ble_gap_conn_active() &&
                       ctx->conn_count.load() == 0 &&
                       ctx->name_res_conn_handle.load() == BLE_HS_CONN_HANDLE_NONE &&
                       !ctx->spp_active.load() && !ctx->midi_active.load() && !ctx->hid_active.load() &&
                       !ble_central_is_active(device);
     if (!idle) {
         xSemaphoreGive(ctx->gap_mutex);
+        ble_central_resume_admission();
         xSemaphoreGive(ctx->radio_mutex);
         LOG_I(TAG, "identity: radio busy, '%s' joins the current identity '%s'",
               pending, ctx->identity_resolved);
@@ -141,6 +144,7 @@ bool ble_identity_apply_pending(struct Device* device) {
 
     if (!ble_identity_bond_slot_activate(pending_hash)) {
         xSemaphoreGive(ctx->gap_mutex);
+        ble_central_resume_admission();
         xSemaphoreGive(ctx->radio_mutex);
         LOG_W(TAG, "identity: could not activate the bond set of '%s'; staying on '%s'",
               pending, ctx->identity_resolved);
@@ -156,6 +160,7 @@ bool ble_identity_apply_pending(struct Device* device) {
     apply_identity_own_addr(ctx);
 
     xSemaphoreGive(ctx->gap_mutex);
+    ble_central_resume_admission();
     xSemaphoreGive(ctx->radio_mutex);
     LOG_I(TAG, "identity switched to '%s' (%08lx) on the running radio",
           ctx->identity_resolved, (unsigned long)pending_hash);
@@ -164,7 +169,7 @@ bool ble_identity_apply_pending(struct Device* device) {
 
 bool ble_prepare_profile_start(struct Device* device) {
     BleCtx* ctx = ble_get_ctx(device);
-    ble_central_cancel_connect_any();
+    ble_central_cancel_connect_any(true);
     // Name resolution keeps opening central connections to read peer names.
     ble_scan_abort(device);
 
@@ -217,8 +222,10 @@ static void on_sync() {
     ble_spp_init_gatt_handles(ctx->serial_child);
     ble_midi_init_gatt_handles(ctx->midi_child);
 
+    // A connection starts the worker when this fails
     ble_central_start_worker();
     ctx->radio_state.store(BT_RADIO_STATE_ON);
+    ble_central_open_admission();
     struct BtEvent e = {};
     e.type = BT_EVENT_RADIO_STATE_CHANGED;
     e.radio_state = BT_RADIO_STATE_ON;
@@ -494,6 +501,8 @@ void ble_radio_disable(BleCtx* ctx) {
     }
 
     ctx->radio_state.store(BT_RADIO_STATE_OFF_PENDING);
+    // Connections that are being started finish before the host stops
+    ble_central_close_admission();
     {
         struct BtEvent e = {};
         e.type = BT_EVENT_RADIO_STATE_CHANGED;

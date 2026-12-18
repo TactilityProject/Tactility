@@ -119,3 +119,36 @@ TEST_CASE("lvgl mouse sends Escape once per click of the secondary button") {
     CHECK_EQ(receivedKeys[0], (uint32_t)LV_KEY_ESC);
     CHECK_EQ(receivedKeys[1], (uint32_t)LV_KEY_ESC);
 }
+
+namespace {
+
+lv_obj_t* secondButton = nullptr;
+int secondButtonKeys = 0;
+
+void focusNext(lv_event_t* event) {
+    receivedKeys.push_back(lv_event_get_key(event));
+    lv_group_focus_obj(secondButton);
+}
+
+void countKey(lv_event_t*) {
+    secondButtonKeys++;
+}
+
+}
+
+TEST_CASE("lvgl mouse sends each wheel step to the widget that is focused then") {
+    Fixture fixture;
+    lv_obj_t* first = lv_group_get_focused(fixture.group);
+    REQUIRE(first != nullptr);
+    lv_obj_remove_event_cb(first, onKey);
+    lv_obj_add_event_cb(first, focusNext, LV_EVENT_KEY, nullptr);
+    secondButton = lv_button_create(lv_screen_active());
+    secondButtonKeys = 0;
+    lv_group_add_obj(fixture.group, secondButton);
+    lv_obj_add_event_cb(secondButton, countKey, LV_EVENT_KEY, nullptr);
+
+    fakeMouse.wheel = -2;
+    lv_indev_read(fixture.indev);
+    CHECK_EQ(receivedKeys.size(), 1);
+    CHECK_EQ(secondButtonKeys, 1);
+}

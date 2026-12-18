@@ -111,8 +111,11 @@ static void parse_advertisement(const struct ble_hs_adv_fields& fields, BtPeerRe
     }
 }
 
-/** Adds what a scan response or a later advertisement adds to a known peer */
-static void merge_advertisement(BtPeerRecord& existing, const BtPeerRecord& record) {
+/**
+ * Adds what a scan response or a later advertisement adds to a known peer.
+ * @param appearance_present whether the packet has an appearance, which can be 0
+ */
+static void merge_advertisement(BtPeerRecord& existing, const BtPeerRecord& record, bool appearance_present) {
     if (record.name[0] != '\0') {
         memcpy(existing.name, record.name, BT_NAME_MAX + 1);
     }
@@ -120,7 +123,7 @@ static void merge_advertisement(BtPeerRecord& existing, const BtPeerRecord& reco
     for (uint8_t i = 0; i < record.service_uuid_count; ++i) {
         add_service_uuid(existing, record.service_uuids[i]);
     }
-    if (record.appearance != 0) {
+    if (appearance_present) {
         existing.appearance = record.appearance;
     }
     if (record.has_manufacturer_data) {
@@ -145,7 +148,9 @@ int ble_gap_disc_event_handler(struct ble_gap_event* event, void* arg) {
             record.connected = false;
 
             struct ble_hs_adv_fields fields;
+            bool appearance_present = false;
             if (ble_hs_adv_parse_fields(&fields, disc.data, disc.length_data) == 0) {
+                appearance_present = fields.appearance_is_present;
                 if (fields.name != nullptr && fields.name_len > 0) {
                     size_t copy_len = std::min<size_t>(fields.name_len, BT_NAME_MAX);
                     memcpy(record.name, fields.name, copy_len);
@@ -158,8 +163,9 @@ int ble_gap_disc_event_handler(struct ble_gap_event* event, void* arg) {
                 xSemaphoreTake(ctx->scan_mutex, portMAX_DELAY);
                 bool found = false;
                 for (size_t i = 0; i < ctx->scan_count; ++i) {
-                    if (memcmp(ctx->scan_results[i].addr, record.addr, BT_ADDR_LEN) == 0) {
-                        merge_advertisement(ctx->scan_results[i], record);
+                    if (ctx->scan_results[i].addr_type == record.addr_type &&
+                        memcmp(ctx->scan_results[i].addr, record.addr, BT_ADDR_LEN) == 0) {
+                        merge_advertisement(ctx->scan_results[i], record, appearance_present);
                         // Subscribers get the whole record, not only this packet
                         record = ctx->scan_results[i];
                         found = true;

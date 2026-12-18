@@ -25,10 +25,11 @@ struct Context {
     uint32_t requestBit = 0;
     std::atomic<int> radioRequest = -1;
 
-    // The pairing that a dialog asks about. Guarded by mutex, answered on the app task.
+    // The pairing that the open dialog asks about. Guarded by mutex, answered on the app task.
     uint32_t pairBit = 0;
+    // Set while a dialog waits for an answer, until the app task sent it
+    bool pairPromptOpen = false;
     BtAddr pairAddr {};
-    BtPairAction pairAction = BT_PAIR_ACTION_DISPLAY_PASSKEY;
     bool pairAnswered = false;
     bool pairAccepted = false;
     uint32_t pairPasskey = 0;

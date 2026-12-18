@@ -154,32 +154,54 @@ static void answerPairing(Context* ctx, bool accepted, uint32_t passkey) {
     task_event_group_signal(ctx->eventGroup, ctx->pairBit);
 }
 
+static void rejectPairing(Context* ctx, const BtAddr addr) {
+    if (ctx->btDevice != nullptr && bluetooth_pair_respond(ctx->btDevice, addr, false, 0) != ERROR_NONE) {
+        LOG_W(TAG, "Pairing rejection not accepted");
+    }
+}
+
+/** Runs on the app task */
 static void onPairRequest(Context* ctx, const BtPairRequestData& request) {
     const auto name = getPeerName(ctx, request.addr);
     const auto passkey = tt::string::format("%06lu", static_cast<unsigned long>(request.passkey));
-    ctx->lock();
-    memcpy(ctx->pairAddr, request.addr, BT_ADDR_LEN);
-    ctx->pairAction = request.action;
-    ctx->pairAnswered = false;
-    ctx->unlock();
 
-    switch (request.action) {
-        case BT_PAIR_ACTION_DISPLAY_PASSKEY:
-            dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Type {} on {}"), { passkey, name }));
-            break;
-        case BT_PAIR_ACTION_CONFIRM_PASSKEY:
-            dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Does {} show {}?"), { name, passkey }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
-                answerPairing(static_cast<Context*>(userData), button == 0, 0);
-            }, ctx);
-            break;
-        case BT_PAIR_ACTION_ENTER_PASSKEY:
-            dialog::input(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Enter the passkey that {} shows"), { name }), "", [](bool confirmed, const char* text, void* userData) {
-                char* end = nullptr;
-                const unsigned long passkey = confirmed && text != nullptr ? strtoul(text, &end, 10) : 0;
-                const bool valid = confirmed && end != text && *end == '\0' && passkey < 1000000;
-                answerPairing(static_cast<Context*>(userData), valid, static_cast<uint32_t>(passkey));
-            }, ctx);
-            break;
+    if (request.action == BT_PAIR_ACTION_DISPLAY_PASSKEY) {
+        dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Type {} on {}"), { passkey, name }));
+        return;
+    }
+
+    // An answer belongs to the request that its dialog shows, so a request that can't be shown is rejected
+    ctx->lock();
+    const bool busy = ctx->pairPromptOpen;
+    if (!busy) {
+        ctx->pairPromptOpen = true;
+        memcpy(ctx->pairAddr, request.addr, BT_ADDR_LEN);
+        ctx->pairAnswered = false;
+    }
+    ctx->unlock();
+    if (busy) {
+        rejectPairing(ctx, request.addr);
+        return;
+    }
+
+    error_t error;
+    if (request.action == BT_PAIR_ACTION_CONFIRM_PASSKEY) {
+        error = dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Does {} show {}?"), { name, passkey }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
+            answerPairing(static_cast<Context*>(userData), button == 0, 0);
+        }, ctx);
+    } else {
+        error = dialog::input(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Enter the passkey that {} shows"), { name }), "", [](bool confirmed, const char* text, void* userData) {
+            char* end = nullptr;
+            const unsigned long passkey = confirmed && text != nullptr ? strtoul(text, &end, 10) : 0;
+            const bool valid = confirmed && end != text && *end == '\0' && passkey < 1000000;
+            answerPairing(static_cast<Context*>(userData), valid, static_cast<uint32_t>(passkey));
+        }, ctx);
+    }
+    if (error != ERROR_NONE) {
+        ctx->lock();
+        ctx->pairPromptOpen = false;
+        ctx->unlock();
+        rejectPairing(ctx, request.addr);
     }
 }
 
@@ -192,6 +214,9 @@ static void respondToPairing(Context* ctx) {
     const bool accepted = ctx->pairAccepted;
     const uint32_t passkey = ctx->pairPasskey;
     ctx->pairAnswered = false;
+    if (answered) {
+        ctx->pairPromptOpen = false;
+    }
     ctx->unlock();
     if (answered && ctx->btDevice != nullptr && bluetooth_pair_respond(ctx->btDevice, addr, accepted, passkey) != ERROR_NONE) {
         LOG_W(TAG, "Pairing answer not accepted");

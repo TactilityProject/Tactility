@@ -373,12 +373,14 @@ struct BluetoothApi {
 
     /**
      * Connect to whichever of these bonded peers advertises first, without a scan.
-     * Stays pending until one connects. A scan, host_connect() or another call ends it.
+     * Stays pending until one connects. A scan, host_connect() or another call ends it, so a
+     * call with a count of 0 only ends the pending one.
      * NULL when not supported.
      * @param[in] device the bluetooth device
-     * @param[in] addrs the peer addresses
+     * @param[in] addrs the peer addresses, NULL when count is 0
      * @param[in] count the number of addresses
      * @retval ERROR_RESOURCE_BUSY another connection is being made
+     * @retval ERROR_NOT_FOUND no peer to wait for, or a peer that isn't bonded and needs a scan
      */
     error_t (*host_connect_any)(struct Device* device, const BtAddr* addrs, size_t count);
 

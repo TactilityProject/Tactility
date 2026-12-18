@@ -74,6 +74,8 @@ struct BluetoothService {
     TickType_t next_auto_scan_tick = 0;
     // The driver waits for saved peripherals to advertise, which a scan would cancel
     bool connect_any_pending = false;
+    // An auto-connect setting changed, so the peripherals that are waited for change too
+    std::atomic<bool> auto_connect_changed { false };
 };
 
 static BluetoothService* service = nullptr;
@@ -232,13 +234,19 @@ static bool connect_saved_central_peers(BluetoothService* data) {
     }
     mutex_unlock(&data->mutex);
     if (addrs.empty()) {
+        if (data->connect_any_pending) {
+            // Ends the wait for peripherals that shouldn't be connected anymore
+            bluetooth_host_connect_any(data->device, nullptr, 0);
+            data->connect_any_pending = false;
+        }
         return true;
     }
     const size_t count = addrs.size() / BT_ADDR_LEN;
+    // Replaces a wait that is pending
     const error_t error = bluetooth_host_connect_any(data->device, reinterpret_cast<const BtAddr*>(addrs.data()), count);
+    data->connect_any_pending = error == ERROR_NONE;
     if (error == ERROR_NONE) {
         LOG_I(TAG, "Waiting for %u saved peripherals", (unsigned)count);
-        data->connect_any_pending = true;
         return true;
     }
     // Busy: a scan or connection runs, and its end tries again
@@ -341,6 +349,12 @@ static void save_connected_peer(BluetoothService* data, const BtProfileStateData
 }
 
 static void on_profile_state_changed(BluetoothService* data, const BtProfileStateData& state) {
+    static const BtAddr NO_ADDR = {};
+    if (state.profile == BT_PROFILE_CENTRAL && state.state == BT_PROFILE_STATE_IDLE && addr_equals(state.addr, NO_ADDR)) {
+        // The driver stopped waiting for saved peripherals without a connection. The auto-scan finds them now.
+        data->connect_any_pending = false;
+        return;
+    }
     if (state.profile == BT_PROFILE_CENTRAL) {
         mutex_lock(&data->mutex);
         auto& peers = data->connected_peers;
@@ -463,6 +477,10 @@ static int32_t thread_main(void* context) {
         BtEvent event {};
         while (data->event_subscribed && bluetooth_event_poll(&data->event_sub, &event) == ERROR_NONE) {
             on_bluetooth_event(data, event);
+        }
+
+        if (data->auto_connect_changed.exchange(false) && data->connect_any_pending && !bluetooth_is_peripheral_active(data->device)) {
+            connect_saved_central_peers(data);
         }
 
         if (data->auto_scan_pending && static_cast<int32_t>(get_ticks() - data->next_auto_scan_tick) >= 0) {
@@ -761,6 +779,24 @@ static void queue_save_auto_start(BtProfileId profile, bool enabled) {
     }
 }
 
+struct AutoConnectJob {
+    BtAddr addr;
+    bool enabled;
+};
+
+/** File operation: it runs on the file operations task, which frees the job */
+static void save_auto_connect_in_background(void* context) {
+    auto* job = static_cast<AutoConnectJob*>(context);
+    BluetoothPairedDevice device;
+    if (bluetooth_paired_device_load(job->addr, &device) == ERROR_NONE) {
+        device.auto_connect = job->enabled;
+        if (bluetooth_paired_device_save(&device) != ERROR_NONE) {
+            LOG_E(TAG, "Failed to save the auto-connect setting");
+        }
+    }
+    delete job;
+}
+
 struct RemovePairedJob {
     BtAddr addr;
 };
@@ -951,6 +987,28 @@ void bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile) {
                 device_put(midi);
             }
             break;
+    }
+}
+
+void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled) {
+    auto* job = new (::std::nothrow) AutoConnectJob {};
+    if (job != nullptr) {
+        memcpy(job->addr, addr, BT_ADDR_LEN);
+        job->enabled = enabled;
+    }
+    if (job == nullptr || file_ops_queue(save_auto_connect_in_background, job, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue saving the auto-connect setting");
+        delete job;
+        return;
+    }
+    if (service != nullptr) {
+        // The thread reads the saved devices after the save, which runs on the same task
+        service->auto_connect_changed.store(true);
+        mutex_lock(&service->thread_mutex);
+        if (service->thread_active) {
+            task_event_group_signal(&service->event_group, service->stop_bit);
+        }
+        mutex_unlock(&service->thread_mutex);
     }
 }
 

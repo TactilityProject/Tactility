@@ -22,6 +22,8 @@ struct FakeStack {
     int insecureReads = 0;
     bool alwaysInsecure = false;
     bool securityFails = false;
+    // The link gets encrypted while the read fails for lack of security
+    bool encryptDuringRead = false;
     bool hang = false;
     GattOp* hungOp = nullptr;
 
@@ -70,6 +72,7 @@ GattStatus fakeRead(uint16_t, uint16_t handle, GattOp* op) {
     fake->reads++;
     if (fake->alwaysInsecure || (!fake->client->encrypted.load() && fake->insecureReads > 0)) {
         if (fake->insecureReads > 0) fake->insecureReads--;
+        if (fake->encryptDuringRead) fake->client->encrypted.store(true);
         return complete(op, GattStatus::InsufficientSecurity);
     }
     auto value = fake->values.find(handle);
@@ -239,6 +242,18 @@ TEST_CASE("The transport reads after securing the link when the peer requires it
     CHECK_EQ(value[1], 72);
     CHECK_EQ(fixture.stack.reads, 2);
     CHECK_EQ(fixture.stack.securityInitiations, 1);
+}
+
+TEST_CASE("The transport reads again when the link got encrypted while the read failed") {
+    Fixture fixture;
+    fixture.stack.insecureReads = 1;
+    fixture.stack.encryptDuringRead = true;
+
+    uint8_t value[4];
+    size_t length = 0;
+    REQUIRE_EQ(GATT_CLIENT_TRANSPORT.read(&fixture.client, 3, value, sizeof(value), &length, pdMS_TO_TICKS(100)), ERROR_NONE);
+    CHECK_EQ(fixture.stack.reads, 2);
+    CHECK_EQ(fixture.stack.securityInitiations, 0);
 }
 
 TEST_CASE("The transport gives up when the link can't be secured") {

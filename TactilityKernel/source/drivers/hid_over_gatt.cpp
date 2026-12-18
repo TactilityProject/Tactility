@@ -38,6 +38,7 @@ struct Report {
     uint8_t id;
     // From the Report Reference descriptor, 0 when it has none
     uint8_t type;
+    bool subscribed;
 
     bool isInput() const {
         return type == HID_REPORT_INPUT || (type == 0 && (properties & BLE_GATT_PROPERTY_NOTIFY) != 0);
@@ -99,7 +100,7 @@ void read_reports(HidOverGatt& context, const BleGattService& service) {
             continue;
         }
         Report& report = context.reports[context.report_count++];
-        report = { characteristic.handle, characteristic.properties, 0, 0 };
+        report = { characteristic.handle, characteristic.properties, 0, 0, false };
         const BleGattDescriptor* reference = ble_gatt_characteristic_find_descriptor(&characteristic, &reference_uuid);
         if (reference == nullptr) {
             continue;
@@ -115,14 +116,35 @@ void read_reports(HidOverGatt& context, const BleGattService& service) {
     }
 }
 
-void subscribe_input_reports(HidOverGatt& context) {
+/** @return false when the peer has input reports and none of them could be subscribed to */
+bool subscribe_input_reports(HidOverGatt& context) {
+    size_t input_count = 0;
+    size_t subscribed_count = 0;
     for (size_t i = 0; i < context.report_count; i++) {
-        const Report& report = context.reports[i];
+        Report& report = context.reports[i];
         if (!report.isInput() || (report.properties & BLE_GATT_PROPERTY_NOTIFY) == 0) {
             continue;
         }
-        if (ble_peer_set_notify(context.peer, report.handle, true, GATT_TIMEOUT) != ERROR_NONE) {
+        input_count++;
+        if (ble_peer_set_notify(context.peer, report.handle, true, GATT_TIMEOUT) == ERROR_NONE) {
+            report.subscribed = true;
+            subscribed_count++;
+        } else {
             LOG_W(TAG, "Failed to subscribe to report %u", report.id);
+        }
+    }
+    return input_count == 0 || subscribed_count > 0;
+}
+
+/** Disables the notifications of a peer that stays connected */
+void unsubscribe_input_reports(HidOverGatt& context) {
+    if (!ble_peer_is_connected(context.peer)) {
+        return;
+    }
+    for (size_t i = 0; i < context.report_count; i++) {
+        Report& report = context.reports[i];
+        if (report.subscribed && ble_peer_set_notify(context.peer, report.handle, false, GATT_TIMEOUT) == ERROR_NONE) {
+            report.subscribed = false;
         }
     }
 }
@@ -184,7 +206,10 @@ static error_t start_device(Device* device) {
 
     context->config.info = { HID_BUS_BLUETOOTH, 0, 0, 0 };
     read_pnp_id(device, context->config.info);
-    subscribe_input_reports(*context);
+    if (!subscribe_input_reports(*context)) {
+        tt::deleteObject(context);
+        return ERROR_RESOURCE;
+    }
 
     snprintf(context->name, sizeof(context->name), "%s_hid", device->name);
     context->config.report_descriptor = context->report_map_length > 0 ? context->report_map : nullptr;
@@ -198,6 +223,7 @@ static error_t start_device(Device* device) {
     const error_t error = hid_device_add_start(&context->hid, device);
     if (error != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
+        unsubscribe_input_reports(*context);
         tt::deleteObject(context);
         return error;
     }
@@ -206,7 +232,12 @@ static error_t start_device(Device* device) {
 
 static error_t stop_device(Device* device) {
     auto* context = get_context(device);
-    hid_device_stop_remove(&context->hid);
+    // The HID device lives in the context, so it stays while a reference to it remains
+    const error_t error = hid_device_stop_remove(&context->hid);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    unsubscribe_input_reports(*context);
     device_set_driver_data(device, nullptr);
     tt::deleteObject(context);
     return ERROR_NONE;

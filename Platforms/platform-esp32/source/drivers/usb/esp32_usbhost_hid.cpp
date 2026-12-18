@@ -31,6 +31,17 @@ constexpr auto OUTPUT_POLL_MS         = 100;
 constexpr size_t MAX_INTERFACES       = 4;
 constexpr size_t MAX_REPORT_SIZE      = 64;
 constexpr size_t NAME_SIZE            = 12;
+// A reference to a HID device is held for a short time, e.g. by an app that reads it
+constexpr auto REMOVE_RETRY_COUNT     = 50;
+constexpr auto REMOVE_RETRY_MS        = 100;
+
+// The boot protocol report of a mouse: 3 buttons, X and Y
+constexpr uint8_t BOOT_MOUSE_DESCRIPTOR[] = {
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03,
+    0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
+    0xC0, 0xC0,
+};
 
 typedef struct {
     hid_host_device_handle_t handle;
@@ -50,6 +61,7 @@ struct UsbHidInterface {
     bool usesReportIds = false;
     // Set while the device is started, guarded by UsbHidContext::interfaceMutex
     bool active = false;
+    error_t removeError = ERROR_NONE;
 
     // An output report waiting for the proc task, because a control transfer must not be sent from the event callback
     Mutex outputMutex = {};
@@ -140,7 +152,12 @@ static void add_on_worker(void* context) {
 
 static void remove_on_worker(void* context) {
     auto* iface = static_cast<UsbHidInterface*>(context);
-    hid_device_stop_remove(&iface->device);
+    error_t error = hid_device_stop_remove(&iface->device);
+    for (int i = 0; error != ERROR_NONE && i < REMOVE_RETRY_COUNT; i++) {
+        vTaskDelay(pdMS_TO_TICKS(REMOVE_RETRY_MS));
+        error = hid_device_stop_remove(&iface->device);
+    }
+    iface->removeError = error;
 }
 
 static void free_interface(UsbHidInterface* iface) {
@@ -148,15 +165,24 @@ static void free_interface(UsbHidInterface* iface) {
     tt::deleteObject(iface);
 }
 
-/** Stops passing reports and removes the device. The slot is freed by the caller. */
-static void deactivate_interface(UsbHidInterface* iface) {
+/**
+ * Stops passing reports and removes the device. The slot is freed by the caller.
+ * @return false when the device couldn't be removed, so the interface that holds it must stay allocated
+ */
+static bool deactivate_interface(UsbHidInterface* iface) {
     mutex_lock(&iface->ctx->interfaceMutex);
     const bool was_active = iface->active;
     iface->active = false;
     mutex_unlock(&iface->ctx->interfaceMutex);
-    if (was_active) {
-        esp32_usbhost_run_on_worker(iface->ctx->host, remove_on_worker, iface);
+    if (!was_active) {
+        return true;
     }
+    iface->removeError = ERROR_RESOURCE;
+    if (esp32_usbhost_run_on_worker(iface->ctx->host, remove_on_worker, iface) != ERROR_NONE || iface->removeError != ERROR_NONE) {
+        LOG_E(TAG, "Failed to remove %s, keeping its memory", iface->name);
+        return false;
+    }
+    return true;
 }
 
 static void release_slot(UsbHidContext* ctx, UsbHidInterface* iface) {
@@ -195,13 +221,17 @@ static void hid_interface_callback(hid_host_device_handle_t handle, const hid_ho
             break;
         }
 
-        case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
+        case HID_HOST_INTERFACE_EVENT_DISCONNECTED: {
+            // Also called by the first hid_host_device_close() of backend_stop(), so this owns the interface
             LOG_I(TAG, "%s disconnected", iface->name);
-            deactivate_interface(iface);
+            const bool removed = deactivate_interface(iface);
             release_slot(ctx, iface);
             hid_host_device_close(handle);
-            free_interface(iface);
+            if (removed) {
+                free_interface(iface);
+            }
             break;
+        }
 
         case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR:
             LOG_W(TAG, "%s transfer error", iface->name);
@@ -254,14 +284,21 @@ static void open_interface(UsbHidContext* ctx, hid_host_device_handle_t handle) 
         return;
     }
 
+    size_t descriptor_length = 0;
+    const uint8_t* descriptor = hid_host_get_report_descriptor(handle, &descriptor_length);
+    if (descriptor == nullptr && params.proto == HID_PROTOCOL_MOUSE) {
+        descriptor = BOOT_MOUSE_DESCRIPTOR;
+        descriptor_length = sizeof(BOOT_MOUSE_DESCRIPTOR);
+    }
+
     // Boot interfaces may still be in boot protocol. The report descriptor describes report protocol.
+    // Without one, the boot protocol layout of the keyboard or mouse is used.
     if (params.sub_class == HID_SUBCLASS_BOOT_INTERFACE) {
-        hid_class_request_set_protocol(handle, HID_REPORT_PROTOCOL_REPORT);
+        const bool has_report_descriptor = descriptor != nullptr && descriptor != BOOT_MOUSE_DESCRIPTOR;
+        hid_class_request_set_protocol(handle, has_report_descriptor ? HID_REPORT_PROTOCOL_REPORT : HID_REPORT_PROTOCOL_BOOT);
     }
     hid_class_request_set_idle(handle, 0, 0);
 
-    size_t descriptor_length = 0;
-    const uint8_t* descriptor = hid_host_get_report_descriptor(handle, &descriptor_length);
     hid_host_dev_info_t info = {};
     hid_host_get_device_info(handle, &info);
 
@@ -397,8 +434,8 @@ static error_t backend_stop(void* context) {
         ctx->hid_proc_task_done = nullptr;
     }
 
-    // hid_host_device_close() halts and flushes the pending IN transfer before returning, so no
-    // hid_interface_callback() for this interface runs afterwards.
+    // The first hid_host_device_close() calls hid_interface_callback() with
+    // HID_HOST_INTERFACE_EVENT_DISCONNECTED, which removes the device, closes the interface again and frees it
     for (size_t i = 0; i < MAX_INTERFACES; i++) {
         mutex_lock(&ctx->interfaceMutex);
         auto* iface = ctx->interfaces[i];
@@ -406,10 +443,7 @@ static error_t backend_stop(void* context) {
         if (iface == nullptr) {
             continue;
         }
-        deactivate_interface(iface);
-        release_slot(ctx, iface);
         hid_host_device_close(iface->handle);
-        free_interface(iface);
     }
 
     hid_host_uninstall();

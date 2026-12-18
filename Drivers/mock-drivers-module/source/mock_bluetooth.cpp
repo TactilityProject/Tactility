@@ -554,7 +554,7 @@ error_t apiHostDisconnect(Device* device, const BtAddr addr) {
 /** All mock peers are in range, so the first paired one connects at once */
 error_t apiHostConnectAny(Device* device, const BtAddr* addrs, size_t count) {
     auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || addrs == nullptr) return ERROR_INVALID_ARGUMENT;
+    if (ctx == nullptr || (addrs == nullptr && count > 0)) return ERROR_INVALID_ARGUMENT;
     for (size_t i = 0; i < count; i++) {
         const size_t index = findPeer(addrs[i]);
         if (index == MOCK_PEER_COUNT) continue;

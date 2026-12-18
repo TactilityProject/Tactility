@@ -82,14 +82,17 @@ error_t hid_device_add_start(Device* device, Device* parent) {
 }
 
 error_t hid_device_stop_remove(Device* device) {
-    error_t error = device_stop(device);
-    if (error == ERROR_NONE) {
-        error = device_remove(device);
+    // A retry after ERROR_RESOURCE_BUSY finds the device removed already
+    if (device_is_added(device)) {
+        error_t error = device_stop(device);
+        if (error == ERROR_NONE) {
+            error = device_remove(device);
+        }
+        if (error != ERROR_NONE) {
+            return error;
+        }
     }
-    if (error == ERROR_NONE) {
-        error = device_destruct(device);
-    }
-    return error;
+    return device_destruct(device);
 }
 
 void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, size_t length) {
@@ -146,7 +149,6 @@ error_t hid_consumer_key_callback_remove(HidConsumerKeyCallback callback, void* 
         if (entry.callback == callback && entry.context == context) {
             entry = {};
             result = ERROR_NONE;
-            break;
         }
     }
     mutex_unlock(&consumer_key_callbacks.mutex);

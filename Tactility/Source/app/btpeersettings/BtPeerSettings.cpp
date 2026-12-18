@@ -23,15 +23,12 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/bluetooth.h>
-#include <tactility/log.h>
 #include <tactility/Memory.hpp>
 
 #include <cstring>
 #include <localisation/tr.h>
 
 namespace tt::app::btpeersettings {
-
-constexpr auto* TAG = "BtPeerSettings";
 
 extern const ::AppManifest manifest;
 
@@ -116,13 +113,7 @@ void onBackPressed(lv_event_t* event) {
 void onToggleAutoConnect(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     bool is_on = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
-    BluetoothPairedDevice device;
-    if (bluetooth_paired_device_load(ctx->addr, &device) == ERROR_NONE) {
-        device.auto_connect = is_on;
-        if (bluetooth_paired_device_save(&device) != ERROR_NONE) {
-            LOG_E(TAG, "Failed to save auto-connect setting");
-        }
-    }
+    bluetooth_service_set_auto_connect(ctx->addr, is_on);
 }
 
 void createWidgets(lv_obj_t* parent, void* userData) {

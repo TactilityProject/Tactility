@@ -48,7 +48,7 @@ GATT -> GAP : GATT access within\nnimble_host task
 HID -> Worker : dispatcher_dispatch()\n(peer device setup/release)
 Worker -> HID : GATT procedures,\nwaits for their callbacks
 Drivers -> HID : GATT procedures,\nwaits for their callbacks
-HID -> Drivers : ble_peer_notify()\n(on_notify, non-blocking)
+HID -> HID : ble_peer_notify() calls on_notify()\nof the driver on this task
 Timers -> GAP : adv_restart_callback\n(calls ble_start_advertising)
 GAP -> Timers : giveup_event_cb starts disable_timer\n(after 3 failed controller resets)
 LVGL -> Drivers : indev read callbacks\n(keyboard and mouse of the HID bus)
@@ -56,11 +56,13 @@ LVGL -> Drivers : indev read callbacks\n(keyboard and mouse of the HID bus)
 note over GAP, HID
   No file I/O or blocking waits on the NimBLE host task.
   Handlers only publish events and return.
+  A driver's on_notify() must not call blocking peer
+  operations: only writes with a timeout of 0.
 end note
 
 note over Queue, Apps
-  Events are copied into each subscriber's ring buffer
-  and dropped when it is full. Subscribers drain their
+  Events are copied into each subscriber's ring buffer.
+  When it is full, scan results are dropped first. Subscribers drain their
   ring on their own thread after the group bit wakes them.
 end note
 

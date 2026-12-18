@@ -5,6 +5,7 @@
 #if defined(CONFIG_BT_NIMBLE_ENABLED)
 
 #include <bluetooth/esp32_ble_internal.h>
+#include <bluetooth/esp32_ble_central.h>
 
 #include <host/ble_gap.h>
 #include <host/ble_gatt.h>
@@ -389,6 +390,8 @@ void ble_hid_init_gatt() {
 // stored as its driver data.
 
 static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode) {
+    // A wait for bonded peers holds a central peer without a link
+    ble_central_cancel_connect_any(true);
     // NimBLE cannot change GATT services while a link exists.
     if (ble_central_is_active(device)) {
         LOG_W(TAG, "Can't start the HID device while a peripheral is connected");

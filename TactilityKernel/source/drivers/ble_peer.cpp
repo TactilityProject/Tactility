@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #define TAG "ble_peer"
 
@@ -33,12 +34,15 @@ int hex_value(char c) {
 
 /** Parses hex digits into bytes, most significant first, skipping dashes at the positions of a 128-bit UUID */
 bool parse_hex(const char* text, uint8_t* out, size_t byte_count) {
+    constexpr size_t DASH_DIGITS[] = { 8, 12, 16, 20 };
     size_t digits = 0;
+    size_t dashes = 0;
     for (const char* p = text; *p != '\0'; p++) {
         if (*p == '-') {
-            if (byte_count != 16 || (digits != 8 && digits != 12 && digits != 16 && digits != 20)) {
+            if (byte_count != 16 || dashes >= std::size(DASH_DIGITS) || digits != DASH_DIGITS[dashes]) {
                 return false;
             }
+            dashes++;
             continue;
         }
         const int value = hex_value(*p);

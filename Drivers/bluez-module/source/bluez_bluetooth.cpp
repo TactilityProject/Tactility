@@ -68,6 +68,10 @@ struct MessageDeleter {
 };
 using Message = ::std::unique_ptr<DBusMessage, MessageDeleter>;
 
+struct BluezBoundPeer {
+    BtAddr addr;
+};
+
 struct Peer {
     char path[PATH_LENGTH] = {};
     BtPeerRecord record = {};
@@ -131,8 +135,13 @@ struct BluezCtx {
     std::vector<std::string> connected_names;
     std::vector<BluezConnectedPeer> connected_peers;
 
+    // Non-HID peers that a driver bound, which subscribers learn about. Guarded by mutex.
+    std::vector<BluezBoundPeer> bound_peers;
+
     // Guarded by mutex
     int pair_agents = 0;
+    // The capabilities that the agent is registered with at BlueZ. Changed with the D-Bus lock held.
+    bool agent_with_user = false;
     // A request of the pairing agent that waits for the answer of the user. Guarded by mutex.
     DBusMessage* agent_request = nullptr;
     BtAddr agent_addr = {};
@@ -140,6 +149,7 @@ struct BluezCtx {
 
     // Wakes the worker when the connection has messages or data to send
     int wake_fd = -1;
+    bool signal_filter_added = false;
     // Set when a signal tells that the state of BlueZ changed
     std::atomic<bool> dirty { true };
 
@@ -837,6 +847,17 @@ void on_peer_bound(void* context, const BtAddr addr, bool bound) {
     mutex_lock(&ctx->mutex);
     const Peer* peer = find_peer(ctx->snapshot, addr);
     const bool is_hid = peer != nullptr && peer->is_hid;
+    if (!is_hid) {
+        auto& bound_peers = ctx->bound_peers;
+        bound_peers.erase(std::remove_if(bound_peers.begin(), bound_peers.end(), [addr](const BluezBoundPeer& bound_peer) {
+            return memcmp(bound_peer.addr, addr, BT_ADDR_LEN) == 0;
+        }), bound_peers.end());
+        if (bound) {
+            BluezBoundPeer bound_peer;
+            memcpy(bound_peer.addr, addr, BT_ADDR_LEN);
+            bound_peers.push_back(bound_peer);
+        }
+    }
     mutex_unlock(&ctx->mutex);
     if (!is_hid) {
         publish_profile_state(ctx, addr, bound ? BT_PROFILE_STATE_CONNECTED : BT_PROFILE_STATE_IDLE);
@@ -907,23 +928,33 @@ DBusHandlerResult on_signal(DBusConnection*, DBusMessage* message, void* context
 }
 
 /** Waits without the D-Bus lock until the connection has data, the worker is woken or the timeout expires */
-void wait_for_activity(BluezCtx* ctx, int dbus_fd, int timeout_ms) {
+void wait_for_activity(BluezCtx* ctx, int* dbus_fd, int timeout_ms) {
     pollfd fds[2] = {
         { .fd = ctx->wake_fd, .events = POLLIN, .revents = 0 },
-        { .fd = dbus_fd, .events = POLLIN, .revents = 0 },
+        { .fd = *dbus_fd, .events = POLLIN, .revents = 0 },
     };
-    const nfds_t count = dbus_fd >= 0 ? 2 : 1;
-    if (poll(fds, count, timeout_ms) > 0 && (fds[0].revents & POLLIN) != 0) {
+    const nfds_t count = *dbus_fd >= 0 ? 2 : 1;
+    if (poll(fds, count, timeout_ms) <= 0) {
+        return;
+    }
+    if ((fds[0].revents & POLLIN) != 0) {
         uint64_t value;
         if (read(ctx->wake_fd, &value, sizeof(value)) < 0) {
             // Nothing to drain
         }
     }
+    // A bus that hung up stays readable, so it would wake the worker all the time
+    if (count == 2 && (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+        LOG_E(TAG, "The connection to the system bus was lost");
+        *dbus_fd = -1;
+    }
 }
 
 /** The time until the next refresh or the end of the scan */
-int next_timeout_ms(BluezCtx* ctx) {
-    int timeout_ms = REFRESH_INTERVAL_MS;
+int next_timeout_ms(BluezCtx* ctx, TickType_t last_refresh) {
+    const TickType_t since_refresh = get_ticks() - last_refresh;
+    const TickType_t interval = millis_to_ticks(REFRESH_INTERVAL_MS);
+    int timeout_ms = since_refresh >= interval ? 0 : static_cast<int>((interval - since_refresh) * portTICK_PERIOD_MS);
     mutex_lock(&ctx->mutex);
     if (ctx->scanning) {
         const TickType_t elapsed = get_ticks() - ctx->scan_start_ticks;
@@ -962,7 +993,7 @@ int32_t worker_main(void* context) {
             }
         }
         sync_peer_devices(ctx);
-        wait_for_activity(ctx, dbus_fd, next_timeout_ms(ctx));
+        wait_for_activity(ctx, &dbus_fd, next_timeout_ms(ctx, last_refresh));
     }
     return 0;
 }
@@ -1172,6 +1203,14 @@ error_t api_event_subscribe(Device* device, BtEventSubscription* sub, TaskEventG
             bluetooth_event_queue(sub, &event);
         }
     }
+    for (const auto& bound_peer : ctx->bound_peers) {
+        BtEvent event = {};
+        event.type = BT_EVENT_PROFILE_STATE_CHANGED;
+        memcpy(event.profile_state.addr, bound_peer.addr, BT_ADDR_LEN);
+        event.profile_state.profile = BT_PROFILE_CENTRAL;
+        event.profile_state.state = BT_PROFILE_STATE_CONNECTED;
+        bluetooth_event_queue(sub, &event);
+    }
     mutex_unlock(&ctx->mutex);
     mutex_unlock(&ctx->subscriptions_mutex);
     return ERROR_NONE;
@@ -1240,32 +1279,38 @@ error_t api_get_identity(Device*, char*, size_t) {
 error_t api_pair_respond(Device* device, const BtAddr addr, bool accept, uint32_t passkey) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
-    if (accept && passkey > 999999) return ERROR_INVALID_ARGUMENT;
+    // The D-Bus lock keeps the agent from replacing or cancelling the request until it is answered
+    const PosixDbusLock dbus_lock;
     mutex_lock(&ctx->mutex);
     DBusMessage* request = nullptr;
     bool is_passkey = false;
     if (ctx->agent_request != nullptr && memcmp(ctx->agent_addr, addr, BT_ADDR_LEN) == 0) {
         request = ctx->agent_request;
         is_passkey = ctx->agent_request_is_passkey;
-        ctx->agent_request = nullptr;
     }
     mutex_unlock(&ctx->mutex);
     if (request == nullptr) return ERROR_NOT_FOUND;
+    if (accept && is_passkey && passkey > 999999) return ERROR_INVALID_ARGUMENT;
 
-    const PosixDbusLock dbus_lock;
     DBusMessage* reply;
     if (!accept) {
         reply = dbus_message_new_error(request, "org.bluez.Error.Rejected", "Rejected by the user");
     } else {
         reply = dbus_message_new_method_return(request);
-        if (is_passkey) {
-            dbus_uint32_t value = passkey;
-            dbus_message_append_args(reply, DBUS_TYPE_UINT32, &value, DBUS_TYPE_INVALID);
+        dbus_uint32_t value = passkey;
+        if (reply != nullptr && is_passkey && !dbus_message_append_args(reply, DBUS_TYPE_UINT32, &value, DBUS_TYPE_INVALID)) {
+            dbus_message_unref(reply);
+            reply = nullptr;
         }
     }
-    dbus_connection_send(ctx->connection, reply, nullptr);
-    dbus_connection_flush(ctx->connection);
+    if (reply == nullptr) return ERROR_OUT_OF_MEMORY;
+    const bool sent = dbus_connection_send(ctx->connection, reply, nullptr);
     dbus_message_unref(reply);
+    if (!sent) return ERROR_OUT_OF_MEMORY;
+    dbus_connection_flush(ctx->connection);
+    mutex_lock(&ctx->mutex);
+    ctx->agent_request = nullptr;
+    mutex_unlock(&ctx->mutex);
     dbus_message_unref(request);
     return ERROR_NONE;
 }
@@ -1275,25 +1320,31 @@ error_t api_set_pair_agent(Device* device, bool registered) {
     if (ctx == nullptr) return ERROR_INVALID_STATE;
     const PosixDbusLock dbus_lock;
     mutex_lock(&ctx->mutex);
-    const bool had_user = ctx->pair_agents > 0;
-    if (registered) {
-        ctx->pair_agents++;
-    } else if (ctx->pair_agents > 0) {
-        ctx->pair_agents--;
-    }
-    const bool has_user = ctx->pair_agents > 0;
+    const int agents = registered ? ctx->pair_agents + 1 : std::max(ctx->pair_agents - 1, 0);
     mutex_unlock(&ctx->mutex);
-    if (had_user != has_user) {
+    const bool with_user = agents > 0;
+    error_t error = ERROR_NONE;
+    if (with_user != ctx->agent_with_user) {
         // The capabilities are given at the registration
         unregister_agent_with_bluez(ctx);
-        if (!register_agent_with_bluez(ctx, has_user)) {
+        if (register_agent_with_bluez(ctx, with_user)) {
+            ctx->agent_with_user = with_user;
+        } else {
             LOG_W(TAG, "Failed to register the pairing agent again");
-        }
-        if (!has_user) {
-            cancel_agent_request(ctx);
+            register_agent_with_bluez(ctx, ctx->agent_with_user);
+            error = ERROR_RESOURCE;
         }
     }
-    return ERROR_NONE;
+    // A failed registration is tried again by the next call, a released agent is gone either way
+    if (error == ERROR_NONE || !registered) {
+        mutex_lock(&ctx->mutex);
+        ctx->pair_agents = agents;
+        mutex_unlock(&ctx->mutex);
+    }
+    if (!with_user) {
+        cancel_agent_request(ctx);
+    }
+    return error;
 }
 
 const BluetoothApi bluez_bluetooth_api = {
@@ -1348,8 +1399,8 @@ error_t probe(Device* device) {
 
 void destroy_ctx(BluezCtx* ctx) {
     if (ctx->connection != nullptr) {
-        // Installed together with the wake fd
-        if (ctx->wake_fd >= 0) {
+        // Installed together with the filter
+        if (ctx->signal_filter_added) {
             dbus_connection_remove_filter(ctx->connection, on_signal, ctx);
             dbus_connection_set_dispatch_status_function(ctx->connection, nullptr, nullptr, nullptr);
             dbus_connection_set_wakeup_main_function(ctx->connection, nullptr, nullptr, nullptr);
@@ -1387,7 +1438,11 @@ error_t start_device(Device* device) {
         return ERROR_RESOURCE;
     }
     dbus_bus_add_match(ctx->connection, SIGNAL_MATCH_RULE, nullptr);
-    dbus_connection_add_filter(ctx->connection, on_signal, ctx, nullptr);
+    ctx->signal_filter_added = dbus_connection_add_filter(ctx->connection, on_signal, ctx, nullptr);
+    if (!ctx->signal_filter_added) {
+        destroy_ctx(ctx);
+        return ERROR_OUT_OF_MEMORY;
+    }
     dbus_connection_set_dispatch_status_function(ctx->connection, on_dispatch_status, ctx, nullptr);
     dbus_connection_set_wakeup_main_function(ctx->connection, on_wakeup_main, ctx, nullptr);
     ctx->radio_state = ctx->snapshot.powered ? BT_RADIO_STATE_ON : BT_RADIO_STATE_OFF;

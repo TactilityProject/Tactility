@@ -22,6 +22,16 @@ struct LvglMouseCtx {
 constexpr uint8_t SECONDARY_BUTTON = 1;
 constexpr int32_t MAX_WHEEL_STEPS = 10;
 
+/** The focused widget of the default group, or nullptr when it is disabled */
+static lv_obj_t* get_focused() {
+    lv_group_t* group = lv_group_get_default();
+    lv_obj_t* focused = group != nullptr ? lv_group_get_focused(group) : nullptr;
+    if (focused == nullptr || lv_obj_has_state(focused, LV_STATE_DISABLED)) {
+        return nullptr;
+    }
+    return focused;
+}
+
 /** The wheel scrolls and the secondary button goes back, like the arrow keys and Escape of a keyboard */
 static void send_keys(LvglMouseCtx* ctx, struct Device* device, lv_display_t* display) {
     int32_t wheel = 0;
@@ -37,20 +47,23 @@ static void send_keys(LvglMouseCtx* ctx, struct Device* device, lv_display_t* di
     }
 
     lv_display_trigger_activity(display);
-    lv_group_t* group = lv_group_get_default();
-    lv_obj_t* focused = group != nullptr ? lv_group_get_focused(group) : nullptr;
-    if (focused == nullptr || lv_obj_has_state(focused, LV_STATE_DISABLED)) {
-        return;
-    }
     if (secondary_clicked) {
-        uint32_t key = LV_KEY_ESC;
-        lv_obj_send_event(focused, LV_EVENT_KEY, &key);
+        lv_obj_t* focused = get_focused();
+        if (focused != nullptr) {
+            uint32_t key = LV_KEY_ESC;
+            lv_obj_send_event(focused, LV_EVENT_KEY, &key);
+        }
         // Escape can close the window of the focused widget
         return;
     }
     uint32_t key = wheel > 0 ? LV_KEY_UP : LV_KEY_DOWN;
     const int32_t steps = std::min(std::abs(wheel), MAX_WHEEL_STEPS);
     for (int32_t i = 0; i < steps; i++) {
+        // A step can move the focus to another widget
+        lv_obj_t* focused = get_focused();
+        if (focused == nullptr) {
+            return;
+        }
         lv_obj_send_event(focused, LV_EVENT_KEY, &key);
     }
 }

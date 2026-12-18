@@ -6,11 +6,13 @@
 
 #include "bluez_gatt.h"
 
+#include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
 #include <tactility/posix_dbus.h>
+#include <tactility/time.h>
 
 #include <algorithm>
 #include <atomic>
@@ -36,7 +38,16 @@ constexpr auto* NOTIFICATION_MATCH_RULE =
     "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',"
     "member='PropertiesChanged',arg0='org.bluez.GattCharacteristic1'";
 
+constexpr auto* OWNER_MATCH_RULE =
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
+    "member='NameOwnerChanged',arg0='org.bluez'";
+constexpr auto* BUS_SERVICE = "org.freedesktop.DBus";
+
 constexpr size_t MAX_PEER_DEVICES = 8;
+// A peer whose driver failed to start is tried again after this time
+constexpr uint32_t START_RETRY_MS = 10000;
+// Waits for the holders of a peer device reference when the client is destroyed
+constexpr int DESTROY_TEARDOWN_ATTEMPTS = 50;
 constexpr size_t DEVICE_NAME_SIZE = 16;
 constexpr uint16_t DEFAULT_MTU = 23;
 constexpr int MAX_TIMEOUT_MS = 60000;
@@ -70,10 +81,16 @@ struct BluezPeer {
     bool active = false;
     // Cleared when the peer disconnected, before its device stops
     std::atomic<bool> connected {true};
+    // Set when the device was announced as bound
+    bool bound = false;
+    // The device waits to be destructed, e.g. because a reference to it is still held
+    bool retiring = false;
 };
 
 struct UnsupportedPeer {
     BtAddr addr;
+    // 0 when no driver supports the peer, else when its driver may be started again
+    TickType_t retryAt;
 };
 
 } // namespace
@@ -86,6 +103,8 @@ struct BluezGatt {
     BluezPeer* peers[MAX_PEER_DEVICES] = {};
     // Connected peers without a driver, which aren't tried again until they reconnect
     std::vector<UnsupportedPeer> unsupported;
+    // The unique bus name of BlueZ, the only sender of notifications. Used by the dispatching worker.
+    std::string bluezOwner;
 };
 
 namespace {
@@ -449,10 +468,25 @@ const BlePeerTransportApi TRANSPORT_API = {
 // region Notifications
 
 DBusHandlerResult on_message(DBusConnection*, DBusMessage* message, void* context) {
+    auto* gatt = static_cast<BluezGatt*>(context);
+    const char* sender = dbus_message_get_sender(message);
+    if (dbus_message_is_signal(message, BUS_SERVICE, "NameOwnerChanged") && sender != nullptr && strcmp(sender, BUS_SERVICE) == 0) {
+        const char* name = nullptr;
+        const char* old_owner = nullptr;
+        const char* new_owner = nullptr;
+        if (dbus_message_get_args(message, nullptr, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &old_owner, DBUS_TYPE_STRING, &new_owner, DBUS_TYPE_INVALID) &&
+            strcmp(name, BLUEZ_SERVICE) == 0) {
+            gatt->bluezOwner = new_owner;
+        }
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    }
     if (!dbus_message_is_signal(message, PROPERTIES_INTERFACE, "PropertiesChanged")) {
         return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
     }
-    auto* gatt = static_cast<BluezGatt*>(context);
+    // Other clients of the bus can send signals to this connection too
+    if (sender == nullptr || gatt->bluezOwner.empty() || gatt->bluezOwner != sender) {
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    }
     const char* path = dbus_message_get_path(message);
     DBusMessageIter iter, properties;
     const char* interface = nullptr;
@@ -486,9 +520,38 @@ DBusHandlerResult on_message(DBusConnection*, DBusMessage* message, void* contex
 // region Peer devices
 
 bool is_unsupported(const BluezGatt* gatt, const BtAddr addr) {
-    return std::any_of(gatt->unsupported.begin(), gatt->unsupported.end(), [addr](const UnsupportedPeer& peer) {
-        return memcmp(peer.addr, addr, BT_ADDR_LEN) == 0;
+    const TickType_t now = get_ticks();
+    return std::any_of(gatt->unsupported.begin(), gatt->unsupported.end(), [addr, now](const UnsupportedPeer& peer) {
+        return memcmp(peer.addr, addr, BT_ADDR_LEN) == 0 && (peer.retryAt == 0 || static_cast<int32_t>(peer.retryAt - now) > 0);
     });
+}
+
+void set_unsupported(BluezGatt* gatt, const BtAddr addr, TickType_t retryAt) {
+    auto& unsupported = gatt->unsupported;
+    unsupported.erase(std::remove_if(unsupported.begin(), unsupported.end(), [addr](const UnsupportedPeer& peer) {
+        return memcmp(peer.addr, addr, BT_ADDR_LEN) == 0;
+    }), unsupported.end());
+    UnsupportedPeer peer;
+    memcpy(peer.addr, addr, BT_ADDR_LEN);
+    peer.retryAt = retryAt;
+    unsupported.push_back(peer);
+}
+
+/**
+ * Continues the teardown of a peer device from the step where it stopped.
+ * @return true when the device was destructed, or never constructed
+ */
+bool finish_teardown(Device* device) {
+    if (device->internal == nullptr) {
+        return true;
+    }
+    if (device_is_ready(device) && device_stop(device) != ERROR_NONE) {
+        return false;
+    }
+    if (device_is_added(device) && device_remove(device) != ERROR_NONE) {
+        return false;
+    }
+    return device_destruct(device) == ERROR_NONE;
 }
 
 bool is_connected(const BluezConnectedPeer* peers, size_t count, const BtAddr addr) {
@@ -500,16 +563,30 @@ bool is_connected(const BluezConnectedPeer* peers, size_t count, const BtAddr ad
     return false;
 }
 
-void remove_peer(BluezGatt* gatt, size_t slot) {
+/**
+ * Tears the device of a peer down, and frees the peer when that completed
+ * @return true when the peer was freed
+ */
+bool remove_peer(BluezGatt* gatt, size_t slot) {
     BluezPeer* peer = gatt->peers[slot];
     peer->active = false;
     peer->connected.store(false);
-    ble_peer_stop_remove(&peer->device);
-    gatt->peers[slot] = nullptr;
-    if (gatt->onBound != nullptr) {
-        gatt->onBound(gatt->context, peer->addr, false);
+    if (peer->bound) {
+        peer->bound = false;
+        if (gatt->onBound != nullptr) {
+            gatt->onBound(gatt->context, peer->addr, false);
+        }
     }
+    if (!finish_teardown(&peer->device)) {
+        if (!peer->retiring) {
+            LOG_W(TAG, "%s is still in use, it is removed later", peer->deviceName);
+        }
+        peer->retiring = true;
+        return false;
+    }
+    gatt->peers[slot] = nullptr;
     tt::deleteObject(peer);
+    return true;
 }
 
 void add_peer(BluezGatt* gatt, const BluezConnectedPeer& connected) {
@@ -545,16 +622,30 @@ void add_peer(BluezGatt* gatt, const BluezConnectedPeer& connected) {
     peer->device.name = peer->deviceName;
     peer->device.config = &peer->config;
 
-    const error_t error = ble_peer_add_start(&peer->device, gatt->bluetooth);
-    if (error != ERROR_NONE) {
+    std::vector<BleUuid> uuids;
+    for (const auto& service : peer->services) {
+        uuids.push_back(service.uuid);
+    }
+    if (!ble_peer_is_supported(uuids.data(), uuids.size())) {
         // BlueZ itself can use the connection, e.g. for HID, so it stays
-        UnsupportedPeer unsupported;
-        memcpy(unsupported.addr, peer->addr, BT_ADDR_LEN);
-        gatt->unsupported.push_back(unsupported);
+        set_unsupported(gatt, peer->addr, 0);
         tt::deleteObject(peer);
         return;
     }
+    const error_t error = ble_peer_add_start(&peer->device, gatt->bluetooth);
+    if (error != ERROR_NONE) {
+        set_unsupported(gatt, peer->addr, get_ticks() + millis_to_ticks(START_RETRY_MS));
+        if (finish_teardown(&peer->device)) {
+            tt::deleteObject(peer);
+        } else {
+            // A reference to the device is still held
+            peer->retiring = true;
+            *free_slot = peer;
+        }
+        return;
+    }
     peer->active = true;
+    peer->bound = true;
     *free_slot = peer;
     if (gatt->onBound != nullptr) {
         gatt->onBound(gatt->context, peer->addr, true);
@@ -575,27 +666,55 @@ BluezGatt* bluez_gatt_create(Device* bluetooth, DBusConnection* connection, Blue
     gatt->onBound = on_bound;
     gatt->context = context;
     dbus_bus_add_match(connection, NOTIFICATION_MATCH_RULE, nullptr);
-    dbus_connection_add_filter(connection, on_message, gatt, nullptr);
+    dbus_bus_add_match(connection, OWNER_MATCH_RULE, nullptr);
+    if (!dbus_connection_add_filter(connection, on_message, gatt, nullptr)) {
+        dbus_bus_remove_match(connection, OWNER_MATCH_RULE, nullptr);
+        dbus_bus_remove_match(connection, NOTIFICATION_MATCH_RULE, nullptr);
+        tt::deleteObject(gatt);
+        return nullptr;
+    }
+    const char* name = BLUEZ_SERVICE;
+    DBusMessage* message = dbus_message_new_method_call(BUS_SERVICE, "/org/freedesktop/DBus", BUS_SERVICE, "GetNameOwner");
+    dbus_message_append_args(message, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
+    error_t error;
+    const Message reply = call(connection, message, 5000, &error);
+    const char* owner = nullptr;
+    if (reply != nullptr && dbus_message_get_args(reply.get(), nullptr, DBUS_TYPE_STRING, &owner, DBUS_TYPE_INVALID)) {
+        gatt->bluezOwner = owner;
+    }
     return gatt;
 }
 
 void bluez_gatt_destroy(BluezGatt* gatt) {
-    for (size_t i = 0; i < MAX_PEER_DEVICES; i++) {
-        if (gatt->peers[i] != nullptr) {
-            remove_peer(gatt, i);
+    bool freed = false;
+    for (int attempt = 0; attempt < DESTROY_TEARDOWN_ATTEMPTS && !freed; attempt++) {
+        if (attempt > 0) {
+            delay_millis(20);
+        }
+        freed = true;
+        for (size_t i = 0; i < MAX_PEER_DEVICES; i++) {
+            if (gatt->peers[i] != nullptr && !remove_peer(gatt, i)) {
+                freed = false;
+            }
         }
     }
     {
         const PosixDbusLock dbus_lock;
         dbus_connection_remove_filter(gatt->connection, on_message, gatt);
+        dbus_bus_remove_match(gatt->connection, OWNER_MATCH_RULE, nullptr);
         dbus_bus_remove_match(gatt->connection, NOTIFICATION_MATCH_RULE, nullptr);
+    }
+    if (!freed) {
+        // Freeing them would leave the holders of their device references with dangling pointers
+        LOG_E(TAG, "Peer devices are still in use, their memory is leaked");
+        return;
     }
     tt::deleteObject(gatt);
 }
 
 void bluez_gatt_sync(BluezGatt* gatt, const BluezConnectedPeer* peers, size_t count) {
     for (size_t i = 0; i < MAX_PEER_DEVICES; i++) {
-        if (gatt->peers[i] != nullptr && !is_connected(peers, count, gatt->peers[i]->addr)) {
+        if (gatt->peers[i] != nullptr && (gatt->peers[i]->retiring || !is_connected(peers, count, gatt->peers[i]->addr))) {
             remove_peer(gatt, i);
         }
     }
