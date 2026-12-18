@@ -45,3 +45,5 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0030](0030-firmware-optimized-for-size-with-debug-option.md) | Firmware optimized for size, with a debug option | Proposed |
 | [0031](0031-ctrl-c-follows-isig.md) | Ctrl+C follows the ISIG flag of the app | Proposed |
 | [0032](0032-theme-colors-are-tonal-palettes.md) | Theme colors are tonal palettes of the seed colors | Proposed |
+| [0033](0033-slow-refresh-displays-get-a-full-height-draw-buffer.md) | Slow refresh displays get a full height draw buffer in external RAM | Proposed |
+| [0034](0034-displays-report-area-alignment-as-capabilities.md) | Displays report area alignment as capabilities | Proposed |

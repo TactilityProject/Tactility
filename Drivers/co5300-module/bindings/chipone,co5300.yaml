@@ -75,9 +75,8 @@ properties:
     default: false
     description: >
       Render into a full-screen buffer and present each refresh as a single transfer. Without
-      it, LVGL tiles updates through vres/10-tall buffers, so a full-screen change (theme/font
-      switch, screen transition) is presented as ~10 flushes over ~10 frames and looks like
-      tearing even when each flush is TE-aligned. Recommended together with pin-te.
+      it, each refresh presents full-width strips of the changed rows, and at a rotation of 90
+      or 270 degrees the whole screen (ADR 0034).
   init-sequence:
     type: array
     element-type: const uint8_t

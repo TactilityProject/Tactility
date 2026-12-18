@@ -13,6 +13,7 @@
 #include <tactility/drivers/pointer.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 
 #include <tactility/Memory.hpp>
 
@@ -26,7 +27,7 @@
 #include <sdkconfig.h>
 #endif
 
-// Lines per draw buffer from lvgl.drawBufferLines in device.properties, 0 for a tenth of the vertical resolution
+// Lines per draw buffer from lvgl.drawBufferLines in device.properties, 0 to choose per display
 #ifdef CONFIG_TT_LVGL_DRAW_BUFFER_LINES
 constexpr uint16_t DRAW_BUFFER_LINES = CONFIG_TT_LVGL_DRAW_BUFFER_LINES;
 #elif !defined(ESP_PLATFORM)
@@ -39,13 +40,6 @@ constexpr uint16_t DRAW_BUFFER_LINES = 0;
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 constexpr auto* TAG = "lvgl";
-
-// From lvgl.preferExternalRam in device.properties
-#ifdef CONFIG_TT_LVGL_PREFER_EXTERNAL_RAM
-constexpr bool prefer_external_ram = true;
-#else
-constexpr bool prefer_external_ram = false;
-#endif
 
 // Boards are not expected to expose more devices of a single type than this; device_for_each_of_type()
 // callbacks run under the device ledger lock, so devices are collected here and processed afterwards.
@@ -69,6 +63,9 @@ struct LvglDeviceList {
  * genuinely idle.
  */
 constexpr uint32_t IDLE_REPAINT_MS = 5000;
+
+/** Render period of DISPLAY_CAPABILITY_SLOW_REFRESH displays */
+constexpr uint32_t SLOW_REFRESH_PERIOD_MS = 100;
 
 constexpr uint32_t ACTIVITY_MARGIN_MS = 20;
 constexpr uint32_t MAX_ACTIVITY_READ_SKEW_MS = 5;
@@ -262,6 +259,31 @@ static void slow_refresh_rotation_cb(lv_event_t* event) {
     display_clear(static_cast<struct Device*>(lv_event_get_user_data(event)));
 }
 
+// From lvgl.preferExternalRam in device.properties, chosen per display when it's absent
+static bool get_prefer_external_ram(struct Device* display) {
+#if defined(CONFIG_TT_LVGL_PREFER_EXTERNAL_RAM)
+    return true;
+#elif defined(CONFIG_TT_LVGL_PREFER_INTERNAL_RAM)
+    return false;
+#else
+    // Slow refresh drivers never DMA from the draw buffer (ADR 0033)
+    return memory_external_total() > 0 && display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH);
+#endif
+}
+
+static uint16_t get_buffer_height(struct Device* display, uint16_t vres, bool prefer_external_ram) {
+    if (DRAW_BUFFER_LINES > 0) {
+        return DRAW_BUFFER_LINES < vres ? DRAW_BUFFER_LINES : vres;
+    }
+    // Slow refresh drivers start a panel update shortly after the first strip of a redraw. When rendering
+    // the other strips takes longer than that, the screen updates in two visible steps. A full height
+    // buffer delivers a redraw in one draw_bitmap() call (ADR 0033).
+    if (prefer_external_ram && memory_external_total() > 0 && display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH)) {
+        return vres;
+    }
+    return vres > 10 ? vres / 10 : vres;
+}
+
 void lvgl_devices_attach() {
     lvgl_lock();
 
@@ -293,8 +315,9 @@ void lvgl_devices_attach() {
         // itself is never asked to do something it can't.
         bool can_hw_rotate = display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_CAP_SWAP_XY) &&
             display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_CAP_MIRROR);
+        bool prefer_external_ram = get_prefer_external_ram(kernel_display_device);
         struct LvglDisplayConfig lvgl_display_config = {
-            .buffer_height = DRAW_BUFFER_LINES > 0 ? (DRAW_BUFFER_LINES < vres ? DRAW_BUFFER_LINES : vres) : (uint16_t)(vres > 10 ? vres / 10 : vres),
+            .buffer_height = get_buffer_height(kernel_display_device, vres, prefer_external_ram),
             .double_buffer = false,
             .sw_rotate = !can_hw_rotate,
             .swap_bytes = swap_bytes,
@@ -326,6 +349,11 @@ void lvgl_devices_attach() {
                 }
                 first_attach = false;
                 lv_display_add_event_cb(added_display, slow_refresh_rotation_cb, LV_EVENT_RESOLUTION_CHANGED, kernel_display_device);
+                // Fewer redraws while scrolling, so content moves in bigger steps
+                lv_timer_t* refresh_timer = lv_display_get_refr_timer(added_display);
+                if (refresh_timer != NULL) {
+                    lv_timer_set_period(refresh_timer, SLOW_REFRESH_PERIOD_MS);
+                }
                 IdleRepaintContext* ctx = &idle_repaint_contexts()[i];
                 if (ctx->timer == nullptr) {
                     ctx->lvgl_display = added_display;
@@ -366,9 +394,11 @@ void lvgl_devices_attach() {
         if (lvgl_pointer_add(kernel_pointer_device, lvgl_display, LVGL_POINTER_MAX_SLOTS, lvgl_pointer_slots) == ERROR_NONE) {
             LOG_I(TAG, "Bound %s to LVGL (%d touch slots)", kernel_pointer_device->name, (int)LVGL_POINTER_MAX_SLOTS);
             // Slow panels cause taps to be missed due to the long update time, prevent that
+            // Scroll momentum is disabled because every step of it redraws the scrolled area
             if (display_updates_slowly) {
                 for (uint8_t slot = 0; slot < LVGL_POINTER_MAX_SLOTS; slot++) {
                     lv_indev_set_long_press_time(lvgl_pointer_slots[slot], 2000);
+                    lv_indev_set_scroll_throw(lvgl_pointer_slots[slot], 100);
                 }
             }
         } else {

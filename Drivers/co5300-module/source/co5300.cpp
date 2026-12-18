@@ -545,6 +545,10 @@ static error_t co5300_draw_bitmap(Device* device, int32_t x_start, int32_t y_sta
         x_start >= x_end || y_start >= y_end) {
         return ERROR_INVALID_ARGUMENT;
     }
+    // CASET and RASET need an even start and span
+    if (((x_start | y_start | x_end | y_end) & 1) != 0) {
+        return ERROR_INVALID_ARGUMENT;
+    }
 
     return present(internal, x_start, y_start, x_end, y_end, color_data);
 }
@@ -670,9 +674,11 @@ static error_t co5300_get_backlight(Device* device, Device** backlight) {
 static bool co5300_has_capability(Device* device, uint32_t capability) {
     uint32_t capabilities = DISPLAY_CAPABILITY_CAP_MIRROR | DISPLAY_CAPABILITY_CAP_SWAP_XY |
         DISPLAY_CAPABILITY_CAP_SET_GAP | DISPLAY_CAPABILITY_INVERT_COLOR |
-        DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLEEP;
+        DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLEEP | DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA;
     if (GET_CONFIG(device)->full_frame) {
         capabilities |= DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME;
+    } else {
+        capabilities |= DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH;
     }
     if (find_backlight(device) != nullptr) {
         capabilities |= DISPLAY_CAPABILITY_BACKLIGHT;
