@@ -281,7 +281,7 @@ static bool get_prefer_external_ram(struct Device* display) {
 #elif defined(CONFIG_TT_LVGL_PREFER_INTERNAL_RAM)
     return false;
 #else
-    // Slow refresh drivers never DMA from the draw buffer (ADR 0033)
+    // Slow refresh drivers never DMA from the draw buffer (ADR 0035)
     return memory_external_total() > 0 && display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH);
 #endif
 }
@@ -292,7 +292,7 @@ static uint16_t get_buffer_height(struct Device* display, uint16_t vres, bool pr
     }
     // Slow refresh drivers start a panel update shortly after the first strip of a redraw. When rendering
     // the other strips takes longer than that, the screen updates in two visible steps. A full height
-    // buffer delivers a redraw in one draw_bitmap() call (ADR 0033).
+    // buffer delivers a redraw in one draw_bitmap() call (ADR 0035).
     if (prefer_external_ram && memory_external_total() > 0 && display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH)) {
         return vres;
     }

@@ -23,3 +23,24 @@ msgstr "停止扫描"
 
 msgid "Unknown ({}) {}%"
 msgstr "未知 ({}) {}%"
+
+msgid "Pairing"
+msgstr "配对"
+
+msgid "Type {} on {}"
+msgstr "将 {} 输入到 {}"
+
+msgid "Does {} show {}?"
+msgstr "{} 是否显示 {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "输入 {} 显示的配对码"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "No"
+msgstr "否"
+
+msgid "Pairing with {} failed"
+msgstr "与 {} 配对失败"

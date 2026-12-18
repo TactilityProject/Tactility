@@ -123,8 +123,7 @@ void reaper_task_main(void* context) {
 }
 
 // Hands off this task's own statically-allocated stack/TCB (which it can never safely free
-// itself - a task can't free the stack it's still running on, see UsbHidInput.cpp for the same
-// constraint) to a short-lived helper task, then suspends forever. Never returns.
+// itself - a task can't free the stack it's still running on) to a short-lived helper task, then suspends forever. Never returns.
 void reap_self(StackType_t* stack_buffer, StaticTask_t* task_tcb) {
     auto* reaper_ctx = new (std::nothrow) ReaperContext { xTaskGetCurrentTaskHandle(), stack_buffer, task_tcb };
     if (reaper_ctx == nullptr || xTaskCreate(reaper_task_main, APP_REAPER_TASK_NAME, APP_REAPER_STACK_DEPTH, reaper_ctx, tskIDLE_PRIORITY, nullptr) != pdPASS) {

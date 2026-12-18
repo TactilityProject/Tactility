@@ -39,6 +39,11 @@ struct DeviceType;
 
 typedef uint8_t BtAddr[BT_ADDR_LEN];
 
+/** A 16, 32 or 128-bit UUID, stored as 128 bits in the little endian byte order of the air interface (see ble_peer.h) */
+struct BleUuid {
+    uint8_t bytes[16];
+};
+
 // ---- Radio ----
 
 enum BtRadioState {
@@ -52,6 +57,9 @@ enum BtRadioState {
 
 #define BT_NAME_MAX 248
 
+/** The most advertised service UUIDs a peer record holds */
+#define BT_PEER_SERVICE_UUIDS_MAX 4
+
 struct BtPeerRecord {
     BtAddr addr;
     /** BLE address type (BLE_ADDR_PUBLIC=0, BLE_ADDR_RANDOM=1, etc.) */
@@ -60,13 +68,21 @@ struct BtPeerRecord {
     int8_t rssi;
     bool paired;
     bool connected;
+    /** The service UUIDs the peer advertises, at most BT_PEER_SERVICE_UUIDS_MAX */
+    struct BleUuid service_uuids[BT_PEER_SERVICE_UUIDS_MAX];
+    uint8_t service_uuid_count;
+    /** The advertised GAP appearance, 0 when unknown */
+    uint16_t appearance;
+    bool has_manufacturer_data;
+    /** The company id of the advertised manufacturer data */
+    uint16_t manufacturer_id;
 };
 
 // ---- Profile identifiers ----
 
 enum BtProfileId {
-    /** Connect to a BLE HID device (keyboard, mouse, gamepad) */
-    BT_PROFILE_HID_HOST,
+    /** Connect to a peripheral, which gets the driver of its services (see ble_peer.h) */
+    BT_PROFILE_CENTRAL,
     /** Present this device as a BLE HID peripheral (keyboard, gamepad) */
     BT_PROFILE_HID_DEVICE,
     /** BLE SPP serial port (Nordic UART Service / custom GATT) */
@@ -93,7 +109,7 @@ enum BtEventType {
     BT_EVENT_SCAN_FINISHED,
     /** A new peer was found during scan */
     BT_EVENT_PEER_FOUND,
-    /** Pairing requires user confirmation (passkey displayed or entry required) */
+    /** Pairing needs the user: see BtPairAction, answer with bluetooth_pair_respond() */
     BT_EVENT_PAIR_REQUEST,
     /** Pairing attempt completed */
     BT_EVENT_PAIR_RESULT,
@@ -115,10 +131,20 @@ enum BtPairResult {
     BT_PAIR_RESULT_BOND_LOST,
 };
 
+enum BtPairAction {
+    /** Show the passkey, which the user types on the peer. Needs no answer. */
+    BT_PAIR_ACTION_DISPLAY_PASSKEY,
+    /** Show the passkey, the user confirms that the peer shows the same one */
+    BT_PAIR_ACTION_CONFIRM_PASSKEY,
+    /** The user enters the passkey that the peer shows */
+    BT_PAIR_ACTION_ENTER_PASSKEY,
+};
+
 struct BtPairRequestData {
     BtAddr addr;
-    uint32_t passkey; /**< Passkey to display (0 if not applicable) */
-    bool needs_confirmation; /**< true: just confirm, false: user must enter passkey */
+    enum BtPairAction action;
+    /** The passkey to show, 0 for BT_PAIR_ACTION_ENTER_PASSKEY */
+    uint32_t passkey;
 };
 
 struct BtPairResultData {
@@ -145,10 +171,9 @@ struct BtEvent {
     };
 };
 
-/** Number of events a BtEventSubscription can hold before the driver starts dropping
- * the newest event for it (still delivered to any other matching subscription). Generous: a
- * device fires these serially, one at a time, not in genuinely concurrent bursts. */
-#define BT_EVENT_QUEUE_CAPACITY 4
+/** Number of events a BtEventSubscription holds. When it's full, the oldest BT_EVENT_PEER_FOUND
+ * makes room, else the new event is dropped (see bluetooth_event_queue()). */
+#define BT_EVENT_QUEUE_CAPACITY 8
 
 /**
  * Caller-owned subscription node, registered with bluetooth_event_subscribe() and polled with
@@ -256,9 +281,8 @@ struct BluetoothApi {
     error_t (*get_paired_peers)(struct Device* device, struct BtPeerRecord* out, size_t* count);
 
     /**
-     * Connect to a peer as the central device.
-     * Central role only, HID host is the only central profile today. Peripheral profiles are
-     * started with their own bluetooth_<profile>_start() call instead.
+     * Connect to a peer as the central device. Several peers can be connected.
+     * Peripheral profiles are started with their own bluetooth_<profile>_start() call instead.
      * @param[in] device the bluetooth device
      * @param[in] addr the peer address
      * @return ERROR_NONE on success
@@ -346,6 +370,36 @@ struct BluetoothApi {
      * @return ERROR_NONE on success
      */
     error_t (*get_identity)(struct Device* device, char* buf, size_t buf_len);
+
+    /**
+     * Connect to whichever of these bonded peers advertises first, without a scan.
+     * Stays pending until one connects. A scan, host_connect() or another call ends it, so a
+     * call with a count of 0 only ends the pending one.
+     * NULL when not supported.
+     * @param[in] device the bluetooth device
+     * @param[in] addrs the peer addresses, NULL when count is 0
+     * @param[in] count the number of addresses
+     * @retval ERROR_RESOURCE_BUSY another connection is being made
+     * @retval ERROR_NOT_FOUND no peer to wait for, or a peer that isn't bonded and needs a scan
+     */
+    error_t (*host_connect_any)(struct Device* device, const BtAddr* addrs, size_t count);
+
+    /**
+     * Answer a BT_EVENT_PAIR_REQUEST. NULL when not supported.
+     * @param[in] device the bluetooth device
+     * @param[in] addr the peer address of the request
+     * @param[in] accept false rejects the pairing
+     * @param[in] passkey the passkey the user entered for BT_PAIR_ACTION_ENTER_PASSKEY
+     * @retval ERROR_NOT_FOUND no pairing with the peer waits for an answer
+     */
+    error_t (*pair_respond)(struct Device* device, const BtAddr addr, bool accept, uint32_t passkey);
+
+    /**
+     * Register or unregister a pairing agent: a subscriber that answers BT_EVENT_PAIR_REQUEST.
+     * Registrations are counted. Without an agent the driver pairs without passkeys.
+     * NULL when not supported.
+     */
+    error_t (*set_pair_agent)(struct Device* device, bool registered);
 };
 
 extern const struct DeviceType BLUETOOTH_TYPE;
@@ -375,10 +429,33 @@ error_t bluetooth_pair(struct Device* device, const BtAddr addr);
 error_t bluetooth_unpair(struct Device* device, const BtAddr addr);
 error_t bluetooth_get_paired_peers(struct Device* device, struct BtPeerRecord* out, size_t* count);
 
-/** Connect to a peer as the central device (HID host). */
+/** Connect to a peer as the central device. Its driver is bound by its services (see ble_peer.h). */
 error_t bluetooth_host_connect(struct Device* device, const BtAddr addr);
 /** Disconnect the peer connected as the central device. */
 error_t bluetooth_host_disconnect(struct Device* device, const BtAddr addr);
+
+/**
+ * Connect to whichever of these bonded peers advertises first, without a scan (see BluetoothApi::host_connect_any).
+ * @retval ERROR_NOT_SUPPORTED connect them one by one after a scan
+ */
+error_t bluetooth_host_connect_any(struct Device* device, const BtAddr* addrs, size_t count);
+
+/**
+ * Answer a BT_EVENT_PAIR_REQUEST.
+ * @param[in] accept false rejects the pairing
+ * @param[in] passkey the passkey the user entered for BT_PAIR_ACTION_ENTER_PASSKEY, else ignored
+ * @retval ERROR_NOT_FOUND no pairing with the peer waits for an answer
+ * @retval ERROR_NOT_SUPPORTED the driver pairs without the user
+ */
+error_t bluetooth_pair_respond(struct Device* device, const BtAddr addr, bool accept, uint32_t passkey);
+
+/**
+ * Register (or unregister) the caller as pairing agent while it can answer BT_EVENT_PAIR_REQUEST,
+ * e.g. while a Bluetooth settings screen is shown. Registrations are counted.
+ * With an agent, pairing asks for passkeys (MITM protection). Without one, it pairs without them.
+ * @retval ERROR_NOT_SUPPORTED the driver pairs without the user
+ */
+error_t bluetooth_set_pair_agent(struct Device* device, bool registered);
 error_t bluetooth_set_device_name(struct Device* device, const char* name);
 error_t bluetooth_get_device_name(struct Device* device, char* buf, size_t buf_len);
 
@@ -434,6 +511,14 @@ error_t bluetooth_event_unsubscribe(struct Device* device, struct BtEventSubscri
  * @retval ERROR_TIMEOUT nothing queued right now
  */
 error_t bluetooth_event_poll(struct BtEventSubscription* sub, struct BtEvent* out_event);
+
+/**
+ * For drivers: queue an event for a subscription and signal its event group.
+ * When the queue is full, a new BT_EVENT_PEER_FOUND is dropped. Another event takes the place of
+ * the oldest BT_EVENT_PEER_FOUND, or is dropped when there is none.
+ * Call with the list of subscriptions locked, so the subscription stays registered.
+ */
+void bluetooth_event_queue(struct BtEventSubscription* sub, const struct BtEvent* event);
 
 #ifdef __cplusplus
 }

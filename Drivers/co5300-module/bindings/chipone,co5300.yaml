@@ -76,7 +76,7 @@ properties:
     description: >
       Render into a full-screen buffer and present each refresh as a single transfer. Without
       it, each refresh presents full-width strips of the changed rows, and at a rotation of 90
-      or 270 degrees the whole screen (ADR 0034).
+      or 270 degrees the whole screen (ADR 0036).
   init-sequence:
     type: array
     element-type: const uint8_t

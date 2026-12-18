@@ -27,8 +27,8 @@ Don't use the deprecated `system_restart()`, `sleep_controller_deep_sleep()`, `K
 
 Displays that show only black and white report `DISPLAY_COLOR_FORMAT_MONOCHROME` (1 = white, MSB = leftmost pixel), not `GRAYSCALE8`, and their devices set `font.bitsPerPixel=1`.
 Their `draw_bitmap()` accepts partial areas aligned to 8 pixels in both directions, or the driver reports `DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME` (ADR 0029).
-Drivers whose panels only accept some areas report `DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH` or `DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA`, and the LVGL bridge rounds the areas. Don't round areas in board code. Code that calls `draw_bitmap()` directly respects these capabilities (ADR 0034).
-Drivers of `DISPLAY_CAPABILITY_SLOW_REFRESH` displays never DMA from the buffer that `draw_bitmap()` gets. On devices with PSRAM, these displays get a full height LVGL draw buffer in external RAM, so a redraw reaches the driver in one `draw_bitmap()` call. Their boards don't set `lvgl.drawBufferLines` or `lvgl.preferExternalRam` (ADR 0033).
+Drivers whose panels only accept some areas report `DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH` or `DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA`, and the LVGL bridge rounds the areas. Don't round areas in board code. Code that calls `draw_bitmap()` directly respects these capabilities (ADR 0036).
+Drivers of `DISPLAY_CAPABILITY_SLOW_REFRESH` displays never DMA from the buffer that `draw_bitmap()` gets. On devices with PSRAM, these displays get a full height LVGL draw buffer in external RAM, so a redraw reaches the driver in one `draw_bitmap()` call. Their boards don't set `lvgl.drawBufferLines` or `lvgl.preferExternalRam` (ADR 0035).
 
 Modules with drivers can be stored in:
 - TactilityKernel

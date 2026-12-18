@@ -29,6 +29,13 @@ constexpr size_t BLE_SCAN_RESULTS_MAX = 64;
 
 // ---- Per-module headers (structs, accessors, sub-API externs) ----
 
+/** A pairing that waits for the answer of the user */
+struct BlePendingPairing {
+    uint16_t conn_handle;
+    BtAddr addr;
+    uint8_t action;
+};
+
 #include <bluetooth/esp32_ble_spp.h>
 #include <bluetooth/esp32_ble_midi.h>
 #include <bluetooth/esp32_ble_hid.h>
@@ -47,12 +54,17 @@ struct BleCtx {
     // Radio / scan state (atomic — read from multiple tasks)
     std::atomic<BtRadioState> radio_state;
     std::atomic<bool>         scan_active;
-    // Set by the HID host while connecting or connected, to prevent a simultaneous central connection during name resolution
-    std::atomic<bool>         hid_host_active;
+    // Set while a peripheral is connecting or connected, to prevent a simultaneous central connection during name resolution
+    std::atomic<bool>         central_active;
 
     // Event subscriptions (guarded by subscriptionsMutex)
     Mutex subscriptionsMutex;
     BtEventSubscription* subscriptions;
+
+    // Guards pending_pairings
+    Mutex pairing_mutex;
+    BlePendingPairing pending_pairings[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    std::atomic<int> pair_agents;
 
     // Connection handles + active flags (atomic — accessed from multiple tasks)
     std::atomic<uint16_t> spp_conn_handle;
@@ -136,7 +148,7 @@ BleCtx* ble_get_ctx(struct Device* device);
 
 BtRadioState ble_get_radio_state(struct Device* device);
 
-bool ble_hid_get_host_active(struct Device* device);
+bool ble_central_is_active(struct Device* device);
 
 bool ble_get_scan_active(struct Device* device);
 void ble_set_scan_active(struct Device* device, bool v);
@@ -212,6 +224,36 @@ bool ble_run_file_operation(file_ops_work_fn_t work, void* context);
 bool ble_identity_apply_pending(struct Device* device);
 
 // ---- GAP scan callback (defined in esp32_ble_scan.cpp) ----
+/** The GAP event handler of the peripheral role */
+int ble_gap_event_handler(struct ble_gap_event* event, void* arg);
+
+// The radio state machine: brings the NimBLE host up and down
+
+/** Sets the context of the NimBLE host callbacks, nullptr when the device stops */
+void ble_radio_attach(BleCtx* ctx);
+
+/** Turns the radio on. Call with radio_mutex held. */
+void ble_radio_enable(BleCtx* ctx);
+
+/** Turns the radio off. Call with radio_mutex held, never on the NimBLE host task. */
+void ble_radio_disable(BleCtx* ctx);
+
+/** The callback of BleCtx::disable_timer: turns the radio off when the controller doesn't respond */
+void ble_radio_disable_timer_callback(void* arg);
+
+/** Sets the IO capabilities for pairing: with a pairing agent it asks for passkeys */
+void ble_pairing_apply_io_capabilities(struct Device* device);
+
+/** Handles BLE_GAP_EVENT_PASSKEY_ACTION of both roles. Runs on the NimBLE host task. */
+void ble_pairing_on_passkey_action(struct Device* device, const struct ble_gap_event* event);
+
+/** Forgets a pairing that waits for an answer, at a disconnect or a change of the encryption */
+void ble_pairing_forget(struct Device* device, uint16_t conn_handle);
+
+error_t ble_pairing_respond(struct Device* device, const BtAddr addr, bool accept, uint32_t passkey);
+
+error_t ble_pairing_set_agent(struct Device* device, bool registered);
+
 int  ble_gap_disc_event_handler(struct ble_gap_event* event, void* arg);
 void ble_resolve_next_unnamed_peer(struct Device* device, size_t start_idx);
 

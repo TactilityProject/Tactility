@@ -43,7 +43,7 @@ struct LvglDisplayCtx {
     // Mirrors what lvgl_display_add() passed to lv_display_set_render_mode() - there's no
     // lv_display_get_render_mode() to query it back from LVGL, so it's cached here instead.
     lv_display_render_mode_t render_mode;
-    // DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH and DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA (ADR 0034)
+    // DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH and DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA (ADR 0036)
     bool requires_full_width;
     bool requires_even_area;
     // The device's swap_xy/mirror_x/mirror_y at bind time, queried once and treated as the LV_DISPLAY_ROTATION_0 baseline.
@@ -212,7 +212,7 @@ static void lvgl_display_i1_invalidate_area_event_cb(lv_event_t* e) {
 }
 
 // Areas of a full width display span whole panel rows. At 90 and 270 degrees a panel row is a logical
-// column, so the area becomes the whole screen. The draw buffer holds the whole screen (ADR 0034).
+// column, so the area becomes the whole screen. The draw buffer holds the whole screen (ADR 0036).
 static void lvgl_display_aligned_invalidate_area_event_cb(lv_event_t* e) {
     auto* ctx = static_cast<struct LvglDisplayCtx*>(lv_event_get_user_data(e));
     auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));

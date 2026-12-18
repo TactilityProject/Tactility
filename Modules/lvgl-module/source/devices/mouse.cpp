@@ -5,6 +5,8 @@
 
 #include <tactility/drivers/mouse.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <new>
 
 struct LvglMouseCtx {
@@ -14,7 +16,57 @@ struct LvglMouseCtx {
     lv_obj_t* cursor = nullptr;
     /** Some keyboards report a mouse that is never used, so the cursor is hidden until the mouse moves or a button is pressed */
     bool used = false;
+    bool secondary_pressed = false;
 };
+
+constexpr uint8_t SECONDARY_BUTTON = 1;
+constexpr int32_t MAX_WHEEL_STEPS = 10;
+
+/** The focused widget of the default group, or nullptr when it is disabled */
+static lv_obj_t* get_focused() {
+    lv_group_t* group = lv_group_get_default();
+    lv_obj_t* focused = group != nullptr ? lv_group_get_focused(group) : nullptr;
+    if (focused == nullptr || lv_obj_has_state(focused, LV_STATE_DISABLED)) {
+        return nullptr;
+    }
+    return focused;
+}
+
+/** The wheel scrolls and the secondary button goes back, like the arrow keys and Escape of a keyboard */
+static void send_keys(LvglMouseCtx* ctx, struct Device* device, lv_display_t* display) {
+    int32_t wheel = 0;
+    mouse_read_wheel(device, &wheel);
+    bool secondary = false;
+    if (mouse_get_button_count(device) > SECONDARY_BUTTON) {
+        mouse_get_button_pressed(device, SECONDARY_BUTTON, &secondary);
+    }
+    const bool secondary_clicked = secondary && !ctx->secondary_pressed;
+    ctx->secondary_pressed = secondary;
+    if (wheel == 0 && !secondary_clicked) {
+        return;
+    }
+
+    lv_display_trigger_activity(display);
+    if (secondary_clicked) {
+        lv_obj_t* focused = get_focused();
+        if (focused != nullptr) {
+            uint32_t key = LV_KEY_ESC;
+            lv_obj_send_event(focused, LV_EVENT_KEY, &key);
+        }
+        // Escape can close the window of the focused widget
+        return;
+    }
+    uint32_t key = wheel > 0 ? LV_KEY_UP : LV_KEY_DOWN;
+    const int32_t steps = std::min(std::abs(wheel), MAX_WHEEL_STEPS);
+    for (int32_t i = 0; i < steps; i++) {
+        // A step can move the focus to another widget
+        lv_obj_t* focused = get_focused();
+        if (focused == nullptr) {
+            return;
+        }
+        lv_obj_send_event(focused, LV_EVENT_KEY, &key);
+    }
+}
 
 static inline int32_t clamp(int32_t value, int32_t min_value, int32_t max_value) {
     if (value < min_value) return min_value;
@@ -37,6 +89,8 @@ static void lvgl_mouse_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
         data->state = LV_INDEV_STATE_RELEASED;
         return;
     }
+
+    send_keys(ctx, wrapper->device, display);
 
     if (!ctx->used) {
         if (dx == 0 && dy == 0 && !pressed) {

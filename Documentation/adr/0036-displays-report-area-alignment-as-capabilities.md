@@ -1,4 +1,4 @@
-# 0034. Displays report area alignment as capabilities
+# 0036. Displays report area alignment as capabilities
 
 - Status: Proposed
 - Date: 2026-12-18

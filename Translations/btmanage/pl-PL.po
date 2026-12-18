@@ -23,3 +23,24 @@ msgstr "Zatrzymaj skanowanie"
 
 msgid "Unknown ({}) {}%"
 msgstr "Nieznane ({}) {}%"
+
+msgid "Pairing"
+msgstr "Parowanie"
+
+msgid "Type {} on {}"
+msgstr "Wpisz {} na {}"
+
+msgid "Does {} show {}?"
+msgstr "Czy {} pokazuje {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Wpisz klucz wyświetlany przez {}"
+
+msgid "Yes"
+msgstr "Tak"
+
+msgid "No"
+msgstr "Nie"
+
+msgid "Pairing with {} failed"
+msgstr "Parowanie z {} nie powiodło się"

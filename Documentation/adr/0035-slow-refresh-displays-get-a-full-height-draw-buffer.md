@@ -1,4 +1,4 @@
-# 0033. Slow refresh displays get a full height draw buffer in external RAM
+# 0035. Slow refresh displays get a full height draw buffer in external RAM
 
 - Status: Proposed
 - Date: 2026-12-18
