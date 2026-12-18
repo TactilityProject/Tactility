@@ -393,7 +393,7 @@ def write_lvgl_variables(output_file, device_properties: dict):
     if prefer_external_ram_text is not None:
         if prefer_external_ram_text not in ("true", "false"):
             exit_with_error(f"lvgl.preferExternalRam must be 'true' or 'false', but was: '{prefer_external_ram_text}'")
-        output_file.write(f"CONFIG_TT_LVGL_PREFER_EXTERNAL_RAM={'y' if prefer_external_ram_text == 'true' else 'n'}\n")
+        output_file.write(f"CONFIG_TT_LVGL_PREFER_{'EXTERNAL' if prefer_external_ram_text == 'true' else 'INTERNAL'}_RAM=y\n")
     font_size_text = get_property_or_none(device_properties, "font.defaultSize")
     if font_size_text is None:
         font_size_text = get_property_or_none(device_properties, "lvgl.fontSize")

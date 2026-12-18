@@ -43,8 +43,20 @@ enum DisplayCapability {
     DISPLAY_CAPABILITY_BACKLIGHT = 1 << 5,
     DISPLAY_CAPABILITY_SLEEP = 1 << 6,
     DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME = 1 << 7,
-    /** Can be used by e-paper with pointer devices for long click timing changes. */
-    DISPLAY_CAPABILITY_SLOW_REFRESH = 1 << 8
+    /**
+     * The panel updates slowly and visibly, such as e-paper. draw_bitmap() must copy the pixels
+     * and never DMA from the given buffer, so the LVGL draw buffer can be in external RAM (ADR 0035).
+     */
+    DISPLAY_CAPABILITY_SLOW_REFRESH = 1 << 8,
+    /**
+     * draw_bitmap() only accepts areas that span the full width of the panel (ADR 0036).
+     */
+    DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH = 1 << 9,
+    /**
+     * draw_bitmap() only accepts areas that start and end on even coordinates in both directions,
+     * with an exclusive end (ADR 0036).
+     */
+    DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA = 1 << 10
 };
 
 /**

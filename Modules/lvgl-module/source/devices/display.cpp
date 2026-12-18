@@ -43,6 +43,9 @@ struct LvglDisplayCtx {
     // Mirrors what lvgl_display_add() passed to lv_display_set_render_mode() - there's no
     // lv_display_get_render_mode() to query it back from LVGL, so it's cached here instead.
     lv_display_render_mode_t render_mode;
+    // DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH and DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA (ADR 0036)
+    bool requires_full_width;
+    bool requires_even_area;
     // The device's swap_xy/mirror_x/mirror_y at bind time, queried once and treated as the LV_DISPLAY_ROTATION_0 baseline.
     bool base_swap_xy;
     bool base_mirror_x;
@@ -206,6 +209,29 @@ static void lvgl_display_i1_invalidate_area_event_cb(lv_event_t* e) {
     const int32_t last_row = lv_display_get_vertical_resolution(disp) - 1;
     area->y1 &= ~0x7;
     area->y2 = LV_MIN(area->y2 | 0x7, last_row);
+}
+
+// Areas of a full width display span whole panel rows. At 90 and 270 degrees a panel row is a logical
+// column, so the area becomes the whole screen. The draw buffer holds the whole screen (ADR 0036).
+static void lvgl_display_aligned_invalidate_area_event_cb(lv_event_t* e) {
+    auto* ctx = static_cast<struct LvglDisplayCtx*>(lv_event_get_user_data(e));
+    auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+    lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
+    if (ctx->requires_full_width) {
+        const lv_display_rotation_t rotation = lv_display_get_rotation(disp);
+        if (rotation == LV_DISPLAY_ROTATION_90 || rotation == LV_DISPLAY_ROTATION_270) {
+            area->y1 = 0;
+            area->y2 = lv_display_get_vertical_resolution(disp) - 1;
+        }
+        area->x1 = 0;
+        area->x2 = lv_display_get_horizontal_resolution(disp) - 1;
+    }
+    if (ctx->requires_even_area) {
+        area->x1 &= ~1;
+        area->y1 &= ~1;
+        area->x2 = LV_MIN(area->x2 | 1, lv_display_get_horizontal_resolution(disp) - 1);
+        area->y2 = LV_MIN(area->y2 | 1, lv_display_get_vertical_resolution(disp) - 1);
+    }
 }
 
 static void lvgl_display_rotation_event_cb(lv_event_t* e) {
@@ -487,6 +513,8 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     ctx->has_swap_xy_cap = display_has_capability(device, DISPLAY_CAPABILITY_CAP_SWAP_XY);
     ctx->has_mirror_cap = display_has_capability(device, DISPLAY_CAPABILITY_CAP_MIRROR);
     ctx->has_set_gap_cap = display_has_capability(device, DISPLAY_CAPABILITY_CAP_SET_GAP);
+    ctx->requires_full_width = display_has_capability(device, DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH);
+    ctx->requires_even_area = display_has_capability(device, DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA);
     // sw_rotate is excluded from fb-direct binding below: it writes rotated pixels into
     // ctx->rotate_buf, which lvgl_display_fb_base() doesn't recognize, so fb-direct must stay
     // off in that case as well.
@@ -545,7 +573,7 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
         render_mode = LV_DISPLAY_RENDER_MODE_FULL;
         buf_size_bytes = (size_t)hres * vres * bpp;
     } else {
-        uint16_t buf_height = config->force_full_frame || config->buffer_height == 0
+        uint16_t buf_height = config->force_full_frame || ctx->requires_full_width || config->buffer_height == 0
             ? vres : config->buffer_height;
         // A 90 or 270 degree rotation makes one logical row vres pixels wide, and the buffer must hold at least one such row
         const uint16_t min_lines = (uint16_t)((vres + hres - 1) / hres);
@@ -599,6 +627,9 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     lv_display_add_event_cb(disp, lvgl_display_rotation_event_cb, LV_EVENT_RESOLUTION_CHANGED, wrapper);
     if (lv_color_format == LV_COLOR_FORMAT_I1 && render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
         lv_display_add_event_cb(disp, lvgl_display_i1_invalidate_area_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    }
+    if ((ctx->requires_full_width || ctx->requires_even_area) && render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
+        lv_display_add_event_cb(disp, lvgl_display_aligned_invalidate_area_event_cb, LV_EVENT_INVALIDATE_AREA, ctx);
     }
 
     // Apply once explicitly, independent of whether LV_EVENT_RESOLUTION_CHANGED fires on creation.

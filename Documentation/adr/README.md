@@ -47,3 +47,5 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0032](0032-theme-colors-are-tonal-palettes.md) | Theme colors are tonal palettes of the seed colors | Proposed |
 | [0033](0033-hid-bus-with-drivers-by-compatible-string.md) | HID bus with drivers by compatible string | Proposed |
 | [0034](0034-ble-peers-with-drivers-by-service.md) | BLE peers with drivers by service | Proposed |
+| [0035](0035-slow-refresh-displays-get-a-full-height-draw-buffer.md) | Slow refresh displays get a full height draw buffer in external RAM | Proposed |
+| [0036](0036-displays-report-area-alignment-as-capabilities.md) | Displays report area alignment as capabilities | Proposed |

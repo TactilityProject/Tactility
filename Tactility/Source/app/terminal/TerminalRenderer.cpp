@@ -336,7 +336,10 @@ bool TerminalRenderer::paintMargins() {
 }
 
 bool TerminalRenderer::allocateFullFrameBufferIfNeeded() {
-    fullFrameRequired = monochrome || display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME);
+    fullFrameRequired = monochrome ||
+        display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME) ||
+        display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH) ||
+        display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA);
     if (!fullFrameRequired || usingHwFrameBuffer) {
         return true;
     }
