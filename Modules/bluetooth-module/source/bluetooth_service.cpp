@@ -12,6 +12,7 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/device_listener.h>
+#include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/bluetooth_hid_device.h>
 #include <tactility/drivers/bluetooth_midi.h>
@@ -23,6 +24,7 @@
 
 #include <tactility/std/vector.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <new>
@@ -34,6 +36,10 @@ constexpr size_t THREAD_STACK_SIZE = 6144;
 constexpr TickType_t THREAD_POLL_INTERVAL = pdMS_TO_TICKS(250);
 // Scans repeat while the radio is on, so new devices show up without opening the app
 constexpr TickType_t AUTO_SCAN_INTERVAL = pdMS_TO_TICKS(10000);
+
+struct ConnectedPeer {
+    BtAddr addr;
+};
 
 struct BluetoothService {
     Device* device = nullptr;
@@ -59,13 +65,15 @@ struct BluetoothService {
     // Guards the fields below
     Mutex mutex {};
     tt::std::vector<BluetoothPeer> scan_results;
-    bool hid_host_connected = false;
-    BtAddr hid_host_addr = {};
+    // The peripherals that are connected with the central profile
+    tt::std::vector<ConnectedPeer> connected_peers;
 
     // Only used by the service thread
     bool auto_scan_enabled = false;
     bool auto_scan_pending = false;
     TickType_t next_auto_scan_tick = 0;
+    // The driver waits for saved peripherals to advertise, which a scan would cancel
+    bool connect_any_pending = false;
 };
 
 static BluetoothService* service = nullptr;
@@ -97,6 +105,10 @@ static void cache_peer(BluetoothService* data, const BtPeerRecord& record) {
                 copy_name(existing.name, record.name);
             }
             existing.rssi = record.rssi;
+            existing.supported |= ble_peer_is_supported(record.service_uuids, record.service_uuid_count);
+            if (record.appearance != 0) {
+                existing.appearance = record.appearance;
+            }
             mutex_unlock(&data->mutex);
             return;
         }
@@ -108,6 +120,8 @@ static void cache_peer(BluetoothService* data, const BtPeerRecord& record) {
     peer.rssi = record.rssi;
     peer.paired = record.paired;
     peer.connected = record.connected;
+    peer.supported = ble_peer_is_supported(record.service_uuids, record.service_uuid_count);
+    peer.appearance = record.appearance;
     data->scan_results.push_back(peer);
     mutex_unlock(&data->mutex);
 }
@@ -116,6 +130,15 @@ static void clear_scan_results(BluetoothService* data) {
     mutex_lock(&data->mutex);
     data->scan_results.clear();
     mutex_unlock(&data->mutex);
+}
+
+static bool contains_peer(const tt::std::vector<ConnectedPeer>& peers, const BtAddr addr) {
+    for (const auto& peer : peers) {
+        if (addr_equals(peer.addr, addr)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool find_scanned_name(BluetoothService* data, const BtAddr addr, char* out_name) {
@@ -143,6 +166,10 @@ static void schedule_auto_scan(BluetoothService* data, TickType_t delay) {
 
 static void run_auto_scan(BluetoothService* data) {
     data->auto_scan_pending = false;
+    if (data->connect_any_pending) {
+        schedule_auto_scan(data, AUTO_SCAN_INTERVAL);
+        return;
+    }
     if (!bluetooth_is_scanning(data->device) && bluetooth_scan_start(data->device) != ERROR_NONE) {
         schedule_auto_scan(data, AUTO_SCAN_INTERVAL);
     }
@@ -153,14 +180,19 @@ static void run_auto_scan(BluetoothService* data) {
 // region Auto-connect
 
 struct AutoConnectQuery {
-    bool hid_host = false;
+    /** The saved peripherals to connect to */
+    tt::std::vector<ConnectedPeer> central;
     bool hid_device = false;
 };
 
 static bool query_auto_connect(const BluetoothPairedDevice* device, void* context) {
     auto* query = static_cast<AutoConnectQuery*>(context);
     if (device->auto_connect) {
-        query->hid_host |= device->profile == BT_PROFILE_HID_HOST;
+        if (device->profile == BT_PROFILE_CENTRAL) {
+            ConnectedPeer peer;
+            memcpy(peer.addr, device->addr, BT_ADDR_LEN);
+            query->central.push_back(peer);
+        }
         query->hid_device |= device->profile == BT_PROFILE_HID_DEVICE;
     }
     return true;
@@ -172,11 +204,54 @@ static AutoConnectQuery get_auto_connect_query() {
     return query;
 }
 
+/** @return true when a saved peripheral that should be connected isn't connected */
+static bool has_unconnected_central_peer(BluetoothService* data) {
+    AutoConnectQuery query = get_auto_connect_query();
+    mutex_lock(&data->mutex);
+    bool unconnected = false;
+    for (const auto& peer : query.central) {
+        unconnected |= !contains_peer(data->connected_peers, peer.addr);
+    }
+    mutex_unlock(&data->mutex);
+    return unconnected;
+}
+
+/**
+ * Lets the driver connect the saved peripherals that aren't connected as soon as they advertise,
+ * without a scan.
+ * @return false when the driver can't, so a scan has to find them
+ */
+static bool connect_saved_central_peers(BluetoothService* data) {
+    AutoConnectQuery query = get_auto_connect_query();
+    tt::std::vector<uint8_t> addrs;
+    mutex_lock(&data->mutex);
+    for (const auto& peer : query.central) {
+        if (!contains_peer(data->connected_peers, peer.addr)) {
+            addrs.insert(addrs.end(), peer.addr, peer.addr + BT_ADDR_LEN);
+        }
+    }
+    mutex_unlock(&data->mutex);
+    if (addrs.empty()) {
+        return true;
+    }
+    const size_t count = addrs.size() / BT_ADDR_LEN;
+    const error_t error = bluetooth_host_connect_any(data->device, reinterpret_cast<const BtAddr*>(addrs.data()), count);
+    if (error == ERROR_NONE) {
+        LOG_I(TAG, "Waiting for %u saved peripherals", (unsigned)count);
+        data->connect_any_pending = true;
+        return true;
+    }
+    // Busy: a scan or connection runs, and its end tries again
+    return error == ERROR_RESOURCE_BUSY;
+}
+
 static void auto_start_profiles(BluetoothService* data) {
     AutoConnectQuery query = get_auto_connect_query();
-    if (query.hid_host) {
-        LOG_I(TAG, "HID host auto-connect peer found, starting scan");
-        bluetooth_scan_start(data->device);
+    if (!query.central.empty()) {
+        if (!connect_saved_central_peers(data)) {
+            LOG_I(TAG, "Central auto-connect peer found, starting scan");
+            bluetooth_scan_start(data->device);
+        }
     } else {
         // HID device profiles are not auto-started. The identity, address and bond set belong
         // to the app that starts the profile, so a service start would expose the current
@@ -199,9 +274,10 @@ static void auto_start_profiles(BluetoothService* data) {
     }
 }
 
-// Connects to the first saved HID host peer that appeared in the last scan.
-// When none appeared, scans again so the search continues until the device powers on.
-static void auto_connect_hid_host(BluetoothService* data) {
+// Connects to the first saved peripheral that appeared in the last scan and isn't connected.
+// The next one is connected when this one is. When none appeared, the driver waits for them to
+// advertise, or a scan searches again, until the peripherals power on.
+static void auto_connect_central(BluetoothService* data) {
     // A peripheral profile owns the radio and its identity, and bonds are stored per identity,
     // so a host connect here would authenticate against the wrong bond set.
     if (bluetooth_is_peripheral_active(data->device)) {
@@ -209,28 +285,32 @@ static void auto_connect_hid_host(BluetoothService* data) {
     }
 
     mutex_lock(&data->mutex);
-    bool connected = data->hid_host_connected;
+    tt::std::vector<ConnectedPeer> connected = data->connected_peers;
     tt::std::vector<BluetoothPeer> scanned = data->scan_results;
     mutex_unlock(&data->mutex);
-    if (connected) {
-        return;
-    }
 
     for (const auto& peer : scanned) {
+        if (contains_peer(connected, peer.addr)) {
+            continue;
+        }
         BluetoothPairedDevice stored;
         bool loaded = false;
         run_on_file_task([&] { loaded = bluetooth_paired_device_load(peer.addr, &stored) == ERROR_NONE; });
-        if (loaded && stored.auto_connect && stored.profile == BT_PROFILE_HID_HOST) {
+        if (loaded && stored.auto_connect && stored.profile == BT_PROFILE_CENTRAL) {
             char addr_hex[BLUETOOTH_ADDR_HEX_LENGTH + 1];
             bluetooth_addr_to_hex(peer.addr, addr_hex);
-            LOG_I(TAG, "Auto-connecting HID host to %s", addr_hex);
-            bluetooth_host_connect(data->device, peer.addr);
-            return;
+            LOG_I(TAG, "Auto-connecting to %s", addr_hex);
+            if (bluetooth_host_connect(data->device, peer.addr) == ERROR_NONE) {
+                return;
+            }
         }
     }
 
-    if (get_auto_connect_query().hid_host && !bluetooth_is_scanning(data->device)) {
-        LOG_I(TAG, "Auto-connect HID host: device not in scan, retrying scan");
+    if (connect_saved_central_peers(data)) {
+        return;
+    }
+    if (has_unconnected_central_peer(data) && !bluetooth_is_scanning(data->device)) {
+        LOG_I(TAG, "Auto-connect: peripheral not in scan, retrying scan");
         bluetooth_scan_start(data->device);
     }
 }
@@ -244,12 +324,12 @@ static void save_connected_peer(BluetoothService* data, const BtProfileStateData
     bool exists = false;
     run_on_file_task([&] { exists = bluetooth_paired_device_load(state.addr, &stored) == ERROR_NONE; });
 
-    if (state.profile == BT_PROFILE_HID_HOST) {
-        // A HID host peer is saved once its connection is ready, because it needs no separate pairing step
+    if (state.profile == BT_PROFILE_CENTRAL) {
+        // A peripheral is saved once its connection is ready, because it needs no separate pairing step
         BluetoothPairedDevice device = {};
         memcpy(device.addr, state.addr, BT_ADDR_LEN);
         device.auto_connect = exists ? stored.auto_connect : true;
-        device.profile = BT_PROFILE_HID_HOST;
+        device.profile = BT_PROFILE_CENTRAL;
         if (!find_scanned_name(data, state.addr, device.name) && exists) {
             copy_name(device.name, stored.name);
         }
@@ -261,20 +341,37 @@ static void save_connected_peer(BluetoothService* data, const BtProfileStateData
 }
 
 static void on_profile_state_changed(BluetoothService* data, const BtProfileStateData& state) {
-    if (state.profile == BT_PROFILE_HID_HOST) {
+    if (state.profile == BT_PROFILE_CENTRAL) {
         mutex_lock(&data->mutex);
-        data->hid_host_connected = state.state == BT_PROFILE_STATE_CONNECTED;
-        if (data->hid_host_connected) {
-            memcpy(data->hid_host_addr, state.addr, BT_ADDR_LEN);
+        auto& peers = data->connected_peers;
+        if (state.state == BT_PROFILE_STATE_CONNECTED) {
+            if (!contains_peer(peers, state.addr)) {
+                ConnectedPeer peer;
+                memcpy(peer.addr, state.addr, BT_ADDR_LEN);
+                peers.push_back(peer);
+            }
+        } else {
+            peers.erase(std::remove_if(peers.begin(), peers.end(), [&state](const ConnectedPeer& peer) {
+                return addr_equals(peer.addr, state.addr);
+            }), peers.end());
         }
         mutex_unlock(&data->mutex);
     }
 
+    if (state.profile == BT_PROFILE_CENTRAL && state.state != BT_PROFILE_STATE_IDLE) {
+        // The connection that was waited for, or one that cancelled the wait
+        data->connect_any_pending = false;
+    }
+
     if (state.state == BT_PROFILE_STATE_CONNECTED) {
         save_connected_peer(data, state);
-    } else if (state.state == BT_PROFILE_STATE_IDLE && state.profile == BT_PROFILE_HID_HOST) {
-        // Scan again when a peer wants to be auto-connected, so auto_connect_hid_host() runs when the scan finishes
-        if (data->managed && get_auto_connect_query().hid_host && !bluetooth_is_scanning(data->device)) {
+        if (state.profile == BT_PROFILE_CENTRAL && data->managed) {
+            auto_connect_central(data);
+        }
+    } else if (state.state == BT_PROFILE_STATE_IDLE && state.profile == BT_PROFILE_CENTRAL) {
+        // Search again when a peer wants to be auto-connected. After a scan, auto_connect_central() runs when it finishes.
+        if (data->managed && !bluetooth_is_peripheral_active(data->device) && !connect_saved_central_peers(data) &&
+            has_unconnected_central_peer(data) && !bluetooth_is_scanning(data->device)) {
             bluetooth_scan_start(data->device);
         }
     }
@@ -309,18 +406,21 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
                 if (bluetooth_get_radio_state(data->device, &current) != ERROR_NONE || current == BT_RADIO_STATE_OFF) {
                     data->managed = false;
                 }
+                data->connect_any_pending = false;
                 clear_scan_results(data);
             }
             break;
 
         case BT_EVENT_SCAN_STARTED:
+            // The scan cancelled the wait for saved peripherals
+            data->connect_any_pending = false;
             clear_scan_results(data);
             break;
 
         case BT_EVENT_SCAN_FINISHED:
             schedule_auto_scan(data, AUTO_SCAN_INTERVAL);
             if (data->managed) {
-                auto_connect_hid_host(data);
+                auto_connect_central(data);
             }
             break;
 
@@ -377,6 +477,7 @@ static int32_t thread_main(void* context) {
             data->managed = false;
             data->auto_scan_enabled = false;
             data->auto_scan_pending = false;
+            data->connect_any_pending = false;
             clear_scan_results(data);
             data->thread_active = false;
             mutex_unlock(&data->thread_mutex);
@@ -472,8 +573,9 @@ static error_t attach_device(BluetoothService* data, Device* device) {
     data->managed = false;
     data->auto_scan_enabled = false;
     data->auto_scan_pending = false;
+    data->connect_any_pending = false;
     mutex_lock(&data->mutex);
-    data->hid_host_connected = false;
+    data->connected_peers.clear();
     data->scan_results.clear();
     mutex_unlock(&data->mutex);
 
@@ -597,18 +699,19 @@ static BluetoothPeer peer_from_paired_device(const BluetoothPairedDevice& device
 struct PairedPeerQuery {
     void* context;
     bool (*on_peer)(const BluetoothPeer* peer, void* context);
-    bool hid_host_connected;
-    const uint8_t* hid_host_addr;
-    bool hid_host_listed;
+    const tt::std::vector<ConnectedPeer>* connected;
+    tt::std::vector<ConnectedPeer> listed;
     bool stopped;
 };
 
 static bool on_paired_device(const BluetoothPairedDevice* device, void* context) {
     auto* query = static_cast<PairedPeerQuery*>(context);
     BluetoothPeer peer = peer_from_paired_device(*device);
-    if (query->hid_host_connected && addr_equals(peer.addr, query->hid_host_addr)) {
+    if (contains_peer(*query->connected, peer.addr)) {
         peer.connected = true;
-        query->hid_host_listed = true;
+        ConnectedPeer listed;
+        memcpy(listed.addr, peer.addr, BT_ADDR_LEN);
+        query->listed.push_back(listed);
     }
     query->stopped = !query->on_peer(&peer, query->context);
     return !query->stopped;
@@ -726,20 +829,16 @@ void bluetooth_service_for_each_paired_peer(void* context, bool (*on_peer)(const
         return;
     }
 
+    mutex_lock(&service->mutex);
+    const tt::std::vector<ConnectedPeer> connected = service->connected_peers;
+    mutex_unlock(&service->mutex);
     PairedPeerQuery query = {
         .context = context,
         .on_peer = on_peer,
-        .hid_host_connected = false,
-        .hid_host_addr = nullptr,
-        .hid_host_listed = false,
+        .connected = &connected,
+        .listed = {},
         .stopped = false,
     };
-    BtAddr hid_host_addr;
-    mutex_lock(&service->mutex);
-    query.hid_host_connected = service->hid_host_connected;
-    memcpy(hid_host_addr, service->hid_host_addr, BT_ADDR_LEN);
-    mutex_unlock(&service->mutex);
-    query.hid_host_addr = hid_host_addr;
 
     PairedDeviceCollection collection;
     if (!run_file_operation(collect_paired_devices_in_background, &collection)) {
@@ -753,14 +852,17 @@ void bluetooth_service_for_each_paired_peer(void* context, bool (*on_peer)(const
     }
 
     // The file system can lag behind a save, so a connected peer is listed even when its file isn't found yet
-    if (query.hid_host_connected && !query.hid_host_listed && !query.stopped) {
+    for (const auto& connected_peer : connected) {
+        if (query.stopped || contains_peer(query.listed, connected_peer.addr)) {
+            continue;
+        }
         BluetoothPeer peer = {};
-        memcpy(peer.addr, hid_host_addr, BT_ADDR_LEN);
-        find_scanned_name(service, hid_host_addr, peer.name);
+        memcpy(peer.addr, connected_peer.addr, BT_ADDR_LEN);
+        find_scanned_name(service, connected_peer.addr, peer.name);
         peer.paired = true;
         peer.connected = true;
-        peer.profile = BT_PROFILE_HID_HOST;
-        on_peer(&peer, context);
+        peer.profile = BT_PROFILE_CENTRAL;
+        query.stopped = !on_peer(&peer, context);
     }
 }
 
@@ -796,7 +898,7 @@ void bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile) {
     }
     LOG_I(TAG, "connect(profile=%d)", static_cast<int>(profile));
     switch (profile) {
-        case BT_PROFILE_HID_HOST:
+        case BT_PROFILE_CENTRAL:
             bluetooth_host_connect(service->device, addr);
             break;
         case BT_PROFILE_HID_DEVICE:
@@ -828,7 +930,7 @@ void bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile) {
     }
     LOG_I(TAG, "disconnect(profile=%d)", static_cast<int>(profile));
     switch (profile) {
-        case BT_PROFILE_HID_HOST:
+        case BT_PROFILE_CENTRAL:
             bluetooth_host_disconnect(service->device, addr);
             break;
         case BT_PROFILE_HID_DEVICE:

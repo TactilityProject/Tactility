@@ -23,3 +23,24 @@ msgstr "Detener la búsqueda"
 
 msgid "Unknown ({}) {}%"
 msgstr "Desconocido ({}) {}%"
+
+msgid "Pairing"
+msgstr "Emparejar"
+
+msgid "Type {} on {}"
+msgstr "Escribe {} en {}"
+
+msgid "Does {} show {}?"
+msgstr "¿Muestra {} {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Introduce la clave que muestra {}"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "Pairing with {} failed"
+msgstr "Error al emparejar con {}"

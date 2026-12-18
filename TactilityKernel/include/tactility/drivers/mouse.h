@@ -36,6 +36,14 @@ struct MouseApi {
      * @retval ERROR_NONE when the operation was successful
      */
     error_t (*get_button_pressed)(struct Device* device, uint8_t index, bool* out_pressed);
+
+    /**
+     * @brief Reads the accumulated wheel movement since the last read, then resets it to zero. NULL when the mouse has no wheel.
+     * @param[in] device the mouse device
+     * @param[out] out_delta wheel steps, positive when rolled away from the user (scroll up)
+     * @retval ERROR_NONE when the operation was successful
+     */
+    error_t (*read_wheel)(struct Device* device, int32_t* out_delta);
 };
 
 /**
@@ -53,6 +61,12 @@ uint8_t mouse_get_button_count(struct Device* device);
  * @retval ERROR_INVALID_ARGUMENT when index is not below the button count
  */
 error_t mouse_get_button_pressed(struct Device* device, uint8_t index, bool* out_pressed);
+
+/**
+ * @brief Reads the accumulated wheel movement using the specified mouse device.
+ * @retval ERROR_NOT_SUPPORTED when the mouse has no wheel
+ */
+error_t mouse_read_wheel(struct Device* device, int32_t* out_delta);
 
 extern const struct DeviceType MOUSE_TYPE;
 

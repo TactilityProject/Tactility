@@ -3,7 +3,7 @@
 box "nimble_host task\n(NimBLE internal)" #LightBlue
     participant "gap_event_handler\n(esp32_ble.cpp)" as GAP
     participant "ble_gatt\ncallbacks" as GATT
-    participant "hid host GAP/GATT\ncallbacks & encRetryCallout\n(esp32_ble_hid_host.cpp)" as HID
+    participant "central GAP/GATT callbacks\n(esp32_ble_central.cpp)" as HID
 end box
 
 box "Any thread that calls the driver API\n(apps, bluetooth service)" #LightCyan
@@ -22,8 +22,12 @@ box "App tasks" #LightYellow
     participant "BtManage\nBtPeerSettings" as Apps
 end box
 
-box "ble_hid_host worker\n(kernel Dispatcher)" #Wheat
-    participant "construct/destruct\nble_keyboard0\nble_mouse0" as Worker
+box "ble_central worker\n(kernel Dispatcher)" #Wheat
+    participant "GATT discovery,\nadd/remove ble_peerN\n(driver start/stop)" as Worker
+end box
+
+box "Driver tasks" #Wheat
+    participant "ble_peer_read/write/\nset_notify (blocking)" as Drivers
 end box
 
 box "esp_timer task" #LightGray
@@ -41,10 +45,13 @@ Queue -> Service : task_event_group_signal()\nbluetooth_event_poll()
 Queue -> Apps : task_event_group_signal()\nbluetooth_event_poll()
 Service -> Service : bluetooth_paired_device_save/load/remove
 GATT -> GAP : GATT access within\nnimble_host task
-HID -> Worker : dispatcher_dispatch()\n(child device construct/destruct)
+HID -> Worker : dispatcher_dispatch()\n(peer device setup/release)
+Worker -> HID : GATT procedures,\nwaits for their callbacks
+Drivers -> HID : GATT procedures,\nwaits for their callbacks
+HID -> Drivers : ble_peer_notify()\n(on_notify, non-blocking)
 Timers -> GAP : adv_restart_callback\n(calls ble_start_advertising)
 GAP -> Timers : giveup_event_cb starts disable_timer\n(after 3 failed controller resets)
-LVGL -> HID : indev read callbacks\n(non-blocking queue read)
+LVGL -> Drivers : indev read callbacks\n(keyboard and mouse of the HID bus)
 
 note over GAP, HID
   No file I/O or blocking waits on the NimBLE host task.

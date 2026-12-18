@@ -13,6 +13,7 @@
 #include <tactility/drivers/audio_stream.h>
 #include <tactility/drivers/backlight.h>
 #include <tactility/drivers/bluetooth.h>
+#include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth_hid_device.h>
 #include <tactility/drivers/bluetooth_midi.h>
 #include <tactility/drivers/bluetooth_serial.h>
@@ -28,6 +29,7 @@
 #include <tactility/drivers/i2s_controller.h>
 #include <tactility/drivers/i8080_controller.h>
 #include <tactility/drivers/imu.h>
+#include <tactility/drivers/hid.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/led_strip.h>
 #include <tactility/drivers/radio.h>
@@ -49,7 +51,6 @@
 #include <tactility/drivers/usb_device_controller.h>
 #include <tactility/drivers/usb_hid_device.h>
 #include <tactility/drivers/usb_host.h>
-#include <tactility/drivers/usb_host_hid.h>
 #include <tactility/drivers/usb_host_midi.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/usb_midi_device.h>
@@ -336,6 +337,48 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(button_callback_add),
     DEFINE_MODULE_SYMBOL(button_callback_remove),
     DEFINE_MODULE_SYMBOL(BUTTON_TYPE),
+    // drivers/ble_peer
+    DEFINE_MODULE_SYMBOL(ble_uuid_from_16),
+    DEFINE_MODULE_SYMBOL(ble_uuid_parse),
+    DEFINE_MODULE_SYMBOL(ble_uuid_to_16),
+    DEFINE_MODULE_SYMBOL(ble_uuid_equals),
+    DEFINE_MODULE_SYMBOL(ble_uuid_to_string),
+    DEFINE_MODULE_SYMBOL(ble_peer_add_start),
+    DEFINE_MODULE_SYMBOL(ble_peer_stop_remove),
+    DEFINE_MODULE_SYMBOL(ble_peer_notify),
+    DEFINE_MODULE_SYMBOL(ble_peer_get_address),
+    DEFINE_MODULE_SYMBOL(ble_peer_get_name),
+    DEFINE_MODULE_SYMBOL(ble_peer_get_services),
+    DEFINE_MODULE_SYMBOL(ble_peer_find_service),
+    DEFINE_MODULE_SYMBOL(ble_gatt_service_find_characteristic),
+    DEFINE_MODULE_SYMBOL(ble_gatt_characteristic_find_descriptor),
+    DEFINE_MODULE_SYMBOL(ble_peer_read),
+    DEFINE_MODULE_SYMBOL(ble_peer_write),
+    DEFINE_MODULE_SYMBOL(ble_peer_set_notify),
+    DEFINE_MODULE_SYMBOL(ble_peer_get_mtu),
+    DEFINE_MODULE_SYMBOL(ble_peer_disconnect),
+    DEFINE_MODULE_SYMBOL(ble_peer_is_supported),
+    DEFINE_MODULE_SYMBOL(ble_peer_is_connected),
+    DEFINE_MODULE_SYMBOL(ble_peer_get_rssi),
+    DEFINE_MODULE_SYMBOL(ble_peer_set_connection_params),
+    DEFINE_MODULE_SYMBOL(ble_peer_set_phy),
+    DEFINE_MODULE_SYMBOL(ble_peer_set_data_length),
+    DEFINE_MODULE_SYMBOL(BLE_PEER_TYPE),
+    // drivers/hid
+    DEFINE_MODULE_SYMBOL(hid_device_add_start),
+    DEFINE_MODULE_SYMBOL(hid_device_stop_remove),
+    DEFINE_MODULE_SYMBOL(hid_report_input),
+    DEFINE_MODULE_SYMBOL(hid_get_info),
+    DEFINE_MODULE_SYMBOL(hid_get_report_descriptor),
+    DEFINE_MODULE_SYMBOL(hid_send_report),
+    DEFINE_MODULE_SYMBOL(hid_consumer_key_callback_add),
+    DEFINE_MODULE_SYMBOL(hid_consumer_key_callback_remove),
+    DEFINE_MODULE_SYMBOL(hid_emit_consumer_key),
+    DEFINE_MODULE_SYMBOL(hid_descriptor_parse),
+    DEFINE_MODULE_SYMBOL(hid_descriptor_uses_report_ids),
+    DEFINE_MODULE_SYMBOL(hid_field_get_value),
+    DEFINE_MODULE_SYMBOL(hid_field_get_usage),
+    DEFINE_MODULE_SYMBOL(HID_DEVICE_TYPE),
     // drivers/keyboard
     DEFINE_MODULE_SYMBOL(keyboard_read_key),
     DEFINE_MODULE_SYMBOL(KEYBOARD_TYPE),
@@ -418,6 +461,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(mouse_read_delta),
     DEFINE_MODULE_SYMBOL(mouse_get_button_count),
     DEFINE_MODULE_SYMBOL(mouse_get_button_pressed),
+    DEFINE_MODULE_SYMBOL(mouse_read_wheel),
     DEFINE_MODULE_SYMBOL(MOUSE_TYPE),
     // drivers/spi_controller
     DEFINE_MODULE_SYMBOL(spi_controller_lock),
@@ -478,9 +522,13 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(bluetooth_get_paired_peers),
     DEFINE_MODULE_SYMBOL(bluetooth_host_connect),
     DEFINE_MODULE_SYMBOL(bluetooth_host_disconnect),
+    DEFINE_MODULE_SYMBOL(bluetooth_host_connect_any),
+    DEFINE_MODULE_SYMBOL(bluetooth_pair_respond),
+    DEFINE_MODULE_SYMBOL(bluetooth_set_pair_agent),
     DEFINE_MODULE_SYMBOL(bluetooth_event_subscribe),
     DEFINE_MODULE_SYMBOL(bluetooth_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(bluetooth_event_poll),
+    DEFINE_MODULE_SYMBOL(bluetooth_event_queue),
     DEFINE_MODULE_SYMBOL(bluetooth_set_device_name),
     DEFINE_MODULE_SYMBOL(bluetooth_get_device_name),
     DEFINE_MODULE_SYMBOL(bluetooth_set_identity),
@@ -616,10 +664,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(usb_host_is_class_enabled),
     DEFINE_MODULE_SYMBOL(usb_host_set_class_enabled),
     DEFINE_MODULE_SYMBOL(USB_HOST_TYPE),
-    // drivers/usb_host_hid
-    DEFINE_MODULE_SYMBOL(usb_host_hid_subscribe),
-    DEFINE_MODULE_SYMBOL(usb_host_hid_unsubscribe),
-    DEFINE_MODULE_SYMBOL(USB_HOST_HID_TYPE),
     // drivers/usb_host_midi
     DEFINE_MODULE_SYMBOL(usb_midi_event_subscribe),
     DEFINE_MODULE_SYMBOL(usb_midi_event_unsubscribe),

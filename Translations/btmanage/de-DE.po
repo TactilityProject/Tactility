@@ -23,3 +23,24 @@ msgstr "Suche beenden"
 
 msgid "Unknown ({}) {}%"
 msgstr "Unbekannt ({}) {}%"
+
+msgid "Pairing"
+msgstr "Koppeln"
+
+msgid "Type {} on {}"
+msgstr "Gib {} auf {} ein"
+
+msgid "Does {} show {}?"
+msgstr "Zeigt {} {} an?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Gib den Schlüssel ein, den {} anzeigt"
+
+msgid "Yes"
+msgstr "Ja"
+
+msgid "No"
+msgstr "Nein"
+
+msgid "Pairing with {} failed"
+msgstr "Koppeln mit {} fehlgeschlagen"

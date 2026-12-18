@@ -390,8 +390,8 @@ void ble_hid_init_gatt() {
 
 static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode) {
     // NimBLE cannot change GATT services while a link exists.
-    if (ble_hid_get_host_active(device)) {
-        LOG_W(TAG, "Can't start the HID device while a HID host connection is active");
+    if (ble_central_is_active(device)) {
+        LOG_W(TAG, "Can't start the HID device while a peripheral is connected");
         return ERROR_INVALID_STATE;
     }
     // The radio may already be on under another app's identity. Prepare the GAP first, then
