@@ -1,5 +1,7 @@
 #include <Tactility/app/btmanage/BtManagePrivate.h>
 
+#include <algorithm>
+
 namespace tt::app::btmanage {
 
 void State::setScanning(bool isScanning) {
@@ -33,6 +35,8 @@ void State::updateScanResults() {
         static_cast<std::vector<BluetoothPeer>*>(context)->push_back(*peer);
         return true;
     });
+    // The peers that a driver supports first
+    std::stable_partition(results.begin(), results.end(), [](const BluetoothPeer& peer) { return peer.supported; });
     auto lock = mutex.asScopedLock();
     lock.lock();
     scanResults = std::move(results);

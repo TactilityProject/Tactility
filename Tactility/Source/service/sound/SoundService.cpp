@@ -8,11 +8,16 @@
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_stream.h>
+#include <tactility/drivers/hid.h>
+#include <tactility/drivers/hid_consumer.h>
 #include <tactility/log.h>
+
+#include <algorithm>
 
 namespace tt::service::sound {
 
 constexpr auto* TAG = "SoundService";
+constexpr float MEDIA_VOLUME_STEP_PERCENT = 5.0f;
 extern const ServiceManifest manifest;
 
 void SoundService::findStreamDevice() {
@@ -86,22 +91,60 @@ void SoundService::onDriverChanged(Device* device, enum AudioCodecDirection dire
     pubsub->publish(event);
 }
 
+void SoundService::onMediaKeyCallback(Device*, uint16_t usage, bool pressed, void* context) {
+    if (!pressed) {
+        return;
+    }
+    auto* service = static_cast<SoundService*>(context);
+    service->mediaKeyThread->dispatch([service, usage] { service->onMediaKey(usage); });
+}
+
+void SoundService::onMediaKey(uint16_t usage) {
+    switch (usage) {
+        case HID_CONSUMER_USAGE_VOLUME_INCREMENT:
+        case HID_CONSUMER_USAGE_VOLUME_DECREMENT: {
+            float volume = getOutputVolume();
+            volume += usage == HID_CONSUMER_USAGE_VOLUME_INCREMENT ? MEDIA_VOLUME_STEP_PERCENT : -MEDIA_VOLUME_STEP_PERCENT;
+            setOutputVolume(std::clamp(volume, 0.0f, 100.0f));
+            break;
+        }
+        case HID_CONSUMER_USAGE_PLAY_PAUSE:
+            sound_request_play_pause();
+            break;
+        default:
+            LOG_D(TAG, "Unhandled media key 0x%02X", usage);
+            break;
+    }
+}
+
 bool SoundService::onStart(ServiceContext& serviceContext) {
+    mediaKeyThread = std::make_unique<DispatcherThread>("media_keys", 3072);
+    mediaKeyThread->start();
+
     findStreamDevice();
 
     if (streamDevice == nullptr) {
         LOG_W(TAG, "No audio stream device found; service is unavailable");
-        return true;
+    } else {
+        // Reads the settings file
+        sound_apply_settings();
+        audio_stream_set_change_callback(streamDevice, &onDriverChangedCallback, this);
     }
 
-    // Reads the settings file
-    sound_apply_settings();
-    audio_stream_set_change_callback(streamDevice, &onDriverChangedCallback, this);
+    // Media keys use the stream device, so they are handled once it is set up
+    if (hid_consumer_key_callback_add(&onMediaKeyCallback, this) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to listen to media keys");
+    }
 
     return true;
 }
 
 void SoundService::onStop(ServiceContext& serviceContext) {
+    if (mediaKeyThread != nullptr) {
+        hid_consumer_key_callback_remove(&onMediaKeyCallback, this);
+        mediaKeyThread->stop();
+        mediaKeyThread = nullptr;
+    }
     {
         auto lock = mutex.asScopedLock();
         lock.lock();

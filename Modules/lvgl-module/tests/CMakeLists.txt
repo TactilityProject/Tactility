@@ -15,6 +15,8 @@ add_executable(LvglModuleTests EXCLUDE_FROM_ALL
     ${PROJECT_SOURCE_DIR}/../source/devices/pointer.cpp
     ${PROJECT_SOURCE_DIR}/../source/devices/display.cpp
     ${PROJECT_SOURCE_DIR}/../source/devices/keyboard.cpp
+    ${PROJECT_SOURCE_DIR}/../source/devices/mouse.cpp
+    ${PROJECT_SOURCE_DIR}/../source/ui_assets.c
     ${PROJECT_SOURCE_DIR}/../source/widgets/textarea.cpp
     ${PROJECT_SOURCE_DIR}/../source/ppa.c
     ${PROJECT_SOURCE_DIR}/../source/fonts.c

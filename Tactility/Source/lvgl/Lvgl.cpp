@@ -12,7 +12,6 @@
 #include <Tactility/TactilityConfig.h>
 #include <Tactility/lvgl/SystemMenu.h>
 #include <Tactility/lvgl/TrackballInit.h>
-#include <Tactility/lvgl/UsbHidInput.h>
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
 #include <Tactility/settings/DisplaySettings.h>
@@ -168,7 +167,6 @@ static void onLvglStarted() {
     addService(service::keyboardidle::manifest);
 #endif
 
-    lvgl::startUsbHidInput();
     lvgl::initTrackball();
 
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
@@ -179,8 +177,6 @@ static void onLvglStarted() {
 }
 
 static void onLvglStopped() {
-    lvgl::stopUsbHidInput();
-
     if (device_exists_of_type(&IMU_TYPE)) {
         check(service::removeService(service::autorotate::manifest.id));
     }
