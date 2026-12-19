@@ -7,6 +7,7 @@
 // The tests run on one thread, without the LVGL task
 extern "C" void lvgl_lock() {}
 extern "C" void lvgl_unlock() {}
+extern "C" bool lvgl_is_running() { return true; }
 
 namespace {
 

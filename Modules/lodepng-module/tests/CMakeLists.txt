@@ -8,7 +8,7 @@ add_executable(LodePngModuleTests EXCLUDE_FROM_ALL ${TEST_SOURCES})
 target_include_directories(LodePngModuleTests PRIVATE ${DOCTESTINC})
 
 target_compile_definitions(LodePngModuleTests PRIVATE
-    "LODEPNG_TEST_LOGO=\"${CMAKE_SOURCE_DIR}/Data/system_sources/app/Boot/logo.png\""
+    "LODEPNG_TEST_LOGO=\"${CMAKE_CURRENT_SOURCE_DIR}/data/test.png\""
 )
 
 add_test(NAME LodePngModuleTests COMMAND LodePngModuleTests)

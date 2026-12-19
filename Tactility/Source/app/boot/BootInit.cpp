@@ -24,6 +24,7 @@
 
 #include <lvgl.h>
 #include <lvgl/lvgl.h>
+#include <lvgl/ui_assets.h>
 #include <lvgl_window_manager/system_bars.h>
 #include <lvgl_window_manager/window_manager.h>
 
@@ -629,6 +630,9 @@ bool bootInit(TickType_t startTime) {
     lvglLogo().window = window_manager_create_ext(app_scheduler_current_app_id(), createLogoWidgets, destroyLogoWidgets, nullptr);
     lvgl_lock();
     lvgl_resume_rendering();
+    if (!lvgl_ui_assets_load_spinner(reinterpret_cast<const char*>(asset_spinner_svg), asset_spinner_svg_SIZE)) {
+        LOG_E(TAG, "Failed to load the spinner image");
+    }
     lvgl_unlock();
     LOG_I(TAG, "Loading launcher icons");
     loadLauncherIcons();
