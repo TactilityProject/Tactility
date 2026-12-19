@@ -19,6 +19,10 @@
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
 #include <tactility/module.h>
+#include <lvgl/devices/keyboard.h>
+#include <lvgl/fonts.h>
+#include <lvgl/icons/shared.h>
+#include <lvgl/lvgl.h>
 #include <lvgl/module.h>
 #include <lvgl/widgets/toolbar.h>
 #include <lvgl_window_manager/system_bars.h>
@@ -26,15 +30,33 @@
 
 #include <cstring>
 
+#include <tactility/drivers/keyboard.h>
+#include <tactility/freertos/queue.h>
+
 constexpr auto* TAG = "terminal";
 
 namespace tt::app::terminal {
 
 namespace {
 
+constexpr UBaseType_t KEY_QUEUE_LENGTH = 16;
+
+/** The keys that the keyboards of some devices don't have. Ctrl and Alt apply to the next key. */
+const char* const TERMINAL_KEYS_MAP[] = {
+    "Esc", "Tab", "Ctrl", "Alt", "|", "~", LV_SYMBOL_LEFT, LV_SYMBOL_UP, LV_SYMBOL_DOWN, LV_SYMBOL_RIGHT, ""
+};
+constexpr uint32_t CTRL_BUTTON = 2;
+constexpr uint32_t ALT_BUTTON = 3;
+
 struct WindowContext {
     TerminalRendererLvgl renderer {};
     AppInstanceId appInstanceId;
+    QueueHandle_t keys = nullptr;
+    // Kept while the window is buried, so the keyboard is shown again when it resurfaces
+    bool keyboardVisible = false;
+    // Cleared when the widgets are destroyed
+    lv_obj_t* terminalKeys = nullptr;
+    lv_obj_t* keyboard = nullptr;
 };
 
 // The toolbar's default action closes the topmost app instance, which is the shell app rather than this one.
@@ -45,6 +67,97 @@ void onClosePressed(lv_event_t* event) {
 
 void onSettingsPressed(lv_event_t*) {
     terminalsettings::start();
+}
+
+void showKeyboard(WindowContext* ctx, bool visible) {
+    ctx->keyboardVisible = visible;
+    lv_obj_set_hidden(ctx->terminalKeys, !visible);
+    lv_obj_set_hidden(ctx->keyboard, !visible);
+}
+
+void onKeyboardToggled(void* userData) {
+    auto* ctx = static_cast<WindowContext*>(userData);
+    showKeyboard(ctx, !ctx->keyboardVisible);
+}
+
+/** @return the key of the text of an on-screen key, or 0 when it isn't a key, e.g. one that changes the layout */
+uint32_t getKey(const char* text) {
+    struct Named {
+        const char* text;
+        uint32_t key;
+    };
+    static constexpr Named NAMED[] = {
+        { "Esc", CODEPOINT_ESCAPE },
+        { "Tab", CODEPOINT_TAB },
+        { "Enter", CODEPOINT_ENTER },
+        { LV_SYMBOL_NEW_LINE, CODEPOINT_ENTER },
+        { LV_SYMBOL_OK, CODEPOINT_ENTER },
+        { LV_SYMBOL_BACKSPACE, CODEPOINT_BACKSPACE },
+        { LV_SYMBOL_LEFT, CODEPOINT_ARROW_LEFT },
+        { LV_SYMBOL_RIGHT, CODEPOINT_ARROW_RIGHT },
+        { LV_SYMBOL_UP, CODEPOINT_ARROW_UP },
+        { LV_SYMBOL_DOWN, CODEPOINT_ARROW_DOWN },
+    };
+    for (const auto& named : NAMED) {
+        if (strcmp(text, named.text) == 0) {
+            return named.key;
+        }
+    }
+    if (strlen(text) == 1 && text[0] >= 0x20 && text[0] < 0x7F) {
+        return static_cast<uint8_t>(text[0]);
+    }
+    return 0;
+}
+
+/** Handles the keys of both the terminal keys and the keyboard */
+void onKeyPressed(lv_event_t* event) {
+    auto* ctx = static_cast<WindowContext*>(lv_event_get_user_data(event));
+    auto* matrix = lv_event_get_current_target_obj(event);
+    const uint32_t button = lv_buttonmatrix_get_selected_button(matrix);
+    if (button == LV_BUTTONMATRIX_BUTTON_NONE) {
+        return;
+    }
+    if (matrix == ctx->terminalKeys && (button == CTRL_BUTTON || button == ALT_BUTTON)) {
+        return;
+    }
+    const char* text = lv_buttonmatrix_get_button_text(matrix, button);
+    if (text == nullptr) {
+        return;
+    }
+    if (strcmp(text, LV_SYMBOL_KEYBOARD) == 0 || strcmp(text, LV_SYMBOL_CLOSE) == 0) {
+        showKeyboard(ctx, false);
+        return;
+    }
+    const uint32_t key = getKey(text);
+    if (key == 0) {
+        return;
+    }
+    const TerminalKey terminalKey {
+        .key = key,
+        .ctrl = lv_buttonmatrix_has_button_ctrl(ctx->terminalKeys, CTRL_BUTTON, LV_BUTTONMATRIX_CTRL_CHECKED),
+        .alt = lv_buttonmatrix_has_button_ctrl(ctx->terminalKeys, ALT_BUTTON, LV_BUTTONMATRIX_CTRL_CHECKED),
+    };
+    xQueueSend(ctx->keys, &terminalKey, 0);
+    lv_buttonmatrix_clear_button_ctrl(ctx->terminalKeys, CTRL_BUTTON, LV_BUTTONMATRIX_CTRL_CHECKED);
+    lv_buttonmatrix_clear_button_ctrl(ctx->terminalKeys, ALT_BUTTON, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+/** The keys are for touch. A hardware keyboard types into the terminal directly. */
+void createKeyboard(lv_obj_t* root, WindowContext* ctx) {
+    ctx->terminalKeys = lv_buttonmatrix_create(root);
+    lv_group_remove_obj(ctx->terminalKeys);
+    lv_buttonmatrix_set_map(ctx->terminalKeys, TERMINAL_KEYS_MAP);
+    lv_buttonmatrix_set_button_ctrl(ctx->terminalKeys, CTRL_BUTTON, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    lv_buttonmatrix_set_button_ctrl(ctx->terminalKeys, ALT_BUTTON, LV_BUTTONMATRIX_CTRL_CHECKABLE);
+    lv_obj_set_size(ctx->terminalKeys, LV_PCT(100), static_cast<int32_t>(lvgl_get_text_font_height(FONT_SIZE_DEFAULT)) + LV_DPX(16));
+    lv_obj_add_event_cb(ctx->terminalKeys, onKeyPressed, LV_EVENT_VALUE_CHANGED, ctx);
+
+    ctx->keyboard = lv_keyboard_create(root);
+    lv_group_remove_obj(ctx->keyboard);
+    lv_obj_set_size(ctx->keyboard, LV_PCT(100), LV_PCT(40));
+    lv_obj_add_event_cb(ctx->keyboard, onKeyPressed, LV_EVENT_VALUE_CHANGED, ctx);
+
+    showKeyboard(ctx, ctx->keyboardVisible);
 }
 
 void onPreviousPage(void* userData) {
@@ -71,9 +184,11 @@ void createWidgets(lv_obj_t* root, void* userData) {
     lv_obj_set_flex_grow(canvas, 1);
     lv_obj_set_clickable(canvas, true);
     // Dragging scrolls the terminal's history, not the window
-    lv_obj_remove_flag(canvas, LV_OBJ_FLAG_SCROLL_CHAIN);
+    lv_obj_set_scroll_chain(canvas, false);
 
     ctx->renderer.attachCanvas(canvas);
+    createKeyboard(root, ctx);
+    system_bars_set_main_action(LVGL_ICON_SHARED_KEYBOARD_ALT, onKeyboardToggled, ctx);
 
     // The page buttons of the system bars scroll the history, also on devices without touch
     system_bars_set_page_button_callbacks(onPreviousPage, onNextPage, ctx);
@@ -81,7 +196,10 @@ void createWidgets(lv_obj_t* root, void* userData) {
 }
 
 void destroyWidgets(void* userData) {
-    static_cast<WindowContext*>(userData)->renderer.attachCanvas(nullptr);
+    auto* ctx = static_cast<WindowContext*>(userData);
+    ctx->renderer.attachCanvas(nullptr);
+    ctx->terminalKeys = nullptr;
+    ctx->keyboard = nullptr;
 }
 
 bool hasArgument(int argc, char* argv[], const char* argument) {
@@ -105,9 +223,18 @@ const char* findScriptPath(int argc, char* argv[]) {
 
 void runInWindow(Device* display, const char* scriptPath) {
     WindowContext ctx { .appInstanceId = app_scheduler_current_app_id() };
+    ctx.keys = xQueueCreate(KEY_QUEUE_LENGTH, sizeof(TerminalKey));
+    if (ctx.keys == nullptr) {
+        LOG_E(TAG, "Failed to create the key queue");
+        return;
+    }
+    lvgl_lock();
+    ctx.keyboardVisible = lvgl_software_keyboard_is_enabled();
+    lvgl_unlock();
     WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    runTerminal(display, ctx.renderer, false, scriptPath, terminalsettings::start);
+    runTerminal(display, ctx.renderer, false, scriptPath, terminalsettings::start, ctx.keys);
     window_manager_remove(window);
+    vQueueDelete(ctx.keys);
 }
 
 void runFullscreen(Device* display, const char* scriptPath) {

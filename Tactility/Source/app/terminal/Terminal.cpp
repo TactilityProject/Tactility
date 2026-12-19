@@ -204,6 +204,7 @@ struct IoTaskParams {
     KeyboardInput* keyboards;
     TouchInput* touch;
     TerminalRenderer* renderer;
+    QueueHandle_t keys;
     uint32_t settingsRevision;
     // Scrolled pixels that don't make a whole line, shown by moving the grid down by part of a row
     int scrollPixelOffset;
@@ -249,6 +250,12 @@ int32_t ioTask(void* arg) {
         // on its per-cell comparison.
         keyHandled = false;
         bool viewMoved = shown && params->keyboards->pump(handleKey);
+        TerminalKey key;
+        while (params->keys != nullptr && xQueueReceive(params->keys, &key, 0) == pdTRUE) {
+            if (handleKey(key.key, key.ctrl, key.alt)) {
+                viewMoved = true;
+            }
+        }
         // Keys scroll by whole lines
         if (keyHandled && params->scrollPixelOffset != 0) {
             params->scrollPixelOffset = 0;
@@ -314,7 +321,7 @@ bool runOnFileOperationsTask(Work work) {
 
 } // namespace
 
-void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath, void (*onSettingsRequested)()) {
+void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath, void (*onSettingsRequested)(), QueueHandle_t keys) {
     stopRequested = false;
     shellFinished = false;
 
@@ -371,6 +378,7 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
         .keyboards = &keyboards,
         .touch = touchToExit ? &touch : nullptr,
         .renderer = &renderer,
+        .keys = keys,
         .settingsRevision = settingsRevision,
         .scrollPixelOffset = 0,
     };
