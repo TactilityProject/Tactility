@@ -31,6 +31,12 @@ class BootScreen;
 BootLogo decodePngLogo(const uint8_t* data, size_t size);
 
 /**
+ * Decodes a baseline JPEG image.
+ * @return the image, or an empty one when it can't be decoded
+ */
+BootLogo decodeJpegLogo(const uint8_t* data, size_t size);
+
+/**
  * Rasterizes an SVG image to fill a part of the display, at the same size in both orientations.
  * @param[in] areaDivisor the image fills about 1 / areaDivisor of the display area
  * @return the image, or an empty one when it can't be rasterized

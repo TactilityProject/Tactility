@@ -163,20 +163,46 @@ void prepareLvglLogo() {
 /** Larger images would take long to decode, and to load at boot */
 constexpr size_t MAX_CUSTOM_LOGO_SIZE = 512 * 1024;
 
+enum class CustomLogoFormat {
+    Svg,
+    Png,
+    Jpeg
+};
+
 /**
- * Reads the custom logo from boot.png in the data path.
+ * Reads the custom logo from boot.svg, boot.png or boot.jpg in the data path, the first that exists.
+ * @param[out] fileName the name of the file of the custom logo
  * @return the custom logo, or an empty one when there is none
  */
-BootLogo loadCustomLogo() {
+BootLogo loadCustomLogo(const BootScreen& screen, std::string& fileName) {
     char path[128];
     if (paths_get_data_path(path, sizeof(path)) != ERROR_NONE) {
         return {};
     }
-    const auto file_path = std::string(path) + "/boot.png";
+    struct CustomLogoFile {
+        const char* name;
+        CustomLogoFormat format;
+    };
+    constexpr CustomLogoFile FILES[] = {
+        { "boot.svg", CustomLogoFormat::Svg },
+        { "boot.png", CustomLogoFormat::Png },
+        { "boot.jpg", CustomLogoFormat::Jpeg },
+        { "boot.jpeg", CustomLogoFormat::Jpeg }
+    };
+    const CustomLogoFile* found = nullptr;
+    std::string file_path;
     struct stat file_stat {};
-    if (stat(file_path.c_str(), &file_stat) != 0) {
+    for (const auto& file : FILES) {
+        file_path = std::string(path) + "/" + file.name;
+        if (stat(file_path.c_str(), &file_stat) == 0) {
+            found = &file;
+            break;
+        }
+    }
+    if (found == nullptr) {
         return {};
     }
+    fileName = found->name;
     // The read aborts when there isn't enough memory, so files that don't fit are skipped
     const auto file_size = static_cast<size_t>(file_stat.st_size);
     const size_t largest_block = std::max(memory_heap_largest_block(), memory_external_largest_block());
@@ -190,7 +216,15 @@ BootLogo loadCustomLogo() {
         LOG_E(TAG, "Failed to read %s", file_path.c_str());
         return {};
     }
-    return decodePngLogo(data.get(), size);
+    switch (found->format) {
+        case CustomLogoFormat::Svg:
+            return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(data.get()), size, 9);
+        case CustomLogoFormat::Png:
+            return decodePngLogo(data.get(), size);
+        case CustomLogoFormat::Jpeg:
+            return decodeJpegLogo(data.get(), size);
+    }
+    return {};
 }
 
 void setupDisplay() {
@@ -468,7 +502,8 @@ bool bootInit(TickType_t startTime) {
         } else {
             const auto logo_start_time = get_millis();
             auto& lvgl_logo = lvglLogo();
-            const BootLogo custom_logo = was_panic ? BootLogo {} : loadCustomLogo();
+            std::string custom_logo_name;
+            const BootLogo custom_logo = was_panic ? BootLogo {} : loadCustomLogo(screen, custom_logo_name);
             if (custom_logo.rgba != nullptr && screen.startLogoRipple(custom_logo)) {
                 lvgl_logo.logo = custom_logo;
             } else {
@@ -477,7 +512,7 @@ bool bootInit(TickType_t startTime) {
             }
             const auto logo_duration = get_millis() - logo_start_time;
             if (custom_logo.rgba != nullptr && logo_duration > 500) {
-                LOG_W(TAG, "Showing boot.png took %d ms, use a smaller image to boot faster", static_cast<int>(logo_duration));
+                LOG_W(TAG, "Showing %s took %d ms, use a smaller image to boot faster", custom_logo_name.c_str(), static_cast<int>(logo_duration));
             }
             input_watch.start();
         }

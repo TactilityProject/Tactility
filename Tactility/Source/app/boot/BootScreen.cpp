@@ -6,6 +6,7 @@
 
 #include <binfont/binfont.h>
 #include <graphics/pixel_buffer.h>
+#include <jpeg/jpeg.h>
 #include <lodepng/lodepng.h>
 
 #include <tactility/concurrent/thread.h>
@@ -125,6 +126,44 @@ BootLogo decodePngLogo(const uint8_t* data, size_t size) {
         return {};
     }
     return { std::shared_ptr<uint8_t>(rgba, lodepng_free), width, height };
+}
+
+BootLogo decodeJpegLogo(const uint8_t* data, size_t size) {
+    JpegInfo info {};
+    if (jpeg_get_info(data, size, &info) != ERROR_NONE || info.width <= 0 || info.height <= 0) {
+        LOG_E(TAG, "Failed to decode logo: not a JPEG image");
+        return {};
+    }
+    BootLogo logo {
+        .rgba = std::shared_ptr<uint8_t>(static_cast<uint8_t*>(malloc(static_cast<size_t>(info.width) * info.height * 4)), free),
+        .width = static_cast<unsigned>(info.width),
+        .height = static_cast<unsigned>(info.height)
+    };
+    if (logo.rgba == nullptr) {
+        LOG_E(TAG, "Failed to decode logo: out of memory");
+        return {};
+    }
+    const JpegDecodeConfig config { .format = DISPLAY_COLOR_FORMAT_RGB888, .scale = JPEG_SCALE_1_1 };
+    const auto copy_block = [](const JpegBlock* block, void* context) {
+        auto* target = static_cast<BootLogo*>(context);
+        for (int y = 0; y < block->height; y++) {
+            const auto* source = static_cast<const uint8_t*>(block->pixels) + y * block->stride_bytes;
+            uint8_t* row = target->rgba.get() + (static_cast<size_t>(block->y + y) * target->width + block->x) * 4;
+            for (int x = 0; x < block->width; x++) {
+                row[x * 4] = source[x * 3];
+                row[x * 4 + 1] = source[x * 3 + 1];
+                row[x * 4 + 2] = source[x * 3 + 2];
+                row[x * 4 + 3] = 255;
+            }
+        }
+        return true;
+    };
+    const error_t error = jpeg_decode_blocks(data, size, &config, copy_block, &logo);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to decode logo: %s", error_to_string(error));
+        return {};
+    }
+    return logo;
 }
 
 BootLogo rasterizeSvgLogo(const BootScreen& screen, const char* data, size_t size, int areaDivisor) {
