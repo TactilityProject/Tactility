@@ -150,7 +150,9 @@ static void load_cursor(void* context) {
     lvgl_lock();
     if (!lvgl_ui_assets_load_cursor()) {
         LOG_E(TAG, "Failed to load the cursor image");
-    } else if (lvgl_is_running()) {
+        // A mouse that connects later tries again
+        cursor_requested = false;
+    } else if (lv_is_initialized()) {
         for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr; indev = lv_indev_get_next(indev)) {
             if (lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER || lv_indev_get_read_cb(indev) != lvgl_mouse_read_cb) {
                 continue;

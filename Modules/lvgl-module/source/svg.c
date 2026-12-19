@@ -53,6 +53,14 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
         rgba[i] = 0;
     }
     nsvgRasterize(rasterizer, image, offset_x, offset_y, scale, rgba, (int)size, (int)size, (int)size * 4);
+    // nanosvg returns without drawing when it can't allocate its scanline
+    if (rasterizer->scanline == NULL) {
+        lv_draw_buf_destroy(draw_buf);
+        free(rgba);
+        nsvgDeleteRasterizer(rasterizer);
+        nsvgDelete(image);
+        return NULL;
+    }
 
     // nanosvg outputs RGBA bytes, LVGL's ARGB8888 is BGRA in memory
     for (uint32_t y = 0; y < size; y++) {
@@ -109,6 +117,13 @@ uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn 
     const float offset_x = ((float)width - image->width * scale) / 2.0f;
     const float offset_y = ((float)height - image->height * scale) / 2.0f;
     nsvgRasterize(rasterizer, image, offset_x, offset_y, scale, rgba, (int)width, (int)height, (int)width * 4);
+    // nanosvg returns without drawing when it can't allocate its scanline
+    if (rasterizer->scanline == NULL) {
+        free(rgba);
+        nsvgDeleteRasterizer(rasterizer);
+        nsvgDelete(image);
+        return NULL;
+    }
 
     nsvgDeleteRasterizer(rasterizer);
     nsvgDelete(image);

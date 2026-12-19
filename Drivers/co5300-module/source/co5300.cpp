@@ -539,9 +539,11 @@ static error_t co5300_draw_bitmap(Device* device, int32_t x_start, int32_t y_sta
 
     // The buffer is tightly packed for the requested rectangle. Clipping the rectangle without
     // repacking the rows would misalign everything after the first visible row, so reject
-    // out-of-bounds draws instead and let the caller clip. Swapped axes exchange the width and height.
-    const int32_t width = internal->swap_xy ? config->vertical_resolution : config->horizontal_resolution;
-    const int32_t height = internal->swap_xy ? config->horizontal_resolution : config->vertical_resolution;
+    // out-of-bounds draws instead and let the caller clip. The resolution applies to the configured
+    // swap state, so axes that are swapped differently exchange the width and height.
+    const bool swapped = internal->swap_xy != config->swap_xy;
+    const int32_t width = swapped ? config->vertical_resolution : config->horizontal_resolution;
+    const int32_t height = swapped ? config->horizontal_resolution : config->vertical_resolution;
     if (x_start < 0 || y_start < 0 || x_end > width || y_end > height ||
         x_start >= x_end || y_start >= y_end) {
         return ERROR_INVALID_ARGUMENT;

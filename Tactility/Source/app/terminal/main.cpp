@@ -57,6 +57,7 @@ struct WindowContext {
     // Cleared when the widgets are destroyed
     lv_obj_t* terminalKeys = nullptr;
     lv_obj_t* keyboard = nullptr;
+    lv_keyboard_mode_t keyboardMode = LV_KEYBOARD_MODE_TEXT_LOWER;
 };
 
 // The toolbar's default action closes the topmost app instance, which is the shell app rather than this one.
@@ -120,6 +121,14 @@ void onKeyPressed(lv_event_t* event) {
     if (matrix == ctx->terminalKeys && (button == CTRL_BUTTON || button == ALT_BUTTON)) {
         return;
     }
+    // The keyboard handles its layout keys first, and the selection then is a key of the new layout
+    if (matrix == ctx->keyboard) {
+        const lv_keyboard_mode_t mode = lv_keyboard_get_mode(matrix);
+        if (mode != ctx->keyboardMode) {
+            ctx->keyboardMode = mode;
+            return;
+        }
+    }
     const char* text = lv_buttonmatrix_get_button_text(matrix, button);
     if (text == nullptr) {
         return;
@@ -155,6 +164,7 @@ void createKeyboard(lv_obj_t* root, WindowContext* ctx) {
     ctx->keyboard = lv_keyboard_create(root);
     lv_group_remove_obj(ctx->keyboard);
     lv_obj_set_size(ctx->keyboard, LV_PCT(100), LV_PCT(40));
+    ctx->keyboardMode = lv_keyboard_get_mode(ctx->keyboard);
     lv_obj_add_event_cb(ctx->keyboard, onKeyPressed, LV_EVENT_VALUE_CHANGED, ctx);
 
     showKeyboard(ctx, ctx->keyboardVisible);

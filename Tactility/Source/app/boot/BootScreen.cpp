@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 
 namespace tt::app::boot {
@@ -134,6 +135,10 @@ BootLogo decodeJpegLogo(const uint8_t* data, size_t size) {
         LOG_E(TAG, "Failed to decode logo: not a JPEG image");
         return {};
     }
+    if (static_cast<size_t>(info.width) > SIZE_MAX / 4 / static_cast<size_t>(info.height)) {
+        LOG_E(TAG, "Failed to decode logo: image too large");
+        return {};
+    }
     BootLogo logo {
         .rgba = std::shared_ptr<uint8_t>(static_cast<uint8_t*>(malloc(static_cast<size_t>(info.width) * info.height * 4)), free),
         .width = static_cast<unsigned>(info.width),
@@ -146,6 +151,12 @@ BootLogo decodeJpegLogo(const uint8_t* data, size_t size) {
     const JpegDecodeConfig config { .format = DISPLAY_COLOR_FORMAT_RGB888, .scale = JPEG_SCALE_1_1 };
     const auto copy_block = [](const JpegBlock* block, void* context) {
         auto* target = static_cast<BootLogo*>(context);
+        // A later frame header can describe a larger image than the first one
+        if (block->x < 0 || block->y < 0 || block->width < 0 || block->height < 0 ||
+            static_cast<unsigned>(block->x + block->width) > target->width ||
+            static_cast<unsigned>(block->y + block->height) > target->height) {
+            return false;
+        }
         for (int y = 0; y < block->height; y++) {
             const auto* source = static_cast<const uint8_t*>(block->pixels) + y * block->stride_bytes;
             uint8_t* row = target->rgba.get() + (static_cast<size_t>(block->y + y) * target->width + block->x) * 4;

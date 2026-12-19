@@ -174,10 +174,10 @@ void TerminalRendererLvgl::present(int yStart, int yEnd) {
 
     lv_obj_t* canvas = canvas_;
     if (canvas != nullptr) {
-        // The canvas buffer starts with the row above the grid, and is shown moved up by a row minus the scroll pixel offset
+        // The canvas buffer starts with the row above the grid, and is shown moved up by a row and the shift minus the scroll pixel offset
         lv_area_t area;
         lv_obj_get_coords(canvas, &area);
-        const int32_t top = area.y1 + pixelOffset_;
+        const int32_t top = area.y1 + pixelOffset_ - shift_;
         area.y1 = top + yStart;
         area.y2 = top + yEnd - 1;
         lv_obj_invalidate_area(canvas, &area);
