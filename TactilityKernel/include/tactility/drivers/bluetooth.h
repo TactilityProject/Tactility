@@ -427,6 +427,23 @@ struct Device* bluetooth_find_first_ready_device(void);
 
 error_t bluetooth_get_radio_state(struct Device* device, enum BtRadioState* state);
 error_t bluetooth_set_radio_enabled(struct Device* device, bool enabled);
+
+/**
+ * Called after the radio accepted a request to turn on or off, on the task that made the request.
+ * It must not call bluetooth_set_radio_enabled().
+ */
+typedef void (*BtRadioRequestCallback)(struct Device* device, bool enabled, void* context);
+
+/**
+ * Listen to the requests to turn a radio on or off.
+ * Code that only works while the radio is on can start its task from the callback, so it needs none to wait for the radio.
+ * @retval ERROR_RESOURCE when there is no room for another callback
+ */
+error_t bluetooth_radio_request_callback_add(BtRadioRequestCallback callback, void* context);
+
+/** @retval ERROR_NOT_FOUND when the callback was not added */
+error_t bluetooth_radio_request_callback_remove(BtRadioRequestCallback callback, void* context);
+
 /** @return true when the radio is on or turning on */
 bool    bluetooth_is_radio_on_or_pending(struct Device* device);
 error_t bluetooth_scan_start(struct Device* device);

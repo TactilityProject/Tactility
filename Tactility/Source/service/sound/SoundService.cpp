@@ -96,6 +96,11 @@ void SoundService::onMediaKeyCallback(Device*, uint16_t usage, bool pressed, voi
         return;
     }
     auto* service = static_cast<SoundService*>(context);
+    // Started on the first media key to save memory. The callbacks never run at the same time.
+    if (service->mediaKeyThread == nullptr) {
+        service->mediaKeyThread = std::make_unique<DispatcherThread>("media_keys", 3072);
+        service->mediaKeyThread->start();
+    }
     service->mediaKeyThread->dispatch([service, usage] { service->onMediaKey(usage); });
 }
 
@@ -118,9 +123,6 @@ void SoundService::onMediaKey(uint16_t usage) {
 }
 
 bool SoundService::onStart(ServiceContext& serviceContext) {
-    mediaKeyThread = std::make_unique<DispatcherThread>("media_keys", 3072);
-    mediaKeyThread->start();
-
     findStreamDevice();
 
     if (streamDevice == nullptr) {
@@ -140,8 +142,8 @@ bool SoundService::onStart(ServiceContext& serviceContext) {
 }
 
 void SoundService::onStop(ServiceContext& serviceContext) {
+    hid_consumer_key_callback_remove(&onMediaKeyCallback, this);
     if (mediaKeyThread != nullptr) {
-        hid_consumer_key_callback_remove(&onMediaKeyCallback, this);
         mediaKeyThread->stop();
         mediaKeyThread = nullptr;
     }

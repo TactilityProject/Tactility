@@ -192,3 +192,26 @@ TEST_CASE("mock bluetooth removes peer devices when the radio turns off") {
     CHECK_FALSE(deviceExists("mock_ble_peer0"));
     CHECK_EQ(bluetooth_pair_respond(&radio->device, KEYBOARD, true, 0), ERROR_NOT_SUPPORTED);
 }
+
+TEST_CASE("mock bluetooth reports accepted radio requests to callbacks until they are removed") {
+    auto radio = std::make_unique<MockRadio>();
+    struct Requests {
+        int on = 0;
+        int off = 0;
+    } requests;
+    const BtRadioRequestCallback callback = [](Device*, bool enabled, void* context) {
+        auto* counted = static_cast<Requests*>(context);
+        (enabled ? counted->on : counted->off)++;
+    };
+    REQUIRE_EQ(bluetooth_radio_request_callback_add(callback, &requests), ERROR_NONE);
+
+    REQUIRE_EQ(bluetooth_set_radio_enabled(&radio->device, false), ERROR_NONE);
+    REQUIRE_EQ(bluetooth_set_radio_enabled(&radio->device, true), ERROR_NONE);
+    CHECK_EQ(requests.off, 1);
+    CHECK_EQ(requests.on, 1);
+
+    CHECK_EQ(bluetooth_radio_request_callback_remove(callback, &requests), ERROR_NONE);
+    CHECK_EQ(bluetooth_radio_request_callback_remove(callback, &requests), ERROR_NOT_FOUND);
+    REQUIRE_EQ(bluetooth_set_radio_enabled(&radio->device, false), ERROR_NONE);
+    CHECK_EQ(requests.off, 1);
+}
