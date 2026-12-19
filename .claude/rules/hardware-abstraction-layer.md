@@ -32,7 +32,7 @@ Drivers of `DISPLAY_CAPABILITY_SLOW_REFRESH` displays never DMA from the buffer 
 
 Drivers for USB devices that are connected to a USB host bind by compatible string on the USB host bus (`<tactility/drivers/usb_host_device.h>`): `usb,vvvv:pppp` for a whole device (`USB_HOST_DEVICE_TYPE`), or `usb,class:cc`, `usb,class:cc.ss` or `usb,class:cc.ss.pp` for a function (`USB_HOST_INTERFACE_TYPE`).
 They use the `usb_host_*` functions for transfers, never the USB functions of the platform. `on_data()` runs on the task of the transport: it doesn't block and does no file operations.
-A driver that is added while its device is connected is bound to it automatically: a transport calls `usb_host_device_rescan()` for its devices when `driver_get_add_count()` changed.
+A driver that is added while its device is connected is bound to it automatically, unless the function has a driver already (then after the device connects again): a transport calls `usb_host_device_rescan()` for its devices when `driver_get_add_count()` changed.
 Class backends of `esp32_usbhost` call `esp32_usbhost_owns_interface()` or `esp32_usbhost_owns_class()` before they open a device or claim an interface, and skip it when the bus has a driver for it (ADR 0037).
 
 Modules with drivers can be stored in:

@@ -233,7 +233,12 @@ static error_t start_device(Device* device) {
     if (error != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
         usb_host_release_interface(device, function.interface_number);
-        tt::deleteObject(context);
+        if (context->midi.internal == nullptr) {
+            tt::deleteObject(context);
+        } else {
+            // A task that got the MIDI device while it started still uses it, so its memory is kept
+            LOG_E(TAG, "%s is still referenced", context->name);
+        }
         return error;
     }
     LOG_I(TAG, "%s connected", context->name);

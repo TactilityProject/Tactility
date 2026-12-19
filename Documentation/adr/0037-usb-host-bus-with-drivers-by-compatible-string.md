@@ -27,7 +27,7 @@ The USB host driver of ESP32 is the first transport (`esp32_usbhost_bus.cpp`). O
 
 HID is a driver on this bus (`usb_host_hid.cpp`, `usb,class:03`): it reads the report descriptor, listens to the interrupt endpoint and adds the interface to the HID bus (ADR 0033). It replaces the HID backend of ESP32 and the `usb_host_hid` component of Espressif. MIDI is a driver on this bus too (`usb_host_midi.cpp`, `usb,class:01.03`): it adds a `USB_HOST_MIDI_TYPE` device per MIDI Streaming interface and replaces the MIDI backend. The HID and MIDI class switches of `UsbHostApi` stay: while a class is disabled, the transport refuses to claim its interfaces.
 
-A driver that is added later, such as the driver of a module that is loaded while its device is connected, is bound without a call of the module: the transport sees that drivers were added (`driver_get_add_count()`) and calls `usb_host_device_rescan()` for its devices.
+A driver that is added later, such as the driver of a module that is loaded while its device is connected, is bound without a call of the module: the transport sees that drivers were added (`driver_get_add_count()`) and calls `usb_host_device_rescan()` for its devices. A driver for the product takes the device, and a driver for a class gets the functions that have no driver. A function that has a driver keeps it, also when the new driver is more specific.
 
 The names `usb_host_device_*` and `usb_host_*` are for devices connected to the host. `usb_*_device` (`usb_hid_device.h`, `usb_msc_device.h`) remains the device role.
 
@@ -41,7 +41,7 @@ The names `usb_host_device_*` and `usb_host_*` are for devices connected to the 
 - With the HID or MIDI class disabled, no driver can use an interface of that class, also not the driver of a module.
 - No isochronous transfers, so audio and video drivers can't use the bus.
 - A driver for a product takes the whole device, also the interfaces that a class driver could handle.
-- A driver that is added after a device connected is bound to it shortly after. An interface that a class backend uses already stays there until the device connects again.
+- A driver that is added after a device connected is bound to it shortly after. A function that has a driver already, and an interface that a class backend uses already, stay there until the device connects again.
 - A module can't be unloaded while one of its drivers is bound to a connected device.
 - A control transfer that times out can't be cancelled. The transport keeps the device open until the transfer ends.
 - `on_data()` only runs while the device is started. A driver that needs an answer during `start_device` receives it with a blocking transfer.

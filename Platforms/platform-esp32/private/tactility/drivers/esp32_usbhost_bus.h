@@ -33,10 +33,12 @@ error_t esp32_usbhost_bus_stop(struct Esp32UsbHostBus* bus);
 
 /**
  * While a class is disabled, drivers can't claim its interfaces. Disabling it stops the drivers that
- * use one. Returns before that is done.
+ * use one, and enabling it binds the drivers again, before this returns.
  * @param[in] usb_class USB_HOST_CLASS_HID or USB_HOST_CLASS_MIDI, the classes whose drivers are on the bus
+ * @retval ERROR_RESOURCE_BUSY the class is disabled, but a driver that uses it couldn't be stopped yet,
+ * e.g. while a reference to its device is held. It is stopped once that is possible.
  */
-void esp32_usbhost_bus_set_class_enabled(struct Esp32UsbHostBus* bus, enum UsbClass usb_class, bool enabled);
+error_t esp32_usbhost_bus_set_class_enabled(struct Esp32UsbHostBus* bus, enum UsbClass usb_class, bool enabled);
 
 /**
  * Tells whether a driver of the bus uses an interface, so a class backend leaves it alone.

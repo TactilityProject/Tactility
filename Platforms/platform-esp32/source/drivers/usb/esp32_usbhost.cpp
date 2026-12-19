@@ -1,6 +1,7 @@
 #include <sdkconfig.h>
 #ifdef CONFIG_SOC_USB_OTG_SUPPORTED
 
+#include <tactility/Memory.hpp>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/esp32_usbhost.h>
@@ -124,7 +125,7 @@ static void usbWorkerTask(void* arg) {
         if (job->done != nullptr) {
             xSemaphoreGive(job->done);
         } else {
-            free(job);
+            tt::deleteObject(job);
         }
     }
     vTaskDelete(nullptr);
@@ -208,7 +209,7 @@ error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(v
     if (ctx == nullptr || ctx->worker_queue == nullptr) {
         return ERROR_INVALID_STATE;
     }
-    auto* job = static_cast<UsbHostWorkerJob*>(malloc(sizeof(UsbHostWorkerJob)));
+    auto* job = tt::newObject<UsbHostWorkerJob>();
     if (job == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -218,7 +219,7 @@ error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(v
 
     // The holder of the mutex can wait for room in the queue, so don't wait for the mutex either
     if (xSemaphoreTake(ctx->worker_mutex, 0) != pdTRUE) {
-        free(job);
+        tt::deleteObject(job);
         return ERROR_RESOURCE_BUSY;
     }
     error_t error = ERROR_NONE;
@@ -232,7 +233,7 @@ error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(v
     xSemaphoreGive(ctx->worker_mutex);
 
     if (error != ERROR_NONE) {
-        free(job);
+        tt::deleteObject(job);
     }
     return error;
 }
@@ -509,7 +510,7 @@ static error_t set_class_enabled(struct Device* device, enum UsbClass usb_class,
         error = ERROR_INVALID_STATE;
     } else if (is_bus_class(usb_class)) {
         ctx->bus_class_enabled[usb_class] = enabled;
-        esp32_usbhost_bus_set_class_enabled(ctx->bus, usb_class, enabled);
+        error = esp32_usbhost_bus_set_class_enabled(ctx->bus, usb_class, enabled);
     } else if (enabled && ctx->backends[usb_class] == nullptr) {
         error = start_backend(device, ctx, usb_class);
     } else if (!enabled && ctx->backends[usb_class] != nullptr) {

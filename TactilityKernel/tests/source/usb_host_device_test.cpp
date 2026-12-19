@@ -99,6 +99,10 @@ DriverLog productLog;
 DriverLog cdcLog;
 DriverLog keyboardLog;
 bool cdcStartFails = false;
+bool productStartFails = false;
+// A failing start takes a reference to its device, like a task that found the device meanwhile
+Device* heldDevice = nullptr;
+bool holdFailedDevice = false;
 
 template <DriverLog* log>
 void onData(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
@@ -120,8 +124,19 @@ error_t startDevice(Device* device) {
     return ERROR_NONE;
 }
 
+error_t failStart(Device* device) {
+    if (holdFailedDevice && heldDevice == nullptr && device_get(device) == ERROR_NONE) {
+        heldDevice = device;
+    }
+    return ERROR_NOT_SUPPORTED;
+}
+
 error_t startCdcDevice(Device* device) {
-    return cdcStartFails ? ERROR_NOT_SUPPORTED : startDevice<&cdcLog>(device);
+    return cdcStartFails ? failStart(device) : startDevice<&cdcLog>(device);
+}
+
+error_t startProductDevice(Device* device) {
+    return productStartFails ? failStart(device) : startDevice<&productLog>(device);
 }
 
 const UsbHostDriverApi productApi = { .on_data = onData<&productLog> };
@@ -132,7 +147,7 @@ const UsbHostDriverApi unusedApi = { .on_data = nullptr };
 Driver productDriver = {
     .name = "test_usb_product",
     .compatible = (const char*[]) { "usb,1a86:7523", nullptr },
-    .start_device = startDevice<&productLog>,
+    .start_device = startProductDevice,
     .stop_device = stopDevice<&productLog>,
     .api = &productApi,
     .device_type = &USB_HOST_DEVICE_TYPE,
@@ -145,6 +160,16 @@ Driver cdcDriver = {
     .start_device = startCdcDevice,
     .stop_device = stopDevice<&cdcLog>,
     .api = &cdcApi,
+    .device_type = &USB_HOST_INTERFACE_TYPE,
+    .internal = nullptr,
+};
+
+Driver cdcDataDriver = {
+    .name = "test_usb_cdc_data",
+    .compatible = (const char*[]) { "usb,class:0a", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .api = &unusedApi,
     .device_type = &USB_HOST_INTERFACE_TYPE,
     .internal = nullptr,
 };
@@ -198,6 +223,9 @@ struct DriverFixture {
         cdcLog = {};
         keyboardLog = {};
         cdcStartFails = false;
+        productStartFails = false;
+        heldDevice = nullptr;
+        holdFailedDevice = false;
         for (Driver* driver : drivers) {
             REQUIRE_EQ(driver_construct_add(driver), ERROR_NONE);
         }
@@ -415,9 +443,74 @@ TEST_CASE("usb_host_device_add_start skips a function whose driver fails to star
     UsbDevice usb;
     REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
     CHECK_EQ(findChild("usbtest.0"), nullptr);
-    // The interfaces of the association don't get a child of their own
     CHECK_EQ(findChild("usbtest.1"), nullptr);
     CHECK_NE(findChild("usbtest.2"), nullptr);
+    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+}
+
+TEST_CASE("usb_host_device_add_start gives the interfaces of an association whose driver fails to start their own drivers") {
+    DriverFixture drivers({ &cdcDriver, &cdcDataDriver });
+    cdcStartFails = true;
+    UsbDevice usb;
+    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    CHECK_EQ(findChild("usbtest.0"), nullptr);
+    Device* data = findChild("usbtest.1");
+    REQUIRE_NE(data, nullptr);
+    UsbHostInterface function;
+    REQUIRE_EQ(usb_host_get_interface(data, &function), ERROR_NONE);
+    CHECK_EQ(function.interface_count, 1);
+
+    // The association stays split when its driver works later
+    cdcStartFails = false;
+    CHECK_FALSE(usb_host_device_rescan(&usb.device));
+    CHECK_NE(findChild("usbtest.0"), nullptr);
+    CHECK_EQ(findChild("usbtest.1"), data);
+    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+}
+
+TEST_CASE("a function that fails to start keeps its device while a reference to it is held") {
+    DriverFixture drivers({ &cdcDriver, &keyboardDriver });
+    cdcStartFails = true;
+    holdFailedDevice = true;
+    UsbDevice usb;
+    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    Device* held = heldDevice;
+    REQUIRE_NE(held, nullptr);
+    CHECK_EQ(findChild("usbtest.0"), nullptr);
+    CHECK_FALSE(device_is_added(held));
+
+    CHECK_NE(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    device_put(held);
+    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+}
+
+TEST_CASE("a USB device that fails to start is removed with usb_host_device_stop_remove") {
+    DriverFixture drivers({ &productDriver });
+    productStartFails = true;
+    UsbDevice usb(0x1a86, 0x7523, COMPOSITE_CONFIGURATION, sizeof(COMPOSITE_CONFIGURATION));
+
+    SUBCASE("without a reference") {
+        CHECK_NE(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+        CHECK_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    }
+
+    SUBCASE("with a reference") {
+        holdFailedDevice = true;
+        CHECK_NE(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+        REQUIRE_EQ(heldDevice, &usb.device);
+        CHECK_EQ(usb_host_device_stop_remove(&usb.device), ERROR_RESOURCE_BUSY);
+        device_put(&usb.device);
+        CHECK_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    }
+
+    // The memory of the device can be used again
+    productStartFails = false;
+    holdFailedDevice = false;
+    usb.device = Device {};
+    usb.device.name = "usbtest";
+    usb.device.config = &usb.config;
+    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    CHECK_EQ(productLog.startCount, 1);
     REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
 }
 

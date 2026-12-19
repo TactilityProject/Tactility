@@ -126,6 +126,9 @@ error_t send_report(void* transport_context, HidReportType type, uint8_t report_
     if (length > MAX_REPORT_SIZE || type == HID_REPORT_INPUT) {
         return ERROR_INVALID_ARGUMENT;
     }
+    if (context->interface == nullptr) {
+        return ERROR_INVALID_STATE;
+    }
     // The data of a device with report ids starts with the id
     uint8_t report[MAX_REPORT_SIZE + 1];
     size_t offset = 0;
@@ -228,7 +231,13 @@ static error_t start_device(Device* device) {
     if (error != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
         usb_host_release_interface(device, function.interface_number);
-        tt::deleteObject(context);
+        if (context->hid.internal == nullptr) {
+            tt::deleteObject(context);
+        } else {
+            // A task that got the HID device while it started still uses it, so its memory is kept
+            LOG_E(TAG, "%s is still referenced", context->name);
+            context->interface = nullptr;
+        }
         return error;
     }
     return ERROR_NONE;

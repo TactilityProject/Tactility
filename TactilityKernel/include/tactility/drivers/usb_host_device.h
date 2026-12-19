@@ -213,11 +213,14 @@ extern const struct DeviceType USB_HOST_INTERFACE_TYPE;
  * @param[in,out] device the device to construct
  * @param[in] parent the parent device (the USB host), or NULL
  * @retval ERROR_NONE on success, also when no driver was found for any function
+ * @return any other error when the device wasn't started. A task may hold a reference to it then: call
+ * usb_host_device_stop_remove() until it succeeds before @a device is used again or freed.
  */
 error_t usb_host_device_add_start(struct Device* device, struct Device* parent);
 
 /**
- * @brief Stops, removes and destructs a device that was created with usb_host_device_add_start().
+ * @brief Stops, removes and destructs a device that was created with usb_host_device_add_start(), also
+ * when that failed.
  * The transport stops delivering data first and makes pending transfers fail.
  * @retval ERROR_RESOURCE_BUSY a reference to the device is held: call again after it was released
  * @retval ERROR_RESOURCE a driver failed to stop, e.g. while a reference to an interface device is held: call again after it was released
@@ -311,13 +314,15 @@ error_t usb_host_release_interface(struct Device* device, uint8_t interface_numb
  * returns before it is sent: on_data() can call it then.
  * @param[in,out] data the data to send, or the buffer for the received data
  * @param[out] out_length the number of bytes that were transferred, can be NULL
- * @retval ERROR_TIMEOUT the transfer didn't finish in time and was cancelled
+ * @retval ERROR_TIMEOUT the transfer didn't finish in time and was cancelled, together with the other
+ * transfers of the endpoint: use an endpoint from one task at a time
  */
 error_t usb_host_transfer(struct Device* device, uint8_t endpoint_address, uint8_t* data, size_t length, size_t* out_length, TickType_t timeout);
 
 /**
  * @brief Starts or stops receiving from an IN endpoint (bulk or interrupt) of a claimed interface.
  * The data arrives in UsbHostDriverApi::on_data(). Don't use usb_host_transfer() on the endpoint meanwhile.
+ * @retval ERROR_TIMEOUT receiving didn't stop in time: on_data() isn't called anymore, call again to finish
  */
 error_t usb_host_endpoint_listen(struct Device* device, uint8_t endpoint_address, bool enabled);
 

@@ -36,6 +36,8 @@ struct Child {
 struct Composite {
     // Read by usb_host_device_receive() on the task of the transport while children are added
     std::atomic<Child*> children { nullptr };
+    // Children that failed to start while a reference to their device was held
+    Child* retired = nullptr;
 };
 
 // endregion
@@ -103,6 +105,10 @@ error_t add_start(Device* device, Device* parent, Driver* driver) {
 }
 
 error_t stop_remove(Device* device) {
+    // A device that failed to start is destructed already, unless a reference to it was held
+    if (device->internal == nullptr) {
+        return ERROR_NONE;
+    }
     // A retry after ERROR_RESOURCE_BUSY finds the device removed already
     if (device_is_added(device)) {
         error_t error = device_stop(device);
@@ -141,30 +147,40 @@ Child* find_child(const Composite& composite, uint8_t interface_number) {
     return nullptr;
 }
 
-/** Adds a child for the function when a driver supports it and no earlier function has its first interface */
-void bind_function(Device* device, Composite& composite, const UsbHostInterface& function) {
-    if (find_child(composite, function.interface_number) != nullptr) {
-        return;
+/**
+ * Adds a child for the function when a driver supports it and no earlier function has its first interface.
+ * @return true when the function has a child
+ */
+bool bind_function(Device* device, Composite& composite, const UsbHostInterface& function) {
+    if (Child* child = find_child(composite, function.interface_number)) {
+        return child->function.interface_number == function.interface_number && child->function.interface_count == function.interface_count;
     }
     Driver* driver = find_function_driver(function);
     if (driver == nullptr) {
-        return;
+        return false;
     }
     auto* child = tt::newObject<Child>();
     if (child == nullptr) {
         LOG_E(TAG, "Out of memory for interface %u of %s", function.interface_number, device->name);
-        return;
+        return false;
     }
     child->function = function;
     snprintf(child->name, sizeof(child->name), "%s.%u", device->name, function.interface_number);
     child->device.name = child->name;
     child->device.config = &child->function;
     if (add_start(&child->device, device, driver) != ERROR_NONE) {
-        tt::deleteObject(child);
-        return;
+        if (child->device.internal == nullptr) {
+            tt::deleteObject(child);
+        } else {
+            // A task that got the device while it started still uses it
+            child->next = composite.retired;
+            composite.retired = child;
+        }
+        return false;
     }
     child->next = composite.children.load();
     composite.children.store(child);
+    return true;
 }
 
 /** @return true when a child for a single interface uses an interface of the association */
@@ -186,8 +202,8 @@ void bind_functions(Device* device, Composite& composite) {
         if (descriptor[1] == USB_DESCRIPTOR_TYPE_INTERFACE_ASSOCIATION && descriptor[0] >= INTERFACE_ASSOCIATION_DESCRIPTOR_SIZE) {
             const UsbHostInterface function = { descriptor[2], descriptor[3], descriptor[4], descriptor[5], descriptor[6] };
             association = {};
-            if (find_function_driver(function) != nullptr && !has_interface_child(composite, function)) {
-                bind_function(device, composite, function);
+            // The interfaces of an association whose driver failed to start get their own drivers
+            if (!has_interface_child(composite, function) && bind_function(device, composite, function)) {
                 association = function;
             }
         } else if (descriptor[1] == USB_DESCRIPTOR_TYPE_INTERFACE && descriptor[0] >= INTERFACE_DESCRIPTOR_SIZE && descriptor[3] == 0) {
@@ -243,6 +259,14 @@ error_t composite_stop(Device* device) {
             return error;
         }
         composite->children.store(child->next);
+        tt::deleteObject(child);
+    }
+    while (Child* child = composite->retired) {
+        const error_t error = stop_remove(&child->device);
+        if (error != ERROR_NONE) {
+            return error;
+        }
+        composite->retired = child->next;
         tt::deleteObject(child);
     }
     device_set_driver_data(device, nullptr);
