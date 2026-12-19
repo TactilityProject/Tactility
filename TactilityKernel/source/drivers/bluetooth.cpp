@@ -1,8 +1,26 @@
 #include <tactility/drivers/bluetooth.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 
 #define BT_API(device) ((const struct BluetoothApi*)device_get_driver(device)->api)
+
+constexpr size_t MAX_RADIO_REQUEST_CALLBACKS = 4;
+
+struct RadioRequestCallback {
+    BtRadioRequestCallback callback;
+    void* context;
+};
+
+struct RadioRequestCallbacks {
+    // Held while callbacks run, so a removed callback is never called afterwards
+    Mutex mutex {};
+    RadioRequestCallback entries[MAX_RADIO_REQUEST_CALLBACKS] {};
+    RadioRequestCallbacks() { mutex_construct(&mutex); }
+    ~RadioRequestCallbacks() { mutex_destruct(&mutex); }
+};
+
+static RadioRequestCallbacks radio_request_callbacks;
 
 extern "C" {
 
@@ -27,7 +45,44 @@ error_t bluetooth_get_radio_state(struct Device* device, enum BtRadioState* stat
 }
 
 error_t bluetooth_set_radio_enabled(struct Device* device, bool enabled) {
-    return BT_API(device)->set_radio_enabled(device, enabled);
+    const error_t error = BT_API(device)->set_radio_enabled(device, enabled);
+    if (error == ERROR_NONE) {
+        mutex_lock(&radio_request_callbacks.mutex);
+        for (const auto& entry : radio_request_callbacks.entries) {
+            if (entry.callback != nullptr) {
+                entry.callback(device, enabled, entry.context);
+            }
+        }
+        mutex_unlock(&radio_request_callbacks.mutex);
+    }
+    return error;
+}
+
+error_t bluetooth_radio_request_callback_add(BtRadioRequestCallback callback, void* context) {
+    error_t result = ERROR_RESOURCE;
+    mutex_lock(&radio_request_callbacks.mutex);
+    for (auto& entry : radio_request_callbacks.entries) {
+        if (entry.callback == nullptr) {
+            entry = { callback, context };
+            result = ERROR_NONE;
+            break;
+        }
+    }
+    mutex_unlock(&radio_request_callbacks.mutex);
+    return result;
+}
+
+error_t bluetooth_radio_request_callback_remove(BtRadioRequestCallback callback, void* context) {
+    error_t result = ERROR_NOT_FOUND;
+    mutex_lock(&radio_request_callbacks.mutex);
+    for (auto& entry : radio_request_callbacks.entries) {
+        if (entry.callback == callback && entry.context == context) {
+            entry = {};
+            result = ERROR_NONE;
+        }
+    }
+    mutex_unlock(&radio_request_callbacks.mutex);
+    return result;
 }
 
 bool bluetooth_is_radio_on_or_pending(struct Device* device) {

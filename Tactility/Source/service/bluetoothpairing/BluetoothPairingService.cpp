@@ -31,7 +31,10 @@ constexpr TickType_t PROMPT_TIMEOUT = pdMS_TO_TICKS(60000);
 
 struct State {
     Device* device = nullptr;
+    // Guards thread and threadActive. The thread only exists while the radio is on.
+    Mutex threadMutex {};
     Thread* thread = nullptr;
+    bool threadActive = false;
     std::atomic<bool> running { false };
     TaskEventGroup eventGroup {};
     BtEventSubscription eventSub {};
@@ -236,37 +239,87 @@ static void syncAgent(State* state) {
     }
 }
 
+static bool isRadioOff(State* state) {
+    BtRadioState radioState = BT_RADIO_STATE_OFF;
+    return bluetooth_get_radio_state(state->device, &radioState) != ERROR_NONE || radioState == BT_RADIO_STATE_OFF;
+}
+
+static void handleEvents(State* state) {
+    sendAnswer(state);
+    BtEvent event {};
+    while (bluetooth_event_poll(&state->eventSub, &event) == ERROR_NONE) {
+        switch (event.type) {
+            case BT_EVENT_RADIO_STATE_CHANGED:
+                syncAgent(state);
+                break;
+            case BT_EVENT_PAIR_REQUEST:
+                onPairRequest(state, event.pair_request);
+                break;
+            case BT_EVENT_PAIR_RESULT:
+                onPairResult(state, event.pair_result);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 static int32_t threadMain(void* context) {
     auto* state = static_cast<State*>(context);
     syncAgent(state);
-    while (state->running.load()) {
+    while (true) {
         task_event_group_wait_any(&state->eventGroup, nullptr, portMAX_DELAY);
-        if (!state->running.load()) {
+        if (state->running.load()) {
+            handleEvents(state);
+        }
+        // Held until the thread is done with the state, so a start knows whether this thread goes on
+        mutex_lock(&state->threadMutex);
+        if (!state->running.load() || isRadioOff(state)) {
             break;
         }
-        sendAnswer(state);
-        BtEvent event {};
-        while (bluetooth_event_poll(&state->eventSub, &event) == ERROR_NONE) {
-            switch (event.type) {
-                case BT_EVENT_RADIO_STATE_CHANGED:
-                    syncAgent(state);
-                    break;
-                case BT_EVENT_PAIR_REQUEST:
-                    onPairRequest(state, event.pair_request);
-                    break;
-                case BT_EVENT_PAIR_RESULT:
-                    onPairResult(state, event.pair_result);
-                    break;
-                default:
-                    break;
-            }
-        }
+        mutex_unlock(&state->threadMutex);
     }
     if (state->agentRegistered) {
         bluetooth_set_pair_agent(state->device, false);
         state->agentRegistered = false;
     }
+    closePrompt(state);
+    state->threadActive = false;
+    mutex_unlock(&state->threadMutex);
     return 0;
+}
+
+/** Starts the thread unless it runs. Events that arrived without a thread wait for it. */
+static void startThread(State* state) {
+    mutex_lock(&state->threadMutex);
+    if (!state->threadActive && state->running.load()) {
+        if (state->thread != nullptr) {
+            // It ended by itself
+            thread_join(state->thread, portMAX_DELAY, pdMS_TO_TICKS(10));
+            thread_free(state->thread);
+        }
+        state->thread = thread_alloc_full("bt_pairing", THREAD_STACK_SIZE, threadMain, state, -1);
+        if (state->thread != nullptr) {
+            thread_set_stack_external(state->thread, true);
+        }
+        if (state->thread != nullptr && thread_start(state->thread) == ERROR_NONE) {
+            state->threadActive = true;
+        } else {
+            LOG_E(TAG, "Failed to start the thread");
+            if (state->thread != nullptr) {
+                thread_free(state->thread);
+                state->thread = nullptr;
+            }
+        }
+    }
+    mutex_unlock(&state->threadMutex);
+}
+
+static void onRadioRequest(Device* device, bool enabled, void* context) {
+    auto* state = static_cast<State*>(context);
+    if (enabled && device == state->device) {
+        startThread(state);
+    }
 }
 
 static void releaseResources(State* state) {
@@ -293,6 +346,7 @@ static void* createService(const ::ServiceManifest* /*manifest*/) {
     auto* state = tt::newObject<State>();
     if (state != nullptr) {
         mutex_construct(&state->mutex);
+        mutex_construct(&state->threadMutex);
     }
     return state;
 }
@@ -302,6 +356,7 @@ static void destroyService(const ::ServiceManifest* /*manifest*/, void* data) {
     if (state == nullptr) {
         return;
     }
+    mutex_destruct(&state->threadMutex);
     mutex_destruct(&state->mutex);
     tt::deleteObject(state);
 }
@@ -328,16 +383,14 @@ static error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     state->subscribed = true;
     state->running.store(true);
     setRegisteredState(state);
-    state->thread = thread_alloc_full("bt_pairing", THREAD_STACK_SIZE, threadMain, state, -1);
-    if (state->thread == nullptr || thread_start(state->thread) != ERROR_NONE) {
-        if (state->thread != nullptr) {
-            thread_free(state->thread);
-            state->thread = nullptr;
-        }
+    if (bluetooth_radio_request_callback_add(onRadioRequest, state) != ERROR_NONE) {
         state->running.store(false);
         setRegisteredState(nullptr);
         releaseResources(state);
         return ERROR_RESOURCE;
+    }
+    if (!isRadioOff(state)) {
+        startThread(state);
     }
     return ERROR_NONE;
 }
@@ -346,11 +399,19 @@ static void onStop(::ServiceInstance* /*instance*/, void* data) {
     auto* state = static_cast<State*>(data);
     // After this no dialog uses the state
     setRegisteredState(nullptr);
+    // After this nothing starts the thread
+    bluetooth_radio_request_callback_remove(onRadioRequest, state);
     state->running.store(false);
     task_event_group_signal(&state->eventGroup, state->stopBit);
-    thread_join(state->thread, portMAX_DELAY, pdMS_TO_TICKS(10));
-    thread_free(state->thread);
+    mutex_lock(&state->threadMutex);
+    Thread* thread = state->thread;
     state->thread = nullptr;
+    mutex_unlock(&state->threadMutex);
+    // Joined without the lock, which the thread takes
+    if (thread != nullptr) {
+        thread_join(thread, portMAX_DELAY, pdMS_TO_TICKS(10));
+        thread_free(thread);
+    }
     closePrompt(state);
     releaseResources(state);
 }
