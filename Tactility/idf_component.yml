@@ -121,10 +121,6 @@ dependencies:
     version: "1.6.0"
     rules:
       - if: "target in [esp32s3, esp32p4, esp32s31]"
-  espressif/usb_host_hid:
-    version: "1.2.1"
-    rules:
-      - if: "target in [esp32s3, esp32p4, esp32s31]"
   # USB Audio Class host client: USB headphones/headsets output.
   espressif/usb_host_uac:
     version: "1.5.0"

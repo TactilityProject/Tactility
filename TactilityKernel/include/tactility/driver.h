@@ -8,6 +8,7 @@ extern "C" {
 
 #include "error.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 struct Device;
 struct DeviceType;
@@ -157,6 +158,12 @@ bool driver_is_compatible(struct Driver* driver, const char* compatible);
  * @return The compatible driver, or NULL if not found.
  */
 struct Driver* driver_find_compatible(const char* compatible);
+
+/**
+ * @brief Counts the drivers that were added since boot.
+ * A bus compares it with the value it saw before, to bind its devices to drivers that were added later.
+ */
+uint32_t driver_get_add_count(void);
 
 /**
  * @brief Get the device type of a driver.

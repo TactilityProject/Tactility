@@ -51,6 +51,7 @@
 #include <tactility/drivers/usb_device_controller.h>
 #include <tactility/drivers/usb_hid_device.h>
 #include <tactility/drivers/usb_host.h>
+#include <tactility/drivers/usb_host_device.h>
 #include <tactility/drivers/usb_host_midi.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/usb_midi_device.h>
@@ -665,6 +666,27 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(usb_host_is_class_enabled),
     DEFINE_MODULE_SYMBOL(usb_host_set_class_enabled),
     DEFINE_MODULE_SYMBOL(USB_HOST_TYPE),
+    // drivers/usb_host_device
+    DEFINE_MODULE_SYMBOL(usb_descriptor_next),
+    DEFINE_MODULE_SYMBOL(usb_host_device_add_start),
+    DEFINE_MODULE_SYMBOL(usb_host_device_stop_remove),
+    DEFINE_MODULE_SYMBOL(usb_host_device_receive),
+    DEFINE_MODULE_SYMBOL(usb_host_device_is_interface_bound),
+    DEFINE_MODULE_SYMBOL(usb_host_device_rescan),
+    DEFINE_MODULE_SYMBOL(usb_host_get_info),
+    DEFINE_MODULE_SYMBOL(usb_host_get_interface),
+    DEFINE_MODULE_SYMBOL(usb_host_get_configuration_descriptor),
+    DEFINE_MODULE_SYMBOL(usb_host_find_interface),
+    DEFINE_MODULE_SYMBOL(usb_host_find_endpoint),
+    DEFINE_MODULE_SYMBOL(usb_host_control_transfer),
+    DEFINE_MODULE_SYMBOL(usb_host_get_string),
+    DEFINE_MODULE_SYMBOL(usb_host_claim_interface),
+    DEFINE_MODULE_SYMBOL(usb_host_release_interface),
+    DEFINE_MODULE_SYMBOL(usb_host_transfer),
+    DEFINE_MODULE_SYMBOL(usb_host_endpoint_listen),
+    DEFINE_MODULE_SYMBOL(usb_host_clear_halt),
+    DEFINE_MODULE_SYMBOL(USB_HOST_DEVICE_TYPE),
+    DEFINE_MODULE_SYMBOL(USB_HOST_INTERFACE_TYPE),
     // drivers/usb_host_midi
     DEFINE_MODULE_SYMBOL(usb_midi_event_subscribe),
     DEFINE_MODULE_SYMBOL(usb_midi_event_unsubscribe),

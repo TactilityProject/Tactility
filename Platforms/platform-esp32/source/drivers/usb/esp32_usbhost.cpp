@@ -5,10 +5,13 @@
 #include <tactility/driver.h>
 #include <tactility/drivers/esp32_usbhost.h>
 #include <tactility/drivers/esp32_usbhost_backend.h>
+#include <tactility/drivers/esp32_usbhost_bus.h>
 #include <tactility/drivers/esp32_usbhost_task.h>
 #include <tactility/drivers/esp32_usbhost_worker.h>
 #include <tactility/drivers/usb_host.h>
 #include <tactility/log.h>
+
+#include <cstdlib>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -40,6 +43,7 @@ struct UsbHostWorkerJob {
     void (*function)(void* context);
     void* context;
     StaticSemaphore_t done_buffer;
+    // nullptr when nobody waits for the job, which the worker then frees
     SemaphoreHandle_t done;
 };
 
@@ -52,6 +56,9 @@ struct UsbHostContext {
     SemaphoreHandle_t lib_task_done = nullptr;
     // Backend contexts indexed by UsbClass, nullptr when not running
     void* backends[USB_HOST_CLASS_COUNT] = {};
+    Esp32UsbHostBus* bus = nullptr;
+    // Indexed by UsbClass, for the classes without a backend: their drivers are on the bus
+    bool bus_class_enabled[USB_HOST_CLASS_COUNT] = {};
 };
 
 // Stack may be in PSRAM: no flash access allowed from this task.
@@ -114,7 +121,11 @@ static void usbWorkerTask(void* arg) {
             break;
         }
         job->function(job->context);
-        xSemaphoreGive(job->done);
+        if (job->done != nullptr) {
+            xSemaphoreGive(job->done);
+        } else {
+            free(job);
+        }
     }
     vTaskDelete(nullptr);
 }
@@ -190,6 +201,40 @@ error_t esp32_usbhost_run_on_worker(struct Device* host, void (*function)(void* 
 
     wait_for_job(&job);
     return ERROR_NONE;
+}
+
+error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(void* context), void* context) {
+    auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(host));
+    if (ctx == nullptr || ctx->worker_queue == nullptr) {
+        return ERROR_INVALID_STATE;
+    }
+    auto* job = static_cast<UsbHostWorkerJob*>(malloc(sizeof(UsbHostWorkerJob)));
+    if (job == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    job->function = function;
+    job->context = context;
+    job->done = nullptr;
+
+    // The holder of the mutex can wait for room in the queue, so don't wait for the mutex either
+    if (xSemaphoreTake(ctx->worker_mutex, 0) != pdTRUE) {
+        free(job);
+        return ERROR_RESOURCE_BUSY;
+    }
+    error_t error = ERROR_NONE;
+    if (ctx->worker_task == nullptr
+        && xTaskCreate(usbWorkerTask, "usb_worker", USB_WORKER_TASK_STACK, ctx, USB_WORKER_TASK_PRIORITY, &ctx->worker_task) != pdPASS) {
+        ctx->worker_task = nullptr;
+        error = ERROR_RESOURCE;
+    } else if (xQueueSend(ctx->worker_queue, &job, 0) != pdTRUE) {
+        error = ERROR_RESOURCE_BUSY;
+    }
+    xSemaphoreGive(ctx->worker_mutex);
+
+    if (error != ERROR_NONE) {
+        free(job);
+    }
+    return error;
 }
 
 // endregion
@@ -284,8 +329,8 @@ error_t esp32_usbhost_device_destroy(Device* host, Device* device) {
 
 static const Esp32UsbHostBackend* get_backend(UsbClass usb_class) {
     switch (usb_class) {
-        case USB_HOST_CLASS_HID: return &esp32_usbhost_hid_backend;
-        case USB_HOST_CLASS_MIDI: return &esp32_usbhost_midi_backend;
+        case USB_HOST_CLASS_HID: return nullptr;
+        case USB_HOST_CLASS_MIDI: return nullptr;
         case USB_HOST_CLASS_MSC: return &esp32_usbhost_msc_backend;
         case USB_HOST_CLASS_AUDIO:
 #if USB_HOST_AUDIO_SUPPORTED
@@ -297,6 +342,10 @@ static const Esp32UsbHostBackend* get_backend(UsbClass usb_class) {
     return nullptr;
 }
 
+static bool is_bus_class(UsbClass usb_class) {
+    return usb_class == USB_HOST_CLASS_HID || usb_class == USB_HOST_CLASS_MIDI;
+}
+
 static bool is_class_configured(const Esp32UsbHostConfig* config, UsbClass usb_class) {
     switch (usb_class) {
         case USB_HOST_CLASS_HID: return config->hid;
@@ -305,6 +354,17 @@ static bool is_class_configured(const Esp32UsbHostConfig* config, UsbClass usb_c
         case USB_HOST_CLASS_AUDIO: return config->audio;
     }
     return false;
+}
+
+// The bus exists while a backend runs, so backends need no lock
+bool esp32_usbhost_owns_interface(Device* host, uint8_t address, uint8_t interface_number) {
+    auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(host));
+    return esp32_usbhost_bus_owns_interface(ctx->bus, address, interface_number);
+}
+
+bool esp32_usbhost_owns_class(Device* host, uint8_t address, uint8_t interface_class) {
+    auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(host));
+    return esp32_usbhost_bus_owns_class(ctx->bus, address, interface_class);
 }
 
 // endregion
@@ -391,7 +451,7 @@ static SemaphoreHandle_t get_backends_mutex() {
 }
 
 static bool is_class_supported_by(const Esp32UsbHostConfig* config, UsbClass usb_class) {
-    return is_class_configured(config, usb_class) && get_backend(usb_class) != nullptr;
+    return is_class_configured(config, usb_class) && (is_bus_class(usb_class) || get_backend(usb_class) != nullptr);
 }
 
 static error_t start_backend(Device* device, UsbHostContext* ctx, UsbClass usb_class) {
@@ -429,7 +489,7 @@ static error_t is_class_enabled(struct Device* device, enum UsbClass usb_class, 
     xSemaphoreTake(get_backends_mutex(), portMAX_DELAY);
     auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(device));
     if (ctx != nullptr) {
-        *enabled = ctx->backends[usb_class] != nullptr;
+        *enabled = is_bus_class(usb_class) ? ctx->bus_class_enabled[usb_class] : ctx->backends[usb_class] != nullptr;
     }
     xSemaphoreGive(get_backends_mutex());
     return ctx != nullptr ? ERROR_NONE : ERROR_INVALID_STATE;
@@ -447,6 +507,9 @@ static error_t set_class_enabled(struct Device* device, enum UsbClass usb_class,
     auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(device));
     if (ctx == nullptr) {
         error = ERROR_INVALID_STATE;
+    } else if (is_bus_class(usb_class)) {
+        ctx->bus_class_enabled[usb_class] = enabled;
+        esp32_usbhost_bus_set_class_enabled(ctx->bus, usb_class, enabled);
     } else if (enabled && ctx->backends[usb_class] == nullptr) {
         error = start_backend(device, ctx, usb_class);
     } else if (!enabled && ctx->backends[usb_class] != nullptr) {
@@ -481,10 +544,21 @@ static error_t start_device(struct Device* device) {
         return ERROR_RESOURCE;
     }
     device_set_driver_data(device, ctx);
+    // The bus starts before the backends, which ask it who uses a device
+    ctx->bus_class_enabled[USB_HOST_CLASS_HID] = cfg->hid;
+    ctx->bus_class_enabled[USB_HOST_CLASS_MIDI] = cfg->midi;
+    if (esp32_usbhost_bus_start(device, cfg->hid, cfg->midi, &ctx->bus) != ERROR_NONE) {
+        device_set_driver_data(device, nullptr);
+        xSemaphoreGive(get_backends_mutex());
+        uninstall_lib(ctx);
+        delete_worker_queue(ctx);
+        delete ctx;
+        return ERROR_RESOURCE;
+    }
 
     for (int i = 0; i < USB_HOST_CLASS_COUNT; i++) {
         const auto usb_class = static_cast<UsbClass>(i);
-        if (is_class_supported_by(cfg, usb_class)) {
+        if (get_backend(usb_class) != nullptr && is_class_configured(cfg, usb_class)) {
             start_backend(device, ctx, usb_class);
         }
     }
@@ -512,6 +586,14 @@ static error_t stop_device(struct Device* device) {
             return error;
         }
     }
+    // A retained bus still uses the lib and the worker
+    error_t bus_error = esp32_usbhost_bus_stop(ctx->bus);
+    if (bus_error != ERROR_NONE) {
+        LOG_E(TAG, "failed to stop the bus: %s", error_to_string(bus_error));
+        xSemaphoreGive(get_backends_mutex());
+        return bus_error;
+    }
+    ctx->bus = nullptr;
     device_set_driver_data(device, nullptr);
     xSemaphoreGive(get_backends_mutex());
 
