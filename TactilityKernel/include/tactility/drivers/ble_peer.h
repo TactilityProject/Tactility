@@ -153,7 +153,8 @@ extern const struct DeviceType BLE_PEER_TYPE;
 /**
  * Constructs, adds and starts a peer device with the driver for its services.
  * The driver is the one of the first service in this order: the 128-bit services, then the
- * 16-bit ones, each in the order of their handles.
+ * 16-bit ones, then services that peers have next to their main one (Battery), each in the
+ * order of their handles.
  * The device must have a name and a BlePeerConfig as config, which must stay valid until ble_peer_stop_remove().
  * @retval ERROR_NOT_FOUND when no driver supports the peer
  */

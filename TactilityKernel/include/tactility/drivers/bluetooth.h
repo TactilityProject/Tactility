@@ -400,6 +400,15 @@ struct BluetoothApi {
      * NULL when not supported.
      */
     error_t (*set_pair_agent)(struct Device* device, bool registered);
+
+    /**
+     * Lists the peripherals that are connected to this device as central and bound to a driver.
+     * NULL when not supported.
+     * @param[in] device the bluetooth device
+     * @param[out] out the addresses
+     * @param[in,out] count the capacity of out, then the number of peers that were written
+     */
+    error_t (*get_connected_peers)(struct Device* device, BtAddr* out, size_t* count);
 };
 
 extern const struct DeviceType BLUETOOTH_TYPE;
@@ -456,6 +465,12 @@ error_t bluetooth_pair_respond(struct Device* device, const BtAddr addr, bool ac
  * @retval ERROR_NOT_SUPPORTED the driver pairs without the user
  */
 error_t bluetooth_set_pair_agent(struct Device* device, bool registered);
+
+/**
+ * Lists the peripherals that are connected as central and bound to a driver (see BluetoothApi::get_connected_peers).
+ * @retval ERROR_NOT_SUPPORTED the driver can't list them
+ */
+error_t bluetooth_get_connected_peers(struct Device* device, BtAddr* out, size_t* count);
 error_t bluetooth_set_device_name(struct Device* device, const char* name);
 error_t bluetooth_get_device_name(struct Device* device, char* buf, size_t buf_len);
 

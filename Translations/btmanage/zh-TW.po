@@ -23,24 +23,3 @@ msgstr "停止掃描"
 
 msgid "Unknown ({}) {}%"
 msgstr "未知 ({}) {}%"
-
-msgid "Pairing"
-msgstr "配對"
-
-msgid "Type {} on {}"
-msgstr "將 {} 輸入到 {}"
-
-msgid "Does {} show {}?"
-msgstr "{} 是否顯示 {}?"
-
-msgid "Enter the passkey that {} shows"
-msgstr "輸入 {} 顯示的配對碼"
-
-msgid "Yes"
-msgstr "是"
-
-msgid "No"
-msgstr "否"
-
-msgid "Pairing with {} failed"
-msgstr "與 {} 配對失敗"

@@ -1,10 +1,7 @@
-#define L10N_APP "btmanage"
-#include <Tactility/i18n/AppDomain.h>
 
 #include <lvgl/lvgl.h>
 
 #include <Tactility/app/btmanage/BtManagePrivate.h>
-#include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/app/btmanage/View.h>
 
 #include <bluetooth/bluetooth_service.h>
@@ -24,10 +21,7 @@
 #include <tactility/file_ops.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
-#include <tactility/string/Format.hpp>
 
-#include <cstdlib>
-#include <cstring>
 #include <new>
 
 namespace tt::app::btmanage {
@@ -133,96 +127,6 @@ void requestViewUpdate(Context* ctx) {
     lvgl_unlock();
 }
 
-static std::string getPeerName(Context* ctx, const BtAddr addr) {
-    for (const auto& peers : { ctx->state.getScanResults(), ctx->state.getPairedPeers() }) {
-        for (const auto& peer : peers) {
-            if (memcmp(peer.addr, addr, BT_ADDR_LEN) == 0 && peer.name[0] != '\0') {
-                return peer.name;
-            }
-        }
-    }
-    return tt::string::format("%02x:%02x:%02x:%02x:%02x:%02x", addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
-}
-
-/** Runs on the task of the dialog */
-static void answerPairing(Context* ctx, bool accepted, uint32_t passkey) {
-    ctx->lock();
-    ctx->pairAnswered = true;
-    ctx->pairAccepted = accepted;
-    ctx->pairPasskey = passkey;
-    ctx->unlock();
-    task_event_group_signal(ctx->eventGroup, ctx->pairBit);
-}
-
-static void rejectPairing(Context* ctx, const BtAddr addr) {
-    if (ctx->btDevice != nullptr && bluetooth_pair_respond(ctx->btDevice, addr, false, 0) != ERROR_NONE) {
-        LOG_W(TAG, "Pairing rejection not accepted");
-    }
-}
-
-/** Runs on the app task */
-static void onPairRequest(Context* ctx, const BtPairRequestData& request) {
-    const auto name = getPeerName(ctx, request.addr);
-    const auto passkey = tt::string::format("%06lu", static_cast<unsigned long>(request.passkey));
-
-    if (request.action == BT_PAIR_ACTION_DISPLAY_PASSKEY) {
-        dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Type {} on {}"), { passkey, name }));
-        return;
-    }
-
-    // An answer belongs to the request that its dialog shows, so a request that can't be shown is rejected
-    ctx->lock();
-    const bool busy = ctx->pairPromptOpen;
-    if (!busy) {
-        ctx->pairPromptOpen = true;
-        memcpy(ctx->pairAddr, request.addr, BT_ADDR_LEN);
-        ctx->pairAnswered = false;
-    }
-    ctx->unlock();
-    if (busy) {
-        rejectPairing(ctx, request.addr);
-        return;
-    }
-
-    error_t error;
-    if (request.action == BT_PAIR_ACTION_CONFIRM_PASSKEY) {
-        error = dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Does {} show {}?"), { name, passkey }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
-            answerPairing(static_cast<Context*>(userData), button == 0, 0);
-        }, ctx);
-    } else {
-        error = dialog::input(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Enter the passkey that {} shows"), { name }), "", [](bool confirmed, const char* text, void* userData) {
-            char* end = nullptr;
-            const unsigned long passkey = confirmed && text != nullptr ? strtoul(text, &end, 10) : 0;
-            const bool valid = confirmed && end != text && *end == '\0' && passkey < 1000000;
-            answerPairing(static_cast<Context*>(userData), valid, static_cast<uint32_t>(passkey));
-        }, ctx);
-    }
-    if (error != ERROR_NONE) {
-        ctx->lock();
-        ctx->pairPromptOpen = false;
-        ctx->unlock();
-        rejectPairing(ctx, request.addr);
-    }
-}
-
-/** Runs on the app task */
-static void respondToPairing(Context* ctx) {
-    ctx->lock();
-    const bool answered = ctx->pairAnswered;
-    BtAddr addr;
-    memcpy(addr, ctx->pairAddr, BT_ADDR_LEN);
-    const bool accepted = ctx->pairAccepted;
-    const uint32_t passkey = ctx->pairPasskey;
-    ctx->pairAnswered = false;
-    if (answered) {
-        ctx->pairPromptOpen = false;
-    }
-    ctx->unlock();
-    if (answered && ctx->btDevice != nullptr && bluetooth_pair_respond(ctx->btDevice, addr, accepted, passkey) != ERROR_NONE) {
-        LOG_W(TAG, "Pairing answer not accepted");
-    }
-}
-
 void onBtEvent(Context* ctx, const BtEvent& event) {
     auto radio_state = getRadioState(ctx->btDevice);
     LOG_I(TAG, "Update with state %d", static_cast<int>(radio_state));
@@ -241,12 +145,6 @@ void onBtEvent(Context* ctx, const BtEvent& event) {
             break;
         case BT_EVENT_PAIR_RESULT:
             ctx->state.updatePairedPeers();
-            if (event.pair_result.result == BT_PAIR_RESULT_FAILED || event.pair_result.result == BT_PAIR_RESULT_REJECTED) {
-                dialog::alert(ctx->appInstanceId, tr("Pairing"), i18n::format(tr("Pairing with {} failed"), { getPeerName(ctx, event.pair_result.addr) }));
-            }
-            break;
-        case BT_EVENT_PAIR_REQUEST:
-            onPairRequest(ctx, event.pair_request);
             break;
         case BT_EVENT_PROFILE_STATE_CHANGED:
             ctx->state.updateScanResults();
@@ -317,7 +215,6 @@ int32_t appMain(int argc, char* argv[]) {
     task_event_group_construct(&event_group);
     ctx->eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx->requestBit) == ERROR_NONE);
-    check(task_event_group_claim_bit(&event_group, &ctx->pairBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
@@ -327,8 +224,6 @@ int32_t appMain(int argc, char* argv[]) {
     if (dev != nullptr) {
         if (bluetooth_event_subscribe(dev, &ctx->btEventSub, &event_group) == ERROR_NONE) {
             ctx->btDevice = dev;
-            // The pairing dialogs answer passkey requests while the app runs
-            bluetooth_set_pair_agent(dev, true);
         } else {
             LOG_W(TAG, "Failed to subscribe to BT events");
         }
@@ -354,7 +249,6 @@ int32_t appMain(int argc, char* argv[]) {
         if (radio_request != -1) {
             setRadioEnabled(radio_request == 1);
         }
-        respondToPairing(ctx);
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -377,7 +271,6 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     if (ctx->btDevice) {
-        bluetooth_set_pair_agent(ctx->btDevice, false);
         bluetooth_event_unsubscribe(ctx->btDevice, &ctx->btEventSub);
         ctx->btDevice = nullptr;
     }
@@ -389,7 +282,6 @@ int32_t appMain(int argc, char* argv[]) {
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx->requestBit);
-    task_event_group_release_bit(&event_group, ctx->pairBit);
     task_event_group_destruct(&event_group);
     tt::deleteObject(ctx);
 

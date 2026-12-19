@@ -16,6 +16,13 @@ constexpr uint16_t ATT_WRITE_HEADER_SIZE = 3;
 constexpr uint16_t UUID_CCCD = 0x2902;
 constexpr uint16_t CCCD_NOTIFY = 0x0001;
 constexpr uint16_t CCCD_INDICATE = 0x0002;
+constexpr uint16_t UUID_DATABASE_HASH = 0x2B2A;
+constexpr uint8_t DATABASE_FORMAT_VERSION = 1;
+// The sizes that gatt_client_save_database() writes
+constexpr size_t DATABASE_HEADER_SIZE = 2 + GATT_DATABASE_HASH_SIZE + 3 * 2;
+constexpr size_t DATABASE_SERVICE_SIZE = sizeof(BleUuid) + 2;
+constexpr size_t DATABASE_CHARACTERISTIC_SIZE = sizeof(BleUuid) + 2 + 1 + 2;
+constexpr size_t DATABASE_DESCRIPTOR_SIZE = sizeof(BleUuid) + 2;
 
 // region Procedures
 
@@ -155,12 +162,12 @@ GattStatus gatt_client_discover(GattClient* client, TickType_t timeout) {
         LOG_W(TAG, "Service discovery failed");
         return status;
     }
-    const std::vector<GattFoundService> found_services = services_op->services;
+    const tt::std::vector<GattFoundService> found_services = services_op->services;
     releaseOp(services_op);
 
     // Discovered first, as the pointers between the vectors are only set when their sizes are final
-    std::vector<std::vector<GattFoundCharacteristic>> service_characteristics;
-    std::vector<std::vector<BleGattDescriptor>> characteristic_descriptors;
+    tt::std::vector<tt::std::vector<GattFoundCharacteristic>> service_characteristics;
+    tt::std::vector<tt::std::vector<BleGattDescriptor>> characteristic_descriptors;
     for (const auto& service : found_services) {
         GattOp* op = nullptr;
         status = runSecuredOp(client, [api, conn, &service](GattOp* op) {
@@ -179,7 +186,7 @@ GattStatus gatt_client_discover(GattClient* client, TickType_t timeout) {
         for (size_t i = 0; i < characteristics.size(); i++) {
             const uint16_t value = characteristics[i].value;
             const uint16_t end = i + 1 < characteristics.size() ? characteristics[i + 1].definition - 1 : service.end;
-            std::vector<BleGattDescriptor> descriptors;
+            tt::std::vector<BleGattDescriptor> descriptors;
             if (end > value) {
                 GattOp* descriptor_op = nullptr;
                 status = runSecuredOp(client, [api, conn, value, end](GattOp* op) {
@@ -368,5 +375,221 @@ const BlePeerTransportApi GATT_CLIENT_TRANSPORT = {
     .set_phy = transportSetPhy,
     .set_data_length = transportSetDataLength,
 };
+
+// endregion
+
+// region Cache
+
+namespace {
+
+class Writer {
+public:
+    tt::std::vector<uint8_t> data;
+
+    void u8(uint8_t value) { data.push_back(value); }
+    void u16(uint16_t value) {
+        data.push_back(static_cast<uint8_t>(value));
+        data.push_back(static_cast<uint8_t>(value >> 8));
+    }
+    void bytes(const uint8_t* value, size_t length) { data.insert(data.end(), value, value + length); }
+    void uuid(const BleUuid& value) { bytes(value.bytes, sizeof(value.bytes)); }
+};
+
+class Reader {
+public:
+    Reader(const uint8_t* data, size_t length) : data(data), length(length) {}
+
+    bool ok = true;
+
+    uint8_t u8() {
+        uint8_t value = 0;
+        bytes(&value, 1);
+        return value;
+    }
+    uint16_t u16() {
+        uint8_t value[2] = {};
+        bytes(value, sizeof(value));
+        return static_cast<uint16_t>(value[0] | (value[1] << 8));
+    }
+    void bytes(uint8_t* out, size_t count) {
+        if (!ok || length - offset < count) {
+            ok = false;
+            return;
+        }
+        memcpy(out, data + offset, count);
+        offset += count;
+    }
+    void uuid(BleUuid* out) { bytes(out->bytes, sizeof(out->bytes)); }
+    bool atEnd() const { return ok && offset == length; }
+
+private:
+    const uint8_t* data;
+    size_t length;
+    size_t offset = 0;
+};
+
+} // namespace
+
+tt::std::vector<uint8_t> gatt_client_save_database(const GattClient* client) {
+    Writer writer;
+    writer.u8(DATABASE_FORMAT_VERSION);
+    writer.u8(client->hasDatabaseHash ? 1 : 0);
+    writer.bytes(client->databaseHash, GATT_DATABASE_HASH_SIZE);
+    writer.u16(static_cast<uint16_t>(client->services.size()));
+    writer.u16(static_cast<uint16_t>(client->characteristics.size()));
+    writer.u16(static_cast<uint16_t>(client->descriptors.size()));
+    for (const auto& service : client->services) {
+        writer.uuid(service.uuid);
+        writer.u16(static_cast<uint16_t>(service.characteristic_count));
+    }
+    for (const auto& characteristic : client->characteristics) {
+        writer.uuid(characteristic.uuid);
+        writer.u16(characteristic.handle);
+        writer.u8(characteristic.properties);
+        writer.u16(static_cast<uint16_t>(characteristic.descriptor_count));
+    }
+    for (const auto& descriptor : client->descriptors) {
+        writer.uuid(descriptor.uuid);
+        writer.u16(descriptor.handle);
+    }
+    return std::move(writer.data);
+}
+
+bool gatt_client_load_database(GattClient* client, const uint8_t* data, size_t length) {
+    client->services.clear();
+    client->characteristics.clear();
+    client->descriptors.clear();
+    client->hasDatabaseHash = false;
+
+    Reader reader(data, length);
+    if (reader.u8() != DATABASE_FORMAT_VERSION) {
+        return false;
+    }
+    const bool has_hash = reader.u8() != 0;
+    uint8_t hash[GATT_DATABASE_HASH_SIZE] = {};
+    reader.bytes(hash, sizeof(hash));
+    const uint16_t service_count = reader.u16();
+    const uint16_t characteristic_count = reader.u16();
+    const uint16_t descriptor_count = reader.u16();
+    if (!reader.ok) {
+        return false;
+    }
+    // Before the records are allocated, as the counts of damaged data can be large
+    const size_t expected_length = DATABASE_HEADER_SIZE + service_count * DATABASE_SERVICE_SIZE +
+        characteristic_count * DATABASE_CHARACTERISTIC_SIZE + descriptor_count * DATABASE_DESCRIPTOR_SIZE;
+    if (length != expected_length) {
+        return false;
+    }
+
+    // Sized first, as the pointers between the vectors must stay valid
+    tt::std::vector<BleGattService> services(service_count);
+    tt::std::vector<BleGattCharacteristic> characteristics(characteristic_count);
+    tt::std::vector<BleGattDescriptor> descriptors(descriptor_count);
+    size_t characteristic_index = 0;
+    for (auto& service : services) {
+        reader.uuid(&service.uuid);
+        service.characteristic_count = reader.u16();
+        if (service.characteristic_count > characteristic_count - characteristic_index) {
+            return false;
+        }
+        service.characteristics = characteristics.data() + characteristic_index;
+        characteristic_index += service.characteristic_count;
+    }
+    size_t descriptor_index = 0;
+    for (auto& characteristic : characteristics) {
+        reader.uuid(&characteristic.uuid);
+        characteristic.handle = reader.u16();
+        characteristic.properties = reader.u8();
+        characteristic.descriptor_count = reader.u16();
+        if (characteristic.descriptor_count > descriptor_count - descriptor_index) {
+            return false;
+        }
+        characteristic.descriptors = descriptors.data() + descriptor_index;
+        descriptor_index += characteristic.descriptor_count;
+    }
+    for (auto& descriptor : descriptors) {
+        reader.uuid(&descriptor.uuid);
+        descriptor.handle = reader.u16();
+    }
+    if (!reader.atEnd() || characteristic_index != characteristic_count || descriptor_index != descriptor_count) {
+        return false;
+    }
+
+    // Moving keeps the buffers, so the pointers into them stay valid
+    client->services = std::move(services);
+    client->characteristics = std::move(characteristics);
+    client->descriptors = std::move(descriptors);
+    client->hasDatabaseHash = has_hash;
+    memcpy(client->databaseHash, hash, sizeof(hash));
+    return true;
+}
+
+GattStatus gatt_client_restore_or_discover(GattClient* client, const tt::std::vector<uint8_t>* cache, bool bonded, TickType_t timeout, bool* out_from_cache) {
+    *out_from_cache = false;
+    const uint16_t conn = client->connHandle.load();
+    const GattClientApi* api = client->api;
+
+    // Read without securing the link: a hash that needs security counts as none
+    bool has_hash = false;
+    // Whether the read told if the peer has a hash
+    bool hash_known = false;
+    uint8_t hash[GATT_DATABASE_HASH_SIZE] = {};
+    GattOp* hash_op = nullptr;
+    const GattStatus hash_status = runOp([api, conn](GattOp* op) {
+        return api->read_by_uuid16(conn, UUID_DATABASE_HASH, op);
+    }, timeout, &hash_op);
+    if (hash_status == GattStatus::Ok) {
+        has_hash = hash_op->value.size() == GATT_DATABASE_HASH_SIZE;
+        hash_known = has_hash;
+        if (has_hash) {
+            memcpy(hash, hash_op->value.data(), GATT_DATABASE_HASH_SIZE);
+        }
+        releaseOp(hash_op);
+    } else if (hash_status == GattStatus::NotConnected || hash_status == GattStatus::Timeout) {
+        return hash_status;
+    } else {
+        hash_known = hash_status == GattStatus::NotFound || hash_status == GattStatus::InsufficientSecurity ||
+            hash_status == GattStatus::NotPermitted;
+    }
+
+    if (cache != nullptr && gatt_client_load_database(client, cache->data(), cache->size())) {
+        const bool valid = client->hasDatabaseHash
+            ? has_hash && memcmp(client->databaseHash, hash, GATT_DATABASE_HASH_SIZE) == 0
+            : hash_known && !has_hash && bonded;
+        if (valid) {
+            *out_from_cache = true;
+            return GattStatus::Ok;
+        }
+        LOG_I(TAG, "Cached database is outdated");
+    }
+
+    const GattStatus status = gatt_client_discover(client, timeout);
+    if (status == GattStatus::Ok) {
+        client->hasDatabaseHash = has_hash;
+        memcpy(client->databaseHash, hash, GATT_DATABASE_HASH_SIZE);
+    }
+    return status;
+}
+
+uint16_t gatt_client_find_characteristic(const GattClient* client, uint16_t uuid) {
+    BleUuid wanted;
+    ble_uuid_from_16(uuid, &wanted);
+    const auto characteristic = std::find_if(client->characteristics.begin(), client->characteristics.end(), [&wanted](const BleGattCharacteristic& c) {
+        return ble_uuid_equals(&c.uuid, &wanted);
+    });
+    return characteristic != client->characteristics.end() ? characteristic->handle : 0;
+}
+
+void gatt_client_subscribe_service_changed(GattClient* client, TickType_t timeout) {
+    const uint16_t handle = gatt_client_find_characteristic(client, GATT_UUID_SERVICE_CHANGED);
+    if (handle == 0) {
+        return;
+    }
+    // A bonded peer keeps the subscription, so its indications can arrive when this fails
+    const error_t error = transportSetNotify(client, handle, true, timeout);
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Service Changed subscription failed: %s", error_to_string(error));
+    }
+}
 
 // endregion

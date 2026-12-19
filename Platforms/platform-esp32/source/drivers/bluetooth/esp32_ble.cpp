@@ -28,6 +28,7 @@
 #include <cstring>
 
 constexpr auto* TAG = "esp32_ble";
+#include <tactility/Memory.hpp>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <esp_mac.h>
@@ -141,7 +142,8 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
             // Skip during shutdown — ble_gatts_reset() is unsafe while nimble_port_stop() runs.
             if (was_hid && !ctx->hid_active.load() && current_hid_profile != BleHidProfile::None &&
                 ctx->radio_state.load() != BT_RADIO_STATE_OFF_PENDING) {
-                if (!ble_hid_switch_profile(ctx->hid_device_child, BleHidProfile::None)) {
+                // With a peripheral connected the GATT can't change, and the HID services stay until the next start
+                if (!ble_central_is_active(device) && !ble_hid_switch_profile(ctx->hid_device_child, BleHidProfile::None)) {
                     LOG_E(TAG, "disconnect: switch to None failed — GATT state inconsistent");
                 }
             }
@@ -224,7 +226,6 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                         int as_rc = ctx->midi_use_indicate.load()
                             ? ble_gatts_indicate_custom(ctx->midi_conn_handle.load(), midi_io_handle, as_om)
                             : ble_gatts_notify_custom(ctx->midi_conn_handle.load(), midi_io_handle, as_om);
-                        if (as_rc != 0) os_mbuf_free_chain(as_om);
                         LOG_I(TAG, "Active Sensing (subscribe) rc=%d", as_rc);
                     }
                 } else {
@@ -314,7 +315,6 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                     int rc = ctx->midi_use_indicate.load()
                         ? ble_gatts_indicate_custom(ctx->midi_conn_handle.load(), midi_io_handle, om)
                         : ble_gatts_notify_custom(ctx->midi_conn_handle.load(), midi_io_handle, om);
-                    if (rc != 0) os_mbuf_free_chain(om);
                     LOG_I(TAG, "Active Sensing (post-enc) rc=%d", rc);
                 }
             }
@@ -393,8 +393,6 @@ static error_t api_scan_start(struct Device* device) {
     // Discovery can't run while a connection is being made
     ble_central_cancel_connect_any(false);
     ble_scan_clear_results(device);
-    // A new scan is a new name-resolution round.
-    ctx->name_res_abort.store(false);
 
     struct ble_gap_disc_params disc_params = {};
     disc_params.passive         = 0;
@@ -451,13 +449,20 @@ static error_t api_unpair(struct Device* device, const BtAddr addr) {
     ble_addr_t ble_addr = {};
     ble_addr.type = BLE_ADDR_PUBLIC;
     memcpy(ble_addr.val, addr, BT_ADDR_LEN);
+    struct Job {
+        ble_addr_t addr;
+        bool removed;
+    } job = { ble_addr, false };
     // Deleting a bond persists the store to NVS
     if (!ble_run_file_operation([](void* context) {
-        ble_store_util_delete_peer(static_cast<ble_addr_t*>(context));
-    }, &ble_addr)) {
+        auto* unpair = static_cast<Job*>(context);
+        ble_store_util_delete_peer(&unpair->addr);
+        unpair->removed = ble_central_bonds_remove(unpair->addr.val);
+    }, &job)) {
         return ERROR_RESOURCE;
     }
-    return ERROR_NONE;
+    // A central bond that stays would be installed again when the radio turns on
+    return job.removed ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 static error_t api_get_paired_peers(struct Device* /*device*/, struct BtPeerRecord* /*out*/, size_t* /*count*/) {
@@ -471,6 +476,10 @@ static error_t api_host_connect(struct Device* device, const BtAddr addr) {
 
 static error_t api_host_disconnect(struct Device* /*device*/, const BtAddr addr) {
     return ble_central_disconnect(addr);
+}
+
+static error_t api_get_connected_peers(struct Device* /*device*/, BtAddr* out, size_t* count) {
+    return ble_central_get_connected_peers(out, count);
 }
 
 static error_t api_host_connect_any(struct Device* device, const BtAddr* addrs, size_t count) {
@@ -627,6 +636,7 @@ const BluetoothApi nimble_bluetooth_api = {
     .host_connect_any       = api_host_connect_any,
     .pair_respond           = api_pair_respond,
     .set_pair_agent         = api_set_pair_agent,
+    .get_connected_peers    = api_get_connected_peers,
 };
 
 // ---- Driver definitions ----
@@ -658,7 +668,10 @@ static void destroy_child_device(struct Device*& child) {
 static error_t esp32_ble_stop_device(struct Device* device);
 
 static error_t esp32_ble_start_device(struct Device* device) {
-    BleCtx* ctx = new BleCtx();
+    BleCtx* ctx = tt::newObject<BleCtx>();
+    if (ctx == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
     ctx->radio_mutex = xSemaphoreCreateMutex();
     ctx->gap_mutex = xSemaphoreCreateMutex();
     mutex_construct(&ctx->subscriptionsMutex);
@@ -679,8 +692,6 @@ static error_t esp32_ble_start_device(struct Device* device) {
     ctx->hid_active.store(false);
     ctx->link_encrypted.store(false);
     ctx->conn_count.store(0);
-    ctx->name_res_abort.store(false);
-    ctx->name_res_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     ctx->pending_reset_count.store(0);
     ctx->midi_keepalive_timer = nullptr;
     ctx->adv_restart_timer    = nullptr;
@@ -798,7 +809,7 @@ static error_t esp32_ble_stop_device(struct Device* device) {
 
     ble_radio_attach(nullptr);
     device_set_driver_data(device, nullptr);
-    delete ctx;
+    tt::deleteObject(ctx);
     return ERROR_NONE;
 }
 

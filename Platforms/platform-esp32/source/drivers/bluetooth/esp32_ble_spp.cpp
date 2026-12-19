@@ -8,8 +8,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <deque>
-#include <vector>
 #include <host/ble_gap.h>
 #include <host/ble_gatt.h>
 #include <host/ble_hs_mbuf.h>
@@ -20,12 +18,14 @@ constexpr auto* TAG = "esp32_ble_spp";
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/log.h>
+#include <tactility/std/deque.hpp>
+#include <tactility/std/vector.hpp>
 
 // ---- SPP device context (stored as driver data of the serial child device) ----
 
 struct BleSppCtx {
     SemaphoreHandle_t                rx_mutex;
-    std::deque<std::vector<uint8_t>> rx_queue;
+    tt::std::deque<tt::std::vector<uint8_t>> rx_queue;
 };
 
 #pragma GCC diagnostic push
@@ -62,7 +62,7 @@ static int nus_chr_access(uint16_t conn_handle, uint16_t attr_handle,
         struct Device* device = (struct Device*)arg; // serial child device
         BleSppCtx* sctx = (BleSppCtx*)device_get_driver_data(device);
         if (sctx != nullptr && len > 0) {
-            std::vector<uint8_t> packet(len);
+            tt::std::vector<uint8_t> packet(len);
             os_mbuf_copydata(ctxt->om, 0, len, packet.data());
             {
                 xSemaphoreTake(sctx->rx_mutex, portMAX_DELAY);
@@ -176,7 +176,6 @@ static error_t spp_write(struct Device* device, const uint8_t* data, size_t len,
     }
     int rc = ble_gatts_notify_custom(conn, nus_tx_handle, om);
     if (rc != 0) {
-        os_mbuf_free_chain(om);
         if (written) *written = 0;
         return ERROR_INVALID_STATE;
     }

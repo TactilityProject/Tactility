@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/hid.h>
+#include <tactility/drivers/hid_internal.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/driver_listener.h>
 #include <tactility/log.h>
 
+#include <atomic>
 #include <cstdio>
+#include <vector>
 
 #define TAG "hid"
 
@@ -26,6 +31,26 @@ struct ConsumerKeyCallbacks {
 };
 
 static ConsumerKeyCallbacks consumer_key_callbacks;
+
+/** Keeps input reports away from a device while its driver is replaced */
+struct ReportGate {
+    Mutex mutex {};
+    Device* swapping = nullptr;
+    int in_flight = 0;
+    // Allows one replacement at a time
+    Mutex swap_mutex {};
+    ReportGate() {
+        mutex_construct(&mutex);
+        mutex_construct(&swap_mutex);
+    }
+    ~ReportGate() {
+        mutex_destruct(&swap_mutex);
+        mutex_destruct(&mutex);
+    }
+};
+
+static ReportGate report_gate;
+static std::atomic<bool> driver_listener_added { false };
 
 static const HidDeviceConfig* get_config(Device* device) {
     return static_cast<const HidDeviceConfig*>(device->config);
@@ -52,7 +77,82 @@ const DeviceType HID_DEVICE_TYPE {
     .name = "hid",
 };
 
+static bool is_generic(const Driver* driver) {
+    return driver_is_compatible(const_cast<Driver*>(driver), HID_COMPATIBLE_GENERIC);
+}
+
+static bool collect_generic_device(Device* device, void* context) {
+    if (is_generic(device_get_driver(device)) && device_get(device) == ERROR_NONE) {
+        static_cast<std::vector<Device*>*>(context)->push_back(device);
+    }
+    return true;
+}
+
+/** Starts the device with @a driver, or again with the generic driver when that fails */
+static void replace_driver(Device* device, Driver* generic, Driver* driver) {
+    mutex_lock(&report_gate.mutex);
+    report_gate.swapping = device;
+    mutex_unlock(&report_gate.mutex);
+    while (true) {
+        mutex_lock(&report_gate.mutex);
+        const bool idle = report_gate.in_flight == 0;
+        mutex_unlock(&report_gate.mutex);
+        if (idle) {
+            break;
+        }
+        delay_millis(1);
+    }
+
+    // Fails while a child device is in use, then the generic driver keeps it
+    if (device_stop(device) == ERROR_NONE) {
+        device_set_driver(device, driver);
+        if (device_start(device) == ERROR_NONE) {
+            LOG_I(TAG, "%s bound to %s", device->name, driver->name);
+        } else {
+            LOG_W(TAG, "Failed to start %s with %s, using %s", device->name, driver->name, generic->name);
+            device_set_driver(device, generic);
+            if (device_start(device) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to start %s again with %s", device->name, generic->name);
+            }
+        }
+    } else {
+        LOG_W(TAG, "%s is in use, it keeps %s", device->name, generic->name);
+    }
+
+    mutex_lock(&report_gate.mutex);
+    report_gate.swapping = nullptr;
+    mutex_unlock(&report_gate.mutex);
+}
+
+bool hid_is_replacing_driver(const Device* device) {
+    mutex_lock(&report_gate.mutex);
+    const bool replacing = report_gate.swapping == device;
+    mutex_unlock(&report_gate.mutex);
+    return replacing;
+}
+
+static void on_driver_event(Driver* driver, DriverEvent event, void*) {
+    if (event != DRIVER_EVENT_ADDED || driver->device_type != &HID_DEVICE_TYPE || is_generic(driver)) {
+        return;
+    }
+    mutex_lock(&report_gate.swap_mutex);
+    std::vector<Device*> devices;
+    device_for_each_of_type(&HID_DEVICE_TYPE, &devices, collect_generic_device);
+    for (Device* device : devices) {
+        Driver* generic = device_get_driver(device);
+        if (device_is_ready(device) && find_driver(get_config(device)->info) == driver) {
+            replace_driver(device, generic, driver);
+        }
+        device_put(device);
+    }
+    mutex_unlock(&report_gate.swap_mutex);
+}
+
 error_t hid_device_add_start(Device* device, Device* parent) {
+    // Devices on the generic driver move to a more specific driver that is added later
+    if (!driver_listener_added.exchange(true)) {
+        driver_listener_add(on_driver_event, nullptr);
+    }
     Driver* driver = find_driver(get_config(device)->info);
     if (driver == nullptr) {
         LOG_E(TAG, "No driver for %s", device->name);
@@ -78,6 +178,15 @@ error_t hid_device_add_start(Device* device, Device* parent) {
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
+    // A driver that was added while the device started skipped it
+    if (is_generic(driver)) {
+        mutex_lock(&report_gate.swap_mutex);
+        Driver* specific = find_driver(get_config(device)->info);
+        if (specific != nullptr && specific != driver && device_get_driver(device) == driver) {
+            replace_driver(device, driver, specific);
+        }
+        mutex_unlock(&report_gate.swap_mutex);
+    }
     return ERROR_NONE;
 }
 
@@ -96,13 +205,24 @@ error_t hid_device_stop_remove(Device* device) {
 }
 
 void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, size_t length) {
-    if (!device_is_ready(device)) {
+    mutex_lock(&report_gate.mutex);
+    if (report_gate.swapping == device) {
+        mutex_unlock(&report_gate.mutex);
         return;
     }
-    const auto* api = static_cast<const HidDriverApi*>(device_get_driver(device)->api);
-    if (api != nullptr && api->on_input_report != nullptr) {
-        api->on_input_report(device, report_id, data, length);
+    report_gate.in_flight++;
+    mutex_unlock(&report_gate.mutex);
+
+    if (device_is_ready(device)) {
+        const auto* api = static_cast<const HidDriverApi*>(device_get_driver(device)->api);
+        if (api != nullptr && api->on_input_report != nullptr) {
+            api->on_input_report(device, report_id, data, length);
+        }
     }
+
+    mutex_lock(&report_gate.mutex);
+    report_gate.in_flight--;
+    mutex_unlock(&report_gate.mutex);
 }
 
 error_t hid_get_info(Device* device, HidInfo* out_info) {

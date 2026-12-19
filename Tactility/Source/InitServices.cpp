@@ -33,6 +33,7 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/audio_stream.h>
+#include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/button.h>
 #include <tactility/drivers/rtc.h>
 #include <gps/gps.h>
@@ -77,6 +78,7 @@ namespace service {
     // Primary
     namespace sound { extern const ServiceManifest manifest; }
     namespace buttonactions { extern const ::ServiceManifest manifest; }
+    namespace bluetoothpairing { extern const ::ServiceManifest manifest; }
     namespace firmwareupdate { extern const ::ServiceManifest manifest; }
     namespace gpstime { extern const ServiceManifest manifest; }
 #ifdef TT_LANGUAGE_PACKS
@@ -100,6 +102,9 @@ void registerAndStartServices() {
         check(service_manager_add(&service::buttonactions::manifest, true) == ERROR_NONE);
     }
     check(module_ensure_started(&bluetooth_module) == ERROR_NONE);
+    if (device_exists_of_type(&BLUETOOTH_TYPE)) {
+        check(service_manager_add(&service::bluetoothpairing::manifest, true) == ERROR_NONE);
+    }
     check(module_ensure_started(&wifi_module) == ERROR_NONE);
     location_configure_certificate(reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
     app_hub_configure_certificate(reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));

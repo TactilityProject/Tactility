@@ -34,3 +34,6 @@ void bluez_gatt_destroy(BluezGatt* gatt);
  * Call from the worker without the D-Bus lock: the drivers use it when they start.
  */
 void bluez_gatt_sync(BluezGatt* gatt, const BluezConnectedPeer* peers, size_t count);
+
+/** Lets the next bluez_gatt_sync() try again the peers that had no driver. Call from the worker. */
+void bluez_gatt_retry_unsupported(BluezGatt* gatt);

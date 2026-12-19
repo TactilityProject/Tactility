@@ -39,8 +39,15 @@ bool ble_central_close_admission();
  */
 bool ble_central_pause_admission();
 
-/** Ends ble_central_pause_admission() */
+/** Ends ble_central_pause_admission(). Pauses are counted. */
 void ble_central_resume_admission();
+
+/**
+ * Disconnects every peripheral and waits for it, for a change that needs a radio without connections.
+ * Pause admission first, so that none connects again. Not on the NimBLE host task.
+ * @return false when a peripheral was still connected after the timeout
+ */
+bool ble_central_disconnect_all();
 
 /** Removes the peer devices and stops the worker. Called when the NimBLE host has stopped. */
 void ble_central_stop_worker();
@@ -48,6 +55,12 @@ void ble_central_stop_worker();
 /** Connects to a peripheral. Several peripherals can be connected, but only one connection is made at a time. */
 error_t ble_central_connect(struct Device* device, const BtAddr addr);
 error_t ble_central_disconnect(const BtAddr addr);
+
+/**
+ * Lists the peripherals that are connected and bound to a driver.
+ * @param[in,out] count the capacity of out, then the number of addresses that were written
+ */
+error_t ble_central_get_connected_peers(BtAddr* out, size_t* count);
 
 /**
  * Connects to the first of these bonded peripherals that advertises, with the filter accept list
