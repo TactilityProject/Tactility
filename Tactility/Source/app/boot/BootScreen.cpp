@@ -20,6 +20,7 @@
 #include <tactility/time.h>
 
 #include <localisation/tr.h>
+#include <lvgl/svg.h>
 
 #include <algorithm>
 #include <atomic>
@@ -40,14 +41,6 @@ constexpr int MUTED_SATURATION_PERCENT = 30;
 constexpr int MUTED_BRIGHTNESS_PERCENT = 45;
 
 namespace {
-
-struct Logo {
-    unsigned char* rgba = nullptr;
-    unsigned width = 0;
-    unsigned height = 0;
-
-    ~Logo() { lodepng_free(rgba); }
-};
 
 /** Blends towards white, in percent */
 uint32_t brighten(uint32_t value, int percent) {
@@ -121,8 +114,49 @@ std::vector<Device*> getReadyKeyboards() {
 
 } // namespace
 
+BootLogo decodePngLogo(const uint8_t* data, size_t size) {
+    unsigned char* rgba = nullptr;
+    unsigned width = 0;
+    unsigned height = 0;
+    const unsigned error = lodepng_decode32(&rgba, &width, &height, data, size);
+    if (error != 0) {
+        LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
+        lodepng_free(rgba);
+        return {};
+    }
+    return { std::shared_ptr<uint8_t>(rgba, lodepng_free), width, height };
+}
+
+BootLogo rasterizeSvgLogo(const BootScreen& screen, const char* data, size_t size, int areaDivisor) {
+    struct Room {
+        float area;
+        float side;
+    };
+    // The largest side fits the smallest dimension of the display with room for the text, so both orientations show the same size
+    const Room room {
+        .area = static_cast<float>(screen.getLogicalWidth()) * static_cast<float>(screen.getLogicalHeight()) / static_cast<float>(areaDivisor),
+        .side = static_cast<float>(screen.getSmallestDimension()) * 0.6f
+    };
+    const auto choose_size = [](float documentWidth, float documentHeight, void* context, uint32_t* outWidth, uint32_t* outHeight) {
+        const auto* room = static_cast<const Room*>(context);
+        const float area_scale = std::sqrt(room->area / (documentWidth * documentHeight));
+        const float side_scale = room->side / std::max(documentWidth, documentHeight);
+        const float scale = std::max(std::min(area_scale, side_scale), 1.0f / std::max(documentWidth, documentHeight));
+        *outWidth = static_cast<uint32_t>(std::lround(documentWidth * scale));
+        *outHeight = static_cast<uint32_t>(std::lround(documentHeight * scale));
+    };
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint8_t* rgba = lvgl_svg_rasterize_rgba(data, size, choose_size, const_cast<Room*>(&room), &width, &height);
+    if (rgba == nullptr) {
+        LOG_E(TAG, "Failed to rasterize logo");
+        return {};
+    }
+    return { std::shared_ptr<uint8_t>(rgba, free), width, height };
+}
+
 struct BootScreen::Ripple {
-    Logo logo;
+    BootLogo logo;
     std::atomic<bool> cancel = false;
     std::atomic<bool> firstFrameDrawn = false;
 };
@@ -133,23 +167,17 @@ BootScreen::~BootScreen() {
 
 bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
     stopRipple(true);
-    if (target == nullptr || bootLogo.data == nullptr) {
+    if (target == nullptr || bootLogo.rgba == nullptr) {
         return false;
     }
     // Every frame of the animation would be a visible refresh on these displays, so they show the logo as it is
     if (display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH) || display_get_color_format(display) == DISPLAY_COLOR_FORMAT_MONOCHROME) {
-        return show(bootLogo, {});
+        show(bootLogo, {});
+        return true;
     }
 
-    auto* new_ripple = new Ripple();
-    const unsigned error = lodepng_decode32(&new_ripple->logo.rgba, &new_ripple->logo.width, &new_ripple->logo.height, bootLogo.data, bootLogo.size);
-    if (error != 0) {
-        LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
-        delete new_ripple;
-        return false;
-    }
-
-    ripple = new_ripple;
+    ripple = new Ripple();
+    ripple->logo = bootLogo;
     rippleThread = thread_alloc_full("boot_ripple", 6144, rippleMain, this, tskNO_AFFINITY);
     if (rippleThread == nullptr || thread_start(rippleThread) != ERROR_NONE) {
         if (rippleThread != nullptr) {
@@ -159,7 +187,8 @@ bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
         delete ripple;
         ripple = nullptr;
         // Without the thread the logo is shown without animation
-        return show(bootLogo, {});
+        show(bootLogo, {});
+        return true;
     }
     // The backlight turns on after this returns, so the panel must not show stale content
     while (!ripple->firstFrameDrawn) {
@@ -197,7 +226,7 @@ int32_t BootScreen::rippleMain(void* context) {
         }
 
         screen->draw(static_cast<int>(logo.width), height, [&logo, &row_gain, &row_reveal](int x, int y, uint16_t& color) {
-            const unsigned char* pixel = logo.rgba + (static_cast<size_t>(y) * logo.width + x) * 4;
+            const unsigned char* pixel = logo.rgba.get() + (static_cast<size_t>(y) * logo.width + x) * 4;
             const uint32_t alpha = pixel[3];
             if (alpha == 0) {
                 return false;
@@ -317,28 +346,14 @@ int BootScreen::getSmallestDimension() const {
     return std::min(panelWidth, panelHeight);
 }
 
-bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& lines) {
+void BootScreen::show(const BootLogo& logo, const std::vector<std::string>& lines) {
     stopRipple(true);
     if (target == nullptr) {
-        return true;
-    }
-
-    Logo logo;
-    bool decoded = true;
-    if (bootLogo.data != nullptr) {
-        const unsigned error = lodepng_decode32(&logo.rgba, &logo.width, &logo.height, bootLogo.data, bootLogo.size);
-        if (error != 0) {
-            decoded = false;
-            LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
-            lodepng_free(logo.rgba);
-            logo.rgba = nullptr;
-            logo.width = 0;
-            logo.height = 0;
-        }
+        return;
     }
 
     draw(static_cast<int>(logo.width), static_cast<int>(logo.height), [&logo](int x, int y, uint16_t& color) {
-        const unsigned char* pixel = logo.rgba + (static_cast<size_t>(y) * logo.width + x) * 4;
+        const unsigned char* pixel = logo.rgba.get() + (static_cast<size_t>(y) * logo.width + x) * 4;
         const uint32_t alpha = pixel[3];
         if (alpha == 0) {
             return false;
@@ -347,7 +362,6 @@ bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& 
         color = toRgb565(pixel[0] * alpha / 255, pixel[1] * alpha / 255, pixel[2] * alpha / 255);
         return true;
     }, lines);
-    return decoded;
 }
 
 void BootScreen::showQrCode(int moduleCount, const std::function<bool(int x, int y)>& isModuleSet, const std::vector<std::string>& lines) {

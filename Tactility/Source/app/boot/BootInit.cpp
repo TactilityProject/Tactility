@@ -1,6 +1,7 @@
 #include <Tactility/app/boot/BootInit.h>
 
 #include <algorithm>
+#include <utility>
 #include <sys/stat.h>
 
 #include "Tactility/network/NtpPrivate.h"
@@ -72,8 +73,6 @@ namespace {
 
 /** The logo of the boot screen, which is shown again with LVGL while the data of the launcher loads */
 struct LvglLogo {
-    /** The data of a custom logo, empty for a built-in one */
-    std::unique_ptr<uint8_t[]> customData;
     BootLogo logo;
     lv_image_dsc_t image {};
     WindowId window = 0;
@@ -85,29 +84,19 @@ LvglLogo& lvglLogo() {
     return *instance;
 }
 
-bool getPngSize(const BootLogo& logo, uint32_t& width, uint32_t& height);
-
 /** Like the boot screen: the logo at its own size, centered on a black background */
 void createLogoWidgets(lv_obj_t* parent, void*) {
     system_bars_set_statusbar_visible(false);
     lv_obj_set_style_bg_color(parent, lv_color_black(), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, LV_STATE_DEFAULT);
     auto& state = lvglLogo();
-    if (state.logo.data == nullptr) {
+    if (state.logo.rgba == nullptr) {
         return;
     }
-    state.image.header.magic = LV_IMAGE_HEADER_MAGIC;
-    state.image.header.cf = LV_COLOR_FORMAT_RAW;
-    state.image.data = state.logo.data;
-    state.image.data_size = static_cast<uint32_t>(state.logo.size);
     auto* image = lv_image_create(parent);
     lv_image_set_src(image, &state.image);
-    uint32_t width = 0;
-    uint32_t height = 0;
-    if (!getPngSize(state.logo, width, height)) {
-        lv_obj_center(image);
-        return;
-    }
+    const auto width = state.logo.width;
+    const auto height = state.logo.height;
     // At the screen position of BootScreen::draw(), which centers the logo by rounding down. Relative to the
     // content of the window, which needn't start at the top left of the screen.
     lv_display_t* display = lv_obj_get_display(parent);
@@ -137,48 +126,38 @@ void loadLauncherIcons() {
     launcher::loadSettingsIcons(nullptr);
 }
 
-/** Reads the size from the IHDR chunk of a PNG image */
-bool getPngSize(const BootLogo& logo, uint32_t& width, uint32_t& height) {
-    if (logo.size < 24) {
-        return false;
-    }
-    const auto read_u32 = [&logo](size_t offset) {
-        return (static_cast<uint32_t>(logo.data[offset]) << 24) | (static_cast<uint32_t>(logo.data[offset + 1]) << 16) |
-            (static_cast<uint32_t>(logo.data[offset + 2]) << 8) | static_cast<uint32_t>(logo.data[offset + 3]);
-    };
-    width = read_u32(16);
-    height = read_u32(20);
-    return true;
-}
-
-/**
- * Picks the largest logo that takes at most 60% of the width and of the height of the screen,
- * and at most an eighth of its surface. Without such a logo, the smallest one is used.
- * @param[in] logos sorted from small to large
- */
-BootLogo getSizedLogo(const BootScreen& screen, std::initializer_list<BootLogo> logos) {
-    const uint64_t screen_width = screen.getLogicalWidth();
-    const uint64_t screen_height = screen.getLogicalHeight();
-    BootLogo selected = *logos.begin();
-    for (const auto& logo : logos) {
-        uint32_t width = 0;
-        uint32_t height = 0;
-        if (getPngSize(logo, width, height) &&
-            width * 10 <= screen_width * 6 &&
-            height * 10 <= screen_height * 6 &&
-            static_cast<uint64_t>(width) * height * 8 <= screen_width * screen_height) {
-            selected = logo;
-        }
-    }
-    return selected;
-}
-
 BootLogo getLogo(const BootScreen& screen) {
-    return getSizedLogo(screen, {
-        { asset_boot_logo_small_png, asset_boot_logo_small_png_SIZE },
-        { asset_boot_logo_medium_png, asset_boot_logo_medium_png_SIZE },
-        { asset_boot_logo_large_png, asset_boot_logo_large_png_SIZE }
-    });
+#ifdef asset_boot_logo_png_SIZE
+    // The device replaces the logo with an image of its own, shown at its own size
+    (void)screen;
+    return decodePngLogo(asset_boot_logo_png, asset_boot_logo_png_SIZE);
+#else
+    return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(asset_boot_boot_svg), asset_boot_boot_svg_SIZE, 9);
+#endif
+}
+
+BootLogo getUsbLogo(const BootScreen& screen) {
+    return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(asset_boot_boot_usb_svg), asset_boot_boot_usb_svg_SIZE, 20);
+}
+
+/** LVGL shows the logo as ARGB8888, which is blue, green, red and alpha in memory. The boot screen doesn't use it anymore. */
+void prepareLvglLogo() {
+    auto& state = lvglLogo();
+    if (state.logo.rgba == nullptr) {
+        return;
+    }
+    uint8_t* pixels = state.logo.rgba.get();
+    const size_t count = static_cast<size_t>(state.logo.width) * state.logo.height;
+    for (size_t i = 0; i < count; i++) {
+        std::swap(pixels[i * 4], pixels[i * 4 + 2]);
+    }
+    state.image.header.magic = LV_IMAGE_HEADER_MAGIC;
+    state.image.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    state.image.header.w = state.logo.width;
+    state.image.header.h = state.logo.height;
+    state.image.header.stride = state.logo.width * 4;
+    state.image.data = pixels;
+    state.image.data_size = static_cast<uint32_t>(count * 4);
 }
 
 /** Larger images would take long to decode, and to load at boot */
@@ -186,10 +165,9 @@ constexpr size_t MAX_CUSTOM_LOGO_SIZE = 512 * 1024;
 
 /**
  * Reads the custom logo from boot.png in the data path.
- * @param[out] data holds the PNG data of the returned logo
  * @return the custom logo, or an empty one when there is none
  */
-BootLogo loadCustomLogo(std::unique_ptr<uint8_t[]>& data) {
+BootLogo loadCustomLogo() {
     char path[128];
     if (paths_get_data_path(path, sizeof(path)) != ERROR_NONE) {
         return {};
@@ -207,20 +185,12 @@ BootLogo loadCustomLogo(std::unique_ptr<uint8_t[]>& data) {
         return {};
     }
     size_t size = 0;
-    data = file::readBinary(file_path, size);
+    const auto data = file::readBinary(file_path, size);
     if (data == nullptr) {
         LOG_E(TAG, "Failed to read %s", file_path.c_str());
         return {};
     }
-    return { data.get(), size };
-}
-
-BootLogo getUsbLogo(const BootScreen& screen) {
-    return getSizedLogo(screen, {
-        { asset_boot_logo_usb_small_png, asset_boot_logo_usb_small_png_SIZE },
-        { asset_boot_logo_usb_medium_png, asset_boot_logo_usb_medium_png_SIZE },
-        { asset_boot_logo_usb_large_png, asset_boot_logo_usb_large_png_SIZE }
-    });
+    return decodePngLogo(data.get(), size);
 }
 
 void setupDisplay() {
@@ -498,16 +468,15 @@ bool bootInit(TickType_t startTime) {
         } else {
             const auto logo_start_time = get_millis();
             auto& lvgl_logo = lvglLogo();
-            const BootLogo custom_logo = was_panic ? BootLogo {} : loadCustomLogo(lvgl_logo.customData);
-            if (custom_logo.data != nullptr && screen.startLogoRipple(custom_logo)) {
+            const BootLogo custom_logo = was_panic ? BootLogo {} : loadCustomLogo();
+            if (custom_logo.rgba != nullptr && screen.startLogoRipple(custom_logo)) {
                 lvgl_logo.logo = custom_logo;
             } else {
-                lvgl_logo.customData.reset();
                 lvgl_logo.logo = getLogo(screen);
                 screen.startLogoRipple(lvgl_logo.logo);
             }
             const auto logo_duration = get_millis() - logo_start_time;
-            if (custom_logo.data != nullptr && logo_duration > 500) {
+            if (custom_logo.rgba != nullptr && logo_duration > 500) {
                 LOG_W(TAG, "Showing boot.png took %d ms, use a smaller image to boot faster", static_cast<int>(logo_duration));
             }
             input_watch.start();
@@ -621,6 +590,7 @@ bool bootInit(TickType_t startTime) {
     lvgl_pause_rendering_at_start();
     lvgl::start();
     // Keeps the logo on the screen while the launcher data loads
+    prepareLvglLogo();
     lvglLogo().window = window_manager_create_ext(app_scheduler_current_app_id(), createLogoWidgets, destroyLogoWidgets, nullptr);
     lvgl_lock();
     lvgl_resume_rendering();
@@ -657,8 +627,8 @@ void bootRemoveLogo() {
         window_manager_remove(state.window);
         state.window = 0;
     }
-    state.customData.reset();
     state.logo = {};
+    state.image = {};
 }
 
 }

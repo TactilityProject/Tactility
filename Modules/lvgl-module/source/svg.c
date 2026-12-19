@@ -72,6 +72,51 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
     return draw_buf;
 }
 
+uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn choose_size, void* context, uint32_t* out_width, uint32_t* out_height) {
+    // nanosvg modifies the text it parses
+    char* text = malloc(length + 1);
+    if (text == NULL) return NULL;
+    memcpy(text, data, length);
+    text[length] = '\0';
+    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
+    free(text);
+    if (image == NULL) return NULL;
+    if (image->width <= 0.0f || image->height <= 0.0f) {
+        nsvgDelete(image);
+        return NULL;
+    }
+
+    uint32_t width = 0;
+    uint32_t height = 0;
+    choose_size(image->width, image->height, context, &width, &height);
+    if (width == 0 || height == 0 || width > SVG_MAX_WIDTH || height > SVG_MAX_WIDTH) {
+        nsvgDelete(image);
+        return NULL;
+    }
+
+    NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+    uint8_t* rgba = calloc((size_t)width * height, 4);
+    if (rasterizer == NULL || rgba == NULL) {
+        free(rgba);
+        if (rasterizer != NULL) nsvgDeleteRasterizer(rasterizer);
+        nsvgDelete(image);
+        return NULL;
+    }
+
+    const float scale_x = (float)width / image->width;
+    const float scale_y = (float)height / image->height;
+    const float scale = scale_x < scale_y ? scale_x : scale_y;
+    const float offset_x = ((float)width - image->width * scale) / 2.0f;
+    const float offset_y = ((float)height - image->height * scale) / 2.0f;
+    nsvgRasterize(rasterizer, image, offset_x, offset_y, scale, rgba, (int)width, (int)height, (int)width * 4);
+
+    nsvgDeleteRasterizer(rasterizer);
+    nsvgDelete(image);
+    *out_width = width;
+    *out_height = height;
+    return rgba;
+}
+
 /** Reads a whole file, terminated with a zero byte. Free the result with free(). */
 static char* read_file(const char* path, size_t* out_length, error_t* out_error) {
     *out_error = ERROR_NOT_FOUND;
