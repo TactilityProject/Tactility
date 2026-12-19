@@ -209,6 +209,50 @@ def test_minmax_symbolic_value_skips_validation():
         print("PASSED")
         return True
 
+def test_or_expression_in_cell():
+    print("Running test_or_expression_in_cell...")
+    cases = [
+        ("ranged-prop = <FLAG_A | FLAG_B>;", "(FLAG_A | FLAG_B)"),
+        ("ranged-prop = <(FLAG_A | FLAG_B | 0x4)>;", "(FLAG_A | FLAG_B | 0x4)"),
+        ("ranged-prop = <1 FLAG_A|FLAG_B 2>;", "{ 1,(FLAG_A | FLAG_B),2 }"),
+    ]
+    for device_property_line, expected in cases:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_dir = write_minmax_config(tmp_dir, device_property_line)
+            output_dir = os.path.join(tmp_dir, "output")
+            os.makedirs(output_dir)
+
+            result = run_compiler(config_dir, output_dir)
+
+            if result.returncode != 0:
+                print(f"FAILED: Compilation failed for '{device_property_line}': {result.stderr} {result.stdout}")
+                return False
+
+            with open(os.path.join(output_dir, "devicetree.c")) as f:
+                generated = f.read()
+            if expected not in generated:
+                print(f"FAILED: Expected '{expected}' in devicetree.c for '{device_property_line}'")
+                return False
+
+    print("PASSED")
+    return True
+
+def test_or_expression_with_phandle_fails():
+    print("Running test_or_expression_with_phandle_fails...")
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        config_dir = write_minmax_config(tmp_dir, "ranged-prop = <FLAG_A | &other>;")
+        output_dir = os.path.join(tmp_dir, "output")
+        os.makedirs(output_dir)
+
+        result = run_compiler(config_dir, output_dir)
+
+        if result.returncode == 0:
+            print("FAILED: Compilation should have failed for a phandle in a '|' expression")
+            return False
+
+        print("PASSED")
+        return True
+
 def write_array_config(tmp_dir, device_property_line):
     config_dir = os.path.join(tmp_dir, "array_data")
     bindings_dir = os.path.join(config_dir, "bindings")
@@ -746,6 +790,8 @@ if __name__ == "__main__":
         test_minmax_above_maximum_fails,
         test_minmax_out_of_range_default_fails,
         test_minmax_symbolic_value_skips_validation,
+        test_or_expression_in_cell,
+        test_or_expression_with_phandle_fails,
         test_array_property_generates_static_array_and_length,
         test_array_property_defaults_to_null_when_absent,
         test_reg_is_address_without_unit_address,

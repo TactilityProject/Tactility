@@ -34,8 +34,9 @@ NUMBER: SIGNED_NUMBER | HEX_NUMBER
 PHANDLE: /&[0-9a-zA-Z_\-]+/
 C_VARIABLE: /[0-9a-zA-Z_]+/
 VALUE: NUMBER | PHANDLE | C_VARIABLE
-value: VALUE
-values: VALUE+
+cell: VALUE ("|" VALUE)* | "(" VALUE ("|" VALUE)* ")"
+value: cell
+values: cell+
 array: NUMBER+
 
 phandle_array_entry: "<" values ">"

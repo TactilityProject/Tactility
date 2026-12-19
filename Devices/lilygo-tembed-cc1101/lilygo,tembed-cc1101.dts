@@ -24,8 +24,6 @@
 #include <bindings/esp32_led_strip.h>
 #include <bindings/cc1101.h>
 
-#define WAKEUP_BUTTON_FLAGS (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)
-
 // Reference:
 // https://wiki.lilygo.cc/products/t-embed-series/t-embed-cc1101/
 // https://github.com/Xinyuan-LilyGO/T-Embed-CC1101
@@ -164,13 +162,13 @@
 	// The side button shows the power options. It also wakes the device from deep sleep, see the sleep node.
 	button {
 		compatible = "gpio-button";
-		pin = <&gpio0 6 WAKEUP_BUTTON_FLAGS>;
+		pin = <&gpio0 6 (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)>;
 		short-press-code = <BUTTON_KEY_POWER>;
 	};
 
 	sleep0 {
 		compatible = "espressif,esp32-sleep";
-		wakeup-gpios = <&gpio0 6 WAKEUP_BUTTON_FLAGS>;
+		wakeup-gpios = <&gpio0 6 (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)>;
 	};
 
 	usbhost0 {
