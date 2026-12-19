@@ -102,8 +102,9 @@ struct CentralState {
     std::atomic<bool> connectingAny {false};
     // Set when the wait for any of several peers is cancelled, so it isn't continued
     std::atomic<bool> connectAnyCancelled {false};
-    // Set once the bonds of the saved peers were copied to the central bonds
-    std::atomic<bool> bondsSaved {false};
+    // The peers whose bond is known to be in the central bonds. Guarded by mutex.
+    ble_addr_t savedBonds[CONFIG_BT_NIMBLE_MAX_BONDS] = {};
+    size_t savedBondCount = 0;
     // Peers whose driver failed to start are left out of waits until then. Guarded by mutex.
     struct Backoff {
         BtAddr addr;
@@ -290,6 +291,20 @@ static int onRead(uint16_t, const ble_gatt_error* error, ble_gatt_attr* attr, vo
     return 0;
 }
 
+/** Takes the first value. Ends the procedure, so it doesn't complete a second time. */
+static int onReadByUuid(uint16_t, const ble_gatt_error* error, ble_gatt_attr* attr, void* arg) {
+    auto* op = static_cast<GattOp*>(arg);
+    if (error->status == 0 && attr != nullptr) {
+        const uint16_t length = OS_MBUF_PKTLEN(attr->om);
+        if (length <= GATT_MAX_ATTRIBUTE_SIZE) {
+            op->value.resize(length);
+            os_mbuf_copydata(attr->om, 0, length, op->value.data());
+        }
+    }
+    gatt_op_finish(op, toStatus(error->status));
+    return BLE_HS_EDONE;
+}
+
 static int onWrite(uint16_t, const ble_gatt_error* error, ble_gatt_attr*, void* arg) {
     gatt_op_finish(static_cast<GattOp*>(arg), toStatus(error->status));
     return 0;
@@ -324,7 +339,7 @@ static GattStatus nimbleRead(uint16_t conn, uint16_t handle, GattOp* op) {
 
 static GattStatus nimbleReadByUuid16(uint16_t conn, uint16_t uuid, GattOp* op) {
     const ble_uuid16_t value = BLE_UUID16_INIT(uuid);
-    return toStatus(ble_gattc_read_by_uuid(conn, 1, 0xFFFF, &value.u, onRead, op));
+    return toStatus(ble_gattc_read_by_uuid(conn, 1, 0xFFFF, &value.u, onReadByUuid, op));
 }
 
 static GattStatus nimbleWrite(uint16_t conn, uint16_t handle, const uint8_t* data, size_t length, GattOp* op) {
@@ -440,7 +455,7 @@ static bool isBackingOff(const BtAddr addr) {
 
 struct CacheJob {
     BtAddr addr = {};
-    std::vector<uint8_t> data;
+    tt::std::vector<uint8_t> data;
     bool result = false;
 };
 
@@ -511,6 +526,16 @@ static void saveCacheWork(void* context) {
     }
 }
 
+/** Frees the job, as nothing waits for it */
+static void saveCacheInBackground(void* context) {
+    auto* job = static_cast<CacheJob*>(context);
+    saveCacheWork(job);
+    if (!job->result) {
+        LOG_W(TAG, "database not cached");
+    }
+    tt::deleteObject(job);
+}
+
 static void removeCacheWork(void* context) {
     auto* job = static_cast<CacheJob*>(context);
     char path[FILE_MAX_PATH_STRING_LENGTH];
@@ -572,7 +597,7 @@ static bool setUpDatabase(CentralPeer* peer, bool use_cache, bool* out_from_cach
     } else if (use_cache && !ble_run_file_operation(loadCacheWork, &job)) {
         job.result = false;
     }
-    const std::vector<uint8_t>* cache = job.result ? &job.data : nullptr;
+    const tt::std::vector<uint8_t>* cache = job.result ? &job.data : nullptr;
     if (gatt_client_restore_or_discover(&peer->client, cache, bonded, DISCOVERY_TIMEOUT, out_from_cache) != GattStatus::Ok) {
         return false;
     }
@@ -583,17 +608,24 @@ static bool setUpDatabase(CentralPeer* peer, bool use_cache, bool* out_from_cach
     return true;
 }
 
-/** Caches the discovered database when the peer is bonded, which it may have become after the discovery */
+/**
+ * Caches the discovered database when the peer is bonded, which it may have become after the discovery.
+ * Doesn't wait for the file to be written.
+ */
 static void saveDatabase(CentralPeer* peer) {
     ble_addr_t identity;
     if (!getIdentity(peer, &identity) || !isBonded(identity)) {
         return;
     }
-    CacheJob job;
-    memcpy(job.addr, identity.val, BT_ADDR_LEN);
-    job.data = gatt_client_save_database(&peer->client);
-    if (!ble_run_file_operation(saveCacheWork, &job) || !job.result) {
+    auto* job = tt::newObject<CacheJob>();
+    if (job == nullptr) {
+        return;
+    }
+    memcpy(job->addr, identity.val, BT_ADDR_LEN);
+    job->data = gatt_client_save_database(&peer->client);
+    if (file_ops_queue(saveCacheInBackground, job, nullptr) != ERROR_NONE) {
         LOG_W(TAG, "%s: database not cached", peer->deviceName);
+        tt::deleteObject(job);
     }
 }
 
@@ -770,10 +802,6 @@ static void serviceChangedTask(void* context) {
     }
     LOG_I(TAG, "%s changed its services", peer->deviceName);
     peer->serviceChangedHandle.store(0);
-    ble_addr_t identity;
-    if (getIdentity(peer, &identity)) {
-        forgetDatabase(identity.val);
-    }
     if (peer->deviceAdded) {
         mutex_lock(&s_state->mutex);
         peer->active = false;
@@ -803,7 +831,8 @@ static void bindUnboundPeersTask(void*) {
         CentralPeer* peer = s_state->peers[i];
         const bool unbound = peer != nullptr && peer->unbound;
         mutex_unlock(&s_state->mutex);
-        if (unbound && peer->client.connected.load()) {
+        // A peer whose grace period ended is left for endGracePeriods()
+        if (unbound && peer->client.connected.load() && static_cast<int32_t>(peer->graceUntil - xTaskGetTickCount()) > 0) {
             addDevice(peer);
         }
     }
@@ -914,6 +943,11 @@ static bool assignAddress(CentralPeer* peer, uint16_t conn_handle) {
 static void onNotification(CentralPeer* peer, const ble_gap_event* event) {
     const uint16_t service_changed = peer->serviceChangedHandle.load();
     if (service_changed != 0 && event->notify_rx.attr_handle == service_changed && event->notify_rx.indication) {
+        // Here, as the peer can disconnect before the worker runs
+        ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->notify_rx.conn_handle, &desc) == 0) {
+            forgetDatabase(desc.peer_id_addr.val);
+        }
         dispatchToWorker(serviceChangedTask, peer);
         return;
     }
@@ -966,11 +1000,14 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
                 peer->initiating.store(false);
                 LOG_W(TAG, "connect any slow failed rc=%d", rc);
             }
-            s_state->connecting.store(false);
-            s_state->connectingAny.store(false);
+            // The link is known before the connection attempt ends, for ble_central_disconnect_all()
             if (event->connect.status == 0) {
                 peer->client.connHandle.store(event->connect.conn_handle);
                 peer->client.connected.store(true);
+            }
+            s_state->connecting.store(false);
+            s_state->connectingAny.store(false);
+            if (event->connect.status == 0) {
                 if (!peer->addressKnown && !assignAddress(peer, event->connect.conn_handle)) {
                     terminate(peer);
                     break;
@@ -1095,6 +1132,9 @@ bool ble_central_start_worker() {
     if (!running) {
         s_state->workerRunning.store(true);
         Thread* worker = thread_alloc_full("ble_central", WORKER_STACK_SIZE, workerMain, nullptr, tskNO_AFFINITY);
+        if (worker != nullptr) {
+            thread_set_stack_external(worker, true);
+        }
         if (worker != nullptr && thread_start(worker) == ERROR_NONE) {
             s_state->worker = worker;
             running = true;
@@ -1366,6 +1406,48 @@ error_t ble_central_connect(Device* device, const BtAddr addr) {
     return ERROR_NONE;
 }
 
+/**
+ * Copies the bonds that aren't known to be in the central bonds. Bonds from before the central
+ * bonds existed are only in the set of the active identity.
+ */
+static void saveBonds(const std::vector<ble_addr_t>& peers) {
+    struct Job {
+        std::vector<ble_addr_t> addrs;
+        std::vector<bool> saved;
+    } job;
+    mutex_lock(&s_state->mutex);
+    for (const ble_addr_t& addr : peers) {
+        const ble_addr_t* begin = s_state->savedBonds;
+        const bool known = std::any_of(begin, begin + s_state->savedBondCount, [&addr](const ble_addr_t& saved) {
+            return ble_addr_cmp(&saved, &addr) == 0;
+        });
+        if (!known) {
+            job.addrs.push_back(addr);
+        }
+    }
+    mutex_unlock(&s_state->mutex);
+    if (job.addrs.empty()) {
+        return;
+    }
+    job.saved.assign(job.addrs.size(), false);
+    const bool ran = ble_run_file_operation([](void* context) {
+        auto* save = static_cast<Job*>(context);
+        for (size_t i = 0; i < save->addrs.size(); i++) {
+            save->saved[i] = ble_central_bonds_save(&save->addrs[i]);
+        }
+    }, &job);
+    if (!ran) {
+        return;
+    }
+    mutex_lock(&s_state->mutex);
+    for (size_t i = 0; i < job.addrs.size(); i++) {
+        if (job.saved[i] && s_state->savedBondCount < CONFIG_BT_NIMBLE_MAX_BONDS) {
+            s_state->savedBonds[s_state->savedBondCount++] = job.addrs[i];
+        }
+    }
+    mutex_unlock(&s_state->mutex);
+}
+
 error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t count) {
     const Admission admission;
     if (!hostRunning() || !admission.admitted) {
@@ -1405,14 +1487,7 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
     if (accepted.empty() || !all_bonded) {
         return ERROR_NOT_FOUND;
     }
-    // Bonds from before the central bonds existed are only in the set of the active identity
-    if (!s_state->bondsSaved.exchange(true)) {
-        ble_run_file_operation([](void* context) {
-            for (const ble_addr_t& addr : *static_cast<std::vector<ble_addr_t>*>(context)) {
-                ble_central_bonds_save(&addr);
-            }
-        }, &accepted);
-    }
+    saveBonds(accepted);
 
     error_t error = beginConnect(device);
     if (error != ERROR_NONE) {

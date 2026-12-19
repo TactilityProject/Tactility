@@ -383,6 +383,8 @@ TEST_CASE("a HID device keeps the generic driver while one of its children is in
     REQUIRE_EQ(driver_construct_add(&busy_vendor_driver), ERROR_NONE);
     CHECK_EQ(device_get_driver(&hid), generic);
     CHECK(device_is_ready(&hid));
+    CHECK_EQ(get_started("hid_test_busy0_keyboard"), keyboard);
+    CHECK(device_is_ready(keyboard));
 
     device_put(keyboard);
     CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);

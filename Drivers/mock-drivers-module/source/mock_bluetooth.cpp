@@ -13,6 +13,7 @@
 #include <tactility/log.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 
 #include <cstring>
@@ -136,7 +137,7 @@ struct MockPeerState {
     // The peer device while connected as central
     MockBluetoothCtx* owner = nullptr;
     size_t index = 0;
-    bool deviceAdded = false;
+    std::atomic<bool> deviceAdded { false };
     char deviceName[24] = {};
     BlePeerConfig config = {};
     Device peerDevice = {};

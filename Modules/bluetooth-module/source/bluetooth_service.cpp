@@ -82,7 +82,7 @@ struct BluetoothService {
     std::atomic<bool> auto_connect_changed { false };
     TickType_t next_resync_tick = 0;
     // A difference is fixed when the next comparison finds it too, as events that were queued meanwhile can explain it
-    bool resync_mismatch = false;
+    tt::std::vector<BtProfileStateData> resync_pending;
 };
 
 static BluetoothService* service = nullptr;
@@ -476,8 +476,10 @@ static void resync_connected_peers(BluetoothService* data) {
             fixes.push_back(state);
         }
     }
+    // A full list may leave out connected peers
+    const bool complete = count < RESYNC_PEER_CAPACITY;
     for (const auto& peer : known) {
-        bool listed = false;
+        bool listed = !complete;
         for (size_t i = 0; i < count && !listed; i++) {
             listed = addr_equals(peer.addr, driver_peers[i]);
         }
@@ -490,14 +492,18 @@ static void resync_connected_peers(BluetoothService* data) {
         }
     }
 
-    if (fixes.empty() || !data->resync_mismatch) {
-        data->resync_mismatch = !fixes.empty();
-        return;
-    }
-    data->resync_mismatch = false;
-    LOG_W(TAG, "Connected peers out of sync, %u fixed", static_cast<unsigned>(fixes.size()));
+    const tt::std::vector<BtProfileStateData> pending = std::move(data->resync_pending);
+    data->resync_pending.clear();
     for (const auto& state : fixes) {
-        on_profile_state_changed(data, state);
+        const bool confirmed = std::any_of(pending.begin(), pending.end(), [&state](const BtProfileStateData& previous) {
+            return addr_equals(previous.addr, state.addr) && previous.state == state.state;
+        });
+        if (confirmed) {
+            LOG_W(TAG, "Connected peers out of sync, fixing one");
+            on_profile_state_changed(data, state);
+        } else {
+            data->resync_pending.push_back(state);
+        }
     }
 }
 
@@ -643,7 +649,7 @@ static error_t attach_device(BluetoothService* data, Device* device) {
     data->auto_scan_enabled = false;
     data->auto_scan_pending = false;
     data->connect_any_pending = false;
-    data->resync_mismatch = false;
+    data->resync_pending.clear();
     mutex_lock(&data->mutex);
     data->connected_peers.clear();
     data->scan_results.clear();
@@ -1068,7 +1074,12 @@ void bluetooth_service_unpair(const BtAddr addr) {
     if (service == nullptr) {
         return;
     }
-    bluetooth_unpair(service->device, addr);
+    const error_t error = bluetooth_unpair(service->device, addr);
+    // The saved peer stays while its bond does, so the bond can't be trusted unseen
+    if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
+        LOG_W(TAG, "unpair failed: %s", error_to_string(error));
+        return;
+    }
     queue_remove_paired(addr);
 }
 

@@ -28,6 +28,7 @@
 #include <cstring>
 
 constexpr auto* TAG = "esp32_ble";
+#include <tactility/Memory.hpp>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <esp_mac.h>
@@ -225,7 +226,6 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                         int as_rc = ctx->midi_use_indicate.load()
                             ? ble_gatts_indicate_custom(ctx->midi_conn_handle.load(), midi_io_handle, as_om)
                             : ble_gatts_notify_custom(ctx->midi_conn_handle.load(), midi_io_handle, as_om);
-                        if (as_rc != 0) os_mbuf_free_chain(as_om);
                         LOG_I(TAG, "Active Sensing (subscribe) rc=%d", as_rc);
                     }
                 } else {
@@ -315,7 +315,6 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                     int rc = ctx->midi_use_indicate.load()
                         ? ble_gatts_indicate_custom(ctx->midi_conn_handle.load(), midi_io_handle, om)
                         : ble_gatts_notify_custom(ctx->midi_conn_handle.load(), midi_io_handle, om);
-                    if (rc != 0) os_mbuf_free_chain(om);
                     LOG_I(TAG, "Active Sensing (post-enc) rc=%d", rc);
                 }
             }
@@ -450,15 +449,20 @@ static error_t api_unpair(struct Device* device, const BtAddr addr) {
     ble_addr_t ble_addr = {};
     ble_addr.type = BLE_ADDR_PUBLIC;
     memcpy(ble_addr.val, addr, BT_ADDR_LEN);
+    struct Job {
+        ble_addr_t addr;
+        bool removed;
+    } job = { ble_addr, false };
     // Deleting a bond persists the store to NVS
     if (!ble_run_file_operation([](void* context) {
-        auto* peer_addr = static_cast<ble_addr_t*>(context);
-        ble_store_util_delete_peer(peer_addr);
-        ble_central_bonds_remove(peer_addr->val);
-    }, &ble_addr)) {
+        auto* unpair = static_cast<Job*>(context);
+        ble_store_util_delete_peer(&unpair->addr);
+        unpair->removed = ble_central_bonds_remove(unpair->addr.val);
+    }, &job)) {
         return ERROR_RESOURCE;
     }
-    return ERROR_NONE;
+    // A central bond that stays would be installed again when the radio turns on
+    return job.removed ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 static error_t api_get_paired_peers(struct Device* /*device*/, struct BtPeerRecord* /*out*/, size_t* /*count*/) {
@@ -664,7 +668,10 @@ static void destroy_child_device(struct Device*& child) {
 static error_t esp32_ble_stop_device(struct Device* device);
 
 static error_t esp32_ble_start_device(struct Device* device) {
-    BleCtx* ctx = new BleCtx();
+    BleCtx* ctx = tt::newObject<BleCtx>();
+    if (ctx == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
     ctx->radio_mutex = xSemaphoreCreateMutex();
     ctx->gap_mutex = xSemaphoreCreateMutex();
     mutex_construct(&ctx->subscriptionsMutex);
@@ -802,7 +809,7 @@ static error_t esp32_ble_stop_device(struct Device* device) {
 
     ble_radio_attach(nullptr);
     device_set_driver_data(device, nullptr);
-    delete ctx;
+    tt::deleteObject(ctx);
     return ERROR_NONE;
 }
 

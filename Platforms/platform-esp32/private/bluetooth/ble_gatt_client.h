@@ -3,9 +3,9 @@
 
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/freertos/semphr.h>
+#include <tactility/std/vector.hpp>
 
 #include <atomic>
-#include <vector>
 
 /**
  * The GATT client of a central connection: discovery, the blocking procedures with their
@@ -50,10 +50,10 @@ struct GattOp {
     SemaphoreHandle_t done = nullptr;
     GattStatus status = GattStatus::Ok;
     uint16_t mtu = 0;
-    std::vector<uint8_t> value;
-    std::vector<GattFoundService> services;
-    std::vector<GattFoundCharacteristic> characteristics;
-    std::vector<BleGattDescriptor> descriptors;
+    tt::std::vector<uint8_t> value;
+    tt::std::vector<GattFoundService> services;
+    tt::std::vector<GattFoundCharacteristic> characteristics;
+    tt::std::vector<BleGattDescriptor> descriptors;
 };
 
 /** The longest attribute value */
@@ -106,9 +106,9 @@ struct GattClient {
     // Some peripherals reject requests right after the link was encrypted
     TickType_t encryptedSettleTime = pdMS_TO_TICKS(500);
     // The GATT database. The services point into the characteristics, and those into the descriptors.
-    std::vector<BleGattService> services;
-    std::vector<BleGattCharacteristic> characteristics;
-    std::vector<BleGattDescriptor> descriptors;
+    tt::std::vector<BleGattService> services;
+    tt::std::vector<BleGattCharacteristic> characteristics;
+    tt::std::vector<BleGattDescriptor> descriptors;
     // The Database Hash (0x2B2A) of the database, when the peer has one
     bool hasDatabaseHash = false;
     uint8_t databaseHash[GATT_DATABASE_HASH_SIZE] = {};
@@ -121,13 +121,14 @@ GattStatus gatt_client_discover(GattClient* client, TickType_t timeout);
  * Takes the database from the cache when it's still valid, or discovers it.
  * The cache is valid when the peer's Database Hash equals the cached one, or when neither has
  * one and the peer is bonded, as a bonded peer indicates Service Changed instead.
+ * A read of the hash that fails without telling whether the peer has one makes the cache invalid.
  * @param[in] cache the data of gatt_client_save_database(), or nullptr
  * @param[out] out_from_cache whether the cached database is used
  */
-GattStatus gatt_client_restore_or_discover(GattClient* client, const std::vector<uint8_t>* cache, bool bonded, TickType_t timeout, bool* out_from_cache);
+GattStatus gatt_client_restore_or_discover(GattClient* client, const tt::std::vector<uint8_t>* cache, bool bonded, TickType_t timeout, bool* out_from_cache);
 
 /** Serializes the database with its hash */
-std::vector<uint8_t> gatt_client_save_database(const GattClient* client);
+tt::std::vector<uint8_t> gatt_client_save_database(const GattClient* client);
 
 /**
  * Restores the database and its hash from the data of gatt_client_save_database()

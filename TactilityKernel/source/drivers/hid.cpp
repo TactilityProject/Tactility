@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/hid.h>
+#include <tactility/drivers/hid_internal.h>
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/delay.h>
@@ -123,6 +124,13 @@ static void replace_driver(Device* device, Driver* generic, Driver* driver) {
     mutex_unlock(&report_gate.mutex);
 }
 
+bool hid_is_replacing_driver(const Device* device) {
+    mutex_lock(&report_gate.mutex);
+    const bool replacing = report_gate.swapping == device;
+    mutex_unlock(&report_gate.mutex);
+    return replacing;
+}
+
 static void on_driver_event(Driver* driver, DriverEvent event, void*) {
     if (event != DRIVER_EVENT_ADDED || driver->device_type != &HID_DEVICE_TYPE || is_generic(driver)) {
         return;
@@ -170,6 +178,15 @@ error_t hid_device_add_start(Device* device, Device* parent) {
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
+    // A driver that was added while the device started skipped it
+    if (is_generic(driver)) {
+        mutex_lock(&report_gate.swap_mutex);
+        Driver* specific = find_driver(get_config(device)->info);
+        if (specific != nullptr && specific != driver && device_get_driver(device) == driver) {
+            replace_driver(device, driver, specific);
+        }
+        mutex_unlock(&report_gate.swap_mutex);
+    }
     return ERROR_NONE;
 }
 

@@ -408,9 +408,14 @@ static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode
     // NimBLE cannot change GATT services while a link exists. Peripherals are disconnected for
     // the change, and connect again when they are found afterwards.
     struct AdmissionPause {
-        AdmissionPause() { ble_central_pause_admission(); }
+        const bool drained = ble_central_pause_admission();
         ~AdmissionPause() { ble_central_resume_admission(); }
     } admission_pause;
+    // A connection that was admitted before the pause could still start during the change
+    if (!admission_pause.drained) {
+        LOG_W(TAG, "Can't start the HID device while a peripheral is connecting");
+        return ERROR_INVALID_STATE;
+    }
     if (hid_profile_of(mode) != current_hid_profile && !ble_central_disconnect_all()) {
         LOG_W(TAG, "Can't start the HID device while a peripheral is connected");
         return ERROR_INVALID_STATE;
@@ -498,7 +503,6 @@ static error_t hid_device_send_key(struct Device* device, uint8_t keycode, bool 
     struct os_mbuf* om = ble_hs_mbuf_from_flat(report, sizeof(report));
     if (om == nullptr) return ERROR_INVALID_STATE;
     int rc = ble_gatts_notify_custom(hid_ctx->hid_conn_handle.load(), hid_kb_input_handle, om);
-    if (rc != 0) os_mbuf_free_chain(om);
     return (rc == 0) ? ERROR_NONE : ERROR_INVALID_STATE;
 }
 
@@ -509,7 +513,6 @@ static error_t hid_notify(uint16_t conn_handle, uint16_t attr_handle,
     struct os_mbuf* om = ble_hs_mbuf_from_flat(data, len);
     if (om == nullptr) return ERROR_INVALID_STATE;
     int rc = ble_gatts_notify_custom(conn_handle, attr_handle, om);
-    if (rc != 0) os_mbuf_free_chain(om);
     return (rc == 0) ? ERROR_NONE : ERROR_INVALID_STATE;
 }
 

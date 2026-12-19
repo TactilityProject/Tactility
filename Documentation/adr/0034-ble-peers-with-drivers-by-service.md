@@ -36,7 +36,7 @@ Scan results carry the advertised services, the appearance and the manufacturer,
 - Starting the HID device profile changes the GATT services, which NimBLE refuses with a connection. Connected peripherals are disconnected for it and connect again afterwards.
 - NimBLE keeps a peripheral without a driver connected for 30 seconds, then disconnects it. BlueZ keeps the connection, as BlueZ itself can use it, for example for HID.
 - When a driver with a `ble,svc:` compatible is added, both transports try the connected peripherals without a driver again (`tactility/driver_listener.h`).
-- NimBLE caches the GATT database of bonded peripherals per identity address and reuses it while the Database Hash (0x2B2A) is unchanged. A Service Changed indication drops the cache, and the peer device is removed and added again.
+- NimBLE caches the GATT database of bonded peripherals per identity address and reuses it while the Database Hash (0x2B2A) is unchanged. For a peripheral without a readable hash the cache is reused as long as the bond exists. A Service Changed indication drops the cache, and the peer device is removed and added again.
 - Device names come from advertisements and scan responses. A peripheral that sends neither has no name.
 - BlueZ has no filter accept list over D-Bus, so there the service connects saved peripherals after a scan.
 - The handles of the BlueZ transport are the ones in the paths of the D-Bus objects. For a characteristic that's the handle of its declaration, not of its value.

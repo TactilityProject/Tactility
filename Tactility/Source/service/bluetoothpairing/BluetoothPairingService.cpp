@@ -44,12 +44,30 @@ struct State {
     // Guards the fields below. Set while a dialog waits for an answer, until the service thread sent it.
     Mutex mutex {};
     bool promptOpen = false;
+    // Tells the prompts apart, so the answer of a dialog only counts for the request that it shows
+    uint32_t promptId = 0;
     TickType_t promptTick = 0;
     BtAddr promptAddr {};
     bool answered = false;
     bool accepted = false;
     uint32_t passkey = 0;
 };
+
+/** The running service for the callbacks of the dialogs, which can outlive it */
+struct Registry {
+    Mutex mutex {};
+    State* state = nullptr;
+    Registry() { mutex_construct(&mutex); }
+    ~Registry() { mutex_destruct(&mutex); }
+};
+
+static Registry registry;
+
+static void setRegisteredState(State* state) {
+    mutex_lock(&registry.mutex);
+    registry.state = state;
+    mutex_unlock(&registry.mutex);
+}
 
 static bool findName(const BluetoothPeer* peer, void* context) {
     auto* lookup = static_cast<std::pair<const uint8_t*, std::string*>*>(context);
@@ -77,16 +95,33 @@ static bool getTopmostApp(AppInstanceId* outId) {
     return app_manager_get_topmost_instance_id(outId) == ERROR_NONE;
 }
 
-/** Runs on the task of the dialog */
-static void answer(State* state, bool accepted, uint32_t passkey) {
-    mutex_lock(&state->mutex);
-    if (state->promptOpen) {
-        state->answered = true;
-        state->accepted = accepted;
-        state->passkey = passkey;
+/** Runs on the task of the dialog. An answer to a prompt that was closed or replaced is dropped. */
+static void answer(uint32_t promptId, bool accepted, uint32_t passkey) {
+    // Held while the state is used, so the service can't stop meanwhile
+    mutex_lock(&registry.mutex);
+    State* state = registry.state;
+    if (state != nullptr) {
+        mutex_lock(&state->mutex);
+        const bool current = state->promptOpen && state->promptId == promptId;
+        if (current) {
+            state->answered = true;
+            state->accepted = accepted;
+            state->passkey = passkey;
+        }
+        mutex_unlock(&state->mutex);
+        if (current) {
+            task_event_group_signal(&state->eventGroup, state->answerBit);
+        }
     }
-    mutex_unlock(&state->mutex);
-    task_event_group_signal(&state->eventGroup, state->answerBit);
+    mutex_unlock(&registry.mutex);
+}
+
+static void* toUserData(uint32_t promptId) {
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(promptId));
+}
+
+static uint32_t toPromptId(void* userData) {
+    return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(userData));
 }
 
 static void reject(State* state, const BtAddr addr) {
@@ -121,10 +156,12 @@ static void onPairRequest(State* state, const BtPairRequestData& request) {
     const bool busy = state->promptOpen && static_cast<int32_t>(get_ticks() - state->promptTick) < static_cast<int32_t>(PROMPT_TIMEOUT);
     if (!busy) {
         state->promptOpen = true;
+        state->promptId++;
         state->promptTick = get_ticks();
         memcpy(state->promptAddr, request.addr, BT_ADDR_LEN);
         state->answered = false;
     }
+    const uint32_t promptId = state->promptId;
     mutex_unlock(&state->mutex);
     if (busy) {
         reject(state, request.addr);
@@ -134,15 +171,15 @@ static void onPairRequest(State* state, const BtPairRequestData& request) {
     error_t error = ERROR_INVALID_STATE;
     if (hasApp && request.action == BT_PAIR_ACTION_CONFIRM_PASSKEY) {
         error = app::dialog::alert(appId, tr("Pairing"), i18n::format(tr("Does {} show {}?"), { name, passkey }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
-            answer(static_cast<State*>(userData), button == 0, 0);
-        }, state);
+            answer(toPromptId(userData), button == 0, 0);
+        }, toUserData(promptId));
     } else if (hasApp) {
         error = app::dialog::input(appId, tr("Pairing"), i18n::format(tr("Enter the passkey that {} shows"), { name }), "", [](bool confirmed, const char* text, void* userData) {
             char* end = nullptr;
             const unsigned long value = confirmed && text != nullptr ? strtoul(text, &end, 10) : 0;
             const bool valid = confirmed && end != text && *end == '\0' && value < 1000000;
-            answer(static_cast<State*>(userData), valid, static_cast<uint32_t>(value));
-        }, state);
+            answer(toPromptId(userData), valid, static_cast<uint32_t>(value));
+        }, toUserData(promptId));
     }
     if (error != ERROR_NONE) {
         closePrompt(state);
@@ -290,6 +327,7 @@ static error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     }
     state->subscribed = true;
     state->running.store(true);
+    setRegisteredState(state);
     state->thread = thread_alloc_full("bt_pairing", THREAD_STACK_SIZE, threadMain, state, -1);
     if (state->thread == nullptr || thread_start(state->thread) != ERROR_NONE) {
         if (state->thread != nullptr) {
@@ -297,6 +335,7 @@ static error_t onStart(::ServiceInstance* /*instance*/, void* data) {
             state->thread = nullptr;
         }
         state->running.store(false);
+        setRegisteredState(nullptr);
         releaseResources(state);
         return ERROR_RESOURCE;
     }
@@ -305,6 +344,8 @@ static error_t onStart(::ServiceInstance* /*instance*/, void* data) {
 
 static void onStop(::ServiceInstance* /*instance*/, void* data) {
     auto* state = static_cast<State*>(data);
+    // After this no dialog uses the state
+    setRegisteredState(nullptr);
     state->running.store(false);
     task_event_group_signal(&state->eventGroup, state->stopBit);
     thread_join(state->thread, portMAX_DELAY, pdMS_TO_TICKS(10));

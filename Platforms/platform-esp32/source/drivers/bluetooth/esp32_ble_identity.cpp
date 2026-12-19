@@ -7,6 +7,7 @@
 #include <bluetooth/esp32_ble_internal.h>
 
 #include <tactility/concurrent/task_event_group.h>
+#include <tactility/Memory.hpp>
 #include <tactility/file_ops.h>
 
 #include <esp_err.h>
@@ -307,10 +308,16 @@ static bool activate_bond_slot(uint32_t identity_hash) {
     if (owner != OWNER_TRANSITION) {
         char slot[SLOT_NAMESPACE_SIZE];
         get_slot_namespace(owner, slot);
-        CentralPeers central;
-        central.count = read_central_records('o', central.records);
-        central.count += read_central_records('p', central.records + central.count);
-        if (!copy_namespace(BOND_NAMESPACE, slot, &central)) {
+        auto* central = tt::newObject<CentralPeers>();
+        if (central == nullptr) {
+            LOG_E(TAG, "out of memory while archiving bonds of identity %08lx", (unsigned long)owner);
+            return false;
+        }
+        central->count = read_central_records('o', central->records);
+        central->count += read_central_records('p', central->records + central->count);
+        const bool archived = copy_namespace(BOND_NAMESPACE, slot, central);
+        tt::deleteObject(central);
+        if (!archived) {
             LOG_E(TAG, "failed to archive bonds of identity %08lx; keeping its slot active",
                   (unsigned long)owner);
             return false;
@@ -397,49 +404,54 @@ bool is_same_record(const ble_store_value_sec& a, const ble_store_value_sec& b) 
 }
 
 /** Writes the record unless the namespace has the same one */
-void save_central_record(nvs_handle_t handle, char prefix, const ble_store_value_sec& record) {
+bool save_central_record(nvs_handle_t handle, char prefix, const ble_store_value_sec& record) {
     char key[NVS_KEY_NAME_MAX_SIZE];
     get_central_key(prefix, record.peer_addr.val, key);
     ble_store_value_sec stored;
     size_t length = sizeof(stored);
     if (nvs_get_blob(handle, key, &stored, &length) == ESP_OK && length == sizeof(stored) &&
         ble_addr_cmp(&stored.peer_addr, &record.peer_addr) == 0 && is_same_record(stored, record)) {
-        return;
+        return true;
     }
     if (nvs_set_blob(handle, key, &record, sizeof(record)) != ESP_OK) {
         LOG_W(TAG, "could not save a central bond");
+        return false;
     }
+    return true;
 }
 
 bool is_bonded(const ble_addr_t& addr) {
     ble_store_key_sec key = {};
     key.peer_addr = addr;
     ble_store_value_sec value;
-    return ble_store_read_our_sec(&key, &value) == 0;
+    return ble_store_read_our_sec(&key, &value) == 0 || ble_store_read_peer_sec(&key, &value) == 0;
 }
 
 /** Makes room for a new peer by removing the ones whose bond the store dropped */
 void evict_central_records(nvs_handle_t handle, const ble_addr_t& keep) {
     ble_store_value_sec records[MAX_CENTRAL_BONDS];
-    const size_t count = read_central_records('o', records);
-    if (count < MAX_CENTRAL_BONDS) {
-        return;
-    }
-    for (size_t i = 0; i < count; i++) {
-        const ble_addr_t& addr = records[i].peer_addr;
-        if (ble_addr_cmp(&addr, &keep) != 0 && !is_bonded(addr)) {
-            char key[NVS_KEY_NAME_MAX_SIZE];
-            get_central_key('o', addr.val, key);
-            nvs_erase_key(handle, key);
-            get_central_key('p', addr.val, key);
-            nvs_erase_key(handle, key);
+    // A peer can have a record of only one of the prefixes
+    for (const char prefix : {'o', 'p'}) {
+        const size_t count = read_central_records(prefix, records);
+        if (count < MAX_CENTRAL_BONDS) {
+            continue;
+        }
+        for (size_t i = 0; i < count; i++) {
+            const ble_addr_t& addr = records[i].peer_addr;
+            if (ble_addr_cmp(&addr, &keep) != 0 && !is_bonded(addr)) {
+                char key[NVS_KEY_NAME_MAX_SIZE];
+                get_central_key('o', addr.val, key);
+                nvs_erase_key(handle, key);
+                get_central_key('p', addr.val, key);
+                nvs_erase_key(handle, key);
+            }
         }
     }
 }
 
 } // namespace
 
-void ble_central_bonds_save(const ble_addr_t* peer_addr) {
+bool ble_central_bonds_save(const ble_addr_t* peer_addr) {
     ble_store_key_sec key = {};
     key.peer_addr = *peer_addr;
     ble_store_value_sec ours;
@@ -447,41 +459,57 @@ void ble_central_bonds_save(const ble_addr_t* peer_addr) {
     const bool has_ours = ble_store_read_our_sec(&key, &ours) == 0;
     const bool has_theirs = ble_store_read_peer_sec(&key, &theirs) == 0;
     if (!has_ours && !has_theirs) {
-        return;
+        return true;
     }
     nvs_handle_t handle;
     if (nvs_open(CENTRAL_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
         LOG_W(TAG, "could not open the central bonds");
-        return;
+        return false;
     }
     evict_central_records(handle, *peer_addr);
-    if (has_ours) {
-        save_central_record(handle, 'o', ours);
-    }
-    if (has_theirs) {
-        save_central_record(handle, 'p', theirs);
-    }
-    nvs_commit(handle);
+    bool saved = !has_ours || save_central_record(handle, 'o', ours);
+    saved = (!has_theirs || save_central_record(handle, 'p', theirs)) && saved;
+    saved = nvs_commit(handle) == ESP_OK && saved;
     nvs_close(handle);
+    return saved;
 }
 
-void ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]) {
+bool ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]) {
     nvs_handle_t handle;
     if (nvs_open(CENTRAL_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
-        return;
+        LOG_W(TAG, "could not open the central bonds");
+        return false;
     }
     char key[NVS_KEY_NAME_MAX_SIZE];
     get_central_key('o', addr, key);
-    const bool erased_ours = nvs_erase_key(handle, key) == ESP_OK;
+    const esp_err_t ours = nvs_erase_key(handle, key);
     get_central_key('p', addr, key);
-    const bool erased_theirs = nvs_erase_key(handle, key) == ESP_OK;
-    if (erased_ours || erased_theirs) {
-        nvs_commit(handle);
+    const esp_err_t theirs = nvs_erase_key(handle, key);
+    bool removed = (ours == ESP_OK || ours == ESP_ERR_NVS_NOT_FOUND) && (theirs == ESP_OK || theirs == ESP_ERR_NVS_NOT_FOUND);
+    if (ours == ESP_OK || theirs == ESP_OK) {
+        removed = nvs_commit(handle) == ESP_OK && removed;
     }
     nvs_close(handle);
+    return removed;
 }
 
 namespace {
+
+/** Before the host is synced only the store is written, as the host adds the stored IRKs to the resolving list when it syncs */
+int write_peer_record(const ble_store_value_sec& record) {
+    if (ble_hs_synced()) {
+        return ble_store_write_peer_sec(&record);
+    }
+    ble_store_value value;
+    value.sec = record;
+    return ble_store_write(BLE_STORE_OBJ_TYPE_PEER_SEC, &value);
+}
+
+/** A full store would evict a bond of the active identity to add a record */
+bool has_room(int type) {
+    int count = 0;
+    return ble_store_util_count(type, &count) == 0 && count < CONFIG_BT_NIMBLE_MAX_BONDS;
+}
 
 void install_central_bonds(void*) {
     ble_store_value_sec records[MAX_CENTRAL_BONDS];
@@ -490,7 +518,10 @@ void install_central_bonds(void*) {
     for (size_t i = 0; i < count; i++) {
         ble_store_key_sec key = {};
         key.peer_addr = records[i].peer_addr;
-        if (ble_store_read_our_sec(&key, &stored) != 0 || !is_same_record(stored, records[i])) {
+        const bool missing = ble_store_read_our_sec(&key, &stored) != 0;
+        if (missing && !has_room(BLE_STORE_OBJ_TYPE_OUR_SEC)) {
+            LOG_W(TAG, "no room for a central bond");
+        } else if (missing || !is_same_record(stored, records[i])) {
             if (ble_store_write_our_sec(&records[i]) != 0) {
                 LOG_W(TAG, "could not install a central bond");
             }
@@ -500,8 +531,11 @@ void install_central_bonds(void*) {
     for (size_t i = 0; i < count; i++) {
         ble_store_key_sec key = {};
         key.peer_addr = records[i].peer_addr;
-        if (ble_store_read_peer_sec(&key, &stored) != 0 || !is_same_record(stored, records[i])) {
-            if (ble_store_write_peer_sec(&records[i]) != 0) {
+        const bool missing = ble_store_read_peer_sec(&key, &stored) != 0;
+        if (missing && !has_room(BLE_STORE_OBJ_TYPE_PEER_SEC)) {
+            LOG_W(TAG, "no room for a central bond");
+        } else if (missing || !is_same_record(stored, records[i])) {
+            if (write_peer_record(records[i]) != 0) {
                 LOG_W(TAG, "could not install a central bond");
             }
         }
