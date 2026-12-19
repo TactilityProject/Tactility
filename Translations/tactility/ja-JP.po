@@ -359,3 +359,15 @@ msgstr "{} に表示されたパスキーを入力してください"
 
 msgid "Pairing with {} failed"
 msgstr "{} とのペアリングに失敗しました"
+
+msgid "Default"
+msgstr "デフォルト"
+
+msgid "Palette"
+msgstr "パレット"
+
+msgid "Hue"
+msgstr "色相"
+
+msgid "Saturation"
+msgstr "彩度"

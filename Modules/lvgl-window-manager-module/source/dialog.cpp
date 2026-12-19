@@ -834,6 +834,10 @@ void dialog_content_close_locked(void* handle, bool confirmed) {
     close_dialog_locked(static_cast<Dialog*>(handle), confirmed ? 0 : WINDOW_DIALOG_DISMISSED, confirmed);
 }
 
+void dialog_content_watch_keys_locked(void* handle, lv_obj_t* obj) {
+    lv_obj_add_event_cb(obj, on_key, LV_EVENT_KEY, handle);
+}
+
 void dialog_allow_for_app(AppInstanceId app_instance_id) {
     auto& m = manager();
     mutex_lock(&m.mutex);

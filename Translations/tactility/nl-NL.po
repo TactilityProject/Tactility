@@ -353,3 +353,15 @@ msgstr "Voer de code in die {} toont"
 
 msgid "Pairing with {} failed"
 msgstr "Koppelen met {} mislukt"
+
+msgid "Default"
+msgstr "Standaard"
+
+msgid "Palette"
+msgstr "Palet"
+
+msgid "Hue"
+msgstr "Tint"
+
+msgid "Saturation"
+msgstr "Verzadiging"

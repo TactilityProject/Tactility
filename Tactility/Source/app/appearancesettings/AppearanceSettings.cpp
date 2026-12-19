@@ -44,33 +44,6 @@ extern const ::AppManifest manifest;
 
 namespace {
 
-struct NamedColor {
-    const char* name;
-    lv_palette_t palette;
-};
-
-constexpr NamedColor PALETTE_COLORS[] = {
-    { tr_noop("Red"), LV_PALETTE_RED },
-    { tr_noop("Pink"), LV_PALETTE_PINK },
-    { tr_noop("Purple"), LV_PALETTE_PURPLE },
-    { tr_noop("Deep purple"), LV_PALETTE_DEEP_PURPLE },
-    { tr_noop("Indigo"), LV_PALETTE_INDIGO },
-    { tr_noop("Blue"), LV_PALETTE_BLUE },
-    { tr_noop("Light blue"), LV_PALETTE_LIGHT_BLUE },
-    { tr_noop("Cyan"), LV_PALETTE_CYAN },
-    { tr_noop("Teal"), LV_PALETTE_TEAL },
-    { tr_noop("Green"), LV_PALETTE_GREEN },
-    { tr_noop("Light green"), LV_PALETTE_LIGHT_GREEN },
-    { tr_noop("Lime"), LV_PALETTE_LIME },
-    { tr_noop("Yellow"), LV_PALETTE_YELLOW },
-    { tr_noop("Amber"), LV_PALETTE_AMBER },
-    { tr_noop("Orange"), LV_PALETTE_ORANGE },
-    { tr_noop("Deep orange"), LV_PALETTE_DEEP_ORANGE },
-    { tr_noop("Brown"), LV_PALETTE_BROWN },
-    { tr_noop("Blue grey"), LV_PALETTE_BLUE_GREY },
-    { tr_noop("Grey"), LV_PALETTE_GREY },
-};
-
 constexpr size_t COLOR_COUNT = 3;
 constexpr const char* COLOR_TITLES[COLOR_COUNT] = { tr_noop("Primary color"), tr_noop("Secondary color"), tr_noop("Error color") };
 // In tint level order (see settings::appearance::getSurfaceTintChroma())
@@ -96,9 +69,10 @@ struct Context {
     bool hasFontSettings = false;
     /** The colour that the selection dialog is for */
     size_t selectColorIndex = 0;
-    /** Signaled by the colour selection dialog, which stores the selected index in colorResult first */
+    /** Signaled by the colour dialog, which stores its result in colorResult and colorPicked first */
     uint32_t colorResultBit = 0;
-    int32_t colorResult = WINDOW_DIALOG_DISMISSED;
+    WindowColorDialogResult colorResult = WINDOW_COLOR_DIALOG_DISMISSED;
+    uint32_t colorPicked = 0;
 
     /** The scroll position of the content, kept while e.g. a selection dialog covers the window. Accessed with the LVGL lock held. */
     int32_t contentScrollY = 0;
@@ -287,12 +261,6 @@ void onAnimationsChanged(lv_event_t* event) {
     ctx->pendingSettings.animationsEnabled = lv_obj_has_state(animations_switch, LV_STATE_CHECKED);
     updateWidgets(ctx);
 }
-
-uint32_t getPaletteColor(lv_palette_t palette) {
-    return lv_color_to_u32(lv_palette_main(palette)) & 0xFFFFFF;
-}
-
-constexpr size_t PALETTE_COLOR_COUNT = sizeof(PALETTE_COLORS) / sizeof(PALETTE_COLORS[0]);
 
 std::optional<uint32_t>& getColor(settings::appearance::AppearanceSettings& settings, size_t index) {
     switch (index) {
@@ -675,33 +643,36 @@ void startColorSelection(Context* ctx) {
     if (ctx->applying) {
         return;
     }
-    std::vector<std::string> items;
-    items.reserve(PALETTE_COLOR_COUNT + 1);
-    items.emplace_back(tr("Default"));
-    for (const auto& named_color : PALETTE_COLORS) {
-        items.emplace_back(tr(named_color.name));
-    }
-    dialog::selection(ctx->appInstanceId, tr(COLOR_TITLES[ctx->selectColorIndex]), items, [](int32_t selected, void* userData) {
+    lvgl_lock();
+    const auto& color = getColor(ctx->pendingSettings, ctx->selectColorIndex);
+    const uint32_t current = color.has_value() ? *color : getDefaultColor(ctx->selectColorIndex);
+    lvgl_unlock();
+    const WindowColorDialogOptions options {
+        .title = tr(COLOR_TITLES[ctx->selectColorIndex]),
+        .color = current,
+        .show_default_button = true,
+    };
+    window_manager_color_dialog(ctx->appInstanceId, &options, [](WindowColorDialogResult result, uint32_t color, void* userData) {
         auto* ctx = static_cast<Context*>(userData);
-        ctx->colorResult = selected;
+        ctx->colorResult = result;
+        ctx->colorPicked = color;
         task_event_group_signal(ctx->eventGroup, ctx->colorResultBit);
     }, ctx);
 }
 
 void onColorSelectionResult(Context* ctx) {
-    // Index 0 is "Default", the others are the palette colours. Other results mean that the dialog was dismissed.
-    const int32_t selected = ctx->colorResult;
-    if (selected >= 0 && selected <= static_cast<int32_t>(PALETTE_COLOR_COUNT)) {
-        lvgl_lock();
-        auto& color = getColor(ctx->pendingSettings, ctx->selectColorIndex);
-        if (selected == 0) {
-            color.reset();
-        } else {
-            color = getPaletteColor(PALETTE_COLORS[selected - 1].palette);
-        }
-        updateWidgets(ctx);
-        lvgl_unlock();
+    if (ctx->colorResult == WINDOW_COLOR_DIALOG_DISMISSED) {
+        return;
     }
+    lvgl_lock();
+    auto& color = getColor(ctx->pendingSettings, ctx->selectColorIndex);
+    if (ctx->colorResult == WINDOW_COLOR_DIALOG_DEFAULT) {
+        color.reset();
+    } else {
+        color = ctx->colorPicked;
+    }
+    updateWidgets(ctx);
+    lvgl_unlock();
 }
 
 int32_t appMain(int argc, char* argv[]) {

@@ -353,3 +353,15 @@ msgstr "Saisissez le code affiché par {}"
 
 msgid "Pairing with {} failed"
 msgstr "Échec de l'appairage avec {}"
+
+msgid "Default"
+msgstr "Par défaut"
+
+msgid "Palette"
+msgstr "Palette"
+
+msgid "Hue"
+msgstr "Teinte"
+
+msgid "Saturation"
+msgstr "Saturation"

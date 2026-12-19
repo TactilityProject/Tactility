@@ -359,3 +359,15 @@ msgstr "{}에 표시된 패스키를 입력하세요"
 
 msgid "Pairing with {} failed"
 msgstr "{}와(과) 페어링하지 못했습니다"
+
+msgid "Default"
+msgstr "기본값"
+
+msgid "Palette"
+msgstr "팔레트"
+
+msgid "Hue"
+msgstr "색조"
+
+msgid "Saturation"
+msgstr "채도"
