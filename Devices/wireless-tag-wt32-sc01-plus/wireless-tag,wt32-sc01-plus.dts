@@ -1,6 +1,7 @@
 /dts-v1/;
 
 /include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/esp32_usbhost.h>
@@ -9,7 +10,6 @@
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/esp32_i8080.h>
 #include <tactility/bindings/esp32_pwm_ledc.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/pwm_backlight.h>
 #include <bindings/ft5x06.h>
 #include <bindings/st7796_i8080.h>
@@ -90,14 +90,6 @@
 		sdcard@0 {
 			compatible = "espressif,esp32-sdspi";
 			frequency-khz = <20000>;
-		};
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
 		};
 	};
 

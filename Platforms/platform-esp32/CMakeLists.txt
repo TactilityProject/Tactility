@@ -27,9 +27,15 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     endif ()
 endif ()
 
-idf_component_optional_requires(PRIVATE bt usb espressif__usb_host_hid espressif__usb_host_msc)
+idf_component_optional_requires(PRIVATE bt usb espressif__usb_host_msc)
 if ("${IDF_TARGET}" STREQUAL "esp32s3" OR "${IDF_TARGET}" STREQUAL "esp32p4" OR "${IDF_TARGET}" STREQUAL "esp32s31")
     idf_component_optional_requires(PRIVATE espressif__usb_host_uac)
+endif ()
+
+if ("${IDF_TARGET}" STREQUAL "esp32p4" OR "${IDF_TARGET}" STREQUAL "esp32s31")
+    # TinyUSB gets tinyusb-config/tusb_config.h, which wraps the one of esp_tinyusb
+    idf_component_get_property(tusb_lib espressif__tinyusb COMPONENT_LIB)
+    target_include_directories(${tusb_lib} BEFORE PRIVATE "tinyusb-config")
 endif ()
 
 if ("${IDF_TARGET}" STREQUAL "esp32p4")

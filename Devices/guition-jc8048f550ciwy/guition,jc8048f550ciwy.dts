@@ -1,6 +1,7 @@
 /dts-v1/;
 
 /include/ "dts/esp32s31.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/battery.h>
@@ -11,7 +12,6 @@
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_uart.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/pwm_backlight.h>
 
 #include <bindings/es8389.h>
@@ -109,13 +109,6 @@
 	};
 
 	// High-speed USB-C port
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
-	};
 
 	display_backlight_pwm {
 		compatible = "espressif,esp32-pwm-ledc";

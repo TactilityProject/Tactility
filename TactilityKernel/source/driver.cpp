@@ -27,6 +27,7 @@ struct DriverInternal {
 
 struct DriverLedger {
     std::vector<Driver*> drivers;
+    uint32_t add_count = 0;
     Mutex mutex {};
 
     DriverLedger() { mutex_construct(&mutex); }
@@ -91,9 +92,17 @@ error_t driver_add(Driver* driver) {
     LOG_D(TAG, "add %s", driver->name);
     ledger.lock();
     ledger.drivers.push_back(driver);
+    ledger.add_count++;
     ledger.unlock();
     driver_listener_notify(driver, DRIVER_EVENT_ADDED);
     return ERROR_NONE;
+}
+
+uint32_t driver_get_add_count(void) {
+    ledger.lock();
+    const uint32_t count = ledger.add_count;
+    ledger.unlock();
+    return count;
 }
 
 error_t driver_remove(Driver* driver) {

@@ -1,6 +1,7 @@
 /dts-v1/;
 
 /include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/battery_sense.h>
@@ -11,7 +12,6 @@
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_spi.h>
 #include <tactility/bindings/esp32_uart.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <bindings/tca95xx.h>
 #include <bindings/ads1115.h>
@@ -245,14 +245,6 @@
 		uartPort = <UART_NUM_2>;
 		i2cPort = <I2C_NUM_1>;
 		i2cClockFrequency = <400000>;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
 	};
 
 	usbhost0 {

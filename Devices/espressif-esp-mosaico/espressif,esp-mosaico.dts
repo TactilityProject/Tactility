@@ -1,6 +1,7 @@
 /dts-v1/;
 
 /include/ "dts/esp32s31.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/esp32_i2c_master.h>
@@ -8,7 +9,6 @@
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sleep.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_hog.h>
 
 #include <bindings/bmi270.h>
@@ -55,20 +55,6 @@
 	 * Declared before the display/touch/audio nodes so the USB console is installed first and
 	 * mirrors their bring-up logs (devices start in devicetree order).
 	 */
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		/* Boot-time CDC-ACM console on the Type-C port (USB-Serial/JTAG is only on the left
-		 * expansion header on this board). It is replaced by MSC/HID/MIDI if one is claimed. */
-		usbdevicecdc0 {
-			compatible = "espressif,esp32-usbdevice-cdc";
-			console-at-boot;
-		};
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
-	};
 
 	i2s0 {
 		compatible = "espressif,esp32-i2s";
@@ -277,5 +263,14 @@
 	sleep0 {
 		compatible = "espressif,esp32-sleep";
 		wakeup-gpios = <&gpio0 7 9>;
+	};
+};
+
+&usbdevice0 {
+	/* Boot-time CDC-ACM console on the Type-C port (USB-Serial/JTAG is only on the left
+	 * expansion header on this board). It is replaced by MSC/HID/MIDI if one is claimed. */
+	usbdevicecdc0 {
+		compatible = "espressif,esp32-usbdevice-cdc";
+		console-at-boot;
 	};
 };
