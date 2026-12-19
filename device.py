@@ -425,25 +425,26 @@ def write_touch_calibration_variables(output_file, device_properties: dict):
 
 
 def write_usb_variables(output_file, device_properties: dict):
-    has_tiny_usb_msc = get_boolean_property_or_false(device_properties, "hardware.tinyUsbMsc")
-    has_tiny_usb_hid = get_boolean_property_or_false(device_properties, "hardware.tinyUsbHid")
-    has_tiny_usb_midi = get_boolean_property_or_false(device_properties, "hardware.tinyUsbMidi")
+    for removed_key in ("hardware.tinyUsbMsc", "hardware.tinyUsbHid", "hardware.tinyUsbMidi"):
+        if removed_key in device_properties:
+            exit_with_error(f"{removed_key} was replaced by hardware.usbDeviceModeEnabled")
+    has_usb_device_mode = get_boolean_property_or_false(device_properties, "hardware.usbDeviceModeEnabled")
     has_tiny_usb_cdc = get_boolean_property_or_false(device_properties, "hardware.tinyUsbCdc")
-    if has_tiny_usb_msc or has_tiny_usb_hid or has_tiny_usb_midi or has_tiny_usb_cdc:
+    if has_tiny_usb_cdc and not has_usb_device_mode:
+        exit_with_error("hardware.tinyUsbCdc needs hardware.usbDeviceModeEnabled")
+    if has_usb_device_mode:
         output_file.write("# TinyUSB\n")
-        if has_tiny_usb_msc:
-            output_file.write("CONFIG_TINYUSB_MSC_ENABLED=y\n")
-            output_file.write("CONFIG_TINYUSB_MSC_MOUNT_PATH=\"/sdcard\"\n")
-        if has_tiny_usb_hid:
-            # TinyUSB HID is gated by an interface count, not a plain enable flag - 1 interface
-            # is enough for the boot-protocol keyboard the USB HID device driver installs.
-            output_file.write("CONFIG_TINYUSB_HID_COUNT=1\n")
-        if has_tiny_usb_midi:
-            # Same "count > 0 enables it" shape as HID. MIDI is its own claim()-able
-            # USB_DEVICE_CLASS_MIDI (mutually exclusive with HID/MSC at runtime, like MSC
-            # already is) - a board acting as a MIDI controller has no reason to also be a
-            # keyboard, and vice versa.
-            output_file.write("CONFIG_TINYUSB_MIDI_COUNT=1\n")
+        # The classes of usbdevice0 in Platforms/platform-esp32/dts/esp32-usbdevice.dtsi
+        output_file.write("CONFIG_TINYUSB_MSC_ENABLED=y\n")
+        output_file.write("CONFIG_TINYUSB_MSC_MOUNT_PATH=\"/sdcard\"\n")
+        # TinyUSB HID is gated by an interface count, not a plain enable flag - 1 interface
+        # is enough for the boot-protocol keyboard the USB HID device driver installs.
+        output_file.write("CONFIG_TINYUSB_HID_COUNT=1\n")
+        # Same "count > 0 enables it" shape as HID. MIDI is its own claim()-able
+        # USB_DEVICE_CLASS_MIDI (mutually exclusive with HID/MSC at runtime, like MSC
+        # already is) - a board acting as a MIDI controller has no reason to also be a
+        # keyboard, and vice versa.
+        output_file.write("CONFIG_TINYUSB_MIDI_COUNT=1\n")
         if has_tiny_usb_cdc:
             # CDC is an independent devicetree-toggleable addon (usbdevicecdc0), not tied to any
             # one primary class - the USB device controller composites it into whichever of

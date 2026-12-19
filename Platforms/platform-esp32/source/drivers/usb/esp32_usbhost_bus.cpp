@@ -1138,9 +1138,7 @@ error_t esp32_usbhost_bus_stop(Esp32UsbHostBus* bus) {
 
 error_t esp32_usbhost_bus_set_class_enabled(Esp32UsbHostBus* bus, UsbClass usb_class, bool enabled) {
     std::atomic<bool>& disabled = usb_class == USB_HOST_CLASS_HID ? bus->hid_disabled : bus->midi_disabled;
-    if (disabled.exchange(!enabled) == !enabled && enabled) {
-        return ERROR_NONE;
-    }
+    disabled = !enabled;
     mutex_lock(&bus->mutex);
     for (BusDevice* device = bus->devices; device != nullptr; device = device->next) {
         if (enabled) {

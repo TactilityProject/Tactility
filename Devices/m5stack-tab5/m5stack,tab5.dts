@@ -1,6 +1,7 @@
 /dts-v1/;
 
 /include/ "dts/esp32p4.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/battery.h>
@@ -11,7 +12,6 @@
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_uart.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_wifi.h>
 #include <tactility/bindings/gpio_hog.h>
@@ -204,24 +204,10 @@
 		compatible = "espressif,esp32-usbhost";
 		peripheral-map = <0>;
 	};
+};
 
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicehid0 {
-			compatible = "espressif,esp32-usbdevice-hid";
-		};
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
-
-		usbdevicemidi0 {
-			compatible = "espressif,esp32-usbdevice-midi";
-		};
-
-		usbdevicecdc0 {
-			compatible = "espressif,esp32-usbdevice-cdc";
-		};
+&usbdevice0 {
+	usbdevicecdc0 {
+		compatible = "espressif,esp32-usbdevice-cdc";
 	};
 };

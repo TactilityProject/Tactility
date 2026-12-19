@@ -5,6 +5,7 @@
 #include <tactility/drivers/hid.h>
 #include <tactility/drivers/usb_host_device.h>
 
+#include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/log.h>
@@ -50,6 +51,8 @@ constexpr uint8_t BOOT_MOUSE_DESCRIPTOR[] = {
 };
 
 struct UsbHostHid {
+    // Guards interface, which is nullptr when the interface device is gone
+    Mutex mutex {};
     Device* interface = nullptr;
     Device hid {};
     HidDeviceConfig config {};
@@ -59,6 +62,9 @@ struct UsbHostHid {
     bool uses_report_ids = false;
     uint8_t report_descriptor[MAX_REPORT_DESCRIPTOR_SIZE] {};
     size_t report_descriptor_length = 0;
+
+    UsbHostHid() { mutex_construct(&mutex); }
+    ~UsbHostHid() { mutex_destruct(&mutex); }
 };
 
 UsbHostHid* get_context(Device* device) {
@@ -126,9 +132,6 @@ error_t send_report(void* transport_context, HidReportType type, uint8_t report_
     if (length > MAX_REPORT_SIZE || type == HID_REPORT_INPUT) {
         return ERROR_INVALID_ARGUMENT;
     }
-    if (context->interface == nullptr) {
-        return ERROR_INVALID_STATE;
-    }
     // The data of a device with report ids starts with the id
     uint8_t report[MAX_REPORT_SIZE + 1];
     size_t offset = 0;
@@ -145,7 +148,12 @@ error_t send_report(void* transport_context, HidReportType type, uint8_t report_
         .length = static_cast<uint16_t>(offset + length),
     };
     // HID drivers send reports from their input report handler, so this must not wait
-    return usb_host_control_transfer(context->interface, &setup, report, nullptr, 0);
+    mutex_lock(&context->mutex);
+    const error_t error = context->interface != nullptr
+        ? usb_host_control_transfer(context->interface, &setup, report, nullptr, 0)
+        : ERROR_INVALID_STATE;
+    mutex_unlock(&context->mutex);
+    return error;
 }
 
 const HidTransportApi HID_TRANSPORT_API = {
@@ -236,7 +244,9 @@ static error_t start_device(Device* device) {
         } else {
             // A task that got the HID device while it started still uses it, so its memory is kept
             LOG_E(TAG, "%s is still referenced", context->name);
+            mutex_lock(&context->mutex);
             context->interface = nullptr;
+            mutex_unlock(&context->mutex);
         }
         return error;
     }

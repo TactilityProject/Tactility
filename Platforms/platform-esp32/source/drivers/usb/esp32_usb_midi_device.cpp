@@ -95,6 +95,17 @@ static error_t midi_device_start(struct Device* device) {
         TUD_MIDI_JACKID_OUT_EMB(1),
     };
     memcpy(midi_configuration_descriptor, midi_bytes, sizeof(midi_bytes));
+#if (TUD_OPT_HIGH_SPEED)
+    // TinyUSB only accepts bulk endpoints of 512 bytes on a high-speed port. The controller copies the bytes.
+    const uint8_t midi_hs_bytes[] = {
+        TUD_MIDI_DESC_HEAD(itf_ac, 0, 1),
+        TUD_MIDI_DESC_JACK_DESC(1, MIDI_STRIDX_JACK),
+        TUD_MIDI_DESC_EP(alloc.first_out_endpoint, 512, 1),
+        TUD_MIDI_JACKID_IN_EMB(1),
+        TUD_MIDI_DESC_EP(alloc.first_in_endpoint, 512, 1),
+        TUD_MIDI_JACKID_OUT_EMB(1),
+    };
+#endif
 
     struct UsbDeviceClaimConfig claim_config = {};
     claim_config.device_descriptor = &midi_device_descriptor;
@@ -102,6 +113,10 @@ static error_t midi_device_start(struct Device* device) {
     claim_config.string_descriptor_count = sizeof(midi_string_descriptor) / sizeof(midi_string_descriptor[0]);
     claim_config.primary.descriptor_bytes = midi_configuration_descriptor;
     claim_config.primary.descriptor_bytes_len = sizeof(midi_configuration_descriptor);
+#if (TUD_OPT_HIGH_SPEED)
+    claim_config.primary.hs_descriptor_bytes = midi_hs_bytes;
+    claim_config.primary.hs_descriptor_bytes_len = sizeof(midi_hs_bytes);
+#endif
     claim_config.primary.interface_count = 2;
     claim_config.primary.in_endpoint_count = 1;
     claim_config.primary.out_endpoint_count = 1;

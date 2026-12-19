@@ -32,6 +32,12 @@ if ("${IDF_TARGET}" STREQUAL "esp32s3" OR "${IDF_TARGET}" STREQUAL "esp32p4" OR 
     idf_component_optional_requires(PRIVATE espressif__usb_host_uac)
 endif ()
 
+if ("${IDF_TARGET}" STREQUAL "esp32p4" OR "${IDF_TARGET}" STREQUAL "esp32s31")
+    # TinyUSB gets tinyusb-config/tusb_config.h, which wraps the one of esp_tinyusb
+    idf_component_get_property(tusb_lib espressif__tinyusb COMPONENT_LIB)
+    target_include_directories(${tusb_lib} BEFORE PRIVATE "tinyusb-config")
+endif ()
+
 if ("${IDF_TARGET}" STREQUAL "esp32p4")
     # Force-links esp32p4_libc_compat.c's __issignalingf() shim - nothing references it until
     # espressif__esp_ipa is scanned much later in link order, by which point this archive is
