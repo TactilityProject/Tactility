@@ -2,6 +2,7 @@
 
 // HID over GATT: a peer with the HID service becomes a device on the HID bus
 
+#include <tactility/drivers/ble_battery_internal.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/hid.h>
 
@@ -54,6 +55,9 @@ struct HidOverGatt {
     size_t report_count = 0;
     uint8_t report_map[MAX_REPORT_MAP_SIZE] {};
     size_t report_map_length = 0;
+    bool hid_added = false;
+    // The power supply of the Battery service, when the peer has it
+    BleBattery* battery = nullptr;
 };
 
 HidOverGatt* get_context(Device* device) {
@@ -173,6 +177,9 @@ extern "C" {
 
 static void on_notify(Device* device, uint16_t handle, const uint8_t* data, size_t length) {
     auto* context = get_context(device);
+    if (context->battery != nullptr && ble_battery_on_notify(context->battery, handle, data, length)) {
+        return;
+    }
     for (size_t i = 0; i < context->report_count; i++) {
         if (context->reports[i].handle == handle) {
             hid_report_input(&context->hid, context->reports[i].id, data, length);
@@ -227,15 +234,31 @@ static error_t start_device(Device* device) {
         tt::deleteObject(context);
         return error;
     }
+    context->hid_added = true;
+    // The HID device works without it
+    const error_t battery_error = ble_battery_add_start(device, &context->battery);
+    if (battery_error != ERROR_NONE && battery_error != ERROR_NOT_SUPPORTED) {
+        LOG_W(TAG, "Failed to add the battery of %s: %s", device->name, error_to_string(battery_error));
+    }
     return ERROR_NONE;
 }
 
 static error_t stop_device(Device* device) {
     auto* context = get_context(device);
     // The HID device lives in the context, so it stays while a reference to it remains
-    const error_t error = hid_device_stop_remove(&context->hid);
-    if (error != ERROR_NONE) {
-        return error;
+    if (context->hid_added) {
+        const error_t error = hid_device_stop_remove(&context->hid);
+        if (error != ERROR_NONE) {
+            return error;
+        }
+        context->hid_added = false;
+    }
+    if (context->battery != nullptr) {
+        const error_t error = ble_battery_stop_remove(context->battery);
+        if (error != ERROR_NONE) {
+            return error;
+        }
+        context->battery = nullptr;
     }
     unsubscribe_input_reports(*context);
     device_set_driver_data(device, nullptr);

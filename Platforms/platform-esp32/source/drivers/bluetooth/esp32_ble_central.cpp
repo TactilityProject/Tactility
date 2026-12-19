@@ -14,14 +14,21 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
+#include <tactility/driver.h>
+#include <tactility/driver_listener.h>
 #include <tactility/drivers/ble_peer.h>
+#include <tactility/file_ops.h>
 #include <tactility/log.h>
+#include <tactility/paths.h>
 
 #include <host/ble_att.h>
 #include <host/ble_store.h>
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -38,12 +45,18 @@ constexpr TickType_t TEARDOWN_TIMEOUT = pdMS_TO_TICKS(5000);
 constexpr TickType_t TEARDOWN_RETRY_INTERVAL = pdMS_TO_TICKS(50);
 // Keeps a peer that connects but can't be used from being reconnected in a loop
 constexpr TickType_t DRIVER_START_BACKOFF = pdMS_TO_TICKS(60000);
+// A peer without a driver stays connected this long, for a driver that is loaded later
+constexpr TickType_t UNBOUND_GRACE_PERIOD = pdMS_TO_TICKS(30000);
 // Waiting for bonded peers listens all the time at first, then about 2% of the time
 constexpr int32_t CONNECT_ANY_FAST_MS = 30000;
 constexpr uint16_t CONNECT_ANY_SLOW_SCAN_INTERVAL = BLE_GAP_SCAN_ITVL_MS(1280);
 constexpr uint16_t CONNECT_ANY_SLOW_SCAN_WINDOW = BLE_GAP_SCAN_WIN_MS(30);
 constexpr uint16_t ATT_WRITE_HEADER_SIZE = 3;
 constexpr size_t DEVICE_NAME_SIZE = 16;
+// The cached databases of bonded peers, under the data path
+constexpr auto* DATABASE_CACHE_PARENT = "bluetooth";
+constexpr auto* DATABASE_CACHE_DIRECTORY = "gatt";
+constexpr long DATABASE_CACHE_MAX_SIZE = 16384;
 
 // region Types
 
@@ -62,6 +75,11 @@ struct CentralPeer {
     std::atomic<bool> initiating {false};
     // The link is gone but the device can't be torn down yet. Guarded by CentralState::mutex.
     bool retiring = false;
+    // No driver supports the peer, which stays connected until graceUntil. Owned by the worker.
+    bool unbound = false;
+    TickType_t graceUntil = 0;
+    // The value handle of Service Changed, 0 when unknown
+    std::atomic<uint16_t> serviceChangedHandle {0};
     char name[BT_NAME_MAX + 1] = {};
     char deviceName[DEVICE_NAME_SIZE] = {};
     BlePeerConfig config = {};
@@ -84,6 +102,9 @@ struct CentralState {
     std::atomic<bool> connectingAny {false};
     // Set when the wait for any of several peers is cancelled, so it isn't continued
     std::atomic<bool> connectAnyCancelled {false};
+    // The peers whose bond is known to be in the central bonds. Guarded by mutex.
+    ble_addr_t savedBonds[CONFIG_BT_NIMBLE_MAX_BONDS] = {};
+    size_t savedBondCount = 0;
     // Peers whose driver failed to start are left out of waits until then. Guarded by mutex.
     struct Backoff {
         BtAddr addr;
@@ -101,7 +122,7 @@ static bool hostRunning() {
 
 // Connections only start while admission is open and not paused, see ble_central_close_admission()
 static std::atomic<bool> s_admissionOpen {false};
-static std::atomic<bool> s_admissionPaused {false};
+static std::atomic<int> s_admissionPauses {0};
 static std::atomic<int> s_admitted {0};
 
 /** Counts a call that may start a connection for as long as it runs */
@@ -109,7 +130,7 @@ class Admission {
 public:
     Admission() {
         s_admitted.fetch_add(1);
-        admitted = s_admissionOpen.load() && !s_admissionPaused.load();
+        admitted = s_admissionOpen.load() && s_admissionPauses.load() == 0;
     }
     ~Admission() {
         s_admitted.fetch_sub(1);
@@ -270,6 +291,20 @@ static int onRead(uint16_t, const ble_gatt_error* error, ble_gatt_attr* attr, vo
     return 0;
 }
 
+/** Takes the first value. Ends the procedure, so it doesn't complete a second time. */
+static int onReadByUuid(uint16_t, const ble_gatt_error* error, ble_gatt_attr* attr, void* arg) {
+    auto* op = static_cast<GattOp*>(arg);
+    if (error->status == 0 && attr != nullptr) {
+        const uint16_t length = OS_MBUF_PKTLEN(attr->om);
+        if (length <= GATT_MAX_ATTRIBUTE_SIZE) {
+            op->value.resize(length);
+            os_mbuf_copydata(attr->om, 0, length, op->value.data());
+        }
+    }
+    gatt_op_finish(op, toStatus(error->status));
+    return BLE_HS_EDONE;
+}
+
 static int onWrite(uint16_t, const ble_gatt_error* error, ble_gatt_attr*, void* arg) {
     gatt_op_finish(static_cast<GattOp*>(arg), toStatus(error->status));
     return 0;
@@ -300,6 +335,11 @@ static GattStatus nimbleDiscoverDescriptors(uint16_t conn, uint16_t value_handle
 
 static GattStatus nimbleRead(uint16_t conn, uint16_t handle, GattOp* op) {
     return toStatus(ble_gattc_read_long(conn, handle, 0, onRead, op));
+}
+
+static GattStatus nimbleReadByUuid16(uint16_t conn, uint16_t uuid, GattOp* op) {
+    const ble_uuid16_t value = BLE_UUID16_INIT(uuid);
+    return toStatus(ble_gattc_read_by_uuid(conn, 1, 0xFFFF, &value.u, onReadByUuid, op));
 }
 
 static GattStatus nimbleWrite(uint16_t conn, uint16_t handle, const uint8_t* data, size_t length, GattOp* op) {
@@ -359,6 +399,7 @@ static const GattClientApi NIMBLE_GATT_CLIENT = {
     .discover_characteristics = nimbleDiscoverCharacteristics,
     .discover_descriptors = nimbleDiscoverDescriptors,
     .read = nimbleRead,
+    .read_by_uuid16 = nimbleReadByUuid16,
     .write = nimbleWrite,
     .write_no_response = nimbleWriteNoResponse,
     .initiate_security = nimbleInitiateSecurity,
@@ -409,22 +450,207 @@ static bool isBackingOff(const BtAddr addr) {
     });
 }
 
-static void setupPeerTask(void* context) {
-    releaseRetiringPeers();
-    auto* peer = static_cast<CentralPeer*>(context);
-    mutex_lock(&s_state->mutex);
-    const bool listed = isPeerListed(peer);
-    mutex_unlock(&s_state->mutex);
-    if (!listed || !peer->client.connected.load()) {
-        return;
-    }
+// region Database cache
+// The files are only accessed on the file operations task
 
-    gatt_client_exchange_mtu(&peer->client, DISCOVERY_TIMEOUT);
-    if (gatt_client_discover(&peer->client, DISCOVERY_TIMEOUT) != GattStatus::Ok) {
-        terminate(peer);
+struct CacheJob {
+    BtAddr addr = {};
+    tt::std::vector<uint8_t> data;
+    bool result = false;
+};
+
+static bool getCachePath(const BtAddr addr, char* out_path, size_t size) {
+    char data_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_data_path(data_path, sizeof(data_path)) != ERROR_NONE) {
+        return false;
+    }
+    const int written = snprintf(out_path, size, "%s/%s/%s/%02x%02x%02x%02x%02x%02x.bin", data_path,
+        DATABASE_CACHE_PARENT, DATABASE_CACHE_DIRECTORY, addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
+    return written > 0 && static_cast<size_t>(written) < size;
+}
+
+static bool makeDirectory(const char* path) {
+    return mkdir(path, 0755) == 0 || errno == EEXIST;
+}
+
+static bool ensureCacheDirectory() {
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_data_path(path, sizeof(path)) != ERROR_NONE) {
+        return false;
+    }
+    const size_t length = strlen(path);
+    int written = snprintf(path + length, sizeof(path) - length, "/%s", DATABASE_CACHE_PARENT);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(path) - length || !makeDirectory(path)) {
+        return false;
+    }
+    const size_t parent_length = strlen(path);
+    written = snprintf(path + parent_length, sizeof(path) - parent_length, "/%s", DATABASE_CACHE_DIRECTORY);
+    return written > 0 && static_cast<size_t>(written) < sizeof(path) - parent_length && makeDirectory(path);
+}
+
+static void loadCacheWork(void* context) {
+    auto* job = static_cast<CacheJob*>(context);
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!getCachePath(job->addr, path, sizeof(path))) {
         return;
     }
-    LOG_I(TAG, "%s has %u services", peer->deviceName, (unsigned)peer->client.services.size());
+    FILE* file = fopen(path, "rb");
+    if (file == nullptr) {
+        return;
+    }
+    long size = -1;
+    if (fseek(file, 0, SEEK_END) == 0) {
+        size = ftell(file);
+    }
+    if (size > 0 && size <= DATABASE_CACHE_MAX_SIZE && fseek(file, 0, SEEK_SET) == 0) {
+        job->data.resize(static_cast<size_t>(size));
+        job->result = fread(job->data.data(), 1, job->data.size(), file) == job->data.size();
+    }
+    fclose(file);
+}
+
+static void saveCacheWork(void* context) {
+    auto* job = static_cast<CacheJob*>(context);
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!ensureCacheDirectory() || !getCachePath(job->addr, path, sizeof(path))) {
+        return;
+    }
+    FILE* file = fopen(path, "wb");
+    if (file == nullptr) {
+        return;
+    }
+    const bool written = fwrite(job->data.data(), 1, job->data.size(), file) == job->data.size();
+    job->result = fclose(file) == 0 && written;
+    if (!job->result) {
+        remove(path);
+    }
+}
+
+/** Frees the job, as nothing waits for it */
+static void saveCacheInBackground(void* context) {
+    auto* job = static_cast<CacheJob*>(context);
+    saveCacheWork(job);
+    if (!job->result) {
+        LOG_W(TAG, "database not cached");
+    }
+    tt::deleteObject(job);
+}
+
+static void removeCacheWork(void* context) {
+    auto* job = static_cast<CacheJob*>(context);
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (getCachePath(job->addr, path, sizeof(path))) {
+        remove(path);
+    }
+    tt::deleteObject(job);
+}
+
+/** Removes the cached database of a peer. Doesn't wait, so it can be called on the NimBLE host task. */
+static void forgetDatabase(const BtAddr addr) {
+    auto* job = tt::newObject<CacheJob>();
+    if (job == nullptr) {
+        return;
+    }
+    memcpy(job->addr, addr, BT_ADDR_LEN);
+    if (file_ops_queue(removeCacheWork, job, nullptr) != ERROR_NONE) {
+        tt::deleteObject(job);
+    }
+}
+
+/** The identity address of the peer, which keys its cached database */
+static bool getIdentity(const CentralPeer* peer, ble_addr_t* out_addr) {
+    ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(peer->client.connHandle.load(), &desc) != 0) {
+        return false;
+    }
+    *out_addr = desc.peer_id_addr;
+    return true;
+}
+
+static bool isBonded(const ble_addr_t& addr) {
+    ble_addr_t bonded[CONFIG_BT_NIMBLE_MAX_BONDS];
+    int count = 0;
+    if (ble_store_util_bonded_peers(bonded, &count, CONFIG_BT_NIMBLE_MAX_BONDS) != 0) {
+        return false;
+    }
+    return std::any_of(bonded, bonded + count, [&addr](const ble_addr_t& candidate) {
+        return ble_addr_cmp(&candidate, &addr) == 0;
+    });
+}
+
+/**
+ * Takes the database of the peer from its cache when that's still valid, or discovers it.
+ * @param[out] out_from_cache whether the cached database is used
+ */
+static bool setUpDatabase(CentralPeer* peer, bool use_cache, bool* out_from_cache) {
+    *out_from_cache = false;
+    ble_addr_t identity;
+    if (!getIdentity(peer, &identity)) {
+        return false;
+    }
+    const bool bonded = isBonded(identity);
+    CacheJob job;
+    memcpy(job.addr, identity.val, BT_ADDR_LEN);
+    if (!bonded) {
+        // Left by a bond that was removed
+        forgetDatabase(identity.val);
+    } else if (use_cache && !ble_run_file_operation(loadCacheWork, &job)) {
+        job.result = false;
+    }
+    const tt::std::vector<uint8_t>* cache = job.result ? &job.data : nullptr;
+    if (gatt_client_restore_or_discover(&peer->client, cache, bonded, DISCOVERY_TIMEOUT, out_from_cache) != GattStatus::Ok) {
+        return false;
+    }
+    LOG_I(TAG, "%s has %u services%s", peer->deviceName, (unsigned)peer->client.services.size(), *out_from_cache ? " (cached)" : "");
+    // Known before the subscription, as a bonded peer can indicate a change right away
+    peer->serviceChangedHandle.store(gatt_client_find_characteristic(&peer->client, GATT_UUID_SERVICE_CHANGED));
+    gatt_client_subscribe_service_changed(&peer->client, DISCOVERY_TIMEOUT);
+    return true;
+}
+
+/**
+ * Caches the discovered database when the peer is bonded, which it may have become after the discovery.
+ * Doesn't wait for the file to be written.
+ */
+static void saveDatabase(CentralPeer* peer) {
+    ble_addr_t identity;
+    if (!getIdentity(peer, &identity) || !isBonded(identity)) {
+        return;
+    }
+    auto* job = tt::newObject<CacheJob>();
+    if (job == nullptr) {
+        return;
+    }
+    memcpy(job->addr, identity.val, BT_ADDR_LEN);
+    job->data = gatt_client_save_database(&peer->client);
+    if (file_ops_queue(saveCacheInBackground, job, nullptr) != ERROR_NONE) {
+        LOG_W(TAG, "%s: database not cached", peer->deviceName);
+        tt::deleteObject(job);
+    }
+}
+
+// endregion
+
+static bool hasDriver(const CentralPeer* peer) {
+    std::vector<BleUuid> services;
+    services.reserve(peer->client.services.size());
+    for (const auto& service : peer->client.services) {
+        services.push_back(service.uuid);
+    }
+    return ble_peer_is_supported(services.data(), services.size());
+}
+
+/** Binds the peer to a driver. A peer without one stays connected for a grace period. */
+static void addDevice(CentralPeer* peer) {
+    if (!hasDriver(peer)) {
+        if (!peer->unbound) {
+            peer->unbound = true;
+            peer->graceUntil = xTaskGetTickCount() + UNBOUND_GRACE_PERIOD;
+            LOG_I(TAG, "%s has no driver, waiting for one", peer->deviceName);
+        }
+        return;
+    }
+    peer->unbound = false;
 
     peer->config.name = peer->name;
     memcpy(peer->config.addr, peer->addr, BT_ADDR_LEN);
@@ -458,6 +684,31 @@ static void setupPeerTask(void* context) {
     }
 }
 
+static bool isListedAndConnected(CentralPeer* peer) {
+    mutex_lock(&s_state->mutex);
+    const bool listed = isPeerListed(peer) && !peer->retiring;
+    mutex_unlock(&s_state->mutex);
+    return listed && peer->client.connected.load();
+}
+
+static void setupPeerTask(void* context) {
+    releaseRetiringPeers();
+    auto* peer = static_cast<CentralPeer*>(context);
+    if (!isListedAndConnected(peer)) {
+        return;
+    }
+    gatt_client_exchange_mtu(&peer->client, DISCOVERY_TIMEOUT);
+    bool from_cache = false;
+    if (!setUpDatabase(peer, true, &from_cache)) {
+        terminate(peer);
+        return;
+    }
+    addDevice(peer);
+    if (!from_cache) {
+        saveDatabase(peer);
+    }
+}
+
 /** Stops, removes and destructs the device, resuming after the steps that succeeded before */
 static error_t tearDownDevice(Device* device) {
     if (device_is_added(device)) {
@@ -472,6 +723,17 @@ static error_t tearDownDevice(Device* device) {
     return device_destruct(device);
 }
 
+/** Tears the device down, and tries again while it's still referenced */
+static error_t tearDownDeviceWithRetry(Device* device) {
+    const TickType_t start = xTaskGetTickCount();
+    error_t error = tearDownDevice(device);
+    while (error != ERROR_NONE && xTaskGetTickCount() - start < TEARDOWN_TIMEOUT) {
+        vTaskDelay(TEARDOWN_RETRY_INTERVAL);
+        error = tearDownDevice(device);
+    }
+    return error;
+}
+
 /**
  * Tears the device of the peer down and frees the peer. A peer whose device can't be torn down
  * keeps its slot as retiring, and a later release tries again.
@@ -482,12 +744,7 @@ static void releasePeer(CentralPeer* peer) {
     const bool wasRetiring = peer->retiring;
     mutex_unlock(&s_state->mutex);
     if (peer->deviceAdded) {
-        const TickType_t start = xTaskGetTickCount();
-        error_t error = tearDownDevice(&peer->device);
-        while (error != ERROR_NONE && !wasRetiring && xTaskGetTickCount() - start < TEARDOWN_TIMEOUT) {
-            vTaskDelay(TEARDOWN_RETRY_INTERVAL);
-            error = tearDownDevice(&peer->device);
-        }
+        const error_t error = wasRetiring ? tearDownDevice(&peer->device) : tearDownDeviceWithRetry(&peer->device);
         if (error != ERROR_NONE) {
             if (!wasRetiring) {
                 LOG_E(TAG, "%s can't be removed yet: %s", peer->deviceName, error_to_string(error));
@@ -537,6 +794,81 @@ static void releasePeerTask(void* context) {
     }
 }
 
+/** The peer changed its database: removes the device, and adds it again after a discovery */
+static void serviceChangedTask(void* context) {
+    auto* peer = static_cast<CentralPeer*>(context);
+    if (!isListedAndConnected(peer)) {
+        return;
+    }
+    LOG_I(TAG, "%s changed its services", peer->deviceName);
+    peer->serviceChangedHandle.store(0);
+    if (peer->deviceAdded) {
+        mutex_lock(&s_state->mutex);
+        peer->active = false;
+        mutex_unlock(&s_state->mutex);
+        const error_t error = tearDownDeviceWithRetry(&peer->device);
+        if (error != ERROR_NONE) {
+            // The release after the disconnect tears it down
+            LOG_W(TAG, "%s can't be removed: %s, disconnecting", peer->deviceName, error_to_string(error));
+            terminate(peer);
+            return;
+        }
+        peer->deviceAdded = false;
+    }
+    bool from_cache = false;
+    if (!setUpDatabase(peer, false, &from_cache)) {
+        terminate(peer);
+        return;
+    }
+    addDevice(peer);
+    saveDatabase(peer);
+}
+
+/** Binds the peers without a driver again, after a driver was added */
+static void bindUnboundPeersTask(void*) {
+    for (size_t i = 0; i < MAX_PEERS; i++) {
+        mutex_lock(&s_state->mutex);
+        CentralPeer* peer = s_state->peers[i];
+        const bool unbound = peer != nullptr && peer->unbound;
+        mutex_unlock(&s_state->mutex);
+        // A peer whose grace period ended is left for endGracePeriods()
+        if (unbound && peer->client.connected.load() && static_cast<int32_t>(peer->graceUntil - xTaskGetTickCount()) > 0) {
+            addDevice(peer);
+        }
+    }
+}
+
+/**
+ * Disconnects the peers that got no driver within their grace period.
+ * @return the time until the next grace period ends
+ */
+static TickType_t endGracePeriods() {
+    TickType_t next = portMAX_DELAY;
+    const TickType_t now = xTaskGetTickCount();
+    for (size_t i = 0; i < MAX_PEERS; i++) {
+        // Only the worker frees a peer that is unbound
+        mutex_lock(&s_state->mutex);
+        CentralPeer* peer = s_state->peers[i];
+        const bool unbound = peer != nullptr && peer->unbound;
+        mutex_unlock(&s_state->mutex);
+        if (!unbound) {
+            continue;
+        }
+        const auto remaining = static_cast<int32_t>(peer->graceUntil - now);
+        if (remaining > 0) {
+            next = std::min(next, static_cast<TickType_t>(remaining));
+            continue;
+        }
+        peer->unbound = false;
+        LOG_I(TAG, "%s got no driver, disconnecting", peer->deviceName);
+        mutex_lock(&s_state->mutex);
+        startBackoff(peer->addr);
+        mutex_unlock(&s_state->mutex);
+        terminate(peer);
+    }
+    return next;
+}
+
 static void releaseAllPeersTask(void*) {
     for (size_t i = 0; i < MAX_PEERS; i++) {
         mutex_lock(&s_state->mutex);
@@ -551,7 +883,7 @@ static void releaseAllPeersTask(void*) {
 
 static int32_t workerMain(void*) {
     while (s_state->workerRunning.load()) {
-        dispatcher_consume(s_state->dispatcher);
+        dispatcher_consume_timed(s_state->dispatcher, endGracePeriods());
     }
     return 0;
 }
@@ -609,6 +941,16 @@ static bool assignAddress(CentralPeer* peer, uint16_t conn_handle) {
 }
 
 static void onNotification(CentralPeer* peer, const ble_gap_event* event) {
+    const uint16_t service_changed = peer->serviceChangedHandle.load();
+    if (service_changed != 0 && event->notify_rx.attr_handle == service_changed && event->notify_rx.indication) {
+        // Here, as the peer can disconnect before the worker runs
+        ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->notify_rx.conn_handle, &desc) == 0) {
+            forgetDatabase(desc.peer_id_addr.val);
+        }
+        dispatchToWorker(serviceChangedTask, peer);
+        return;
+    }
     const uint16_t length = OS_MBUF_PKTLEN(event->notify_rx.om);
     if (length > sizeof(peer->notifyBuffer)) {
         return;
@@ -649,7 +991,7 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             peer->initiating.store(false);
             // The fast period of a wait for bonded peers ended
             if (event->connect.status == BLE_HS_ETIMEOUT && !peer->addressKnown &&
-                !s_state->connectAnyCancelled.load() && s_admissionOpen.load() && !s_admissionPaused.load()) {
+                !s_state->connectAnyCancelled.load() && s_admissionOpen.load() && s_admissionPauses.load() == 0) {
                 peer->initiating.store(true);
                 const int rc = connectToAcceptList(peer, false);
                 if (rc == 0) {
@@ -658,11 +1000,14 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
                 peer->initiating.store(false);
                 LOG_W(TAG, "connect any slow failed rc=%d", rc);
             }
-            s_state->connecting.store(false);
-            s_state->connectingAny.store(false);
+            // The link is known before the connection attempt ends, for ble_central_disconnect_all()
             if (event->connect.status == 0) {
                 peer->client.connHandle.store(event->connect.conn_handle);
                 peer->client.connected.store(true);
+            }
+            s_state->connecting.store(false);
+            s_state->connectingAny.store(false);
+            if (event->connect.status == 0) {
                 if (!peer->addressKnown && !assignAddress(peer, event->connect.conn_handle)) {
                     terminate(peer);
                     break;
@@ -690,6 +1035,11 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             ble_pairing_forget(s_state->bleDevice, event->enc_change.conn_handle);
             if (event->enc_change.status == 0) {
                 peer->client.encrypted.store(true);
+                // The bond is used under every identity
+                ble_gap_conn_desc desc;
+                if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 && desc.sec_state.bonded) {
+                    ble_central_bonds_save(&desc.peer_id_addr);
+                }
                 firePairResult(peer->addr, BT_PAIR_RESULT_SUCCESS);
             } else {
                 LOG_W(TAG, "%s encryption failed status=%d", peer->deviceName, event->enc_change.status);
@@ -710,6 +1060,9 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             ble_gap_conn_desc desc;
             if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
                 ble_store_util_delete_peer(&desc.peer_id_addr);
+                ble_central_bonds_remove(desc.peer_id_addr.val);
+                // It may have changed its database while it had no bond
+                forgetDatabase(desc.peer_id_addr.val);
             }
             return BLE_GAP_REPEAT_PAIRING_RETRY;
         }
@@ -718,6 +1071,32 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             break;
     }
     return 0;
+}
+
+// endregion
+
+// region Driver listener
+
+// Set while the central state exists
+static std::atomic<bool> s_listening {false};
+static std::atomic<int> s_listenerCalls {0};
+
+static bool isPeerDriver(const Driver* driver) {
+    constexpr size_t prefix_length = sizeof(BLE_PEER_COMPATIBLE_SERVICE_PREFIX) - 1;
+    for (const char** compatible = driver->compatible; compatible != nullptr && *compatible != nullptr; compatible++) {
+        if (strncmp(*compatible, BLE_PEER_COMPATIBLE_SERVICE_PREFIX, prefix_length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void onDriverEvent(Driver* driver, DriverEvent event, void*) {
+    s_listenerCalls.fetch_add(1);
+    if (s_listening.load() && event == DRIVER_EVENT_ADDED && isPeerDriver(driver)) {
+        dispatchToWorker(bindUnboundPeersTask, nullptr);
+    }
+    s_listenerCalls.fetch_sub(1);
 }
 
 // endregion
@@ -738,6 +1117,8 @@ error_t ble_central_init(Device* device) {
     }
     mutex_construct(&state->mutex);
     s_state = state;
+    s_listening.store(true);
+    driver_listener_add(onDriverEvent, nullptr);
     return ERROR_NONE;
 }
 
@@ -751,6 +1132,9 @@ bool ble_central_start_worker() {
     if (!running) {
         s_state->workerRunning.store(true);
         Thread* worker = thread_alloc_full("ble_central", WORKER_STACK_SIZE, workerMain, nullptr, tskNO_AFFINITY);
+        if (worker != nullptr) {
+            thread_set_stack_external(worker, true);
+        }
         if (worker != nullptr && thread_start(worker) == ERROR_NONE) {
             s_state->worker = worker;
             running = true;
@@ -786,12 +1170,43 @@ bool ble_central_close_admission() {
 }
 
 bool ble_central_pause_admission() {
-    s_admissionPaused.store(true);
+    s_admissionPauses.fetch_add(1);
     return waitForAdmitted();
 }
 
 void ble_central_resume_admission() {
-    s_admissionPaused.store(false);
+    s_admissionPauses.fetch_sub(1);
+}
+
+bool ble_central_disconnect_all() {
+    if (!hostRunning()) {
+        return true;
+    }
+    ble_central_cancel_connect_any(true);
+    const auto is_linked = [] {
+        const bool linked_before = s_state->connecting.load();
+        if (linked_before) {
+            ble_gap_conn_cancel();
+        }
+        bool linked = linked_before;
+        mutex_lock(&s_state->mutex);
+        for (CentralPeer* peer : s_state->peers) {
+            if (peer != nullptr && peer->client.connected.load()) {
+                terminate(peer);
+                linked = true;
+            }
+        }
+        mutex_unlock(&s_state->mutex);
+        return linked;
+    };
+    const TickType_t start = xTaskGetTickCount();
+    while (is_linked()) {
+        if (xTaskGetTickCount() - start >= 2 * CANCEL_TIMEOUT) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
 }
 
 void ble_central_stop_worker() {
@@ -811,6 +1226,16 @@ void ble_central_stop_worker() {
 void ble_central_deinit() {
     if (s_state == nullptr) {
         return;
+    }
+    // The NimBLE host passes the central state to its callbacks until it stopped
+    if (ble_get_ctx(s_state->bleDevice)->radio_state.load() != BT_RADIO_STATE_OFF) {
+        LOG_E(TAG, "deinit while the radio isn't off");
+    }
+    driver_listener_remove(onDriverEvent, nullptr);
+    // A notification that copied the listeners before the removal may still run
+    s_listening.store(false);
+    while (s_listenerCalls.load() > 0) {
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
     auto* state = s_state;
     s_stopping.store(true);
@@ -898,12 +1323,17 @@ static error_t addPeer(const BtAddr addr, CentralPeer** out_peer) {
         peer->addressKnown = false;
     }
 
+    // An active peripheral profile keeps one connection for its host
+    const BleCtx* ctx = ble_get_ctx(s_state->bleDevice);
+    const size_t reserved = (ctx->hid_active.load() || ctx->spp_active.load() || ctx->midi_active.load()) ? 1 : 0;
+
     mutex_lock(&s_state->mutex);
     error_t error = ERROR_NONE;
     auto* free_slot = std::find(std::begin(s_state->peers), std::end(s_state->peers), nullptr);
+    const size_t used = MAX_PEERS - static_cast<size_t>(std::count(std::begin(s_state->peers), std::end(s_state->peers), nullptr));
     if (addr != nullptr && findPeerByAddress(addr) != nullptr) {
         error = ERROR_INVALID_STATE;
-    } else if (free_slot == std::end(s_state->peers)) {
+    } else if (free_slot == std::end(s_state->peers) || used + reserved >= MAX_PEERS) {
         error = ERROR_RESOURCE;
     } else {
         peer->slot = static_cast<uint8_t>(free_slot - std::begin(s_state->peers));
@@ -976,6 +1406,48 @@ error_t ble_central_connect(Device* device, const BtAddr addr) {
     return ERROR_NONE;
 }
 
+/**
+ * Copies the bonds that aren't known to be in the central bonds. Bonds from before the central
+ * bonds existed are only in the set of the active identity.
+ */
+static void saveBonds(const std::vector<ble_addr_t>& peers) {
+    struct Job {
+        std::vector<ble_addr_t> addrs;
+        std::vector<bool> saved;
+    } job;
+    mutex_lock(&s_state->mutex);
+    for (const ble_addr_t& addr : peers) {
+        const ble_addr_t* begin = s_state->savedBonds;
+        const bool known = std::any_of(begin, begin + s_state->savedBondCount, [&addr](const ble_addr_t& saved) {
+            return ble_addr_cmp(&saved, &addr) == 0;
+        });
+        if (!known) {
+            job.addrs.push_back(addr);
+        }
+    }
+    mutex_unlock(&s_state->mutex);
+    if (job.addrs.empty()) {
+        return;
+    }
+    job.saved.assign(job.addrs.size(), false);
+    const bool ran = ble_run_file_operation([](void* context) {
+        auto* save = static_cast<Job*>(context);
+        for (size_t i = 0; i < save->addrs.size(); i++) {
+            save->saved[i] = ble_central_bonds_save(&save->addrs[i]);
+        }
+    }, &job);
+    if (!ran) {
+        return;
+    }
+    mutex_lock(&s_state->mutex);
+    for (size_t i = 0; i < job.addrs.size(); i++) {
+        if (job.saved[i] && s_state->savedBondCount < CONFIG_BT_NIMBLE_MAX_BONDS) {
+            s_state->savedBonds[s_state->savedBondCount++] = job.addrs[i];
+        }
+    }
+    mutex_unlock(&s_state->mutex);
+}
+
 error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t count) {
     const Admission admission;
     if (!hostRunning() || !admission.admitted) {
@@ -1015,6 +1487,7 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
     if (accepted.empty() || !all_bonded) {
         return ERROR_NOT_FOUND;
     }
+    saveBonds(accepted);
 
     error_t error = beginConnect(device);
     if (error != ERROR_NONE) {
@@ -1042,6 +1515,24 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
         return ERROR_RESOURCE;
     }
     LOG_I(TAG, "Waiting for %u bonded peers", (unsigned)accepted.size());
+    return ERROR_NONE;
+}
+
+error_t ble_central_get_connected_peers(BtAddr* out, size_t* count) {
+    if (!hostRunning()) {
+        *count = 0;
+        return ERROR_NONE;
+    }
+    size_t written = 0;
+    mutex_lock(&s_state->mutex);
+    for (const auto* peer : s_state->peers) {
+        if (written < *count && peer != nullptr && peer->active && peer->client.connected.load()) {
+            memcpy(out[written], peer->addr, BT_ADDR_LEN);
+            written++;
+        }
+    }
+    mutex_unlock(&s_state->mutex);
+    *count = written;
     return ERROR_NONE;
 }
 

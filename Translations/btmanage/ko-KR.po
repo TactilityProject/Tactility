@@ -23,24 +23,3 @@ msgstr "검색 중지"
 
 msgid "Unknown ({}) {}%"
 msgstr "알 수 없음 ({}) {}%"
-
-msgid "Pairing"
-msgstr "페어링"
-
-msgid "Type {} on {}"
-msgstr "{}을(를) {}에서 입력하세요"
-
-msgid "Does {} show {}?"
-msgstr "{}에 {}이(가) 표시됩니까?"
-
-msgid "Enter the passkey that {} shows"
-msgstr "{}에 표시된 패스키를 입력하세요"
-
-msgid "Yes"
-msgstr "예"
-
-msgid "No"
-msgstr "아니요"
-
-msgid "Pairing with {} failed"
-msgstr "{}와(과) 페어링하지 못했습니다"

@@ -344,3 +344,18 @@ msgstr "更新頻道「開發版」現在稱為「快照版」。"
 
 msgid "Some apps don't work with this firmware. Update them in App Hub."
 msgstr "部分應用程式無法在此韌體上執行。請在 App Hub 中更新。"
+
+msgid "Pairing"
+msgstr "配對"
+
+msgid "Type {} on {}"
+msgstr "將 {} 輸入到 {}"
+
+msgid "Does {} show {}?"
+msgstr "{} 是否顯示 {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "輸入 {} 顯示的配對碼"
+
+msgid "Pairing with {} failed"
+msgstr "與 {} 配對失敗"

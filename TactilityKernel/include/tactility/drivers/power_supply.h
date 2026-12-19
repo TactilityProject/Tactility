@@ -23,6 +23,15 @@ enum PowerSupplyProperty {
     POWER_SUPPLY_PROP_VOLTAGE,
     /** [0, 100]: battery charge level */
     POWER_SUPPLY_PROP_CAPACITY,
+    /** PowerSupplyScope: what the supply powers. A supply without it powers the system. */
+    POWER_SUPPLY_PROP_SCOPE,
+};
+
+enum PowerSupplyScope {
+    /** Powers this device */
+    POWER_SUPPLY_SCOPE_SYSTEM,
+    /** Powers a connected device, such as a Bluetooth keyboard */
+    POWER_SUPPLY_SCOPE_DEVICE,
 };
 
 /**
@@ -114,6 +123,9 @@ struct PowerSupplyApi {
  * @brief Checks whether a property is supported using the specified power supply device.
  */
 bool power_supply_supports_property(struct Device* device, enum PowerSupplyProperty property);
+
+/** @return true unless the supply reports POWER_SUPPLY_SCOPE_DEVICE */
+bool power_supply_powers_system(struct Device* device);
 
 /**
  * @brief Gets the current value of a property using the specified power supply device.

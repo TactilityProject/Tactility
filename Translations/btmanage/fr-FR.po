@@ -23,24 +23,3 @@ msgstr "Arrêter la recherche"
 
 msgid "Unknown ({}) {}%"
 msgstr "Inconnu ({}) {}%"
-
-msgid "Pairing"
-msgstr "Appairage"
-
-msgid "Type {} on {}"
-msgstr "Saisissez {} sur {}"
-
-msgid "Does {} show {}?"
-msgstr "{} affiche-t-il {} ?"
-
-msgid "Enter the passkey that {} shows"
-msgstr "Saisissez le code affiché par {}"
-
-msgid "Yes"
-msgstr "Oui"
-
-msgid "No"
-msgstr "Non"
-
-msgid "Pairing with {} failed"
-msgstr "Échec de l'appairage avec {}"

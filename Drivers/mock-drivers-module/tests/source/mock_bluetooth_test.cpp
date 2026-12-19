@@ -5,6 +5,7 @@
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/hid.h>
+#include <tactility/drivers/power_supply.h>
 
 #include <cstring>
 #include <memory>
@@ -122,13 +123,49 @@ TEST_CASE("mock bluetooth binds a connected peer to the driver of its services")
     CHECK_FALSE(deviceExists("mock_ble_peer0_hid"));
 }
 
-TEST_CASE("mock bluetooth refuses a peer without a driver") {
+TEST_CASE("mock bluetooth adds the battery of a peer with only the Battery service") {
     auto radio = std::make_unique<MockRadio>();
     REQUIRE_EQ(bluetooth_host_connect(&radio->device, SPEAKER), ERROR_NONE);
-    const auto events = radio->drain();
-    CHECK(hasProfileState(events, SPEAKER, BT_PROFILE_STATE_IDLE));
-    CHECK_FALSE(hasProfileState(events, SPEAKER, BT_PROFILE_STATE_CONNECTED));
+    CHECK(hasProfileState(radio->drain(), SPEAKER, BT_PROFILE_STATE_CONNECTED));
+
+    Device* battery = nullptr;
+    REQUIRE_EQ(device_get_by_name("mock_ble_peer2_battery", &battery), ERROR_NONE);
+    PowerSupplyPropertyValue level { 0 };
+    CHECK_EQ(power_supply_get_property(battery, POWER_SUPPLY_PROP_CAPACITY, &level), ERROR_NONE);
+    CHECK_EQ(level.int_value, 80);
+    device_put(battery);
+
+    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, SPEAKER), ERROR_NONE);
     CHECK_FALSE(deviceExists("mock_ble_peer2"));
+    CHECK_FALSE(deviceExists("mock_ble_peer2_battery"));
+}
+
+TEST_CASE("mock bluetooth lists the peers that are connected as central") {
+    auto radio = std::make_unique<MockRadio>();
+    BtAddr peers[3] {};
+    size_t count = 3;
+    REQUIRE_EQ(bluetooth_get_connected_peers(&radio->device, peers, &count), ERROR_NONE);
+    CHECK_EQ(count, 0);
+
+    REQUIRE_EQ(bluetooth_host_connect(&radio->device, KEYBOARD), ERROR_NONE);
+    REQUIRE_EQ(bluetooth_host_connect(&radio->device, SPEAKER), ERROR_NONE);
+    count = 3;
+    REQUIRE_EQ(bluetooth_get_connected_peers(&radio->device, peers, &count), ERROR_NONE);
+    REQUIRE_EQ(count, 2);
+    CHECK_EQ(memcmp(peers[0], KEYBOARD, BT_ADDR_LEN), 0);
+    CHECK_EQ(memcmp(peers[1], SPEAKER, BT_ADDR_LEN), 0);
+
+    // The count is limited to the capacity
+    count = 1;
+    REQUIRE_EQ(bluetooth_get_connected_peers(&radio->device, peers, &count), ERROR_NONE);
+    CHECK_EQ(count, 1);
+
+    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, KEYBOARD), ERROR_NONE);
+    count = 3;
+    REQUIRE_EQ(bluetooth_get_connected_peers(&radio->device, peers, &count), ERROR_NONE);
+    REQUIRE_EQ(count, 1);
+    CHECK_EQ(memcmp(peers[0], SPEAKER, BT_ADDR_LEN), 0);
+    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, SPEAKER), ERROR_NONE);
 }
 
 TEST_CASE("mock bluetooth connects a paired peer without a scan") {

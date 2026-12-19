@@ -28,6 +28,8 @@ extern Driver hid_generic_driver;
 extern Driver hid_generic_keyboard_driver;
 extern Driver hid_generic_mouse_driver;
 extern Driver hid_over_gatt_driver;
+extern Driver ble_battery_driver;
+extern Driver ble_battery_power_supply_driver;
 
 /**
  * @warning Because the drivers have no owning module, they cannot be unbound.
@@ -50,6 +52,8 @@ static Driver* const KERNEL_DRIVERS[] = {
     &hid_generic_keyboard_driver,
     &hid_generic_mouse_driver,
     &hid_over_gatt_driver,
+    &ble_battery_driver,
+    &ble_battery_power_supply_driver,
     nullptr,
 };
 

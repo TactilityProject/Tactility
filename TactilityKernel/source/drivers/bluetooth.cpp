@@ -147,6 +147,11 @@ error_t bluetooth_set_pair_agent(struct Device* device, bool registered) {
     return BT_API(device)->set_pair_agent(device, registered);
 }
 
+error_t bluetooth_get_connected_peers(struct Device* device, BtAddr* out, size_t* count) {
+    if (BT_API(device)->get_connected_peers == nullptr) return ERROR_NOT_SUPPORTED;
+    return BT_API(device)->get_connected_peers(device, out, count);
+}
+
 void bluetooth_event_queue(struct BtEventSubscription* sub, const struct BtEvent* event) {
     mutex_lock(&sub->internal.ring_mutex);
     if (sub->internal.closed) {

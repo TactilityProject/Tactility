@@ -509,6 +509,8 @@ def write_bluetooth_variables(output_file, device_properties: dict):
         # (e.g. Windows HID host) lose their LTK match on re-enable and enter a
         # rapid connect/disconnect/re-pair loop.
         output_file.write("CONFIG_BT_NIMBLE_NVS_PERSIST=y\n")
+        # Bonds are shared by the peripherals of the central role and the hosts of the active identity.
+        output_file.write("CONFIG_BT_NIMBLE_MAX_BONDS=8\n")
 
 def write_usbhost_variables(output_file, device_properties: dict):
     idf_target = get_property_or_exit(device_properties, "hardware.target").lower()

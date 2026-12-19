@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/hid.h>
+#include <tactility/drivers/hid_internal.h>
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
@@ -539,6 +540,25 @@ error_t remove_child(Device& child, bool& added) {
     return ERROR_NONE;
 }
 
+/** Brings back a child after a removal that another child made pointless */
+void restore_child(GenericHid& context, Device& child, bool was_added, bool& added, char* name, const char* suffix, Driver* driver) {
+    if (!was_added) {
+        return;
+    }
+    if (!added) {
+        added = add_child(context, child, name, suffix, driver) == ERROR_NONE;
+        return;
+    }
+    // In use, so its removal ended before it was destructed
+    if (!device_is_added(&child) && device_add(&child) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to add %s again", child.name);
+        return;
+    }
+    if (device_start(&child) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start %s again", child.name);
+    }
+}
+
 // endregion
 
 } // namespace
@@ -607,9 +627,16 @@ static error_t start_device(Device* device) {
 static error_t stop_device(Device* device) {
     auto* context = get_context(device);
     // The children live in the context, which stays until no references to them are held
+    const bool had_keyboard = context->keyboard_added;
+    const bool had_mouse = context->mouse_added;
     const error_t keyboard_error = remove_child(context->keyboard, context->keyboard_added);
     const error_t mouse_error = remove_child(context->mouse, context->mouse_added);
     if (keyboard_error != ERROR_NONE || mouse_error != ERROR_NONE) {
+        // The device keeps this driver, so it keeps its children too
+        if (hid_is_replacing_driver(device)) {
+            restore_child(*context, context->keyboard, had_keyboard, context->keyboard_added, context->keyboard_name, "keyboard", &hid_generic_keyboard_driver);
+            restore_child(*context, context->mouse, had_mouse, context->mouse_added, context->mouse_name, "mouse", &hid_generic_mouse_driver);
+        }
         return ERROR_RESOURCE_BUSY;
     }
     // Media keys held while the device goes away would stay pressed

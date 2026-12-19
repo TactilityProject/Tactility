@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <tactility/driver.h>
+#include <tactility/driver_listener_internal.h>
 #include <tactility/driver_internal.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
@@ -91,6 +92,7 @@ error_t driver_add(Driver* driver) {
     ledger.lock();
     ledger.drivers.push_back(driver);
     ledger.unlock();
+    driver_listener_notify(driver, DRIVER_EVENT_ADDED);
     return ERROR_NONE;
 }
 

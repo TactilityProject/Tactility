@@ -344,3 +344,18 @@ msgstr "アップデートチャンネル「開発版」は「スナップショ
 
 msgid "Some apps don't work with this firmware. Update them in App Hub."
 msgstr "このファームウェアで動作しないアプリがあります。App Hub で更新してください。"
+
+msgid "Pairing"
+msgstr "ペアリング"
+
+msgid "Type {} on {}"
+msgstr "{} を {} で入力してください"
+
+msgid "Does {} show {}?"
+msgstr "{} に {} と表示されていますか?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "{} に表示されたパスキーを入力してください"
+
+msgid "Pairing with {} failed"
+msgstr "{} とのペアリングに失敗しました"

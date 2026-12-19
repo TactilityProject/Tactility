@@ -66,19 +66,31 @@ Driver* find_driver_for_service(const BleUuid& uuid) {
     return driver_find_compatible(compatible);
 }
 
-Driver* find_driver(const BlePeerConfig& config) {
+// Services that many peers have next to their main one, such as Battery. Their drivers bind last.
+constexpr uint16_t AUXILIARY_SERVICES[] = { 0x180F };
+
+enum class ServiceRank { Vendor, Standard, Auxiliary };
+
+ServiceRank get_rank(const BleUuid& uuid) {
     uint16_t short_uuid;
-    for (size_t i = 0; i < config.service_count; i++) {
-        if (!ble_uuid_to_16(&config.services[i].uuid, &short_uuid)) {
-            if (Driver* driver = find_driver_for_service(config.services[i].uuid)) {
-                return driver;
-            }
+    if (!ble_uuid_to_16(&uuid, &short_uuid)) {
+        return ServiceRank::Vendor;
+    }
+    for (uint16_t auxiliary : AUXILIARY_SERVICES) {
+        if (short_uuid == auxiliary) {
+            return ServiceRank::Auxiliary;
         }
     }
-    for (size_t i = 0; i < config.service_count; i++) {
-        if (ble_uuid_to_16(&config.services[i].uuid, &short_uuid)) {
-            if (Driver* driver = find_driver_for_service(config.services[i].uuid)) {
-                return driver;
+    return ServiceRank::Standard;
+}
+
+Driver* find_driver(const BlePeerConfig& config) {
+    for (ServiceRank rank : { ServiceRank::Vendor, ServiceRank::Standard, ServiceRank::Auxiliary }) {
+        for (size_t i = 0; i < config.service_count; i++) {
+            if (get_rank(config.services[i].uuid) == rank) {
+                if (Driver* driver = find_driver_for_service(config.services[i].uuid)) {
+                    return driver;
+                }
             }
         }
     }
