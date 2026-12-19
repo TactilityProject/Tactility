@@ -6,7 +6,7 @@
 - `Modules/` contains cross-cutting modules. e.g.`lvgl-module` (LVGL task management).
 - Every FAT partition of the partition table (e.g. the internal `data` partition of the `storage` layout) is flashed as an empty FAT filesystem image, made from `<build>/<partition>_image`. `Data/data/` is only the user data folder of the simulator.
 - `Data/system/` is embedded in the Tactility project as generated C byte arrays (`generated_assets.h`, see `Buildscripts/generate-assets.py`).
-  A device overrides a file by placing one at the same relative path in `Devices/<id>/system/` (e.g. `system/boot/logo.png`) (ADR 0013).
+  A device overrides a file by placing one at the same relative path in `Devices/<id>/system/` (e.g. `system/boot.png`) (ADR 0013).
 - The binfont files of the default font size are generated at build time into `generated_fonts.h` (see `Buildscripts/generate-fonts.py`).
 - Translations are gettext style: `tr("English text")` from `<localisation/tr.h>`, with PO files in `Translations/` that devices install as language packs (see `Translations/README.md`). Apps need no codegen (ADR 0012).
 - HTTP(S) goes through the http module (`<http/client.h>`, `<http/download.h>`, `<http/server.h>`). Don't use or export platform HTTP/TLS APIs such as `esp_http_client`. Connection options are fields of `HttpClientConfig` (ADR 0019).

@@ -128,17 +128,17 @@ void loadLauncherIcons() {
 }
 
 BootLogo getLogo(const BootScreen& screen) {
-#ifdef asset_boot_logo_png_SIZE
+#ifdef asset_boot_png_SIZE
     // The device replaces the logo with an image of its own, shown at its own size
     (void)screen;
-    return decodePngLogo(asset_boot_logo_png, asset_boot_logo_png_SIZE);
+    return decodePngLogo(asset_boot_png, asset_boot_png_SIZE);
 #else
-    return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(asset_boot_boot_svg), asset_boot_boot_svg_SIZE, 9);
+    return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(asset_boot_svg), asset_boot_svg_SIZE, 9);
 #endif
 }
 
 BootLogo getUsbLogo(const BootScreen& screen) {
-    return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(asset_boot_boot_usb_svg), asset_boot_boot_usb_svg_SIZE, 20);
+    return rasterizeSvgLogo(screen, reinterpret_cast<const char*>(asset_boot_usb_svg), asset_boot_usb_svg_SIZE, 20);
 }
 
 /** LVGL shows the logo as ARGB8888, which is blue, green, red and alpha in memory. The boot screen doesn't use it anymore. */
