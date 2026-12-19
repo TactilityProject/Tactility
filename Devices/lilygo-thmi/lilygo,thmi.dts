@@ -1,6 +1,7 @@
 /dts-v1/;
 
 /include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/battery_sense.h>
@@ -8,7 +9,6 @@
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_i8080.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/pulse_count_backlight.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <bindings/button_control.h>
@@ -104,14 +104,6 @@
 		slot = <SDMMC_HOST_SLOT_1>;
 		bus-width = <1>;
 		pullups;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
 	};
 
 	usbhost0 {

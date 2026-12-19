@@ -193,6 +193,10 @@ static void msc_proc_task(void* arg) {
 
         if (msg.id == MscMsgId::Connected) {
             LOG_I(TAG, "USB drive connected (addr=%d)", msg.address);
+            if (esp32_usbhost_owns_class(ctx->host, msg.address, USB_CLASS_MASS_STORAGE)) {
+                LOG_I(TAG, "USB drive has a USB driver");
+                continue;
+            }
 
             // Find a free slot under the lock, then allocate outside it.
             taskENTER_CRITICAL(&ctx->devs_lock);

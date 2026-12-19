@@ -24,6 +24,8 @@ The devicetree compiler supports `/include/ "<path>"` and `&<label> { ... };`, a
 
 Each MCU has a `.dtsi` file in `Platforms/platform-esp32/dts/` (`esp32.dtsi`, `esp32s3.dtsi`, `esp32s31.dtsi`, `esp32p4.dtsi`) with the nodes the chip has: `gpio0` with its GPIO count, and `wifi0` and `ble0` on chips with a radio. A board without Bluetooth disables `ble0` with `&ble0 { status = "disabled"; };`.
 
+Nodes that depend on how a board is wired are not in the `.dtsi` file of the MCU, also not as disabled nodes: the children of a disabled node are still started. Such nodes get a `.dtsi` file of their own that a board includes when it has that wiring. `esp32-usbdevice.dtsi` has `usbdevice0` with the USB device classes HID, MIDI and mass storage (`usbdevicehid0`, `usbdevicemidi0` and `usbdevicemsc0`), for boards whose USB port is wired to the USB pins of the MCU. These boards set `hardware.usbDeviceModeEnabled` in `device.properties`, so `device.py` enables the same classes in the `sdkconfig`. The serial console (`usbdevicecdc0` with `hardware.tinyUsbCdc`) stays a choice of the board, which adds it with `&usbdevice0 { ... };`.
+
 ## Consequences
 
 - MCU properties live in one place, and a board only describes its own hardware.
