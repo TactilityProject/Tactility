@@ -1,0 +1,23 @@
+/dts-v1/;
+
+#include <tactility/bindings/esp32_usbdevice.h>
+
+/ {
+	// The USB port in device mode, for boards whose USB port is wired to the USB pins of the MCU.
+	// Boards add usbdevicecdc0 with &usbdevice0 when they want a serial console.
+	usbdevice0 {
+		compatible = "espressif,esp32-usbdevice";
+
+		usbdevicehid0 {
+			compatible = "espressif,esp32-usbdevice-hid";
+		};
+
+		usbdevicemidi0 {
+			compatible = "espressif,esp32-usbdevice-midi";
+		};
+
+		usbdevicemsc0 {
+			compatible = "espressif,esp32-usbdevice-msc";
+		};
+	};
+};

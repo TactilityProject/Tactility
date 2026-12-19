@@ -648,6 +648,15 @@ void waitForInput() {
         }
     }
 
+    // A touch controller that isn't reset keeps an unread touch through a restart, and the next boot would take it as a request for the boot menu
+    if (pointer != nullptr) {
+        uint16_t x, y, strength;
+        uint8_t point_count = 0;
+        while (touch_read_data(pointer, 0) == ERROR_NONE && touch_get_touched_points(pointer, &x, &y, &strength, &point_count, 1) && point_count > 0) {
+            delay_millis(20);
+        }
+    }
+
     for (size_t i = 0; i < keyboards.size(); i++) {
         keyboard_unsubscribe(keyboards[i], &subscriptions[i]);
         device_put(keyboards[i]);

@@ -456,7 +456,6 @@ extern Driver esp32_ble_hid_device_driver;
 #endif
 #if SOC_USB_OTG_SUPPORTED
 extern Driver esp32_usbhost_driver;
-extern Driver esp32_usbhost_midi_driver;
 extern Driver esp32_usbhost_msc_driver;
 #if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32S31
 extern Driver usb_uac_codec_driver;
@@ -509,7 +508,6 @@ static Driver* const platform_esp32_drivers[] = {
 #endif
 #if SOC_USB_OTG_SUPPORTED
     &esp32_usbhost_driver,
-    &esp32_usbhost_midi_driver,
     &esp32_usbhost_msc_driver,
 #if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32S31
     &usb_uac_codec_driver,

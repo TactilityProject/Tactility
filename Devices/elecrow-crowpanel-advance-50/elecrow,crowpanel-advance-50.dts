@@ -1,12 +1,12 @@
 /dts-v1/;
 
 /include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
 
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_spi.h>
 #include <tactility/bindings/esp32_uart.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/gpio_backlight.h>
 #include <bindings/rgb_display.h>
@@ -107,13 +107,5 @@
 		port = <UART_NUM_1>;
 		pin-tx = <&gpio0 20 GPIO_FLAG_NONE>;
 		pin-rx = <&gpio0 19 GPIO_FLAG_NONE>;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
 	};
 };
