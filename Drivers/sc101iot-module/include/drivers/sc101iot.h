@@ -27,6 +27,8 @@ struct Sc101iotConfig {
     struct GpioPinSpec pin_pclk;
     struct GpioPinSpec pin_reset;
     struct GpioPinSpec pin_power_down;
+    /** Optional flash LED */
+    struct GpioPinSpec pin_flash;
 };
 
 #ifdef __cplusplus

@@ -23,3 +23,6 @@ msgstr "撮影中..."
 
 msgid "Saved: {}"
 msgstr "保存しました: {}"
+
+msgid "Flash unavailable"
+msgstr "フラッシュを使用できません"

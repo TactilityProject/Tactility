@@ -47,6 +47,19 @@ error_t camera_capture_jpeg(CameraHandle handle, uint8_t** out_buf, size_t* out_
     return CAMERA_DRIVER_API(driver)->capture_jpeg(handle, out_buf, out_len, quality);
 }
 
+bool camera_has_flash(Device* device) {
+    const auto* api = CAMERA_DRIVER_API(device_get_driver(device));
+    return api->has_flash != nullptr && api->has_flash(device);
+}
+
+error_t camera_set_flash(CameraHandle handle, bool enabled) {
+    const auto* api = CAMERA_DRIVER_API(device_get_driver(handle->device));
+    if (api->set_flash == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return api->set_flash(handle, enabled);
+}
+
 const struct DeviceType CAMERA_TYPE {
     .name = "camera"
 };
