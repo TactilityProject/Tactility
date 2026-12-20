@@ -21,6 +21,7 @@
 #include <tactility/file_ops.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
+#include <tactility/safe_mode.h>
 
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/i18n/AppNames.h>
@@ -60,6 +61,7 @@ Mode getOtherMode(Mode mode) {
 }
 
 struct Context {
+    uint32_t appInstanceId = 0;
     Mode mode = Mode::Apps;
     // Set while the widgets exist, accessed with the LVGL lock held
     bool widgetsExist = false;
@@ -126,11 +128,20 @@ void onAppClicked(lv_obj_t*, const LvglTileGridItem* item, void*) {
     }
 }
 
-void onAppLongPressed(lv_obj_t* grid, const LvglTileGridItem* item, void* userData) {
+void requestRepopulate(void* context, bool keepSelection) {
+    auto* ctx = static_cast<Context*>(context);
+    lvgl_lock();
+    if (ctx->widgetsExist) {
+        lvgl_tile_grid_request_repopulate(ctx->grid, keepSelection);
+    }
+    lvgl_unlock();
+}
+
+void onAppLongPressed(lv_obj_t*, const LvglTileGridItem* item, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
     const LauncherMode& mode = getLauncherMode(ctx->mode);
     if (mode.onLongPressed != nullptr) {
-        mode.onLongPressed(grid, *item);
+        mode.onLongPressed({ ctx->appInstanceId, requestRepopulate, ctx }, *item);
     }
 }
 
@@ -138,7 +149,7 @@ void onAppKey(lv_obj_t* grid, const LvglTileGridItem* item, uint32_t key, void* 
     auto* ctx = static_cast<Context*>(userData);
     const LauncherMode& mode = getLauncherMode(ctx->mode);
     if (mode.onKey != nullptr) {
-        mode.onKey(grid, *item, key);
+        mode.onKey({ ctx->appInstanceId, requestRepopulate, ctx }, grid, *item, key);
     }
 }
 
@@ -234,7 +245,12 @@ void runAutoStart(void* context) {
     Target target = Target::None;
     settings::BootSettings boot_properties;
     AppStartContext context_to_start;
-    if (
+    if (safe_mode_is_active()) {
+        LOG_I(TAG, "Safe mode: no auto-start");
+        if (!setup::isCompleted()) {
+            target = Target::Setup;
+        }
+    } else if (
         // Auto-start due to built-in requirement
         strcmp(CONFIG_TT_AUTO_START_APP_ID, "") != 0 &&
         app_start_context_from_id(CONFIG_TT_AUTO_START_APP_ID, &context_to_start) == ERROR_NONE
@@ -317,6 +333,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(file_ops_subscribe(&file_ops_sub, &event_group) == ERROR_NONE);
 
     Context ctx;
+    ctx.appInstanceId = appInstanceId;
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.packagesChangedBit) == ERROR_NONE);
     check(app_manager_add_package_listener(onPackagesChanged, &ctx) == ERROR_NONE);

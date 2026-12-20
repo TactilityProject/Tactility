@@ -29,8 +29,6 @@ constexpr auto* GPS_SYNC_AT_BOOT_KEY = "gps_sync_boot";
 
 namespace {
 
-// Same "time" namespace/file that Ntp.cpp's storeTimeInNvs()/setTimeFromNvs() use for
-// "syncTime" - matches the shared NVS namespace this used to be.
 bool getPreferencesPath(std::string& outPath) {
     char root[128];
     // Not really a service, but this is the best way of organising it for now

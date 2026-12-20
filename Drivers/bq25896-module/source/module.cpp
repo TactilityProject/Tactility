@@ -6,10 +6,12 @@ extern "C" {
 
 extern Driver bq25896_driver;
 extern Driver bq25896_power_supply_driver;
+extern Driver bq25896_power_controller_driver;
 
 static Driver* const bq25896_drivers[] = {
     &bq25896_driver,
     &bq25896_power_supply_driver,
+    &bq25896_power_controller_driver,
     nullptr
 };
 

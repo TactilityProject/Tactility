@@ -113,3 +113,9 @@ msgstr "暂未提供"
 
 msgid "This channel has no builds for this device yet. Use Develop until then."
 msgstr "此渠道还没有适用于此设备的构建。在此之前请使用开发版。"
+
+msgid "Restart failed"
+msgstr "重启失败"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "设备无法重启。要重试吗？"

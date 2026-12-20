@@ -62,6 +62,9 @@ struct Co5300Internal {
     uint8_t te_timeout_count;
     uint32_t te_success_count;
     bool te_stable_logged;
+    // The brightness that the backlight set last, which a panel that was woken up gets again
+    uint8_t brightness;
+    bool brightness_set;
     // Heap-allocated only when the devicetree supplies a custom init sequence. Each entry's .data
     // points directly into the devicetree's static byte buffer, so only this array needs freeing.
     co5300_lcd_init_cmd_t* parsed_init_cmds;
@@ -173,7 +176,10 @@ static error_t present(Co5300Internal* internal, int32_t x_start, int32_t y_star
 
 // The panel keeps scanning the last frame after the CPU enters deep sleep, which looks like a
 // frozen screen (and drains the battery), so blank it and put it into sleep-in first.
-static void on_deep_sleep_prepare(SystemEvent*, void* context) {
+static void on_power_prepare(SystemEvent* event, void* context) {
+    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+        return;
+    }
     auto* device = static_cast<Device*>(context);
     auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
     if (internal == nullptr || internal->panel_handle == nullptr) {
@@ -182,6 +188,33 @@ static void on_deep_sleep_prepare(SystemEvent*, void* context) {
     spi_controller_lock(internal->spi_controller);
     esp_lcd_panel_disp_on_off(internal->panel_handle, false);
     esp_lcd_panel_disp_sleep(internal->panel_handle, true);
+    spi_controller_unlock(internal->spi_controller);
+}
+
+static bool enable_te_output(Co5300Internal* internal);
+static error_t send_brightness(Co5300Internal* internal, uint8_t brightness);
+
+// Deep sleep failed, so the panel shows the frame again. Waking can replay the init sequence of the panel,
+// which turns the TE output off and sets the brightness of the sequence.
+static void on_power_resumed(SystemEvent* event, void* context) {
+    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+        return;
+    }
+    auto* device = static_cast<Device*>(context);
+    auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
+    if (internal == nullptr || internal->panel_handle == nullptr) {
+        return;
+    }
+    spi_controller_lock(internal->spi_controller);
+    esp_lcd_panel_disp_sleep(internal->panel_handle, false);
+    if (internal->te_descriptor != nullptr && !enable_te_output(internal)) {
+        LOG_W(TAG, "Failed to restore panel TE output; leaving tear sync disabled");
+        internal->te_enabled = false;
+    }
+    if (internal->brightness_set) {
+        send_brightness(internal, internal->brightness);
+    }
+    esp_lcd_panel_disp_on_off(internal->panel_handle, true);
     spi_controller_unlock(internal->spi_controller);
 }
 
@@ -407,8 +440,11 @@ static error_t start(Device* device) {
 
     device_set_driver_data(device, internal);
 
-    if (system_event_callback_add(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_deep_sleep_prepare, device) != ERROR_NONE) {
+    if (system_event_callback_add(KERNEL_EVENT_POWER_PREPARE, on_power_prepare, device) != ERROR_NONE) {
         LOG_W(TAG, "Failed to subscribe to deep sleep event");
+    }
+    if (system_event_callback_add(KERNEL_EVENT_POWER_RESUMED, on_power_resumed, device) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to subscribe to power resumed event");
     }
 
     // Wipe the panel's undefined power-up GRAM content. Done in horizontal bands so the panel IO
@@ -440,7 +476,8 @@ static error_t start(Device* device) {
 static error_t stop(Device* device) {
     auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
 
-    system_event_callback_remove(KERNEL_EVENT_DEEP_SLEEP_PREPARE, on_deep_sleep_prepare);
+    system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+    system_event_callback_remove(KERNEL_EVENT_POWER_RESUMED, on_power_resumed);
 
     spi_controller_lock(internal->spi_controller);
     if (internal->panel_handle != nullptr) {
@@ -698,6 +735,19 @@ struct Co5300BacklightInternal {
     uint8_t brightness;
 };
 
+// The caller must hold the SPI bus lock.
+static error_t send_brightness(Co5300Internal* internal, uint8_t brightness) {
+    uint32_t lcd_cmd = CO5300_CMD_BRIGHTNESS;
+    lcd_cmd <<= 8;
+    lcd_cmd |= CO5300_QSPI_OPCODE_WRITE_CMD;
+    esp_err_t ret = esp_lcd_panel_io_tx_param(internal->io_handle, lcd_cmd, &brightness, 1);
+    if (ret != ESP_OK) {
+        LOG_E(TAG, "Failed to set brightness: %s", esp_err_to_name(ret));
+        return ERROR_RESOURCE;
+    }
+    return ERROR_NONE;
+}
+
 static error_t co5300_backlight_set_brightness(Device* device, uint8_t brightness) {
     // The backlight is a child of the display it dims.
     auto* display = device_get_parent(device);
@@ -710,17 +760,16 @@ static error_t co5300_backlight_set_brightness(Device* device, uint8_t brightnes
         return ERROR_INVALID_STATE;
     }
 
-    uint32_t lcd_cmd = CO5300_CMD_BRIGHTNESS;
-    lcd_cmd <<= 8;
-    lcd_cmd |= CO5300_QSPI_OPCODE_WRITE_CMD;
-
     spi_controller_lock(display_internal->spi_controller);
-    esp_err_t ret = esp_lcd_panel_io_tx_param(display_internal->io_handle, lcd_cmd, &brightness, 1);
+    const error_t error = send_brightness(display_internal, brightness);
+    if (error == ERROR_NONE) {
+        display_internal->brightness = brightness;
+        display_internal->brightness_set = true;
+    }
     spi_controller_unlock(display_internal->spi_controller);
 
-    if (ret != ESP_OK) {
-        LOG_E(TAG, "Failed to set brightness: %s", esp_err_to_name(ret));
-        return ERROR_RESOURCE;
+    if (error != ERROR_NONE) {
+        return error;
     }
 
     static_cast<Co5300BacklightInternal*>(device_get_driver_data(device))->brightness = brightness;

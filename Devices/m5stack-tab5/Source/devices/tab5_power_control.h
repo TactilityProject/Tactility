@@ -13,6 +13,7 @@ extern "C" {
 // POWER_SUPPLY_TYPE device generically, so having two devices split by concern is the intended
 // pattern rather than a gap - see module.cpp's create_tab5_power_control().
 extern struct Driver tab5_power_control_driver;
+extern struct Driver tab5_power_controller_driver;
 
 #ifdef __cplusplus
 }

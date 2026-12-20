@@ -23,6 +23,7 @@
 #include <tactility/filesystem/directory.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/log.h>
+#include <tactility/utf8.h>
 #include <tactility/memory.h>
 #include <tactility/paths.h>
 
@@ -90,18 +91,14 @@ std::string parseLanguagePackFont(const std::string& text) {
 std::vector<uint32_t> parseLanguagePackSetupCharacters(const std::string& text) {
     const std::string value = findProperty(text, "setup_characters");
     std::vector<uint32_t> codepoints;
-    for (size_t i = 0; i < value.size();) {
-        const auto byte = static_cast<uint8_t>(value[i]);
-        const size_t length = byte < 0x80 ? 1 : (byte >> 5) == 0x6 ? 2 : (byte >> 4) == 0xE ? 3 : (byte >> 3) == 0x1E ? 4 : 0;
-        if (length == 0 || i + length > value.size()) {
+    const char* position = value.data();
+    const char* end = value.data() + value.size();
+    while (position < end) {
+        uint32_t codepoint;
+        if (!utf8_next(&position, end, &codepoint)) {
             break;
         }
-        uint32_t codepoint = length == 1 ? byte : byte & (0xFF >> (length + 1));
-        for (size_t j = 1; j < length; j++) {
-            codepoint = (codepoint << 6) | (static_cast<uint8_t>(value[i + j]) & 0x3F);
-        }
         codepoints.push_back(codepoint);
-        i += length;
     }
     return codepoints;
 }

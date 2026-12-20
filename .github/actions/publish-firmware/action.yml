@@ -12,33 +12,31 @@ inputs:
     description: A token that can read the artifacts of another run. Needed with run_id.
     required: false
     default: ''
-  firmware_artifacts_only:
-    description: >
-      'true' downloads only the artifacts that are published (the firmwares, simulators and Linux builds) instead of all-artifacts,
-      which is mostly symbols. The separate artifacts are kept for 7 days, so the stable channel, which can wait longer, uses all-artifacts.
-    required: false
-    default: 'false'
 
 runs:
   using: 'composite'
   steps:
-    # With an empty name, download-artifact takes every artifact that matches the pattern
+    # Only the artifacts that are published (the firmwares, simulators and Linux builds), not the symbols
     - name: 'Download artifacts'
       if: inputs.run_id == ''
       uses: actions/download-artifact@v4
       with:
-        name: ${{ inputs.firmware_artifacts_only != 'true' && 'all-artifacts' || '' }}
         pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
         path: artifacts
+    # download-artifact only lists the first 100 artifacts of another run, so the others would be left out
     - name: 'Download artifacts of another run'
       if: inputs.run_id != ''
-      uses: actions/download-artifact@v4
-      with:
-        name: ${{ inputs.firmware_artifacts_only != 'true' && 'all-artifacts' || '' }}
-        pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
-        path: artifacts
-        run-id: ${{ inputs.run_id }}
-        github-token: ${{ inputs.github_token }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ inputs.run_id }}
+      run: |
+        names=$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[].name' |
+          grep -E '^(Tactility-|Simulator-|LinuxDesktop-)' | grep -v -E -e '-symbols$' -e '\.bin$')
+        for name in $names; do
+          gh run download "$RUN_ID" --repo "$REPOSITORY" --name "$name" --dir "artifacts/$name"
+        done
     - name: 'Install boto3 and fonttools'
       shell: bash
       # fonttools makes the language packs, see Buildscripts/language-pack.py

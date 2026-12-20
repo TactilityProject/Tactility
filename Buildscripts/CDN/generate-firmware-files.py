@@ -47,6 +47,7 @@ class OtaManifest:
     file: str
     size: int
     layoutId: str
+    sha256: str
 
 @dataclass
 class ArchiveManifest:
@@ -220,6 +221,10 @@ def get_build_file_name(device_id: str, build_info: dict, file: str) -> str:
     build_id = build_info["gitCommit"][:12] or str(build_info["created"])
     return f"{device_id}-{build_id}-{os.path.basename(file)}"
 
+def get_sha256(path: str) -> str:
+    with open(path, "rb") as file:
+        return hashlib.sha256(file.read()).hexdigest()
+
 def write_ota_manifest(in_device_binaries_path: str, out_path: str, device_id: str, flasher_args: dict, build_info: dict, version: str):
     """The OTA manifest tells a device which app image of this build it can download to update itself"""
     app_file = flasher_args["app"]["file"]
@@ -230,11 +235,17 @@ def write_ota_manifest(in_device_binaries_path: str, out_path: str, device_id: s
         created=build_info["created"],
         file=get_build_file_name(device_id, build_info, app_file),
         size=os.path.getsize(app_file_path),
-        layoutId=read_partition_table_md5(os.path.join(in_device_binaries_path, flasher_args["partition-table"]["file"]))
+        layoutId=read_partition_table_md5(os.path.join(in_device_binaries_path, flasher_args["partition-table"]["file"])),
+        sha256=get_sha256(app_file_path)
     )
     with open(os.path.join(out_path, f"{device_id}-ota.json"), 'w') as ota_manifest_file:
         json.dump(asdict(ota_manifest), ota_manifest_file, indent=2)
 
+
+# The builds for computers that update themselves: the executable is published next to the zip, with an OTA manifest
+SELF_UPDATING_ARCHIVE_ARTIFACTS = {"LinuxDesktop-"}
+# The path of the executable in the zip, below its top folder
+EXECUTABLE_NAME = "Tactility"
 
 # The builds for computers: artifact name prefix -> (device id prefix, display name)
 ARCHIVE_ARTIFACTS = {
@@ -290,6 +301,13 @@ def process_archive(in_path: str, out_path: str, artifact_directory: str, artifa
     device_prefix, display_name = ARCHIVE_ARTIFACTS[artifact_prefix]
     platform = artifact_directory.removeprefix(artifact_prefix)
     device_id = f"{device_prefix}{platform}"
+    # The build of a pull request is of a merge commit, which the build info has and the checkout doesn't
+    created = int(datetime.now(UTC).timestamp())
+    build_info_path = os.path.join(in_path, artifact_directory, "build_info.json")
+    if os.path.isfile(build_info_path):
+        build_info = read_build_info(os.path.join(in_path, artifact_directory))
+        git_commit = build_info["gitCommit"]
+        created = build_info["created"]
     # Named like the firmware files, so that the uploader keeps the files of older builds apart and cleans them up
     file_name = f"{device_id}-{git_commit[:12]}-Tactility.zip"
     archive_path = os.path.join(out_path, file_name)
@@ -300,13 +318,35 @@ def process_archive(in_path: str, out_path: str, artifact_directory: str, artifa
         name=f"{display_name} ({platform.replace('-', ' ')})",
         version=version,
         gitCommit=git_commit,
-        created=int(datetime.now(UTC).timestamp()),
+        created=created,
         file=file_name,
         size=os.path.getsize(archive_path),
         sha256=sha256
     )
     with open(os.path.join(out_path, f"{device_id}.json"), "w") as manifest_file:
         json.dump(asdict(manifest), manifest_file, indent=2)
+    if artifact_prefix in SELF_UPDATING_ARCHIVE_ARTIFACTS:
+        write_executable_ota_manifest(archive_path, out_path, device_id, f"Tactility-{device_id}", version, git_commit, manifest.created)
+
+def write_executable_ota_manifest(archive_path: str, out_path: str, device_id: str, root_name: str, version: str, git_commit: str, created: int):
+    """The OTA manifest <device id>-ota.json of a build for a computer, with the executable that replaces the installed one"""
+    with zipfile.ZipFile(archive_path) as archive:
+        executable = archive.read(f"{root_name}/{EXECUTABLE_NAME}")
+    file_name = f"{device_id}-{git_commit[:12]}-{EXECUTABLE_NAME}"
+    with open(os.path.join(out_path, file_name), "wb") as executable_file:
+        executable_file.write(executable)
+    ota_manifest = OtaManifest(
+        version=version,
+        gitCommit=git_commit,
+        created=created,
+        file=file_name,
+        size=len(executable),
+        # A computer has no partition table
+        layoutId="",
+        sha256=hashlib.sha256(executable).hexdigest()
+    )
+    with open(os.path.join(out_path, f"{device_id}-ota.json"), "w") as ota_manifest_file:
+        json.dump(asdict(ota_manifest), ota_manifest_file, indent=2)
 
 def get_git_commit_hash():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode('ascii').strip()

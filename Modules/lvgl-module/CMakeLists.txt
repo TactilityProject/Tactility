@@ -32,6 +32,7 @@ file(GLOB_RECURSE SOURCE_FILES "source/*.c*")
 list(APPEND REQUIRES_LIST
     TactilityKernel
     binfont-module
+    jpeg-module
     lodepng-module
     lvgl
     nanosvg

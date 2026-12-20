@@ -35,11 +35,8 @@ def exit_with_error(message):
     sys.exit(1)
 
 def print_help():
-    print("Usage: python device.py [device_id] [arguments]\n\n")
+    print("Usage: python device.py [device_id]\n")
     print(f"\t[device_id]            the device identifier (folder name in {DEVICES_DIRECTORY}/)")
-    print("\n")
-    print("Optional arguments:\n")
-    print("\t--dev                   developer options (limit to 4MB partition table)")
 
 def get_properties_file_path(device_id: str):
     return os.path.join(DEVICES_DIRECTORY, device_id, "device.properties")
@@ -122,23 +119,18 @@ def get_system_bars_capability(device_properties: dict, key: str):
         exit_with_error(f"{key} must be 'any', 'split' or 'side', but was: '{capability}'")
     return capability
 
-def write_partition_table(output_file, device_properties: dict, is_dev: bool):
+def write_partition_table(output_file, device_properties: dict):
     flash_size = get_property_or_exit(device_properties, "hardware.flashSize")
     if not flash_size.endswith("MB"):
         exit_with_error("Flash size should be written as xMB or xxMB (e.g. 4MB, 16MB)")
     flash_size_number = flash_size[:-2]
-    uses_data_partition = get_root_path(device_properties) == "/data"
-    if flash_size_number == "4" and uses_data_partition:
-        exit_with_error("4MB devices must use an external storage.path such as /sdcard; there is no internal-storage partition table for 4MB flash")
-    variant = "no-sd" if uses_data_partition else "with-sd"
-    partition_filename = f"partitions-{flash_size_number}mb-{variant}.csv"
-    if is_dev:
-        dev_partition_filename = f"partitions-{flash_size_number}mb-{variant}-dev.csv"
-        if os.path.isfile(dev_partition_filename):
-            partition_filename = dev_partition_filename
-    print(f"Using partition table: {partition_filename}")
+    layout = get_property_or_default(device_properties, "hardware.partitionLayout", "app")
+    partition_filename = f"partitions-{flash_size_number}mb-{layout}.csv"
+    if not os.path.isfile(partition_filename):
+        exit_with_error(f"There is no partition table for hardware.partitionLayout={layout} with {flash_size} flash ({partition_filename} not found)")
     with open(partition_filename, "r") as partition_file:
         has_ota = any(line.startswith("ota_0") for line in partition_file)
+    print(f"Using partition table: {partition_filename} (OTA: {'yes' if has_ota else 'no'})")
     if has_ota:
         # A new firmware that doesn't finish booting is replaced by the previous one at the next reset
         output_file.write("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
@@ -519,13 +511,13 @@ def write_custom_sdkconfig(output_file, device_properties: dict):
             escaped_value = value.replace("\"", "\\\"")
             output_file.write(f"{key}={escaped_value}\n")
 
-def write_properties(output_file, device_properties: dict, device_id: str, is_dev: bool):
+def write_properties(output_file, device_properties: dict, device_id: str):
     write_defaults(output_file)
     output_file.write("\n\n")
     write_tactility_variables(output_file, device_properties, device_id)
     write_core_variables(output_file, device_properties)
     write_flash_variables(output_file, device_properties)
-    write_partition_table(output_file, device_properties, is_dev)
+    write_partition_table(output_file, device_properties)
     write_spiram_variables(output_file, device_properties)
     write_performance_improvements(output_file, device_properties)
     write_usb_variables(output_file, device_properties)
@@ -578,7 +570,7 @@ def resolve_device_id(device_id: str):
         exit_with_error(f"Ambiguous device identifier '{device_id}', matches: {', '.join(matches)}")
     exit_with_error(f"{device_id} is not a valid device identifier (no exact or partial match found in {DEVICES_DIRECTORY}/)")
 
-def main(device_id: str, is_dev: bool):
+def main(device_id: str):
     device_id = resolve_device_id(device_id)
     output_file_path = "sdkconfig"
     # Clean build dirs if target changes
@@ -589,12 +581,8 @@ def main(device_id: str, is_dev: bool):
     if os.path.isfile(output_file_path):
         os.remove(output_file_path)
     with open(output_file_path, "w") as output_file:
-        write_properties(output_file, device_properties, device_id, is_dev)
-    if is_dev:
-        dev_mode_postfix = " in dev mode"
-    else:
-        dev_mode_postfix = ""
-    print(f"Created sdkconfig for {device_id}{dev_mode_postfix}")
+        write_properties(output_file, device_properties, device_id)
+    print(f"Created sdkconfig for {device_id}")
 
 if __name__ == "__main__":
     if "--help" in sys.argv:
@@ -603,5 +591,4 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print_help()
         sys.exit()
-    is_dev = "--dev" in sys.argv
-    main(sys.argv[1], is_dev)
+    main(sys.argv[1])

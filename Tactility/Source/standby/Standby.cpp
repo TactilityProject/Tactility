@@ -361,7 +361,22 @@ bool enter(const settings::standby::StandbySettings& settings) {
         return false;
     }
 
-    // Touch devices that don't wake the device are put to sleep
+    const RadioStates radios = turnOffRadios(settings);
+
+    Device* display = nullptr;
+    const bool has_display = device_get_first_by_type(&DISPLAY_TYPE, &display) == ERROR_NONE;
+    Device* backlight = nullptr;
+    uint8_t backlight_level = 0;
+    if (has_display && display_get_backlight(display, &backlight) == ERROR_NONE) {
+        backlight_get_brightness(backlight, &backlight_level);
+    } else {
+        backlight = nullptr;
+    }
+
+    awaitRelease(awakes);
+    lvgl::stop();
+
+    // Touch devices that don't wake the device are put to sleep, once LVGL no longer reads them
     ::std::vector<Device*> standby_touch;
     for (const auto& source : findWakeSources()) {
         bool woken = false;
@@ -377,21 +392,6 @@ bool enter(const settings::standby::StandbySettings& settings) {
             }
         }
     }
-
-    const RadioStates radios = turnOffRadios(settings);
-
-    Device* display = nullptr;
-    const bool has_display = device_get_first_by_type(&DISPLAY_TYPE, &display) == ERROR_NONE;
-    Device* backlight = nullptr;
-    uint8_t backlight_level = 0;
-    if (has_display && display_get_backlight(display, &backlight) == ERROR_NONE) {
-        backlight_get_brightness(backlight, &backlight_level);
-    } else {
-        backlight = nullptr;
-    }
-
-    awaitRelease(awakes);
-    lvgl::stop();
 
     bool panel_off = false;
     bool moves_text = false;

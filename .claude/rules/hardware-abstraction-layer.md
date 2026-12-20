@@ -18,6 +18,10 @@ ESP-IDF's own SPI drivers (e.g. `esp_lcd` SPI panel IO, `sdspi`), whose transfer
 SPI controller. The kernel's generic device-type wrappers (`display.cpp`, `pointer.cpp`, etc.) don't
 lock either (ADR 0016).
 
+Power actions (restart, power off, suspend, light sleep, deep sleep) go through `power_request()` and `power_is_supported()` (`<tactility/power.h>`).
+Hardware that can perform one provides a `POWER_CONTROLLER_TYPE` device, e.g. a child device of a PMIC next to its power supply, and drivers prepare for an action with `KERNEL_EVENT_POWER_PREPARE`.
+Don't use the deprecated `system_restart()`, `sleep_controller_deep_sleep()`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE` or the power off functions of `PowerSupplyApi` (ADR 0027).
+
 Modules with drivers can be stored in:
 - TactilityKernel
 - A subproject in `Platforms` folder

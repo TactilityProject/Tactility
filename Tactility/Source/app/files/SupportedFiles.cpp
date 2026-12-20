@@ -36,8 +36,8 @@ bool isSupportedAppFile(const std::string& filename) {
 }
 
 bool isSupportedImageFile(const std::string& filename) {
-    // Currently only the PNG library is built into Tactility
-    return string::lowercase(filename).ends_with(".png");
+    const auto lower = string::lowercase(filename);
+    return lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".svg");
 }
 
 bool isSupportedTextFile(const std::string& filename) {

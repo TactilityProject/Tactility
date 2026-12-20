@@ -15,12 +15,12 @@ struct SystemEvent;
 
 namespace tt::service::gpstime {
 
-/** Largest difference between the system clock and GPS time that is left alone once NTP has synced */
+/** Largest difference between the system clock and GPS time that is left alone once the clock was synced */
 constexpr int64_t MAX_DRIFT_MS = 5000;
 
 /** @return true when the system clock should be set to GPS time */
-inline bool shouldApplyGpsTime(int64_t gpsTimeMs, int64_t systemTimeMs, bool ntpSynced) {
-    return !ntpSynced || std::llabs(gpsTimeMs - systemTimeMs) > MAX_DRIFT_MS;
+inline bool shouldApplyGpsTime(int64_t gpsTimeMs, int64_t systemTimeMs, bool clockSynced) {
+    return !clockSynced || std::llabs(gpsTimeMs - systemTimeMs) > MAX_DRIFT_MS;
 }
 
 /**
@@ -37,7 +37,6 @@ class GpsTimeSyncService final : public Service {
     std::atomic<bool> done = false;
     std::unique_ptr<Timer> timer;
 
-    static bool setSystemTime(int64_t timeMs);
     void onTimer();
     static void onLocationTimeTrampoline(struct SystemEvent* event, void* context);
 

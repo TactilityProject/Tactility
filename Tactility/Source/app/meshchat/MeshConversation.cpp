@@ -448,7 +448,7 @@ void collectSelectable(lv_obj_t* obj, tt::std::vector<lv_obj_t*>& out, bool isMe
     const uint32_t count = lv_obj_get_child_count(obj);
     for (uint32_t i = 0; i < count; i++) {
         auto* child = lv_obj_get_child(obj, static_cast<int32_t>(i));
-        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) {
+        if (lv_obj_is_hidden(child)) {
             continue;
         }
         if (lv_obj_has_class(child, &lv_button_class)) {

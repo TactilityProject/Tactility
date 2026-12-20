@@ -79,6 +79,7 @@ static error_t stop() {
 static Driver* const tab5_drivers[] = {
     &tab5_keyboard_driver,
     &tab5_power_control_driver,
+    &tab5_power_controller_driver,
     nullptr
 };
 

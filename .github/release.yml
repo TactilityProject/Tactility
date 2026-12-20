@@ -1,0 +1,18 @@
+# Sections of the generated release notes of stable releases (see the CreateReleaseGithub job of build.yml)
+changelog:
+  exclude:
+    labels:
+      # Pull requests that merge main into beta, or beta into stable
+      - promotion
+      - skip-changelog
+  categories:
+    - title: New devices
+      labels: [ device ]
+    - title: Features
+      labels: [ enhancement ]
+    - title: Fixes
+      labels: [ bug ]
+    - title: Apps
+      labels: [ application ]
+    - title: Other changes
+      labels: [ "*" ]

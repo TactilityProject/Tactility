@@ -13,6 +13,7 @@
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
+#include <tactility/posix_dbus.h>
 #include <tactility/time.h>
 
 #include <dbus/dbus.h>
@@ -685,13 +686,16 @@ void refresh(BluezCtx* ctx) {
 int32_t worker_main(void* context) {
     auto* ctx = static_cast<BluezCtx*>(context);
     while (ctx->running.load()) {
-        // Answers agent requests and completes asynchronous calls without blocking
-        dbus_connection_read_write(ctx->connection, 0);
-        while (dbus_connection_dispatch(ctx->connection) == DBUS_DISPATCH_DATA_REMAINS) {
+        {
+            const PosixDbusLock dbus_lock;
+            // Answers agent requests and completes asynchronous calls without blocking
+            dbus_connection_read_write(ctx->connection, 0);
+            while (dbus_connection_dispatch(ctx->connection) == DBUS_DISPATCH_DATA_REMAINS) {
+            }
+            complete_async_call(ctx);
+            stop_scan_if_done(ctx);
+            refresh(ctx);
         }
-        complete_async_call(ctx);
-        stop_scan_if_done(ctx);
-        refresh(ctx);
         delay_millis(POLL_INTERVAL_MS);
     }
     return 0;
@@ -726,6 +730,7 @@ error_t api_get_radio_state(Device* device, BtRadioState* state) {
 error_t api_set_radio_enabled(Device* device, bool enabled) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     if (!set_bool_property(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "Powered", enabled)) {
         return ERROR_NOT_ALLOWED;
     }
@@ -736,6 +741,7 @@ error_t api_set_radio_enabled(Device* device, bool enabled) {
 error_t api_scan_start(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     mutex_lock(&ctx->mutex);
     if (ctx->radio_state != BT_RADIO_STATE_ON || ctx->scanning) {
         mutex_unlock(&ctx->mutex);
@@ -760,6 +766,7 @@ error_t api_scan_start(Device* device) {
 error_t api_scan_stop(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     mutex_lock(&ctx->mutex);
     const bool scanning = ctx->scanning;
     mutex_unlock(&ctx->mutex);
@@ -792,6 +799,7 @@ bool api_is_peripheral_active(Device*) {
 error_t api_host_connect(Device* device, const BtAddr addr) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     char path[PATH_LENGTH];
     bool paired = false;
     if (find_peer_path(ctx, addr, path, &paired) == nullptr) {
@@ -812,6 +820,7 @@ error_t api_pair(Device* device, const BtAddr addr) {
 error_t api_host_disconnect(Device* device, const BtAddr addr) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     char path[PATH_LENGTH];
     if (find_peer_path(ctx, addr, path, nullptr) == nullptr) {
         return ERROR_NOT_FOUND;
@@ -826,6 +835,7 @@ error_t api_host_disconnect(Device* device, const BtAddr addr) {
 error_t api_unpair(Device* device, const BtAddr addr) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
+    const PosixDbusLock dbus_lock;
     char path[PATH_LENGTH];
     if (find_peer_path(ctx, addr, path, nullptr) == nullptr) {
         return ERROR_NOT_FOUND;
@@ -932,12 +942,14 @@ error_t api_event_unsubscribe(Device* device, BtEventSubscription* sub) {
 error_t api_set_device_name(Device* device, const char* name) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || name == nullptr || strlen(name) > BLE_DEVICE_NAME_MAX) return ERROR_INVALID_ARGUMENT;
+    const PosixDbusLock dbus_lock;
     return set_string_property(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "Alias", name) ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 error_t api_get_device_name(Device* device, char* buf, size_t buf_len) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || buf == nullptr || buf_len == 0) return ERROR_INVALID_ARGUMENT;
+    const PosixDbusLock dbus_lock;
     const char* interface = ADAPTER_INTERFACE;
     const char* name = "Alias";
     DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, ctx->adapter_path, PROPERTIES_INTERFACE, "Get");
@@ -991,9 +1003,12 @@ const BluetoothApi bluez_bluetooth_api = {
 // region Driver lifecycle
 
 // Hosts without BlueZ or without an adapter have no device
-error_t probe(Device*) {
+error_t probe(Device* device) {
+    const PosixDbusLock dbus_lock;
     dbus_threads_init_default();
-    DBusConnection* connection = open_system_bus();
+    // A started device is checked with its own connection, as connecting for every poll is slow
+    auto* ctx = GET_CTX(device);
+    DBusConnection* connection = ctx != nullptr ? ctx->connection : open_system_bus();
     if (connection == nullptr) {
         return ERROR_NOT_FOUND;
     }
@@ -1003,7 +1018,9 @@ error_t probe(Device*) {
     if (snapshot != nullptr) {
         tt::deleteObject(snapshot);
     }
-    close_system_bus(connection);
+    if (ctx == nullptr) {
+        close_system_bus(connection);
+    }
     return found ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
@@ -1018,6 +1035,7 @@ void destroy_ctx(BluezCtx* ctx) {
 }
 
 error_t start_device(Device* device) {
+    const PosixDbusLock dbus_lock;
     dbus_threads_init_default();
 
     auto* ctx = tt::newObject<BluezCtx>();
@@ -1062,6 +1080,9 @@ error_t stop_device(Device* device) {
     ctx->running = false;
     thread_join(ctx->thread, portMAX_DELAY, millis_to_ticks(10));
     thread_free(ctx->thread);
+
+    // Taken after the join, as the worker takes it too
+    const PosixDbusLock dbus_lock;
 
     if (ctx->scanning) {
         call_no_args(ctx->connection, ctx->adapter_path, ADAPTER_INTERFACE, "StopDiscovery");

@@ -32,6 +32,7 @@
 #include <tactility/drivers/led_strip.h>
 #include <tactility/drivers/radio.h>
 #include <tactility/drivers/pointer.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/pwm.h>
 #include <tactility/drivers/rgb_led.h>
@@ -68,6 +69,12 @@
 #include <tactility/preferences.h>
 #include <tactility/properties_file.h>
 #include <tactility/radio_settings.h>
+#include <tactility/safe_mode.h>
+#include <tactility/system_event.h>
+#include <tactility/power.h>
+#include <tactility/system_restart.h>
+#include <tactility/system_time.h>
+#include <tactility/utf8.h>
 #include <tactility/wifi_auto_scan.h>
 
 #ifndef ESP_PLATFORM
@@ -257,6 +264,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(gpio_controller_deinit_descriptors),
     DEFINE_MODULE_SYMBOL(gpio_controller_get_controller_context),
     DEFINE_MODULE_SYMBOL(gpio_controller_get_level),
+    DEFINE_MODULE_SYMBOL(gpio_controller_get_flags),
     // drivers/antenna_switch
     DEFINE_MODULE_SYMBOL(antenna_switch_set_antenna),
     DEFINE_MODULE_SYMBOL(antenna_switch_get_antenna),
@@ -359,6 +367,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(pointer_set_mirror_y),
     DEFINE_MODULE_SYMBOL(pointer_get_mirror_y),
     DEFINE_MODULE_SYMBOL(POINTER_TYPE),
+    // drivers/power_controller
+    DEFINE_MODULE_SYMBOL(power_controller_supports),
+    DEFINE_MODULE_SYMBOL(power_controller_request),
+    DEFINE_MODULE_SYMBOL(POWER_CONTROLLER_TYPE),
     // drivers/power_supply
     DEFINE_MODULE_SYMBOL(power_supply_supports_property),
     DEFINE_MODULE_SYMBOL(power_supply_get_property),
@@ -538,6 +550,27 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(firmware_unregister),
     DEFINE_MODULE_SYMBOL(firmware_get),
     DEFINE_MODULE_SYMBOL(firmware_for_each),
+    // safe_mode
+    DEFINE_MODULE_SYMBOL(safe_mode_is_active),
+    // power
+    DEFINE_MODULE_SYMBOL(power_is_supported),
+    DEFINE_MODULE_SYMBOL(power_request),
+    // system_restart
+    DEFINE_MODULE_SYMBOL(system_restart_set_function),
+    DEFINE_MODULE_SYMBOL(system_restart_is_supported),
+    DEFINE_MODULE_SYMBOL(system_restart),
+    // system_event
+    DEFINE_MODULE_SYMBOL(system_event_callback_add),
+    DEFINE_MODULE_SYMBOL(system_event_callback_remove),
+    DEFINE_MODULE_SYMBOL(system_event_emit),
+    DEFINE_MODULE_SYMBOL(system_event_subscribe),
+    DEFINE_MODULE_SYMBOL(system_event_unsubscribe),
+    DEFINE_MODULE_SYMBOL(system_event_poll),
+    DEFINE_MODULE_SYMBOL(system_event_get_data),
+    // system_time
+    DEFINE_MODULE_SYMBOL(system_time_set_function),
+    DEFINE_MODULE_SYMBOL(system_time_set),
+    DEFINE_MODULE_SYMBOL(system_time_is_synced),
     // network
     DEFINE_MODULE_SYMBOL(network_is_available),
     // wifi_auto_scan
@@ -675,6 +708,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(timer_start),
     DEFINE_MODULE_SYMBOL(timer_stop),
     DEFINE_MODULE_SYMBOL(timer_reset_with_interval),
+    DEFINE_MODULE_SYMBOL(timer_set_interval_from_callback),
     DEFINE_MODULE_SYMBOL(timer_reset),
     DEFINE_MODULE_SYMBOL(timer_is_running),
     DEFINE_MODULE_SYMBOL(timer_get_expiry_time),
@@ -756,6 +790,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(radio_settings_load_region),
     DEFINE_MODULE_SYMBOL(radio_settings_save_region),
     DEFINE_MODULE_SYMBOL(radio_settings_apply_region),
+    // utf8
+    DEFINE_MODULE_SYMBOL(utf8_next),
     // terminator
     MODULE_SYMBOL_TERMINATOR,
 };

@@ -391,3 +391,33 @@ TEST_CASE("binfont draws glyphs and text into a PixelBuffer") {
     pixel_buffer_free(buffer);
     binfont_close(font);
 }
+
+TEST_CASE("binfont_measure_text_x16 adds the advances and the kerning, like binfont_draw_text_rgb565") {
+    BinFont* font = open_fixture_in_memory("text_kern_pairs.bin");
+    const char* text = "AVATARWaveTo";
+
+    int32_t expected_x16 = 0;
+    uint32_t previous_glyph_id = 0;
+    bool kerned = false;
+    for (const char* c = text; *c != '\0'; c++) {
+        BinFontGlyph glyph;
+        REQUIRE(binfont_get_glyph(font, static_cast<uint8_t>(*c), &glyph));
+        if (previous_glyph_id != 0) {
+            const int32_t kerning = binfont_get_kerning_x16(font, previous_glyph_id, glyph.glyph_id);
+            kerned = kerned || kerning != 0;
+            expected_x16 += kerning;
+        }
+        expected_x16 += static_cast<int32_t>(glyph.advance_x16);
+        previous_glyph_id = glyph.glyph_id;
+    }
+    CHECK(kerned);
+    CHECK_EQ(binfont_measure_text_x16(font, text), expected_x16);
+
+    PixelBuffer* buffer = pixel_buffer_create(DISPLAY_COLOR_FORMAT_RGB565, 400, 40);
+    REQUIRE(buffer != nullptr);
+    CHECK_EQ(binfont_draw_text_rgb565(buffer, 0, 30, font, text, 0xFFFF, PIXEL_BUFFER_CONVERSION_EXACT_BLACK), (expected_x16 + 8) >> 4);
+    pixel_buffer_free(buffer);
+
+    CHECK_EQ(binfont_measure_text_x16(font, ""), 0);
+    binfont_close(font);
+}

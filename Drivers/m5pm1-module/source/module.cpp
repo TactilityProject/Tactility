@@ -6,10 +6,12 @@ extern "C" {
 
 extern Driver m5pm1_driver;
 extern Driver m5pm1_power_supply_driver;
+extern Driver m5pm1_power_controller_driver;
 
 static Driver* const m5pm1_drivers[] = {
     &m5pm1_driver,
     &m5pm1_power_supply_driver,
+    &m5pm1_power_controller_driver,
     nullptr
 };
 

@@ -1,4 +1,4 @@
-// The battery of the host, from /sys/class/power_supply. Powering off shuts down the host in kiosk mode, and exits Tactility otherwise.
+// The battery of the host, from /sys/class/power_supply.
 
 #include "LinuxDesktop.h"
 
@@ -173,11 +173,8 @@ error_t set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 bool supports_quick_charge(Device*) { return false; }
 bool is_quick_charge_enabled(Device*) { return false; }
 error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-bool supports_power_off(Device*) { return true; }
-
-error_t power_off(Device*) {
-    return linux_desktop::requestPowerOff() ? ERROR_NONE : ERROR_RESOURCE;
-}
+bool supports_power_off(Device*) { return false; }
+error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 error_t start(Device* device) {
     auto* internal = tt::newObject<LinuxPowerSupplyInternal>();

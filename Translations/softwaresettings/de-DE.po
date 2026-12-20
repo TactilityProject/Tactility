@@ -113,3 +113,9 @@ msgstr "Noch nicht verfügbar"
 
 msgid "This channel has no builds for this device yet. Use Develop until then."
 msgstr "Dieser Kanal hat noch keine Builds für dieses Gerät. Nutze bis dahin Entwicklung."
+
+msgid "Restart failed"
+msgstr "Neustart fehlgeschlagen"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "Das Gerät konnte nicht neu starten. Erneut versuchen?"

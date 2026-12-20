@@ -6,6 +6,7 @@
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio.h>
 #include <tactility/drivers/gpio_controller.h>
+#include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/pwm.h>
 #include <tactility/log.h>
@@ -34,6 +35,7 @@ struct Papers3PowerInternal {
     GpioDescriptor* usb_detect_descriptor = nullptr;
     GpioDescriptor* power_off_descriptor = nullptr;
     Device* power_supply_device = nullptr;
+    Device* power_controller_device = nullptr;
 };
 
 error_t papers3_power_is_charging(Device* device, bool* charging) {
@@ -119,8 +121,8 @@ static error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPOR
 static bool ps_supports_quick_charge(Device*) { return false; }
 static bool ps_is_quick_charge_enabled(Device*) { return false; }
 static error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool ps_supports_power_off(Device*) { return true; }
-static error_t ps_power_off(Device* device) { return papers3_power_off(device_get_parent(device)); }
+static bool ps_supports_power_off(Device*) { return false; }
+static error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi PAPERS3_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -148,8 +150,43 @@ Driver papers3_power_supply_driver = {
     .internal = nullptr
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "papers3-power-supply", .config = nullptr, .parent = nullptr, .internal = nullptr };
+// endregion
+
+// region Power controller child device
+
+static bool pc_supports(Device*, PowerAction action) {
+    return action == POWER_ACTION_POWER_OFF;
+}
+
+static error_t pc_request(Device* device, PowerAction action, uint32_t) {
+    if (action != POWER_ACTION_POWER_OFF) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return papers3_power_off(device_get_parent(device));
+}
+
+static constexpr PowerControllerApi PAPERS3_POWER_CONTROLLER_API = {
+    .supports = pc_supports,
+    .request = pc_request,
+};
+
+Driver papers3_power_controller_driver = {
+    .name = "papers3-power-controller",
+    .compatible = (const char*[]) { "papers3-power-controller", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &PAPERS3_POWER_CONTROLLER_API,
+    .device_type = &POWER_CONTROLLER_TYPE,
+    .internal = nullptr
+};
+
+// endregion
+
+// region Child devices
+
+static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
+    auto* child = new(std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .internal = nullptr };
     if (child == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -161,7 +198,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     }
 
     device_set_parent(child, parent);
-    device_set_driver(child, &papers3_power_supply_driver);
+    device_set_driver(child, driver);
 
     error = device_add(child);
     if (error != ERROR_NONE) {
@@ -182,7 +219,7 @@ static error_t create_power_supply_child(Device* parent, Device*& out_child) {
     return ERROR_NONE;
 }
 
-static void destroy_power_supply_child(Device* child) {
+static void destroy_child(Device* child) {
     check(device_stop(child) == ERROR_NONE);
     check(device_remove(child) == ERROR_NONE);
     check(device_destruct(child) == ERROR_NONE);
@@ -228,8 +265,18 @@ static error_t start(Device* device) {
     }
     gpio_descriptor_set_level(internal->power_off_descriptor, false);
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = create_child(device, "papers3-power-supply", &papers3_power_supply_driver, internal->power_supply_device);
     if (error != ERROR_NONE) {
+        gpio_descriptor_release(internal->power_off_descriptor);
+        gpio_descriptor_release(internal->usb_detect_descriptor);
+        gpio_descriptor_release(internal->charge_status_descriptor);
+        delete internal;
+        return error;
+    }
+
+    error = create_child(device, "papers3-power-controller", &papers3_power_controller_driver, internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        destroy_child(internal->power_supply_device);
         gpio_descriptor_release(internal->power_off_descriptor);
         gpio_descriptor_release(internal->usb_detect_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
@@ -243,7 +290,8 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Papers3PowerInternal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    destroy_child(internal->power_controller_device);
+    destroy_child(internal->power_supply_device);
     gpio_descriptor_release(internal->power_off_descriptor);
     gpio_descriptor_release(internal->usb_detect_descriptor);
     gpio_descriptor_release(internal->charge_status_descriptor);

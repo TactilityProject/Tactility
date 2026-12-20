@@ -9,6 +9,15 @@
 
 namespace tt::app::launcher {
 
+/** What the tile interactions of a mode can act on */
+struct LauncherHost {
+    /** The launcher app instance, for dialogs */
+    uint32_t appInstanceId;
+    /** Rebuilds the grid when it has widgets. Takes the LVGL lock, so it can be called from any task. */
+    void (*requestRepopulate)(void* context, bool keepSelection);
+    void* context;
+};
+
 /** The content of the launcher grid and its tile interactions */
 struct LauncherMode {
     /** Represents this mode on the button that switches to it */
@@ -20,9 +29,9 @@ struct LauncherMode {
     /** Returns the items in display order */
     std::vector<TileGridItem> (*collect)();
     /** Optional */
-    void (*onLongPressed)(lv_obj_t* grid, const LvglTileGridItem& item);
+    void (*onLongPressed)(const LauncherHost& host, const LvglTileGridItem& item);
     /** Optional */
-    void (*onKey)(lv_obj_t* grid, const LvglTileGridItem& item, uint32_t key);
+    void (*onKey)(const LauncherHost& host, lv_obj_t* grid, const LvglTileGridItem& item, uint32_t key);
 };
 
 /** Reads the favourites from their file into memory. File operation, see <tactility/file_ops.h>. */
@@ -58,6 +67,14 @@ bool areSettingsIconsCurrent();
  * @param[out] recolor true when the icon is single colour and should be painted in the theme's icon colour
  */
 const lv_image_dsc_t* defaultAppIcon(bool* recolor);
+
+/**
+ * Rasterizes the icon of an app: the icon of its package, the built-in icon, or the default one. Reads files, so it must not
+ * be called on the LVGL thread.
+ * @param[out] recolor true when the icon is single colour and should be painted in the theme's icon colour
+ * @return the image, to be freed with lv_draw_buf_destroy(), or nullptr when it can't be rasterized
+ */
+lv_draw_buf_t* rasterizeAppIcon(const char* appId, uint32_t size, bool* recolor);
 
 extern const LauncherMode APPS_MODE;
 extern const LauncherMode SETTINGS_MODE;

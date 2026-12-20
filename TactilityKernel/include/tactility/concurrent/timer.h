@@ -61,6 +61,15 @@ error_t timer_stop(struct Timer* timer);
 error_t timer_reset_with_interval(struct Timer* timer, TickType_t interval);
 
 /**
+ * @brief Set a new interval and restart the timer, without waiting. For use in the timer's own callback:
+ * waiting there blocks the timer task on its own command queue, which only it empties.
+ * @param[in] timer The timer instance.
+ * @param[in] interval The new timer interval in ticks.
+ * @return ERROR_NONE on success, ERROR_TIMEOUT if the command queue was full.
+ */
+error_t timer_set_interval_from_callback(struct Timer* timer, TickType_t interval);
+
+/**
  * @brief Reset the timer.
  * @param[in] timer The timer instance.
  * @return ERROR_NONE on success, ERROR_TIMEOUT if the command queue was full.

@@ -227,9 +227,9 @@
 	};
 
 	/*
-	 * 1 Gbit (128 MB) SPI NAND on SPI3, formatted with FAT and exposed as the fixed
-	 * "SD card". Tactility's user data location is SD, so the whole /sdcard/tactility tree
-	 * (settings, apps, cache) lives here. Dhara wear leveling handles bad blocks.
+	 * 1 Gbit (128 MB) SPI NAND on SPI3, formatted with FAT and mounted at /internal. It is the
+	 * root path, so the user data (settings, apps, cache) lives here. Dhara wear leveling
+	 * handles bad blocks.
 	 * NAND_D = DI (GPIO21), NAND_Q = DO (GPIO22), HOLD# = GPIO24, WP# = GPIO25.
 	 */
 	spi_nand0 {
@@ -241,8 +241,8 @@
 		pin-cs = <&gpio0 23 GPIO_FLAG_NONE>;
 		pin-wp = <&gpio0 25 GPIO_FLAG_NONE>;
 		pin-hd = <&gpio0 24 GPIO_FLAG_NONE>;
-		mount-path = "/data";
-		mount-name = "data";
+		mount-path = "/internal";
+		mount-name = "internal";
 		/* Single-IO at 40 MHz; the BSP runs quad at 80 MHz. Safe start point for SIO. */
 		max-freq-khz = <40000>;
 		/* The chip ships blank; format once so the first boot has a volume. */

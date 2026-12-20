@@ -12,6 +12,9 @@ msgstr "Conexión automática"
 msgid "Brightness"
 msgstr "Brillo"
 
+msgid "Can't access {}"
+msgstr "No se puede acceder a {}"
+
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -36,14 +39,23 @@ msgstr "Desconectar"
 msgid "Enabled"
 msgstr "Activado"
 
+msgid "Enter to confirm"
+msgstr "Intro para confirmar"
+
 msgid "Error"
 msgstr "Error"
+
+msgid "Failed to start USB mass storage:"
+msgstr "No se pudo iniciar el almacenamiento masivo USB:"
 
 msgid "File not found"
 msgstr "Archivo no encontrado"
 
 msgid "Forget"
 msgstr "Olvidar"
+
+msgid "Insert SD card and reboot."
+msgstr "Inserta una tarjeta SD y reinicia."
 
 msgid "Language"
 msgstr "Idioma"
@@ -69,23 +81,74 @@ msgstr "No se encontraron redes."
 msgid "None"
 msgstr "Ninguno"
 
+msgid "Normal"
+msgstr "Normal"
+
 msgid "OK"
 msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Solo se conoce la causa: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "¡Uy! Se ha producido un fallo ..."
 
 msgid "Open"
 msgstr "Abrir"
 
+msgid "Power off failed."
+msgstr "No se pudo apagar."
+
 msgid "Precise"
 msgstr "Precisa"
+
+msgid "Press any key to continue"
+msgstr "Pulsa cualquier tecla para continuar"
+
+msgid "Press any key to reboot"
+msgstr "Pulsa cualquier tecla para reiniciar"
+
+msgid "Press any key to return to the OS"
+msgstr "Pulsa cualquier tecla para volver al sistema"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Las radios, el inicio automático y los módulos de apps siguen desactivados hasta reiniciar."
+
+msgid "Restart device"
+msgstr "Reinicia el dispositivo"
 
 msgid "Retry"
 msgstr "Reintentar"
 
+msgid "Safe mode"
+msgstr "Modo seguro"
+
 msgid "Select"
 msgstr "Elegir"
 
+msgid "Select boot mode"
+msgstr "Selecciona el modo de arranque"
+
+msgid "Storage not found."
+msgstr "No se encontró el almacenamiento."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Toca para seleccionar, mantén pulsado para confirmar"
+
+msgid "The system crashed repeatedly"
+msgstr "El sistema ha fallado repetidamente"
+
 msgid "Timeout"
 msgstr "Tiempo de espera"
+
+msgid "Touch the screen to continue"
+msgstr "Toca la pantalla para continuar"
+
+msgid "Touch the screen to reboot"
+msgstr "Toca la pantalla para reiniciar"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Toca la pantalla para volver al sistema"
 
 msgid "Yes"
 msgstr "Sí"
@@ -105,6 +168,8 @@ msgstr "Sin notificaciones"
 msgid "now"
 msgstr "ahora"
 
+msgid "{} crashed"
+msgstr "{} ha fallado"
 
 msgid "{} new message"
 msgstr "{} mensaje nuevo"
