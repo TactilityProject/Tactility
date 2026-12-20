@@ -150,6 +150,7 @@
 			pin-pclk = <&gpio0 17 GPIO_FLAG_NONE>;
 			pin-reset = <&gpio0 53 GPIO_FLAG_ACTIVE_LOW>;
 			pin-power-down = <&gpio0 48 GPIO_FLAG_NONE>;
+			pin-flash = <&gpio0 34 GPIO_FLAG_ACTIVE_LOW>;
 		};
 	};
 

@@ -23,3 +23,6 @@ msgstr "촬영 중..."
 
 msgid "Saved: {}"
 msgstr "저장됨: {}"
+
+msgid "Flash unavailable"
+msgstr "플래시를 사용할 수 없음"

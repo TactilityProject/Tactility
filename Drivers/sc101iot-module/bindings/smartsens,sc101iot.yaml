@@ -51,3 +51,7 @@ properties:
     type: phandles
     required: true
     description: Power-down pin. Asserted while the camera is closed.
+  pin-flash:
+    type: phandles
+    default: GPIO_PIN_SPEC_NONE
+    description: Flash LED pin, driven as an open-drain output while the camera is open. Set GPIO_FLAG_ACTIVE_LOW when a low level turns the LED on.

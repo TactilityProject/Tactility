@@ -11,6 +11,7 @@
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/log.h>
 
+#include <driver/gpio.h>
 #include <driver/jpeg_encode.h>
 #include <driver/ppa.h>
 #include <esp_heap_caps.h>
@@ -62,6 +63,7 @@ struct Sc101iotStream : CameraHandleData {
     bool video_initialized = false;
     GpioDescriptor* reset_pin = nullptr;
     GpioDescriptor* power_down_pin = nullptr;
+    GpioDescriptor* flash_pin = nullptr;
     uint8_t* buffers[VIDEO_BUFFER_COUNT] = {};
     size_t buffer_lengths[VIDEO_BUFFER_COUNT] = {};
     int dequeued_buffer = -1;
@@ -115,7 +117,37 @@ static bool power_on(Sc101iotStream* stream) {
     return true;
 }
 
+static bool has_flash(Device* device) {
+    return GET_CONFIG(device)->pin_flash.gpio_controller != nullptr;
+}
+
+static bool acquire_flash(Sc101iotStream* stream) {
+    const auto& spec = GET_CONFIG(stream->device)->pin_flash;
+    if (spec.gpio_controller == nullptr) {
+        return true;
+    }
+    stream->flash_pin = acquire_output(spec);
+    if (stream->flash_pin == nullptr || gpio_descriptor_set_level(stream->flash_pin, false) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to acquire the flash pin");
+        return false;
+    }
+    // Open drain: the pin only pulls the flash control line low
+    return gpio_set_direction(static_cast<gpio_num_t>(spec.pin), GPIO_MODE_OUTPUT_OD) == ESP_OK;
+}
+
+static error_t set_flash(CameraHandle handle, bool enabled) {
+    auto* stream = static_cast<Sc101iotStream*>(handle);
+    if (stream->flash_pin == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    return gpio_descriptor_set_level(stream->flash_pin, enabled);
+}
+
 static void power_off(Sc101iotStream* stream) {
+    if (stream->flash_pin != nullptr) {
+        gpio_descriptor_set_level(stream->flash_pin, false);
+        gpio_descriptor_release(stream->flash_pin);
+    }
     if (stream->power_down_pin != nullptr) {
         gpio_descriptor_set_level(stream->power_down_pin, true);
         gpio_descriptor_release(stream->power_down_pin);
@@ -291,7 +323,7 @@ static error_t open_stream(Device* device, CameraHandle* out_handle) {
     }
     stream->device = device;
 
-    if (!power_on(stream)) {
+    if (!power_on(stream) || !acquire_flash(stream)) {
         close_stream(stream);
         return ERROR_RESOURCE;
     }
@@ -494,7 +526,9 @@ static const CameraApi sc101iot_camera_api = {
     .get_width = get_width,
     .get_height = get_height,
     .set_rotation = set_rotation,
-    .capture_jpeg = capture_jpeg
+    .capture_jpeg = capture_jpeg,
+    .has_flash = has_flash,
+    .set_flash = set_flash
 };
 
 // endregion
