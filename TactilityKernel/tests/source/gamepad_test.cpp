@@ -283,3 +283,66 @@ TEST_CASE("a full gamepad subscription reports the lost events once") {
     task_event_group_destruct(&group);
     CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
 }
+
+// A gamepad whose fields hold several controls: a usage range of X to Rz with only 2 values (X and Y),
+// one field with two hat switches, and 4 buttons
+static const uint8_t PACKED_DESCRIPTOR[] = {
+    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,
+    0x19, 0x30, 0x29, 0x35, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02,
+    0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x02, 0x81, 0x42,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x04, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x04, 0x81, 0x02, 0x95, 0x04, 0x81, 0x03,
+    0xC0,
+};
+
+TEST_CASE("generic HID driver maps the values of a field, not its whole usage range") {
+    HidDeviceConfig config = {
+        .info = { HID_BUS_USB, 0, 0, 0 },
+        .report_descriptor = PACKED_DESCRIPTOR,
+        .report_descriptor_length = sizeof(PACKED_DESCRIPTOR),
+        .transport = &GAMEPAD_TEST_TRANSPORT_API,
+        .transport_context = nullptr,
+    };
+    Device hid = { .name = "gamepad_test_packed", .config = &config };
+    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* gamepad = find_device("gamepad_test_packed_gamepad");
+    REQUIRE(gamepad != nullptr);
+
+    GamepadInfo info = {};
+    REQUIRE_EQ(gamepad_get_info(gamepad, &info), ERROR_NONE);
+    CHECK_EQ(info.axes, bit(GAMEPAD_AXIS_LEFT_X) | bit(GAMEPAD_AXIS_LEFT_Y));
+    CHECK_EQ(info.hat_count, 1);
+
+    // The first hat (the D-pad) left, the second one up, and A
+    const uint8_t report[] = { 0xFF, 0x80, 0x06, 0x01 };
+    hid_report_input(&hid, 0, report, sizeof(report));
+    GamepadState state = {};
+    REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
+    CHECK_EQ(state.axes[GAMEPAD_AXIS_LEFT_X], 32767);
+    CHECK_EQ(state.buttons, bit(GAMEPAD_BUTTON_SOUTH) | bit(GAMEPAD_BUTTON_DPAD_LEFT));
+    CHECK_EQ(state.hats[0], GAMEPAD_HAT_UP);
+
+    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+}
+
+TEST_CASE("generic HID driver releases the controls of a gamepad that is removed") {
+    HidDeviceConfig config;
+    Device hid;
+    Device* gamepad = add_xbox(hid, config, "gamepad_test_removed");
+    REQUIRE(gamepad != nullptr);
+    send_xbox_report(hid, 0x8000, 0x0001);
+
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    GamepadEventSubscription sub {};
+    REQUIRE_EQ(gamepad_subscribe(gamepad, &sub, &group), ERROR_NONE);
+
+    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    GamepadEvent event {};
+    REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
+    CHECK_EQ(event.type, GAMEPAD_EVENT_BUTTON);
+    CHECK_EQ(event.index, GAMEPAD_BUTTON_SOUTH);
+    CHECK_FALSE(event.pressed);
+
+    CHECK_EQ(gamepad_unsubscribe(gamepad, &sub), ERROR_NONE);
+    task_event_group_destruct(&group);
+}

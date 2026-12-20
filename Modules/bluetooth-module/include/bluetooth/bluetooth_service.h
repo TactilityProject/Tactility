@@ -44,16 +44,27 @@ void bluetooth_service_for_each_paired_peer(void* context, bool (*on_peer)(const
  */
 error_t bluetooth_service_set_radio_enabled(bool enabled);
 
-/** Connects to a peer. For the central profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED. */
-void bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile);
+/**
+ * Connects to a peer. For the central profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED.
+ * @return the result of the request: an error means that no event follows
+ */
+error_t bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile);
 
-void bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile);
+/**
+ * Disconnects a peer. For the central profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED.
+ * @return the result of the request: an error means that no event follows
+ */
+error_t bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile);
 
 /** Saves whether a saved peer is connected automatically, and stops waiting for it when not. */
 void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled);
 
-/** Removes the bond with the peer and forgets the saved device. */
-void bluetooth_service_unpair(const BtAddr addr);
+/**
+ * Removes the bond with the peer and forgets the saved device.
+ * The saved device is removed on the file operations task after this returns.
+ * @retval ERROR_NONE the bond was removed and removing the saved device was queued
+ */
+error_t bluetooth_service_unpair(const BtAddr addr);
 
 #ifdef __cplusplus
 }

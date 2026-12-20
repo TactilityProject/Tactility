@@ -866,15 +866,19 @@ static void remove_paired_in_background(void* context) {
     delete job;
 }
 
-static void queue_remove_paired(const BtAddr addr) {
+static error_t queue_remove_paired(const BtAddr addr) {
     auto* job = new (::std::nothrow) RemovePairedJob {};
-    if (job != nullptr) {
-        memcpy(job->addr, addr, BT_ADDR_LEN);
+    if (job == nullptr) {
+        LOG_E(TAG, "Failed to queue removing the paired device");
+        return ERROR_OUT_OF_MEMORY;
     }
-    if (job == nullptr || file_ops_queue(remove_paired_in_background, job, nullptr) != ERROR_NONE) {
+    memcpy(job->addr, addr, BT_ADDR_LEN);
+    const error_t error = file_ops_queue(remove_paired_in_background, job, nullptr);
+    if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue removing the paired device");
         delete job;
     }
+    return error;
 }
 
 struct PairedDeviceCollection {
@@ -986,66 +990,70 @@ error_t bluetooth_service_set_radio_enabled(bool enabled) {
     return error;
 }
 
-void bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile) {
+error_t bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile) {
     if (service == nullptr) {
-        return;
+        return ERROR_INVALID_STATE;
     }
     LOG_I(TAG, "connect(profile=%d)", static_cast<int>(profile));
+    error_t error = ERROR_NOT_FOUND;
     switch (profile) {
         case BT_PROFILE_CENTRAL:
-            bluetooth_host_connect(service->device, addr);
+            error = bluetooth_host_connect(service->device, addr);
             break;
         case BT_PROFILE_HID_DEVICE:
             if (Device* hid_device = bluetooth_hid_device_get()) {
-                bluetooth_hid_device_start(hid_device, BT_HID_DEVICE_MODE_KEYBOARD);
+                error = bluetooth_hid_device_start(hid_device, BT_HID_DEVICE_MODE_KEYBOARD);
                 device_put(hid_device);
             }
             break;
         case BT_PROFILE_SPP:
             if (Device* serial = bluetooth_serial_get()) {
-                bluetooth_serial_start(serial);
+                error = bluetooth_serial_start(serial);
                 queue_save_auto_start(BT_PROFILE_SPP, true);
                 device_put(serial);
             }
             break;
         case BT_PROFILE_MIDI:
             if (Device* midi = bluetooth_midi_get()) {
-                bluetooth_midi_start(midi);
+                error = bluetooth_midi_start(midi);
                 queue_save_auto_start(BT_PROFILE_MIDI, true);
                 device_put(midi);
             }
             break;
     }
+    return error;
 }
 
-void bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile) {
+error_t bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile) {
     if (service == nullptr) {
-        return;
+        return ERROR_INVALID_STATE;
     }
     LOG_I(TAG, "disconnect(profile=%d)", static_cast<int>(profile));
+    error_t error = ERROR_NOT_FOUND;
     switch (profile) {
         case BT_PROFILE_CENTRAL:
-            bluetooth_host_disconnect(service->device, addr);
+            error = bluetooth_host_disconnect(service->device, addr);
             break;
         case BT_PROFILE_HID_DEVICE:
             if (Device* hid_device = bluetooth_hid_device_get()) {
-                bluetooth_hid_device_stop(hid_device);
+                error = bluetooth_hid_device_stop(hid_device);
                 device_put(hid_device);
             }
             break;
         case BT_PROFILE_SPP:
             if (Device* serial = bluetooth_serial_get()) {
-                bluetooth_serial_stop(serial);
+                error = bluetooth_serial_stop(serial);
                 device_put(serial);
             }
             break;
         case BT_PROFILE_MIDI:
             if (Device* midi = bluetooth_midi_get()) {
-                bluetooth_midi_stop(midi);
+                error = bluetooth_midi_stop(midi);
                 device_put(midi);
             }
             break;
     }
+    return error;
 }
 
 void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled) {
@@ -1070,17 +1078,17 @@ void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled) {
     }
 }
 
-void bluetooth_service_unpair(const BtAddr addr) {
+error_t bluetooth_service_unpair(const BtAddr addr) {
     if (service == nullptr) {
-        return;
+        return ERROR_INVALID_STATE;
     }
     const error_t error = bluetooth_unpair(service->device, addr);
     // The saved peer stays while its bond does, so the bond can't be trusted unseen
     if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
         LOG_W(TAG, "unpair failed: %s", error_to_string(error));
-        return;
+        return error;
     }
-    queue_remove_paired(addr);
+    return queue_remove_paired(addr);
 }
 
 }

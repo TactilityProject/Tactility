@@ -281,6 +281,26 @@ static bool is_central_state(const BtEvent& event, const BtAddr addr) {
         memcmp(event.profile_state.addr, addr, BT_ADDR_LEN) == 0;
 }
 
+static bool is_connected(const BtAddr addr) {
+    struct Query {
+        const uint8_t* addr;
+        bool connected;
+    } query = { addr, false };
+    auto on_peer = [](const BluetoothPeer* peer, void* context) -> bool {
+        auto* q = static_cast<Query*>(context);
+        if (memcmp(peer->addr, q->addr, BT_ADDR_LEN) == 0 && peer->connected) {
+            q->connected = true;
+            return false;
+        }
+        return true;
+    };
+    bluetooth_service_for_each_paired_peer(&query, on_peer);
+    if (!query.connected) {
+        bluetooth_service_for_each_scan_result(&query, on_peer);
+    }
+    return query.connected;
+}
+
 static int command_connect(Device* device, int argc, char* argv[]) {
     BtAddr addr;
     if (!parse_addr_argument(argc, argv, addr) || !is_radio_on(device)) {
@@ -294,7 +314,11 @@ static int command_connect(Device* device, int argc, char* argv[]) {
     }
 
     printf("Connecting to %s...\n", argv[2]);
-    bluetooth_service_connect(addr, BT_PROFILE_CENTRAL);
+    error = bluetooth_service_connect(addr, BT_PROFILE_CENTRAL);
+    if (error != ERROR_NONE) {
+        event_wait_end(device, &wait);
+        return report_error("connect", error);
+    }
     bool connected = false;
     error = event_wait_for(&wait, CONNECT_TIMEOUT, [&addr, &connected](const BtEvent& event) {
         if (!is_central_state(event, addr)) {
@@ -328,7 +352,17 @@ static int command_disconnect(Device* device, int argc, char* argv[]) {
         return report_error("disconnect", error);
     }
 
-    bluetooth_service_disconnect(addr, BT_PROFILE_CENTRAL);
+    // A peer that isn't connected publishes no event
+    if (!is_connected(addr)) {
+        event_wait_end(device, &wait);
+        printf("%s is not connected\n", argv[2]);
+        return 0;
+    }
+    error = bluetooth_service_disconnect(addr, BT_PROFILE_CENTRAL);
+    if (error != ERROR_NONE) {
+        event_wait_end(device, &wait);
+        return report_error("disconnect", error);
+    }
     error = event_wait_for(&wait, DISCONNECT_TIMEOUT, [&addr](const BtEvent& event) {
         return is_central_state(event, addr) && event.profile_state.state == BT_PROFILE_STATE_IDLE;
     });
@@ -350,7 +384,10 @@ static int command_forget(int argc, char* argv[]) {
         printf("bt: %s is not paired\n", argv[2]);
         return 1;
     }
-    bluetooth_service_unpair(addr);
+    const error_t error = bluetooth_service_unpair(addr);
+    if (error != ERROR_NONE) {
+        return report_error("forget", error);
+    }
     printf("Removed %s\n", argv[2]);
     return 0;
 }

@@ -22,33 +22,26 @@
 #define TAG "sdl_gamepad"
 
 // The SDL main thread isn't a FreeRTOS task, so it can't use kernel mutexes or devices.
-// It queues the controller events, and a kernel thread applies them to the gamepad devices.
+// It keeps the state of each controller in a slot, and a kernel thread applies the slots to the gamepad devices.
 
 namespace {
 
 constexpr size_t NAME_SIZE = 16;
 constexpr size_t CONTROLLER_NAME_SIZE = 48;
 constexpr size_t MAX_CONTROLLERS = 8;
-// Enough for the axis motion of all controllers between two runs of the kernel thread
-constexpr size_t MAX_QUEUED_EVENTS = 256;
+constexpr size_t MAX_RUMBLE_REQUESTS = 16;
 constexpr uint32_t THREAD_INTERVAL_MS = 4;
 constexpr size_t THREAD_STACK_SIZE = 4096;
 
-enum class RawEventType : uint8_t {
-    Added,
-    Removed,
-    Button,
-    Axis,
-};
-
-struct RawEvent {
-    RawEventType type;
-    SDL_JoystickID id;
-    uint8_t index;
-    int16_t value;
-    GamepadInfo info;
-    bool rumble;
-    char name[CONTROLLER_NAME_SIZE];
+struct Slot {
+    // -1 when no controller is open in the slot
+    SDL_JoystickID id = -1;
+    GamepadInfo info = {};
+    bool rumble = false;
+    char name[CONTROLLER_NAME_SIZE] = {};
+    GamepadState state = {};
+    // The buttons that were pressed since the kernel thread last read the slot, so it also sees short presses
+    uint32_t pressed = 0;
 };
 
 struct RumbleRequest {
@@ -61,9 +54,8 @@ struct RumbleRequest {
 // Shared by the SDL main thread and the kernel thread, guarded by mutex
 struct Bridge {
     std::mutex mutex;
-    tt::std::vector<RawEvent> events;
+    Slot slots[MAX_CONTROLLERS];
     tt::std::vector<RumbleRequest> rumble_requests;
-    bool dropped_events = false;
 };
 
 Bridge& bridge() {
@@ -73,13 +65,9 @@ Bridge& bridge() {
 }
 
 std::atomic<bool> enabled {false};
-// Counts the starts of the host, so the SDL main thread reports the open controllers to each one
-std::atomic<uint32_t> host_generation {0};
 
 // Only used on the SDL main thread
 bool subsystem_open = false;
-// The host generation that the open controllers were reported to
-uint32_t reported_generation = 0;
 SDL_GameController* controllers[MAX_CONTROLLERS] = {};
 
 struct SdlGamepad {
@@ -97,7 +85,8 @@ struct Host {
     Device* device = nullptr;
     Thread* thread = nullptr;
     std::atomic<bool> running {false};
-    tt::std::vector<SdlGamepad*> gamepads;
+    // The gamepad of each slot
+    SdlGamepad* gamepads[MAX_CONTROLLERS] = {};
     // Disconnected gamepads that still have references, removed once they are released
     tt::std::vector<SdlGamepad*> removing;
     uint32_t next_index = 0;
@@ -105,22 +94,17 @@ struct Host {
 
 Host* host = nullptr;
 
-void queue_event(const RawEvent& event) {
-    if (!enabled.load()) {
-        return;
-    }
-    auto& shared = bridge();
-    std::lock_guard<std::mutex> lock(shared.mutex);
-    if (shared.events.size() >= MAX_QUEUED_EVENTS) {
-        shared.dropped_events = true;
-        return;
-    }
-    shared.events.push_back(event);
-}
-
 // region SDL main thread
 
-void report_controller(SDL_GameController* controller);
+/** @return the slot of the controller, or nullptr. The caller holds the bridge mutex. */
+Slot* find_slot(Bridge& shared, SDL_JoystickID id) {
+    for (auto& slot : shared.slots) {
+        if (slot.id == id) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
 
 SDL_GameController* find_controller(SDL_JoystickID id) {
     for (auto* controller : controllers) {
@@ -135,73 +119,87 @@ void open_controller(int joystick_index) {
     if (!SDL_IsGameController(joystick_index)) {
         return;
     }
-    SDL_GameController** slot = nullptr;
-    for (auto& controller : controllers) {
-        if (controller == nullptr) {
-            slot = &controller;
-            break;
-        }
+    size_t index = 0;
+    while (index < MAX_CONTROLLERS && controllers[index] != nullptr) {
+        index++;
     }
-    if (slot == nullptr) {
+    if (index == MAX_CONTROLLERS) {
         return;
     }
     SDL_GameController* controller = SDL_GameControllerOpen(joystick_index);
     if (controller == nullptr) {
         return;
     }
-    *slot = controller;
-    report_controller(controller);
-}
+    controllers[index] = controller;
 
-void report_controller(SDL_GameController* controller) {
     // SDL's button and axis order is the one of GamepadButton and GamepadAxis
     static_assert(SDL_CONTROLLER_BUTTON_MAX <= GAMEPAD_BUTTON_MAX);
     static_assert(SDL_CONTROLLER_AXIS_MAX <= GAMEPAD_AXIS_MAX);
-    RawEvent event = {};
-    event.type = RawEventType::Added;
-    event.id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller));
+    Slot slot;
+    slot.id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller));
     for (int button = 0; button < SDL_CONTROLLER_BUTTON_MAX; button++) {
-        if (SDL_GameControllerHasButton(controller, static_cast<SDL_GameControllerButton>(button))) {
-            event.info.buttons |= 1UL << button;
+        const auto sdl_button = static_cast<SDL_GameControllerButton>(button);
+        if (SDL_GameControllerHasButton(controller, sdl_button)) {
+            slot.info.buttons |= 1UL << button;
+        }
+        if (SDL_GameControllerGetButton(controller, sdl_button) != 0) {
+            slot.state.buttons |= 1UL << button;
         }
     }
     for (int axis = 0; axis < SDL_CONTROLLER_AXIS_MAX; axis++) {
-        if (SDL_GameControllerHasAxis(controller, static_cast<SDL_GameControllerAxis>(axis))) {
-            event.info.axes |= 1U << axis;
+        const auto sdl_axis = static_cast<SDL_GameControllerAxis>(axis);
+        if (SDL_GameControllerHasAxis(controller, sdl_axis)) {
+            slot.info.axes |= 1U << axis;
+            slot.state.axes[axis] = SDL_GameControllerGetAxis(controller, sdl_axis);
         }
     }
-    event.rumble = SDL_GameControllerHasRumble(controller);
+    slot.rumble = SDL_GameControllerHasRumble(controller);
     const char* name = SDL_GameControllerName(controller);
-    snprintf(event.name, sizeof(event.name), "%s", name != nullptr ? name : "unknown");
-    queue_event(event);
+    snprintf(slot.name, sizeof(slot.name), "%s", name != nullptr ? name : "unknown");
+
+    auto& shared = bridge();
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.slots[index] = slot;
 }
 
 void close_controller(SDL_JoystickID id) {
-    for (auto& controller : controllers) {
+    for (size_t index = 0; index < MAX_CONTROLLERS; index++) {
+        auto*& controller = controllers[index];
         if (controller != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller)) == id) {
             SDL_GameControllerClose(controller);
             controller = nullptr;
-            RawEvent event = {};
-            event.type = RawEventType::Removed;
-            event.id = id;
-            queue_event(event);
+            auto& shared = bridge();
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.slots[index] = Slot {};
             return;
         }
+    }
+}
+
+void set_button(SDL_JoystickID id, uint8_t button, bool pressed) {
+    auto& shared = bridge();
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (Slot* slot = find_slot(shared, id)) {
+        if (pressed) {
+            slot->state.buttons |= 1UL << button;
+            slot->pressed |= 1UL << button;
+        } else {
+            slot->state.buttons &= ~(1UL << button);
+        }
+    }
+}
+
+void set_axis(SDL_JoystickID id, uint8_t axis, int16_t value) {
+    auto& shared = bridge();
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (Slot* slot = find_slot(shared, id)) {
+        slot->state.axes[axis] = value;
     }
 }
 
 // endregion
 
 // region Kernel thread
-
-SdlGamepad* find_gamepad(SDL_JoystickID id) {
-    for (auto* gamepad : host->gamepads) {
-        if (gamepad->id == id) {
-            return gamepad;
-        }
-    }
-    return nullptr;
-}
 
 void delete_gamepad(SdlGamepad* gamepad) {
     mutex_destruct(&gamepad->mutex);
@@ -222,18 +220,30 @@ bool try_remove_device(SdlGamepad* gamepad) {
     return device_destruct(&gamepad->device) == ERROR_NONE;
 }
 
+void retry_removals() {
+    std::erase_if(host->removing, [](SdlGamepad* gamepad) {
+        if (!try_remove_device(gamepad)) {
+            return false;
+        }
+        delete_gamepad(gamepad);
+        return true;
+    });
+}
+
 extern "C" Driver sdl_gamepad_driver;
 
-void add_gamepad(const RawEvent& event) {
+SdlGamepad* add_gamepad(const Slot& slot) {
     auto* gamepad = tt::newObject<SdlGamepad>();
     if (gamepad == nullptr) {
         LOG_E(TAG, "Out of memory");
-        return;
+        return nullptr;
     }
     mutex_construct(&gamepad->mutex);
-    gamepad->id = event.id;
-    gamepad->info = event.info;
-    gamepad->rumble = event.rumble;
+    gamepad->id = slot.id;
+    gamepad->info = slot.info;
+    gamepad->rumble = slot.rumble;
+    // Controls that are held when it connects are held from the start
+    gamepad->state = slot.state;
     snprintf(gamepad->name, sizeof(gamepad->name), "gamepad%lu", static_cast<unsigned long>(host->next_index++));
     gamepad->device.name = gamepad->name;
 
@@ -256,10 +266,10 @@ void add_gamepad(const RawEvent& event) {
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to add %s: %s", gamepad->name, error_to_string(error));
         delete_gamepad(gamepad);
-        return;
+        return nullptr;
     }
-    host->gamepads.push_back(gamepad);
-    LOG_I(TAG, "%s connected as %s", event.name, gamepad->name);
+    LOG_I(TAG, "%s connected as %s", slot.name, gamepad->name);
+    return gamepad;
 }
 
 void remove_gamepad(SdlGamepad* gamepad) {
@@ -271,7 +281,6 @@ void remove_gamepad(SdlGamepad* gamepad) {
     const GamepadState released = {};
     gamepad_publish(&gamepad->device, &previous, &released);
 
-    std::erase(host->gamepads, gamepad);
     LOG_I(TAG, "%s disconnected", gamepad->name);
     if (try_remove_device(gamepad)) {
         delete_gamepad(gamepad);
@@ -280,61 +289,53 @@ void remove_gamepad(SdlGamepad* gamepad) {
     }
 }
 
-void apply_event(const RawEvent& event) {
-    if (event.type == RawEventType::Added) {
-        add_gamepad(event);
-        return;
-    }
-    SdlGamepad* gamepad = find_gamepad(event.id);
-    if (gamepad == nullptr) {
-        return;
-    }
-    if (event.type == RawEventType::Removed) {
-        remove_gamepad(gamepad);
-        return;
-    }
-
+void publish_state(SdlGamepad* gamepad, const GamepadState& next) {
     mutex_lock(&gamepad->mutex);
     const GamepadState previous = gamepad->state;
-    if (event.type == RawEventType::Button) {
-        if (event.value != 0) {
-            gamepad->state.buttons |= 1UL << event.index;
-        } else {
-            gamepad->state.buttons &= ~(1UL << event.index);
-        }
-    } else {
-        gamepad->state.axes[event.index] = event.value;
-    }
-    const GamepadState current = gamepad->state;
+    gamepad->state = next;
     mutex_unlock(&gamepad->mutex);
-    gamepad_publish(&gamepad->device, &previous, &current);
+    gamepad_publish(&gamepad->device, &previous, &next);
+}
+
+void apply_slots() {
+    Slot slots[MAX_CONTROLLERS];
+    {
+        auto& shared = bridge();
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        for (size_t i = 0; i < MAX_CONTROLLERS; i++) {
+            slots[i] = shared.slots[i];
+            shared.slots[i].pressed = 0;
+        }
+    }
+    for (size_t i = 0; i < MAX_CONTROLLERS; i++) {
+        const Slot& slot = slots[i];
+        SdlGamepad*& gamepad = host->gamepads[i];
+        if (gamepad != nullptr && gamepad->id != slot.id) {
+            remove_gamepad(gamepad);
+            gamepad = nullptr;
+        }
+        if (slot.id < 0) {
+            continue;
+        }
+        if (gamepad == nullptr) {
+            gamepad = add_gamepad(slot);
+            continue;
+        }
+        // A button that was pressed and released again since the last run is published as a press first
+        const uint32_t short_presses = slot.pressed & ~slot.state.buttons;
+        if (short_presses != 0) {
+            GamepadState pressed = slot.state;
+            pressed.buttons |= short_presses;
+            publish_state(gamepad, pressed);
+        }
+        publish_state(gamepad, slot.state);
+    }
 }
 
 int32_t thread_main(void* /*context*/) {
-    tt::std::vector<RawEvent> events;
     while (host->running.load()) {
-        bool dropped;
-        {
-            auto& shared = bridge();
-            std::lock_guard<std::mutex> lock(shared.mutex);
-            events.swap(shared.events);
-            dropped = shared.dropped_events;
-            shared.dropped_events = false;
-        }
-        if (dropped) {
-            LOG_W(TAG, "Controller events were dropped");
-        }
-        for (const auto& event : events) {
-            apply_event(event);
-        }
-        events.clear();
-        std::erase_if(host->removing, [](SdlGamepad* gamepad) {
-            if (!try_remove_device(gamepad)) {
-                return false;
-            }
-            delete_gamepad(gamepad);
-            return true;
-        });
+        apply_slots();
+        retry_removals();
         delay_millis(THREAD_INTERVAL_MS);
     }
     return 0;
@@ -368,6 +369,9 @@ error_t set_rumble(Device* device, uint16_t low_frequency, uint16_t high_frequen
     }
     auto& shared = bridge();
     std::lock_guard<std::mutex> lock(shared.mutex);
+    if (shared.rumble_requests.size() >= MAX_RUMBLE_REQUESTS) {
+        return ERROR_RESOURCE;
+    }
     shared.rumble_requests.push_back({ gamepad->id, low_frequency, high_frequency, duration_ms });
     return ERROR_NONE;
 }
@@ -390,10 +394,9 @@ error_t start_host(Device* device) {
     host->device = device;
     host->running = true;
     {
-        // Events of a host that ran before
+        // Requests for a host that ran before
         auto& shared = bridge();
         std::lock_guard<std::mutex> lock(shared.mutex);
-        shared.events.clear();
         shared.rumble_requests.clear();
     }
     host->thread = thread_alloc_full("sdl_gamepad", THREAD_STACK_SIZE, thread_main, nullptr, tskNO_AFFINITY);
@@ -405,19 +408,26 @@ error_t start_host(Device* device) {
         host = nullptr;
         return ERROR_RESOURCE;
     }
-    host_generation++;
     enabled = true;
     return ERROR_NONE;
 }
 
+// Called again after ERROR_RESOURCE_BUSY, once the references are released
 error_t stop_host(Device* /*device*/) {
     enabled = false;
-    host->running = false;
-    thread_join(host->thread, portMAX_DELAY, pdMS_TO_TICKS(THREAD_INTERVAL_MS));
-    thread_free(host->thread);
-    while (!host->gamepads.empty()) {
-        remove_gamepad(host->gamepads.back());
+    if (host->thread != nullptr) {
+        host->running = false;
+        thread_join(host->thread, portMAX_DELAY, pdMS_TO_TICKS(THREAD_INTERVAL_MS));
+        thread_free(host->thread);
+        host->thread = nullptr;
     }
+    for (auto*& gamepad : host->gamepads) {
+        if (gamepad != nullptr) {
+            remove_gamepad(gamepad);
+            gamepad = nullptr;
+        }
+    }
+    retry_removals();
     if (!host->removing.empty()) {
         LOG_E(TAG, "Gamepads are still in use");
         return ERROR_RESOURCE_BUSY;
@@ -445,17 +455,6 @@ void sdl_gamepad_pump() {
         if (!subsystem_open) {
             return;
         }
-        reported_generation = host_generation.load();
-    }
-    // The controllers stay open while the host is stopped
-    const uint32_t generation = host_generation.load();
-    if (reported_generation != generation) {
-        for (auto* controller : controllers) {
-            if (controller != nullptr) {
-                report_controller(controller);
-            }
-        }
-        reported_generation = generation;
     }
     tt::std::vector<RumbleRequest> requests;
     {
@@ -481,22 +480,12 @@ void sdl_gamepad_handle_event(const SDL_Event* event) {
         case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP:
             if (event->cbutton.button < SDL_CONTROLLER_BUTTON_MAX) {
-                RawEvent raw = {};
-                raw.type = RawEventType::Button;
-                raw.id = event->cbutton.which;
-                raw.index = event->cbutton.button;
-                raw.value = event->cbutton.state == SDL_PRESSED ? 1 : 0;
-                queue_event(raw);
+                set_button(event->cbutton.which, event->cbutton.button, event->cbutton.state == SDL_PRESSED);
             }
             break;
         case SDL_CONTROLLERAXISMOTION:
             if (event->caxis.axis < SDL_CONTROLLER_AXIS_MAX) {
-                RawEvent raw = {};
-                raw.type = RawEventType::Axis;
-                raw.id = event->caxis.which;
-                raw.index = event->caxis.axis;
-                raw.value = event->caxis.value;
-                queue_event(raw);
+                set_axis(event->caxis.which, event->caxis.axis, event->caxis.value);
             }
             break;
         default:

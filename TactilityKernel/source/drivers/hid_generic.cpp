@@ -11,9 +11,11 @@
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #define TAG "hid_generic"
 
@@ -100,8 +102,13 @@ struct GenericHid {
     int8_t gamepad_desktop_axes[HID_USAGE_GENERIC_DESKTOP_DIAL - HID_USAGE_GENERIC_DESKTOP_X + 1] = {};
     int8_t gamepad_accelerator_axis = -1;
     int8_t gamepad_brake_axis = -1;
-    // The hat of each hat switch field, GAMEPAD_CONTROL_DPAD for the main D-pad, or -1
-    int8_t gamepad_hats[MAX_FIELDS] = {};
+    // The hat switches: the field, the value of the field that holds the hat, and GAMEPAD_CONTROL_DPAD or the hat
+    struct {
+        uint16_t field;
+        uint16_t element;
+        int8_t control;
+    } gamepad_hats[GAMEPAD_HAT_MAX + 1] = {};
+    size_t gamepad_hat_count = 0;
 
     uint16_t consumer_usages[MAX_CONSUMER_USAGES] = {};
     uint8_t consumer_report_ids[MAX_CONSUMER_USAGES] = {};
@@ -501,7 +508,15 @@ GamepadButton dpad_button(uint16_t usage) {
 bool has_usage(const GenericHid& context, uint16_t page, uint16_t usage) {
     for (size_t i = 0; i < context.field_count; i++) {
         const auto& field = context.fields[i];
-        if (is_gamepad_field(field) && field.usage_page == page && field.usage_min <= usage && field.usage_max >= usage) {
+        if (!is_gamepad_field(field) || field.usage_page != page || field.count == 0) {
+            continue;
+        }
+        // A variable field only holds the usages of its values, an array field can report any usage of its range
+        uint32_t last = field.usage_max;
+        if ((field.flags & HID_FIELD_FLAG_VARIABLE) != 0) {
+            last = std::min<uint32_t>(last, static_cast<uint32_t>(field.usage_min) + field.count - 1);
+        }
+        if (field.usage_min <= usage && last >= usage) {
             return true;
         }
     }
@@ -580,17 +595,27 @@ void build_gamepad_layout(GenericHid& context) {
     for (uint16_t usage = HID_USAGE_GENERIC_DESKTOP_DPAD_UP; usage <= HID_USAGE_GENERIC_DESKTOP_DPAD_LEFT; usage++) {
         has_dpad |= has_usage(context, HID_PAGE_GENERIC_DESKTOP, usage);
     }
+    context.gamepad_hat_count = 0;
     for (size_t i = 0; i < context.field_count; i++) {
         const auto& field = context.fields[i];
-        context.gamepad_hats[i] = GAMEPAD_CONTROL_NONE;
-        if (!is_gamepad_field(field) || field.usage_page != HID_PAGE_GENERIC_DESKTOP || field.usage_min != HID_USAGE_GENERIC_DESKTOP_HAT_SWITCH) {
+        if (!is_gamepad_field(field) || field.usage_page != HID_PAGE_GENERIC_DESKTOP || (field.flags & HID_FIELD_FLAG_VARIABLE) == 0) {
             continue;
         }
-        if (!has_dpad) {
-            context.gamepad_hats[i] = GAMEPAD_CONTROL_DPAD;
-            has_dpad = true;
-        } else if (info.hat_count < GAMEPAD_HAT_MAX) {
-            context.gamepad_hats[i] = static_cast<int8_t>(info.hat_count++);
+        // One field can hold several hats
+        for (uint16_t k = 0; k < field.count && context.gamepad_hat_count < std::size(context.gamepad_hats); k++) {
+            if (hid_field_get_usage(&field, k, 0) != HID_USAGE_GENERIC_DESKTOP_HAT_SWITCH) {
+                continue;
+            }
+            int8_t control;
+            if (!has_dpad) {
+                control = GAMEPAD_CONTROL_DPAD;
+                has_dpad = true;
+            } else if (info.hat_count < GAMEPAD_HAT_MAX) {
+                control = static_cast<int8_t>(info.hat_count++);
+            } else {
+                break;
+            }
+            context.gamepad_hats[context.gamepad_hat_count++] = { static_cast<uint16_t>(i), k, control };
         }
     }
     if (has_dpad) {
@@ -697,19 +722,22 @@ void handle_gamepad_report(GenericHid& context, uint8_t report_id, const uint8_t
         if (!variable) {
             continue;
         }
-        if (context.gamepad_hats[i] != GAMEPAD_CONTROL_NONE) {
-            const uint8_t direction = hat_direction(field, hid_field_get_value(&field, data, length, 0));
-            if (context.gamepad_hats[i] == GAMEPAD_CONTROL_DPAD) {
+        for (size_t h = 0; h < context.gamepad_hat_count; h++) {
+            const auto& hat = context.gamepad_hats[h];
+            if (hat.field != i) {
+                continue;
+            }
+            const uint8_t direction = hat_direction(field, hid_field_get_value(&field, data, length, hat.element));
+            if (hat.control == GAMEPAD_CONTROL_DPAD) {
                 owned_buttons |= DPAD_BUTTONS;
                 pressed |= (direction & GAMEPAD_HAT_UP) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_UP : 0;
                 pressed |= (direction & GAMEPAD_HAT_DOWN) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_DOWN : 0;
                 pressed |= (direction & GAMEPAD_HAT_LEFT) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_LEFT : 0;
                 pressed |= (direction & GAMEPAD_HAT_RIGHT) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_RIGHT : 0;
             } else {
-                owned_hats |= 1U << context.gamepad_hats[i];
-                hats[context.gamepad_hats[i]] = direction;
+                owned_hats |= 1U << hat.control;
+                hats[hat.control] = direction;
             }
-            continue;
         }
         for (uint16_t k = 0; k < field.count; k++) {
             const int32_t value = hid_field_get_value(&field, data, length, k);
@@ -1004,6 +1032,15 @@ static error_t stop_device(Device* device) {
     const bool had_keyboard = context->keyboard_added;
     const bool had_mouse = context->mouse_added;
     const bool had_gamepad = context->gamepad_added;
+    // Controls held while the gamepad goes away would stay pressed. A gamepad that stays gets its state from the next report.
+    if (had_gamepad) {
+        mutex_lock(&context->gamepad_mutex);
+        const GamepadState previous = context->gamepad_state;
+        context->gamepad_state = GamepadState {};
+        const GamepadState released = context->gamepad_state;
+        mutex_unlock(&context->gamepad_mutex);
+        gamepad_publish(&context->gamepad, &previous, &released);
+    }
     const error_t keyboard_error = remove_child(context->keyboard, context->keyboard_added);
     const error_t mouse_error = remove_child(context->mouse, context->mouse_added);
     const error_t gamepad_error = remove_child(context->gamepad, context->gamepad_added);
