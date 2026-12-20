@@ -383,6 +383,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(HID_DEVICE_TYPE),
     // drivers/keyboard
     DEFINE_MODULE_SYMBOL(keyboard_read_key),
+    DEFINE_MODULE_SYMBOL(keyboard_subscribe),
+    DEFINE_MODULE_SYMBOL(keyboard_unsubscribe),
+    DEFINE_MODULE_SYMBOL(keyboard_poll),
     DEFINE_MODULE_SYMBOL(KEYBOARD_TYPE),
     // drivers/led_strip
     DEFINE_MODULE_SYMBOL(led_strip_set_single_led_color),
