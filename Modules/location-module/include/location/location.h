@@ -89,7 +89,7 @@ error_t location_set_precision(enum LocationPrecision precision);
 enum LocationPrecision location_get_precision(void);
 
 /**
- * Get the current fix. Without subscriptions, this is the last known fix.
+ * Get the current fix, as precise as location_get_precision() allows. Without subscriptions, this is the last known fix.
  * @param[out] location the fix
  * @retval ERROR_NOT_FOUND when no fix was reported since the service started, or location services are disabled
  */
@@ -108,6 +108,8 @@ struct LocationSubscription {
 
     struct {
         char description[LOCATION_SUBSCRIBER_DESCRIPTION_MAX_LENGTH + 1];
+        /** An enum LocationPrecision. It fits in the padding after description, so the size of the struct stays the same. */
+        uint8_t precision;
         struct TaskEventGroup* event_group;
         struct LocationSubscription* next;
     } internal;
@@ -116,22 +118,41 @@ struct LocationSubscription {
 /**
  * Subscribing starts the providers when location services are enabled. They stop when the last subscription is removed.
  * Providers start and stop in the background: subscribing and unsubscribing don't wait for them.
+ * Subscribers that don't need a precise position (e.g. for a weather forecast) should ask for LOCATION_PRECISION_APPROXIMATE.
+ * The user's choice of location_set_precision() still applies: a precise subscription gets approximate fixes when it's LOCATION_PRECISION_APPROXIMATE.
+ * Read the fix with location_subscription_get().
  * @param[in,out] sub subscription to register, must stay alive until unsubscribed
  * @param[in] event_group caller-owned group to wait on, must outlive @a sub
  * @param[in] description what the subscriber is, shown to the user. Truncated to LOCATION_SUBSCRIBER_DESCRIPTION_MAX_LENGTH bytes, at a UTF-8 character boundary.
+ * @param[in] precision the most precise fixes that the subscriber needs
  * @retval ERROR_RESOURCE @a event_group has no free bits left
  * @retval ERROR_INVALID_STATE @a sub is already registered
  */
+error_t location_subscribe_with_precision(struct LocationSubscription* sub, struct TaskEventGroup* event_group, const char* description, enum LocationPrecision precision);
+
+/**
+ * Same as location_subscribe_with_precision() with LOCATION_PRECISION_PRECISE.
+ * @deprecated Use location_subscribe_with_precision(), with LOCATION_PRECISION_APPROXIMATE when a precise position isn't needed
+ */
+__attribute__((deprecated("Use location_subscribe_with_precision()")))
 error_t location_subscribe(struct LocationSubscription* sub, struct TaskEventGroup* event_group, const char* description);
+
+/**
+ * Get the current fix with the precision of @a sub, like location_get().
+ * @param[in] sub a registered subscription
+ * @param[out] location the fix
+ * @retval ERROR_NOT_FOUND when there is no fix, see location_get()
+ */
+error_t location_subscription_get(const struct LocationSubscription* sub, struct Location* location);
 
 /** @retval ERROR_NOT_FOUND when @a sub is not registered */
 error_t location_unsubscribe(struct LocationSubscription* sub);
 
 /**
- * Calls @a callback for each subscription, in subscription order.
- * The service lock is held during the callback, so it must only copy the description.
+ * Calls @a callback for each subscription, in subscription order, with the precision that the subscription asked for.
+ * The service lock is held during the callback, so it must only copy the description and precision.
  */
-void location_for_each_subscriber(void* context, void (*callback)(const char* description, void* context));
+void location_for_each_subscriber(void* context, void (*callback)(const char* description, enum LocationPrecision precision, void* context));
 
 /** @return true when location services are enabled and there is at least one subscription */
 bool location_is_in_use(void);
