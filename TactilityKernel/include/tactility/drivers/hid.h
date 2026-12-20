@@ -181,6 +181,7 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
 #define HID_FIELD_FLAG_SIGNED   (1U << 2)
 
 #define HID_PAGE_GENERIC_DESKTOP 0x01
+#define HID_PAGE_SIMULATION      0x02
 #define HID_PAGE_KEYBOARD        0x07
 #define HID_PAGE_LED             0x08
 #define HID_PAGE_BUTTON          0x09
@@ -192,9 +193,24 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
 #define HID_USAGE_GENERIC_DESKTOP_GAMEPAD  0x05
 #define HID_USAGE_GENERIC_DESKTOP_KEYBOARD 0x06
 #define HID_USAGE_GENERIC_DESKTOP_KEYPAD   0x07
+#define HID_USAGE_GENERIC_DESKTOP_MULTI_AXIS_CONTROLLER 0x08
 #define HID_USAGE_GENERIC_DESKTOP_X        0x30
 #define HID_USAGE_GENERIC_DESKTOP_Y        0x31
+#define HID_USAGE_GENERIC_DESKTOP_Z        0x32
+#define HID_USAGE_GENERIC_DESKTOP_RX       0x33
+#define HID_USAGE_GENERIC_DESKTOP_RY       0x34
+#define HID_USAGE_GENERIC_DESKTOP_RZ       0x35
+#define HID_USAGE_GENERIC_DESKTOP_SLIDER   0x36
+#define HID_USAGE_GENERIC_DESKTOP_DIAL     0x37
 #define HID_USAGE_GENERIC_DESKTOP_WHEEL    0x38
+#define HID_USAGE_GENERIC_DESKTOP_HAT_SWITCH  0x39
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_UP     0x90
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_DOWN   0x91
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_RIGHT  0x92
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_LEFT   0x93
+
+#define HID_USAGE_SIMULATION_ACCELERATOR 0xC4
+#define HID_USAGE_SIMULATION_BRAKE       0xC5
 
 /** Combines a usage page and a usage into one value, as in HidField::application */
 #define HID_USAGE_ID(page, usage) (((uint32_t)(page) << 16) | (uint32_t)(usage))

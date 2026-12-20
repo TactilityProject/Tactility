@@ -46,6 +46,7 @@ static Device backlight_device {};
 static Device audio_device {};
 static Device touch_device {};
 static Device keyboard_device {};
+static Device gamepads_device {};
 static Device power_device {};
 static Device power_supply_device {};
 
@@ -167,6 +168,7 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
         }
         construct_add_start(&touch_device, device, "touch0", nullptr, "tactility,sdl-touch");
         construct_add_start(&keyboard_device, device, "keyboard0", nullptr, "tactility,sdl-keyboard");
+        construct_add_start(&gamepads_device, device, "gamepads0", nullptr, "tactility,sdl-gamepads");
     }
     // SDL plays audio without a desktop too
     construct_add_start(&audio_device, device, "audio0", nullptr, "tactility,sdl-audio");

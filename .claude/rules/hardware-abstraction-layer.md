@@ -35,6 +35,10 @@ They use the `usb_host_*` functions for transfers, never the USB functions of th
 A driver that is added while its device is connected is bound to it automatically, unless the function has a driver already (then after the device connects again): a transport calls `usb_host_device_rescan()` for its devices when `driver_get_add_count()` changed.
 Class backends of `esp32_usbhost` call `esp32_usbhost_owns_interface()` or `esp32_usbhost_owns_class()` before they open a device or claim an interface, and skip it when the bus has a driver for it (ADR 0037).
 
+Game controllers are `GAMEPAD_TYPE` devices (`<tactility/drivers/gamepad.h>`) with a standard layout: buttons by position (`GAMEPAD_BUTTON_SOUTH` is A on Xbox), the main D-pad as buttons, sticks -32768 to 32767 and triggers 0 to 32767, scaled by the driver. Other controls are extra buttons, extra axes and hats.
+Drivers call `gamepad_publish()` with the previous and the new state after every change, and publish a released state before they remove the device. Apps read `gamepad_get_state()` or subscribe with `gamepad_subscribe()`.
+A driver for a HID controller binds by `hid,vvvv:pppp` and creates its own gamepad device. The generic HID driver maps standard HID gamepads (ADR 0038).
+
 Modules with drivers can be stored in:
 - TactilityKernel
 - A subproject in `Platforms` folder

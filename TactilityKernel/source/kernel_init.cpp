@@ -27,6 +27,7 @@ extern Driver rgb_led_pwm_driver;
 extern Driver hid_generic_driver;
 extern Driver hid_generic_keyboard_driver;
 extern Driver hid_generic_mouse_driver;
+extern Driver hid_generic_gamepad_driver;
 extern Driver hid_over_gatt_driver;
 extern Driver ble_battery_driver;
 extern Driver ble_battery_power_supply_driver;
@@ -55,6 +56,7 @@ static Driver* const KERNEL_DRIVERS[] = {
     &hid_generic_driver,
     &hid_generic_keyboard_driver,
     &hid_generic_mouse_driver,
+    &hid_generic_gamepad_driver,
     &hid_over_gatt_driver,
     &ble_battery_driver,
     &ble_battery_power_supply_driver,

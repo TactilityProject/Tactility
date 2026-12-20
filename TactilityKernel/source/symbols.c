@@ -44,6 +44,7 @@
 #include <tactility/drivers/sleep_controller.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/drivers/vibration.h>
+#include <tactility/drivers/gamepad.h>
 #include <tactility/drivers/mouse.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/drivers/trackball.h>
@@ -383,6 +384,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(HID_DEVICE_TYPE),
     // drivers/keyboard
     DEFINE_MODULE_SYMBOL(keyboard_read_key),
+    DEFINE_MODULE_SYMBOL(keyboard_subscribe),
+    DEFINE_MODULE_SYMBOL(keyboard_unsubscribe),
+    DEFINE_MODULE_SYMBOL(keyboard_poll),
     DEFINE_MODULE_SYMBOL(KEYBOARD_TYPE),
     // drivers/led_strip
     DEFINE_MODULE_SYMBOL(led_strip_set_single_led_color),
@@ -460,6 +464,15 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // drivers/sleep_controller
     DEFINE_MODULE_SYMBOL(sleep_controller_deep_sleep),
     DEFINE_MODULE_SYMBOL(SLEEP_CONTROLLER_TYPE),
+    // drivers/gamepad
+    DEFINE_MODULE_SYMBOL(gamepad_get_info),
+    DEFINE_MODULE_SYMBOL(gamepad_get_state),
+    DEFINE_MODULE_SYMBOL(gamepad_set_rumble),
+    DEFINE_MODULE_SYMBOL(gamepad_subscribe),
+    DEFINE_MODULE_SYMBOL(gamepad_unsubscribe),
+    DEFINE_MODULE_SYMBOL(gamepad_poll),
+    DEFINE_MODULE_SYMBOL(gamepad_publish),
+    DEFINE_MODULE_SYMBOL(GAMEPAD_TYPE),
     // drivers/mouse
     DEFINE_MODULE_SYMBOL(mouse_read_delta),
     DEFINE_MODULE_SYMBOL(mouse_get_button_count),

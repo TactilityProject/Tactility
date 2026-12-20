@@ -9,6 +9,8 @@ extern Driver sdl_backlight_driver;
 extern Driver sdl_audio_driver;
 extern Driver sdl_touch_driver;
 extern Driver sdl_keyboard_driver;
+extern Driver sdl_gamepads_driver;
+extern Driver sdl_gamepad_driver;
 
 static Driver* const sdl_drivers[] = {
     &sdl_display_driver,
@@ -16,6 +18,8 @@ static Driver* const sdl_drivers[] = {
     &sdl_audio_driver,
     &sdl_touch_driver,
     &sdl_keyboard_driver,
+    &sdl_gamepads_driver,
+    &sdl_gamepad_driver,
     nullptr
 };
 

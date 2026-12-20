@@ -78,7 +78,9 @@ lv_obj_t* lvgl_toolbar_add_switch_action(lv_obj_t* obj);
  * @param[in] width the dropdown's width in pixels, or 0 to leave LVGL's default dropdown width
  * @param[in] text fixed text to show instead of the selected option or NULL to show the selected option as usual
  * @return an instance created by lv_dropdown_create()
+ * @deprecated A toolbar with a dropdown can't be navigated with the arrow keys. Use a button action.
  */
+__attribute__((deprecated("A toolbar with a dropdown can't be navigated with the arrow keys. Use a button action.")))
 lv_obj_t* lvgl_toolbar_add_dropdown_action(lv_obj_t* obj, const char* options, lv_coord_t width, const char* text);
 
 /**
