@@ -131,7 +131,7 @@ class ColorDialog final : public DialogContent {
     static void onSwatchPressed(lv_event_t* event) {
         auto* dialog = self(event);
         auto* swatch = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
-        dialog->color = toRgb(lv_obj_get_style_bg_color(swatch, LV_PART_MAIN));
+        dialog->color = swatchColor(lv_obj_get_index(swatch));
         dialog->showColor(nullptr);
         // OK is the likely next step
         lv_group_focus_obj(dialog->footer);
@@ -194,7 +194,7 @@ class ColorDialog final : public DialogContent {
         const uint32_t count = lv_obj_get_child_count(paletteGrid);
         for (uint32_t i = 0; i < count; i++) {
             auto* swatch = lv_obj_get_child(paletteGrid, static_cast<int32_t>(i));
-            const bool selected = toRgb(lv_obj_get_style_bg_color(swatch, LV_PART_MAIN)) == color;
+            const bool selected = swatchColor(static_cast<int32_t>(i)) == color;
             lv_obj_set_hidden(lv_obj_get_child(swatch, 0), !selected);
         }
         updating = false;
@@ -283,6 +283,11 @@ class ColorDialog final : public DialogContent {
         lv_obj_add_event_cb(tabs, onTabChanged, LV_EVENT_VALUE_CHANGED, this);
     }
 
+    /** The swatches are in the order of the palette. Their background is not read, as the theme changes it while pressed. */
+    static uint32_t swatchColor(int32_t index) {
+        return toRgb(lv_palette_main(static_cast<lv_palette_t>(index)));
+    }
+
     void createPalette(int32_t swatchSize, int32_t gap) {
         palettePanel = createRow(body, LV_FLEX_FLOW_COLUMN);
         paletteGrid = createRow(palettePanel, LV_FLEX_FLOW_ROW_WRAP);
@@ -296,6 +301,7 @@ class ColorDialog final : public DialogContent {
             lv_obj_set_style_border_width(swatch, 0, LV_STATE_DEFAULT);
             const lv_color_t swatch_color = lv_palette_main(static_cast<lv_palette_t>(palette));
             lv_obj_set_style_bg_color(swatch, swatch_color, LV_STATE_DEFAULT);
+            lv_obj_set_style_bg_color(swatch, swatch_color, LV_STATE_PRESSED);
             lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, LV_STATE_DEFAULT);
             lv_obj_add_event_cb(swatch, onSwatchPressed, LV_EVENT_SHORT_CLICKED, this);
             // Marks the selected colour. Hidden for the others.
