@@ -255,22 +255,22 @@
          style="fill:#00bbff;fill-opacity:1;stroke-width:0.264583;paint-order:stroke fill markers"
          id="rect28"
          width="10"
-         height="60"
+         height="55"
          x="40"
-         y="150"
+         y="155"
          sodipodi:type="rect"
          inkscape:path-effect="#path-effect4"
-         d="m 40,150 h 10 v 60 h -0.01471 A 9.9852864,9.9852864 45 0 1 40,200.01471 Z" />
+         d="m 40,155 h 10 v 55 h -0.01471 A 9.9852864,9.9852864 45 0 1 40,200.01471 Z" />
       <path
          style="fill:#ee81c3;fill-opacity:1;stroke-width:0.264583;paint-order:stroke fill markers"
          id="rect28-8"
          width="10"
-         height="60"
+         height="55"
          x="40"
-         y="150"
+         y="155"
          sodipodi:type="rect"
          inkscape:path-effect="#path-effect2"
-         d="m 40,150 h 10 v 60 A 10.011209,10.011209 45.064117 0 1 40,199.97759 Z"
+         d="m 40,155 h 10 v 55 A 10.011209,10.011209 45.064117 0 1 40,199.97759 Z"
          transform="rotate(180,55,165)" />
     </g>
     <text

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <lvgl/devices/mouse.h>
 #include <lvgl/devices/device_context.h>
+#include <lvgl/lvgl.h>
 #include <lvgl/ui_assets.h>
 
 #include <tactility/drivers/mouse.h>
+#include <tactility/file_ops.h>
+#include <tactility/log.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <new>
 
@@ -19,6 +23,7 @@ struct LvglMouseCtx {
     bool secondary_pressed = false;
 };
 
+constexpr auto* TAG = "LvglMouse";
 constexpr uint8_t SECONDARY_BUTTON = 1;
 constexpr int32_t MAX_WHEEL_STEPS = 10;
 
@@ -137,6 +142,31 @@ static void lvgl_mouse_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
 
 extern "C" {
 
+static std::atomic<bool> cursor_requested { false };
+
+/** Rasterizes the cursor image once and shows it on every mouse */
+static void load_cursor(void* context) {
+    (void)context;
+    lvgl_lock();
+    if (!lvgl_ui_assets_load_cursor()) {
+        LOG_E(TAG, "Failed to load the cursor image");
+        // A mouse that connects later tries again
+        cursor_requested = false;
+    } else if (lv_is_initialized()) {
+        for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr; indev = lv_indev_get_next(indev)) {
+            if (lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER || lv_indev_get_read_cb(indev) != lvgl_mouse_read_cb) {
+                continue;
+            }
+            auto* wrapper = static_cast<LvglDeviceContext*>(lv_indev_get_driver_data(indev));
+            auto* ctx = static_cast<LvglMouseCtx*>(wrapper->context);
+            if (ctx->cursor != nullptr) {
+                lv_image_set_src(ctx->cursor, lvgl_get_cursor_image());
+            }
+        }
+    }
+    lvgl_unlock();
+}
+
 error_t lvgl_mouse_add(struct Device* device, lv_display_t* display, lv_indev_t** out_indev) {
     if (device == nullptr || out_indev == nullptr) {
         return ERROR_INVALID_ARGUMENT;
@@ -182,7 +212,13 @@ error_t lvgl_mouse_add(struct Device* device, lv_display_t* display, lv_indev_t*
     if (ctx->cursor != nullptr) {
         lv_obj_set_clickable(ctx->cursor, false);
         lv_obj_set_hidden(ctx->cursor, true);
-        lv_image_set_src(ctx->cursor, lvgl_get_cursor_image());
+        // The image is made on the file operations task the first time, so a mouse that connects doesn't stall the display
+        const lv_image_dsc_t* image = lvgl_get_cursor_image();
+        if (image != nullptr) {
+            lv_image_set_src(ctx->cursor, image);
+        } else if (!cursor_requested.exchange(true) && file_ops_queue(load_cursor, nullptr, nullptr) != ERROR_NONE) {
+            cursor_requested = false;
+        }
         lv_indev_set_cursor(indev, ctx->cursor);
     }
 

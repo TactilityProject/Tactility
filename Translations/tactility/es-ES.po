@@ -353,3 +353,15 @@ msgstr "Introduce la clave que muestra {}"
 
 msgid "Pairing with {} failed"
 msgstr "Error al emparejar con {}"
+
+msgid "Default"
+msgstr "Predeterminado"
+
+msgid "Palette"
+msgstr "Paleta"
+
+msgid "Hue"
+msgstr "Tono"
+
+msgid "Saturation"
+msgstr "Saturación"

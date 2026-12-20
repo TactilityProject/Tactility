@@ -353,3 +353,15 @@ msgstr "Digite a senha que {} mostra"
 
 msgid "Pairing with {} failed"
 msgstr "Falha ao parear com {}"
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "Palette"
+msgstr "Paleta"
+
+msgid "Hue"
+msgstr "Matiz"
+
+msgid "Saturation"
+msgstr "Saturação"

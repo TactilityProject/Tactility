@@ -359,3 +359,15 @@ msgstr "輸入 {} 顯示的配對碼"
 
 msgid "Pairing with {} failed"
 msgstr "與 {} 配對失敗"
+
+msgid "Default"
+msgstr "預設"
+
+msgid "Palette"
+msgstr "調色盤"
+
+msgid "Hue"
+msgstr "色相"
+
+msgid "Saturation"
+msgstr "飽和度"

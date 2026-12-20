@@ -136,6 +136,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_theme_get_size),
     // lvgl_svg
     DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_data),
+    DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_rgba),
     DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_file),
     DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_file_fit),
     DEFINE_MODULE_SYMBOL(lvgl_svg_rasterize_variants),

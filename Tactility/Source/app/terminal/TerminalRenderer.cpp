@@ -116,7 +116,8 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
         return false;
     }
 
-    shadow = static_cast<Cell*>(calloc(static_cast<size_t>(cols) * rowCount, sizeof(Cell)));
+    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    shadow = static_cast<Cell*>(memory_calloc_with_policy(static_cast<size_t>(cols) * rowCount, sizeof(Cell), &policy));
     if (shadow == nullptr) {
         LOG_E(TAG, "Failed to allocate shadow grid");
         pixel_buffer_free(frameBuffer);
@@ -126,7 +127,7 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
 
     if (!createGlyphMasks()) {
         LOG_E(TAG, "Failed to rasterize glyphs");
-        free(shadow);
+        memory_free(shadow);
         shadow = nullptr;
         pixel_buffer_free(frameBuffer);
         frameBuffer = nullptr;
@@ -138,7 +139,8 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
 
 bool TerminalRenderer::createGlyphMasks() {
     const size_t mask_size = static_cast<size_t>(cellWidth) * cellHeight;
-    glyphMasks = static_cast<uint8_t*>(calloc(static_cast<size_t>(LAST_GLYPH - FIRST_GLYPH + 1), mask_size));
+    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    glyphMasks = static_cast<uint8_t*>(memory_calloc_with_policy(static_cast<size_t>(LAST_GLYPH - FIRST_GLYPH + 1), mask_size, &policy));
     if (glyphMasks == nullptr) {
         return false;
     }
@@ -150,12 +152,11 @@ bool TerminalRenderer::createGlyphMasks() {
         }
     }
 
-    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
     glyphCache = static_cast<CachedGlyph*>(memory_calloc_with_policy(GLYPH_CACHE_SIZE, sizeof(CachedGlyph), &policy));
     glyphCacheMasks = static_cast<uint8_t*>(memory_calloc_with_policy(GLYPH_CACHE_SIZE, mask_size, &policy));
     glyphCacheClock = 0;
     if (glyphCache == nullptr || glyphCacheMasks == nullptr) {
-        free(glyphMasks);
+        memory_free(glyphMasks);
         glyphMasks = nullptr;
         memory_free(glyphCache);
         glyphCache = nullptr;
@@ -243,9 +244,9 @@ void TerminalRenderer::freeCommon() {
     }
     fullFrameRequired = false;
     fullFrameDirty = false;
-    free(shadow);
+    memory_free(shadow);
     shadow = nullptr;
-    free(glyphMasks);
+    memory_free(glyphMasks);
     glyphMasks = nullptr;
     memory_free(glyphCache);
     glyphCache = nullptr;

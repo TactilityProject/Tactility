@@ -8,13 +8,15 @@
 
 #include <binfont/binfont.h>
 
+#include <tactility/concurrent/task_event_group.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/drivers/keyboard.h>
+#include <tactility/file_ops.h>
 
 #include <tactility/log.h>
 
 #include <tactility/freertos/freertos.h>
-#include <tactility/freertos/semphr.h>
 #include <tactility/freertos/task.h>
 
 #include <Tactility/settings/TerminalSettings.h>
@@ -41,8 +43,9 @@ constexpr uint32_t RENDER_INTERVAL_MS = 16;
 // It runs a step above this app's own task: input, drawing and the exit gesture must keep working
 // while that task is blocked draining a shell that is itself blocked running something, which is
 // the entire reason this is a separate task.
+// Its stack is in external RAM, so it must not access files.
 constexpr uint32_t IO_TASK_STACK = 8 * 1024;
-constexpr UBaseType_t IO_TASK_PRIORITY = 6;
+constexpr ThreadPriority IO_TASK_PRIORITY = THREAD_PRIORITY_HIGHER;
 
 // How far one Ctrl+Up/Down moves the scrollback view
 constexpr int SCROLL_STEP_LINES = 5;
@@ -201,7 +204,7 @@ struct IoTaskParams {
     KeyboardInput* keyboards;
     TouchInput* touch;
     TerminalRenderer* renderer;
-    SemaphoreHandle_t doneSem;
+    QueueHandle_t keys;
     uint32_t settingsRevision;
     // Scrolled pixels that don't make a whole line, shown by moving the grid down by part of a row
     int scrollPixelOffset;
@@ -235,7 +238,7 @@ bool scrollByPixels(IoTaskParams* params, int pixels) {
 }
 
 /** Keyboard/touch input and display rendering. */
-void ioTask(void* arg) {
+int32_t ioTask(void* arg) {
     auto* params = static_cast<IoTaskParams*>(arg);
 
     while (!shellFinished) {
@@ -247,6 +250,12 @@ void ioTask(void* arg) {
         // on its per-cell comparison.
         keyHandled = false;
         bool viewMoved = shown && params->keyboards->pump(handleKey);
+        TerminalKey key;
+        while (params->keys != nullptr && xQueueReceive(params->keys, &key, 0) == pdTRUE) {
+            if (handleKey(key.key, key.ctrl, key.alt)) {
+                viewMoved = true;
+            }
+        }
         // Keys scroll by whole lines
         if (keyHandled && params->scrollPixelOffset != 0) {
             params->scrollPixelOffset = 0;
@@ -281,28 +290,57 @@ void ioTask(void* arg) {
 
     // The shell's last output can arrive after the final pass above, so draw once more
     params->renderer->render(false);
+    return 0;
+}
 
-    xSemaphoreGive(params->doneSem);
-    vTaskDelete(nullptr);
+/**
+ * Runs @a work on the file operations task and waits for it.
+ * The app's task has its stack in external RAM, so it must not access files.
+ */
+template <typename Work>
+bool runOnFileOperationsTask(Work work) {
+    if (file_ops_is_worker()) {
+        work();
+        return true;
+    }
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    bool completed = false;
+    file_ops_tag(&subscription, "terminal");
+    if (file_ops_subscribe(&subscription, &group) == ERROR_NONE) {
+        // The work lives on this stack, so it has to finish before returning
+        if (file_ops_queue([](void* context) { (*static_cast<Work*>(context))(); }, &work, &subscription) == ERROR_NONE) {
+            completed = file_ops_await(&subscription, portMAX_DELAY) == ERROR_NONE;
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return completed;
 }
 
 } // namespace
 
-void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath, void (*onSettingsRequested)()) {
+void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath, void (*onSettingsRequested)(), QueueHandle_t keys) {
     stopRequested = false;
     shellFinished = false;
 
     KeyboardInput keyboards;
     TouchInput touch;
 
-    const uint32_t settingsRevision = tt::settings::terminal::getRevision();
-    const auto settings = tt::settings::terminal::get();
-
-    std::unique_ptr<BinFont, decltype(&tt::lvgl::closeMonoFont)> font(tt::lvgl::loadMonoFont(settings.fontSize), tt::lvgl::closeMonoFont);
-    if (font == nullptr && settings.fontSize != 0) {
-        LOG_W(TAG, "No font of %u px, using the system size", static_cast<unsigned>(settings.fontSize));
-        font.reset(tt::lvgl::loadMonoFont());
-    }
+    uint32_t settingsRevision = 0;
+    tt::settings::terminal::TerminalSettings settings;
+    std::unique_ptr<BinFont, decltype(&tt::lvgl::closeMonoFont)> font(nullptr, tt::lvgl::closeMonoFont);
+    // get() loads the settings on its first call. After that, the I/O task gets them from memory.
+    runOnFileOperationsTask([&] {
+        settingsRevision = tt::settings::terminal::getRevision();
+        settings = tt::settings::terminal::get();
+        font.reset(tt::lvgl::loadMonoFont(settings.fontSize));
+        if (font == nullptr && settings.fontSize != 0) {
+            LOG_W(TAG, "No font of %u px, using the system size", static_cast<unsigned>(settings.fontSize));
+            font.reset(tt::lvgl::loadMonoFont());
+        }
+    });
     if (font == nullptr) {
         LOG_E(TAG, "Failed to load font");
         return;
@@ -340,15 +378,17 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
         .keyboards = &keyboards,
         .touch = touchToExit ? &touch : nullptr,
         .renderer = &renderer,
-        .doneSem = xSemaphoreCreateBinary(),
+        .keys = keys,
         .settingsRevision = settingsRevision,
         .scrollPixelOffset = 0,
     };
     TaskHandle_t ioHandle = nullptr;
-    if (ioParams.doneSem != nullptr) {
-        if (xTaskCreate(ioTask, "terminal-io", IO_TASK_STACK, &ioParams,
-                        IO_TASK_PRIORITY, &ioHandle) != pdPASS) {
-            ioHandle = nullptr;
+    Thread* ioThread = thread_alloc_full("terminal-io", IO_TASK_STACK, ioTask, &ioParams, tskNO_AFFINITY);
+    if (ioThread != nullptr) {
+        thread_set_priority(ioThread, IO_TASK_PRIORITY);
+        thread_set_stack_external(ioThread, true);
+        if (thread_start(ioThread) == ERROR_NONE) {
+            ioHandle = thread_get_task_handle(ioThread);
         }
     }
     if (ioHandle == nullptr) {
@@ -365,11 +405,11 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
 #endif
     }
 
-    if (ioHandle != nullptr) {
-        xSemaphoreTake(ioParams.doneSem, portMAX_DELAY);
-    }
-    if (ioParams.doneSem != nullptr) {
-        vSemaphoreDelete(ioParams.doneSem);
+    if (ioThread != nullptr) {
+        if (ioHandle != nullptr) {
+            thread_join(ioThread, portMAX_DELAY, pdMS_TO_TICKS(10));
+        }
+        thread_free(ioThread);
     }
 
     vterm_set_scroll_callback(nullptr);

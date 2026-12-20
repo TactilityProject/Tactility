@@ -65,6 +65,13 @@ class DtsTransformer(Transformer):
         return token
     def PHANDLE(self, token: Token):
         return PropertyValue(type="phandle", value=token.value[1:])
+    def cell(self, items: list):
+        if len(items) == 1:
+            return items[0]
+        for item in items:
+            if isinstance(item, PropertyValue):
+                raise DevicetreeException(f"A phandle can't be part of a '|' expression: &{item.value}")
+        return "(" + " | ".join(items) + ")"
     def values(self, object):
         return PropertyValue(type="values", value=object)
     def value(self, object):

@@ -353,3 +353,15 @@ msgstr "Gib den Schlüssel ein, den {} anzeigt"
 
 msgid "Pairing with {} failed"
 msgstr "Koppeln mit {} fehlgeschlagen"
+
+msgid "Default"
+msgstr "Standard"
+
+msgid "Palette"
+msgstr "Palette"
+
+msgid "Hue"
+msgstr "Farbton"
+
+msgid "Saturation"
+msgstr "Sättigung"

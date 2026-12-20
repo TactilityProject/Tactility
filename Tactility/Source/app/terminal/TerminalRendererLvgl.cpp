@@ -7,6 +7,12 @@
 
 #include <tactility/log.h>
 
+#include <algorithm>
+
+extern "C" {
+#include <Tactility/app/terminal/vterm/vterm.h>
+}
+
 constexpr auto* TAG = "TermRenderLvgl";
 
 TerminalRendererLvgl::~TerminalRendererLvgl() {
@@ -87,8 +93,21 @@ void TerminalRendererLvgl::attachCanvas(lv_obj_t* canvas) {
     }
 }
 
+int TerminalRendererLvgl::getShift(lv_obj_t* canvas) const {
+    const int hidden = frameHeight - lv_obj_get_height(canvas);
+    if (hidden <= 0) {
+        return 0;
+    }
+    int column = 0;
+    int row = 0;
+    int visible = 0;
+    vterm_get_cursor(vterm_get_active(), &column, &row, &visible);
+    const int cursorBottom = originY + (row + 1) * cellHeight;
+    return std::clamp(cursorBottom - (frameHeight - hidden), 0, hidden);
+}
+
 void TerminalRendererLvgl::applyCanvasOffset(lv_obj_t* canvas) {
-    lv_image_set_offset_y(canvas, pixelOffset_ - cellHeight);
+    lv_image_set_offset_y(canvas, pixelOffset_ - cellHeight - shift_);
 }
 
 void TerminalRendererLvgl::setScrollPixelOffset(int pixels) {
@@ -101,10 +120,12 @@ void TerminalRendererLvgl::beginFrame() {
 }
 
 void TerminalRendererLvgl::endFrame() {
+    lv_obj_t* canvas = canvas_;
     const int requested = requestedPixelOffset_;
-    if (requested != pixelOffset_) {
+    const int shift = canvas != nullptr ? getShift(canvas) : 0;
+    if (requested != pixelOffset_ || shift != shift_) {
         pixelOffset_ = requested;
-        lv_obj_t* canvas = canvas_;
+        shift_ = shift;
         if (canvas != nullptr && canvasBuffer_ != nullptr) {
             applyCanvasOffset(canvas);
         }
@@ -153,10 +174,10 @@ void TerminalRendererLvgl::present(int yStart, int yEnd) {
 
     lv_obj_t* canvas = canvas_;
     if (canvas != nullptr) {
-        // The canvas buffer starts with the row above the grid, and is shown moved up by a row minus the scroll pixel offset
+        // The canvas buffer starts with the row above the grid, and is shown moved up by a row and the shift minus the scroll pixel offset
         lv_area_t area;
         lv_obj_get_coords(canvas, &area);
-        const int32_t top = area.y1 + pixelOffset_;
+        const int32_t top = area.y1 + pixelOffset_ - shift_;
         area.y1 = top + yStart;
         area.y2 = top + yEnd - 1;
         lv_obj_invalidate_area(canvas, &area);

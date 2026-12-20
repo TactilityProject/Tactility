@@ -47,6 +47,9 @@ protected:
 private:
     static void onCanvasEvent(lv_event_t* event);
 
+    /** Moves the frame up when the canvas is shorter than the frame and the cursor is below its bottom */
+    int getShift(lv_obj_t* canvas) const;
+
     /** Shows the canvas buffer, which starts with the row above the grid, moved down by the scroll pixel offset */
     void applyCanvasOffset(lv_obj_t* canvas);
 
@@ -56,6 +59,8 @@ private:
     std::atomic<int> requestedPixelOffset_ = 0;
     // The offset that is shown. Owned by the LVGL lock.
     int pixelOffset_ = 0;
+    // How far the frame is moved up, so the cursor stays visible above e.g. an on-screen keyboard. Owned by the LVGL lock.
+    int shift_ = 0;
     // Fingers down and their mean y at the previous drag event
     uint8_t dragFingers_ = 0;
     int32_t dragY_ = 0;

@@ -22,6 +22,30 @@ extern "C" {
 lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t size);
 
 /**
+ * Chooses the size of the image for the size of the document.
+ * @param[in] document_width the width of the document in pixels
+ * @param[in] document_height the height of the document in pixels
+ * @param[in] context the context that was passed to lvgl_svg_rasterize_rgba()
+ * @param[out] out_width the width of the image in pixels
+ * @param[out] out_height the height of the image in pixels
+ */
+typedef void (*LvglSvgSizeFn)(float document_width, float document_height, void* context, uint32_t* out_width, uint32_t* out_height);
+
+/**
+ * Rasterizes SVG text into RGBA pixels, scaled to fit the chosen size and centered.
+ * Doesn't use LVGL, so it also works before LVGL started.
+ * @param[in] data the SVG document
+ * @param[in] length the number of bytes in @a data
+ * @param[in] choose_size chooses the size of the image, from 1 to 16367 pixels in each direction
+ * @param[in] context passed to @a choose_size
+ * @param[out] out_width the width of the image in pixels
+ * @param[out] out_height the height of the image in pixels
+ * @return the pixels, 4 bytes each (red, green, blue and alpha) without padding, to be freed with free(),
+ * or NULL when the document can't be parsed, the size is out of range or there isn't enough memory
+ */
+uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn choose_size, void* context, uint32_t* out_width, uint32_t* out_height);
+
+/**
  * Rasterizes an SVG file into a square ARGB8888 draw buffer, scaled to fit and centered.
  * Reads the file, so it must not be called on the LVGL thread.
  * @param[in] path a file system path (not an LVGL drive path)

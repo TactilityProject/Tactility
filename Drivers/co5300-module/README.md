@@ -12,8 +12,9 @@ The driver is board-agnostic:
   `corner-radius`), so LVGL can inset edge widgets correctly.
 - `co5300-backlight` is a child device that controls panel brightness through
   register `0x51`. The panel has no separate backlight GPIO.
-- Rotation is implemented through the panel's MADCTL (`swap_xy`/`mirror`), so
-  LVGL can rotate the display in hardware.
+- The panel doesn't exchange rows and columns (MADCTL MV) correctly over QSPI, so the
+  driver doesn't report `DISPLAY_CAPABILITY_CAP_SWAP_XY` and LVGL rotates the display in
+  software.
 
 ## Devicetree example
 
