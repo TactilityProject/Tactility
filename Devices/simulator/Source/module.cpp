@@ -28,6 +28,7 @@ static Device sdl_backlight_device {};
 static Device sdl_audio_device {};
 static Device sdl_pointer_device {};
 static Device sdl_keyboard_device {};
+static Device sdl_gamepads_device {};
 
 static bool construct_add_start(Device* device, Device* parent, const char* name, const void* config, const char* compatible) {
     device->address = 0;
@@ -97,6 +98,8 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     if (profile.keyboard) {
         construct_add_start(&sdl_keyboard_device, device, "keyboard0", nullptr, "tactility,sdl-keyboard");
     }
+    // The game controllers that are connected to the computer
+    construct_add_start(&sdl_gamepads_device, device, "gamepads0", nullptr, "tactility,sdl-gamepads");
 }
 
 extern "C" {

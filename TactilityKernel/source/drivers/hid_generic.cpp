@@ -5,6 +5,7 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/drivers/gamepad.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/mouse.h>
 #include <tactility/log.h>
@@ -26,6 +27,10 @@ constexpr size_t LED_REPORT_MAX = 8;
 constexpr uint8_t MOUSE_BUTTON_COUNT = 3;
 constexpr size_t NAME_SIZE = 32;
 constexpr size_t REPORT_ID_COUNT = 256;
+// Buttons beyond this usage don't fit in GamepadState::buttons
+constexpr uint16_t GAMEPAD_BUTTON_USAGE_MAX = 32;
+constexpr int16_t GAMEPAD_STICK_MIN = -32768;
+constexpr int16_t GAMEPAD_AXIS_VALUE_MAX = 32767;
 
 constexpr uint16_t KEY_ERROR_UNDEFINED = 0x03;
 constexpr uint16_t KEY_CAPS_LOCK = 0x39;
@@ -83,6 +88,21 @@ struct GenericHid {
     bool mouse_has_wheel = false;
     uint8_t mouse_buttons_by_report[REPORT_ID_COUNT] = {};
 
+    Device gamepad = {};
+    char gamepad_name[NAME_SIZE] = {};
+    bool gamepad_added = false;
+    Mutex gamepad_mutex = {};
+    GamepadState gamepad_state = {};
+    GamepadInfo gamepad_info = {};
+    // What each button usage of the Button page controls, see GamepadControl
+    int8_t gamepad_buttons[GAMEPAD_BUTTON_USAGE_MAX + 1] = {};
+    // The axis of the Generic Desktop usages X to Dial, or -1
+    int8_t gamepad_desktop_axes[HID_USAGE_GENERIC_DESKTOP_DIAL - HID_USAGE_GENERIC_DESKTOP_X + 1] = {};
+    int8_t gamepad_accelerator_axis = -1;
+    int8_t gamepad_brake_axis = -1;
+    // The hat of each hat switch field, GAMEPAD_CONTROL_DPAD for the main D-pad, or -1
+    int8_t gamepad_hats[MAX_FIELDS] = {};
+
     uint16_t consumer_usages[MAX_CONSUMER_USAGES] = {};
     uint8_t consumer_report_ids[MAX_CONSUMER_USAGES] = {};
     size_t consumer_count = 0;
@@ -102,6 +122,12 @@ bool is_mouse_application(uint32_t application) {
         application == HID_USAGE_ID(HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_POINTER);
 }
 
+bool is_gamepad_application(uint32_t application) {
+    return application == HID_USAGE_ID(HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_JOYSTICK) ||
+        application == HID_USAGE_ID(HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_GAMEPAD) ||
+        application == HID_USAGE_ID(HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_MULTI_AXIS_CONTROLLER);
+}
+
 bool is_keyboard_field(const HidField& field) {
     return field.type == HID_REPORT_INPUT && is_keyboard_application(field.application) && field.usage_page == HID_PAGE_KEYBOARD;
 }
@@ -111,6 +137,13 @@ bool is_mouse_field(const HidField& field) {
         return false;
     }
     return field.usage_page == HID_PAGE_BUTTON || field.usage_page == HID_PAGE_GENERIC_DESKTOP;
+}
+
+bool is_gamepad_field(const HidField& field) {
+    if (field.type != HID_REPORT_INPUT || !is_gamepad_application(field.application)) {
+        return false;
+    }
+    return field.usage_page == HID_PAGE_BUTTON || field.usage_page == HID_PAGE_GENERIC_DESKTOP || field.usage_page == HID_PAGE_SIMULATION;
 }
 
 bool is_consumer_field(const HidField& field) {
@@ -403,6 +436,338 @@ const MouseApi MOUSE_API = {
 
 // endregion
 
+// region Gamepad
+
+/** What a control of the descriptor is mapped to, besides a GamepadButton (0 or more) */
+enum GamepadControl : int8_t {
+    GAMEPAD_CONTROL_NONE = -1,
+    GAMEPAD_CONTROL_DPAD = -2,
+    GAMEPAD_CONTROL_LEFT_TRIGGER = -3,
+    GAMEPAD_CONTROL_RIGHT_TRIGGER = -4,
+};
+
+/** The usual order of the buttons of HID gamepads (Android, Linux), which the Xbox controllers use too */
+constexpr int8_t STANDARD_BUTTON_USAGES[] = {
+    GAMEPAD_CONTROL_NONE,
+    GAMEPAD_BUTTON_SOUTH,
+    GAMEPAD_BUTTON_EAST,
+    GAMEPAD_CONTROL_NONE, // C
+    GAMEPAD_BUTTON_WEST,
+    GAMEPAD_BUTTON_NORTH,
+    GAMEPAD_CONTROL_NONE, // Z
+    GAMEPAD_BUTTON_LEFT_SHOULDER,
+    GAMEPAD_BUTTON_RIGHT_SHOULDER,
+    GAMEPAD_CONTROL_LEFT_TRIGGER,
+    GAMEPAD_CONTROL_RIGHT_TRIGGER,
+    GAMEPAD_BUTTON_BACK,
+    GAMEPAD_BUTTON_START,
+    GAMEPAD_BUTTON_GUIDE,
+    GAMEPAD_BUTTON_LEFT_STICK,
+    GAMEPAD_BUTTON_RIGHT_STICK,
+};
+
+/** Directions of a hat switch, clockwise from up */
+constexpr uint8_t HAT_DIRECTIONS[] = {
+    GAMEPAD_HAT_UP,
+    GAMEPAD_HAT_UP | GAMEPAD_HAT_RIGHT,
+    GAMEPAD_HAT_RIGHT,
+    GAMEPAD_HAT_DOWN | GAMEPAD_HAT_RIGHT,
+    GAMEPAD_HAT_DOWN,
+    GAMEPAD_HAT_DOWN | GAMEPAD_HAT_LEFT,
+    GAMEPAD_HAT_LEFT,
+    GAMEPAD_HAT_UP | GAMEPAD_HAT_LEFT,
+};
+
+constexpr uint32_t DPAD_BUTTONS = (1UL << GAMEPAD_BUTTON_DPAD_UP) | (1UL << GAMEPAD_BUTTON_DPAD_DOWN) |
+    (1UL << GAMEPAD_BUTTON_DPAD_LEFT) | (1UL << GAMEPAD_BUTTON_DPAD_RIGHT);
+
+bool is_desktop_axis(uint16_t usage) {
+    return usage >= HID_USAGE_GENERIC_DESKTOP_X && usage <= HID_USAGE_GENERIC_DESKTOP_DIAL;
+}
+
+bool is_dpad_usage(uint16_t usage) {
+    return usage >= HID_USAGE_GENERIC_DESKTOP_DPAD_UP && usage <= HID_USAGE_GENERIC_DESKTOP_DPAD_LEFT;
+}
+
+GamepadButton dpad_button(uint16_t usage) {
+    switch (usage) {
+        case HID_USAGE_GENERIC_DESKTOP_DPAD_UP: return GAMEPAD_BUTTON_DPAD_UP;
+        case HID_USAGE_GENERIC_DESKTOP_DPAD_DOWN: return GAMEPAD_BUTTON_DPAD_DOWN;
+        case HID_USAGE_GENERIC_DESKTOP_DPAD_RIGHT: return GAMEPAD_BUTTON_DPAD_RIGHT;
+        default: return GAMEPAD_BUTTON_DPAD_LEFT;
+    }
+}
+
+bool has_usage(const GenericHid& context, uint16_t page, uint16_t usage) {
+    for (size_t i = 0; i < context.field_count; i++) {
+        const auto& field = context.fields[i];
+        if (is_gamepad_field(field) && field.usage_page == page && field.usage_min <= usage && field.usage_max >= usage) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int8_t& desktop_axis(GenericHid& context, uint16_t usage) {
+    return context.gamepad_desktop_axes[usage - HID_USAGE_GENERIC_DESKTOP_X];
+}
+
+/**
+ * Maps the controls of the descriptor to the standard layout.
+ * The right stick is Z and Rz when the gamepad has both, else Rx and Ry. Analog triggers are Brake and Accelerator,
+ * else the Rx and Ry that the right stick left. Without analog triggers, buttons 9 and 10 are the triggers.
+ * The controls that are left become the extra buttons, axes and hats.
+ */
+void build_gamepad_layout(GenericHid& context) {
+    auto& info = context.gamepad_info;
+    for (auto& axis : context.gamepad_desktop_axes) {
+        axis = GAMEPAD_CONTROL_NONE;
+    }
+    auto assign = [&](int8_t& slot, uint16_t page, uint16_t usage, GamepadAxis axis) {
+        if (slot == GAMEPAD_CONTROL_NONE && has_usage(context, page, usage) && (info.axes & (1U << axis)) == 0) {
+            slot = static_cast<int8_t>(axis);
+            info.axes |= 1U << axis;
+        }
+    };
+    assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_X), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_X, GAMEPAD_AXIS_LEFT_X);
+    assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_Y), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_Y, GAMEPAD_AXIS_LEFT_Y);
+    if (has_usage(context, HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_Z) && has_usage(context, HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_RZ)) {
+        assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_Z), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_Z, GAMEPAD_AXIS_RIGHT_X);
+        assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_RZ), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_RZ, GAMEPAD_AXIS_RIGHT_Y);
+    } else {
+        assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_RX), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_RX, GAMEPAD_AXIS_RIGHT_X);
+        assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_RY), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_RY, GAMEPAD_AXIS_RIGHT_Y);
+    }
+    assign(context.gamepad_brake_axis, HID_PAGE_SIMULATION, HID_USAGE_SIMULATION_BRAKE, GAMEPAD_AXIS_LEFT_TRIGGER);
+    assign(context.gamepad_accelerator_axis, HID_PAGE_SIMULATION, HID_USAGE_SIMULATION_ACCELERATOR, GAMEPAD_AXIS_RIGHT_TRIGGER);
+    assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_RX), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_RX, GAMEPAD_AXIS_LEFT_TRIGGER);
+    assign(desktop_axis(context, HID_USAGE_GENERIC_DESKTOP_RY), HID_PAGE_GENERIC_DESKTOP, HID_USAGE_GENERIC_DESKTOP_RY, GAMEPAD_AXIS_RIGHT_TRIGGER);
+    int extra_axis = GAMEPAD_AXIS_EXTRA_1;
+    for (uint16_t usage = HID_USAGE_GENERIC_DESKTOP_X; usage <= HID_USAGE_GENERIC_DESKTOP_DIAL && extra_axis < GAMEPAD_AXIS_MAX; usage++) {
+        if (desktop_axis(context, usage) == GAMEPAD_CONTROL_NONE && has_usage(context, HID_PAGE_GENERIC_DESKTOP, usage)) {
+            assign(desktop_axis(context, usage), HID_PAGE_GENERIC_DESKTOP, usage, static_cast<GamepadAxis>(extra_axis++));
+        }
+    }
+
+    const bool analog_left_trigger = (info.axes & (1U << GAMEPAD_AXIS_LEFT_TRIGGER)) != 0;
+    const bool analog_right_trigger = (info.axes & (1U << GAMEPAD_AXIS_RIGHT_TRIGGER)) != 0;
+    int extra_button = GAMEPAD_BUTTON_EXTRA_1;
+    context.gamepad_buttons[0] = GAMEPAD_CONTROL_NONE;
+    for (uint16_t usage = 1; usage <= GAMEPAD_BUTTON_USAGE_MAX; usage++) {
+        int8_t control = usage < sizeof(STANDARD_BUTTON_USAGES) ? STANDARD_BUTTON_USAGES[usage] : GAMEPAD_CONTROL_NONE;
+        if ((control == GAMEPAD_CONTROL_LEFT_TRIGGER && analog_left_trigger) || (control == GAMEPAD_CONTROL_RIGHT_TRIGGER && analog_right_trigger)) {
+            control = GAMEPAD_CONTROL_NONE;
+        }
+        if (!has_usage(context, HID_PAGE_BUTTON, usage)) {
+            context.gamepad_buttons[usage] = control;
+            continue;
+        }
+        if (control == GAMEPAD_CONTROL_NONE && extra_button < GAMEPAD_BUTTON_MAX) {
+            control = static_cast<int8_t>(extra_button++);
+        }
+        context.gamepad_buttons[usage] = control;
+        if (control >= 0) {
+            info.buttons |= 1UL << control;
+        } else if (control == GAMEPAD_CONTROL_LEFT_TRIGGER) {
+            info.axes |= 1U << GAMEPAD_AXIS_LEFT_TRIGGER;
+        } else if (control == GAMEPAD_CONTROL_RIGHT_TRIGGER) {
+            info.axes |= 1U << GAMEPAD_AXIS_RIGHT_TRIGGER;
+        }
+    }
+
+    // The first hat switch is the main D-pad, unless the gamepad has D-pad buttons
+    bool has_dpad = false;
+    for (uint16_t usage = HID_USAGE_GENERIC_DESKTOP_DPAD_UP; usage <= HID_USAGE_GENERIC_DESKTOP_DPAD_LEFT; usage++) {
+        has_dpad |= has_usage(context, HID_PAGE_GENERIC_DESKTOP, usage);
+    }
+    for (size_t i = 0; i < context.field_count; i++) {
+        const auto& field = context.fields[i];
+        context.gamepad_hats[i] = GAMEPAD_CONTROL_NONE;
+        if (!is_gamepad_field(field) || field.usage_page != HID_PAGE_GENERIC_DESKTOP || field.usage_min != HID_USAGE_GENERIC_DESKTOP_HAT_SWITCH) {
+            continue;
+        }
+        if (!has_dpad) {
+            context.gamepad_hats[i] = GAMEPAD_CONTROL_DPAD;
+            has_dpad = true;
+        } else if (info.hat_count < GAMEPAD_HAT_MAX) {
+            context.gamepad_hats[i] = static_cast<int8_t>(info.hat_count++);
+        }
+    }
+    if (has_dpad) {
+        info.buttons |= DPAD_BUTTONS;
+    }
+}
+
+int16_t scale_axis(const HidField& field, int32_t value, bool trigger) {
+    if (field.logical_max <= field.logical_min) {
+        return 0;
+    }
+    const int64_t range = static_cast<int64_t>(field.logical_max) - field.logical_min;
+    int64_t offset = static_cast<int64_t>(value) - field.logical_min;
+    offset = offset < 0 ? 0 : (offset > range ? range : offset);
+    if (trigger) {
+        return static_cast<int16_t>(offset * GAMEPAD_AXIS_VALUE_MAX / range);
+    }
+    return static_cast<int16_t>(offset * (GAMEPAD_AXIS_VALUE_MAX - GAMEPAD_STICK_MIN) / range + GAMEPAD_STICK_MIN);
+}
+
+/** @return GAMEPAD_HAT_* bits, none when the value is outside of the logical range (the null state) */
+uint8_t hat_direction(const HidField& field, int32_t value) {
+    if (value < field.logical_min || value > field.logical_max) {
+        return 0;
+    }
+    const int32_t positions = field.logical_max - field.logical_min + 1;
+    const int32_t index = value - field.logical_min;
+    if (positions == 8) {
+        return HAT_DIRECTIONS[index];
+    }
+    if (positions == 4) {
+        return HAT_DIRECTIONS[index * 2];
+    }
+    return 0;
+}
+
+int8_t axis_of(GenericHid& context, uint16_t page, uint16_t usage) {
+    if (page == HID_PAGE_GENERIC_DESKTOP && is_desktop_axis(usage)) {
+        return desktop_axis(context, usage);
+    }
+    if (page == HID_PAGE_SIMULATION && usage == HID_USAGE_SIMULATION_BRAKE) {
+        return context.gamepad_brake_axis;
+    }
+    if (page == HID_PAGE_SIMULATION && usage == HID_USAGE_SIMULATION_ACCELERATOR) {
+        return context.gamepad_accelerator_axis;
+    }
+    return GAMEPAD_CONTROL_NONE;
+}
+
+void handle_gamepad_report(GenericHid& context, uint8_t report_id, const uint8_t* data, size_t length) {
+    if (!context.gamepad_added) {
+        return;
+    }
+    // Only the controls of this report change
+    uint32_t owned_buttons = 0;
+    uint32_t pressed = 0;
+    uint8_t owned_axes = 0;
+    int16_t axes[GAMEPAD_AXIS_MAX] = {};
+    uint8_t owned_hats = 0;
+    uint8_t hats[GAMEPAD_HAT_MAX] = {};
+    bool has_gamepad_fields = false;
+
+    auto set_axis = [&](int8_t axis, int16_t value) {
+        owned_axes |= 1U << axis;
+        axes[axis] = value;
+    };
+    auto set_button = [&](int8_t control, bool down) {
+        if (control >= 0) {
+            owned_buttons |= 1UL << control;
+            pressed |= down ? 1UL << control : 0;
+        } else if (control == GAMEPAD_CONTROL_LEFT_TRIGGER) {
+            set_axis(GAMEPAD_AXIS_LEFT_TRIGGER, down ? GAMEPAD_AXIS_VALUE_MAX : 0);
+        } else if (control == GAMEPAD_CONTROL_RIGHT_TRIGGER) {
+            set_axis(GAMEPAD_AXIS_RIGHT_TRIGGER, down ? GAMEPAD_AXIS_VALUE_MAX : 0);
+        }
+    };
+
+    for (size_t i = 0; i < context.field_count; i++) {
+        const auto& field = context.fields[i];
+        if (field.report_id != report_id || !is_gamepad_field(field)) {
+            continue;
+        }
+        has_gamepad_fields = true;
+        const bool variable = (field.flags & HID_FIELD_FLAG_VARIABLE) != 0;
+
+        if (field.usage_page == HID_PAGE_BUTTON) {
+            // An array only lists the pressed buttons, so all of its buttons are released first
+            if (!variable) {
+                for (uint32_t usage = field.usage_min; usage <= field.usage_max && usage <= GAMEPAD_BUTTON_USAGE_MAX; usage++) {
+                    set_button(context.gamepad_buttons[usage], false);
+                }
+            }
+            for (uint16_t k = 0; k < field.count; k++) {
+                const int32_t value = hid_field_get_value(&field, data, length, k);
+                const uint16_t usage = hid_field_get_usage(&field, k, value);
+                if (usage == 0 || usage > GAMEPAD_BUTTON_USAGE_MAX || (!variable && value == 0)) {
+                    continue;
+                }
+                set_button(context.gamepad_buttons[usage], !variable || value != 0);
+            }
+            continue;
+        }
+
+        if (!variable) {
+            continue;
+        }
+        if (context.gamepad_hats[i] != GAMEPAD_CONTROL_NONE) {
+            const uint8_t direction = hat_direction(field, hid_field_get_value(&field, data, length, 0));
+            if (context.gamepad_hats[i] == GAMEPAD_CONTROL_DPAD) {
+                owned_buttons |= DPAD_BUTTONS;
+                pressed |= (direction & GAMEPAD_HAT_UP) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_UP : 0;
+                pressed |= (direction & GAMEPAD_HAT_DOWN) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_DOWN : 0;
+                pressed |= (direction & GAMEPAD_HAT_LEFT) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_LEFT : 0;
+                pressed |= (direction & GAMEPAD_HAT_RIGHT) != 0 ? 1UL << GAMEPAD_BUTTON_DPAD_RIGHT : 0;
+            } else {
+                owned_hats |= 1U << context.gamepad_hats[i];
+                hats[context.gamepad_hats[i]] = direction;
+            }
+            continue;
+        }
+        for (uint16_t k = 0; k < field.count; k++) {
+            const int32_t value = hid_field_get_value(&field, data, length, k);
+            const uint16_t usage = hid_field_get_usage(&field, k, value);
+            if (field.usage_page == HID_PAGE_GENERIC_DESKTOP && is_dpad_usage(usage)) {
+                set_button(static_cast<int8_t>(dpad_button(usage)), value != 0);
+                continue;
+            }
+            const int8_t axis = axis_of(context, field.usage_page, usage);
+            if (axis >= 0) {
+                set_axis(axis, scale_axis(field, value, axis == GAMEPAD_AXIS_LEFT_TRIGGER || axis == GAMEPAD_AXIS_RIGHT_TRIGGER));
+            }
+        }
+    }
+    if (!has_gamepad_fields) {
+        return;
+    }
+
+    mutex_lock(&context.gamepad_mutex);
+    auto& state = context.gamepad_state;
+    const GamepadState previous = state;
+    state.buttons = (state.buttons & ~owned_buttons) | pressed;
+    for (size_t a = 0; a < GAMEPAD_AXIS_MAX; a++) {
+        if ((owned_axes & (1U << a)) != 0) {
+            state.axes[a] = axes[a];
+        }
+    }
+    for (size_t h = 0; h < GAMEPAD_HAT_MAX; h++) {
+        if ((owned_hats & (1U << h)) != 0) {
+            state.hats[h] = hats[h];
+        }
+    }
+    const GamepadState current = state;
+    mutex_unlock(&context.gamepad_mutex);
+    gamepad_publish(&context.gamepad, &previous, &current);
+}
+
+error_t generic_gamepad_get_info(Device* device, GamepadInfo* out_info) {
+    *out_info = get_context(device)->gamepad_info;
+    return ERROR_NONE;
+}
+
+error_t generic_gamepad_get_state(Device* device, GamepadState* out_state) {
+    auto* context = get_context(device);
+    mutex_lock(&context->gamepad_mutex);
+    *out_state = context->gamepad_state;
+    mutex_unlock(&context->gamepad_mutex);
+    return ERROR_NONE;
+}
+
+const GamepadApi GAMEPAD_API = {
+    .get_info = generic_gamepad_get_info,
+    .get_state = generic_gamepad_get_state,
+    .set_rumble = nullptr,
+};
+
+// endregion
+
 // region Consumer control
 
 void handle_consumer_report(GenericHid& context, uint8_t report_id, const uint8_t* data, size_t length) {
@@ -567,11 +932,13 @@ extern "C" {
 
 extern Driver hid_generic_keyboard_driver;
 extern Driver hid_generic_mouse_driver;
+extern Driver hid_generic_gamepad_driver;
 
 static void on_input_report(Device* device, uint8_t report_id, const uint8_t* data, size_t length) {
     auto& context = *get_context(device);
     handle_keyboard_report(context, report_id, data, length);
     handle_mouse_report(context, report_id, data, length);
+    handle_gamepad_report(context, report_id, data, length);
     handle_consumer_report(context, report_id, data, length);
 }
 
@@ -582,6 +949,7 @@ static error_t start_device(Device* device) {
     }
     context->hid = device;
     mutex_construct(&context->key_mutex);
+    mutex_construct(&context->gamepad_mutex);
 
     const uint8_t* descriptor;
     size_t descriptor_length;
@@ -598,10 +966,12 @@ static error_t start_device(Device* device) {
 
     bool has_keyboard = false;
     bool has_mouse = false;
+    bool has_gamepad = false;
     for (size_t i = 0; i < context->field_count; i++) {
         const auto& field = context->fields[i];
         has_keyboard |= is_keyboard_field(field);
         has_mouse |= is_mouse_field(field);
+        has_gamepad |= is_gamepad_field(field);
         if (is_mouse_field(field) && (field.flags & HID_FIELD_FLAG_RELATIVE) != 0 && field.usage_page == HID_PAGE_GENERIC_DESKTOP &&
             field.usage_min <= HID_USAGE_GENERIC_DESKTOP_WHEEL && field.usage_max >= HID_USAGE_GENERIC_DESKTOP_WHEEL) {
             context->mouse_has_wheel = true;
@@ -621,6 +991,10 @@ static error_t start_device(Device* device) {
     if (has_mouse) {
         context->mouse_added = add_child(*context, context->mouse, context->mouse_name, "mouse", &hid_generic_mouse_driver) == ERROR_NONE;
     }
+    if (has_gamepad) {
+        build_gamepad_layout(*context);
+        context->gamepad_added = add_child(*context, context->gamepad, context->gamepad_name, "gamepad", &hid_generic_gamepad_driver) == ERROR_NONE;
+    }
     return ERROR_NONE;
 }
 
@@ -629,13 +1003,16 @@ static error_t stop_device(Device* device) {
     // The children live in the context, which stays until no references to them are held
     const bool had_keyboard = context->keyboard_added;
     const bool had_mouse = context->mouse_added;
+    const bool had_gamepad = context->gamepad_added;
     const error_t keyboard_error = remove_child(context->keyboard, context->keyboard_added);
     const error_t mouse_error = remove_child(context->mouse, context->mouse_added);
-    if (keyboard_error != ERROR_NONE || mouse_error != ERROR_NONE) {
+    const error_t gamepad_error = remove_child(context->gamepad, context->gamepad_added);
+    if (keyboard_error != ERROR_NONE || mouse_error != ERROR_NONE || gamepad_error != ERROR_NONE) {
         // The device keeps this driver, so it keeps its children too
         if (hid_is_replacing_driver(device)) {
             restore_child(*context, context->keyboard, had_keyboard, context->keyboard_added, context->keyboard_name, "keyboard", &hid_generic_keyboard_driver);
             restore_child(*context, context->mouse, had_mouse, context->mouse_added, context->mouse_name, "mouse", &hid_generic_mouse_driver);
+            restore_child(*context, context->gamepad, had_gamepad, context->gamepad_added, context->gamepad_name, "gamepad", &hid_generic_gamepad_driver);
         }
         return ERROR_RESOURCE_BUSY;
     }
@@ -645,6 +1022,7 @@ static error_t stop_device(Device* device) {
     }
     device_set_driver_data(device, nullptr);
     mutex_destruct(&context->key_mutex);
+    mutex_destruct(&context->gamepad_mutex);
     tt::deleteObject(context);
     return ERROR_NONE;
 }
@@ -683,6 +1061,17 @@ Driver hid_generic_mouse_driver = {
     .probe = nullptr,
     .api = &MOUSE_API,
     .device_type = &MOUSE_TYPE,
+    .internal = nullptr,
+};
+
+Driver hid_generic_gamepad_driver = {
+    .name = "hid_generic_gamepad",
+    .compatible = (const char*[]) { nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = &GAMEPAD_API,
+    .device_type = &GAMEPAD_TYPE,
     .internal = nullptr,
 };
 
