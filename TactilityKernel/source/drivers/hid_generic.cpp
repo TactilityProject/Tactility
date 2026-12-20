@@ -693,6 +693,18 @@ void handle_gamepad_report(GenericHid& context, uint8_t report_id, const uint8_t
         }
     };
 
+    // A short report would read its missing values as 0, which is full deflection for an unsigned stick
+    for (size_t i = 0; i < context.field_count; i++) {
+        const auto& field = context.fields[i];
+        if (field.report_id != report_id || !is_gamepad_field(field)) {
+            continue;
+        }
+        const uint32_t bit_end = field.bit_offset + static_cast<uint32_t>(field.count) * field.bit_size;
+        if ((bit_end + 7) / 8 > length) {
+            return;
+        }
+    }
+
     for (size_t i = 0; i < context.field_count; i++) {
         const auto& field = context.fields[i];
         if (field.report_id != report_id || !is_gamepad_field(field)) {
