@@ -97,8 +97,8 @@ struct TaskContext {
     bool cleanup;
 #ifdef ESP_PLATFORM
     // The app's own stdin, nullptr when it uses the shared one
-    FILE* stdinStream;
-    FILE* sharedStdin;
+    FILE* stdinStream = nullptr;
+    FILE* sharedStdin = nullptr;
 #endif
 };
 

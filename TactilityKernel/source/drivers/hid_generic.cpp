@@ -569,7 +569,7 @@ void build_gamepad_layout(GenericHid& context) {
     int extra_button = GAMEPAD_BUTTON_EXTRA_1;
     context.gamepad_buttons[0] = GAMEPAD_CONTROL_NONE;
     for (uint16_t usage = 1; usage <= GAMEPAD_BUTTON_USAGE_MAX; usage++) {
-        int8_t control = usage < sizeof(STANDARD_BUTTON_USAGES) ? STANDARD_BUTTON_USAGES[usage] : GAMEPAD_CONTROL_NONE;
+        int8_t control = usage < sizeof(STANDARD_BUTTON_USAGES) ? STANDARD_BUTTON_USAGES[usage] : static_cast<int8_t>(GAMEPAD_CONTROL_NONE);
         if ((control == GAMEPAD_CONTROL_LEFT_TRIGGER && analog_left_trigger) || (control == GAMEPAD_CONTROL_RIGHT_TRIGGER && analog_right_trigger)) {
             control = GAMEPAD_CONTROL_NONE;
         }

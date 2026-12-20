@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#define LV_USE_PRIVATE_API 1
+#include <lvgl.h>
+
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/devices/device_context.h>
 #include <lvgl/devices/keyboard_private.h>
@@ -8,9 +11,6 @@
 #include <tactility/drivers/keyboard.h>
 
 #include <lvgl/widgets/textarea.h>
-
-#define LV_USE_PRIVATE_API 1
-#include <lvgl.h>
 
 #include <tactility/log.h>
 

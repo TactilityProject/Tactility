@@ -281,8 +281,8 @@ struct QuickActionsJob {
     ::std::string appId;
     ::std::string name;
     bool hasPackage = false;
-    appdetails::InstalledPackage package;
-    ::std::vector<QuickAction> actions;
+    appdetails::InstalledPackage package = {};
+    ::std::vector<QuickAction> actions = {};
 };
 
 // File operation: removes files and waits for the apps of the package to stop
