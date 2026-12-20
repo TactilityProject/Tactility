@@ -55,18 +55,19 @@
 			                0 0 -1>;
 		};
 
-		// Mirrors the board's original power-up register writes: every LDO enabled, with
-		// ALDO1 at 1.8V and ALDO2-4 at 3.3V. The BLDO/DLDO rails keep their chip defaults.
+		// Waveshare 2.06 V1.0 rails: ALDO1 (A3V3/ES8311 AVDD) and ALDO2
+		// (VL2_3.3V) are 3.3V, ALDO3 (VCC3V) is 3.0V, and ALDO4 (VL3_1.8V)
+		// is 1.8V. BLDO/DLDO voltage settings remain at their factory defaults.
 		axp2101: axp2101 {
 			compatible = "x-powers,axp2101";
 			reg = <0x34>;
-			aldo1-millivolt = <1800>;
+			aldo1-millivolt = <3300>;
 			aldo1-enabled;
 			aldo2-millivolt = <3300>;
 			aldo2-enabled;
-			aldo3-millivolt = <3300>;
+			aldo3-millivolt = <3000>;
 			aldo3-enabled;
-			aldo4-millivolt = <3300>;
+			aldo4-millivolt = <1800>;
 			aldo4-enabled;
 			bldo1-enabled;
 			bldo2-enabled;
