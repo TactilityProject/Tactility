@@ -14,7 +14,7 @@ The repository uses git submodules. Make sure to use `--recurse-submodules` on r
 ```bash
 cmake -B buildsim -G Ninja
 ninja -C buildsim              # build firmware + tests
-./buildsim/Firmware/Tactility   # run simulator
+./buildsim/Tactility/Tactility  # run simulator
 ```
 
 ## ESP32 firmware
