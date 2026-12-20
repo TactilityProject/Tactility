@@ -1,6 +1,7 @@
 description: >
   ESP32 sleep controller for suspend, light sleep and deep sleep. Wakes the system when any
-  of the wakeup pins becomes active. All pins must be RTC/LP capable and share the same active level. On the
+  of the wakeup pins becomes active, or when the wake time passed. Without wakeup pins it only
+  sleeps with a wake time. All pins must be RTC/LP capable and share the same active level. On the
   ESP32 only a single active-low pin is supported. The pins are not claimed, so they can
   be owned by another driver (e.g. a button) while the system is awake. Light sleep restores the
   interrupt type of the owner afterwards and enables its interrupt, so the owner must accept an
@@ -14,5 +15,4 @@ properties:
   wakeup-gpios:
     type: phandle-array
     element-type: "struct GpioPinSpec"
-    required: true
     description: GPIO pins that wake the system. Use GPIO_FLAG_ACTIVE_LOW for buttons that pull to ground.

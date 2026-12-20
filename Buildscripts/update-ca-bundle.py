@@ -19,7 +19,7 @@ import urllib.request
 
 BUNDLE_URL = "https://curl.se/ca/cacert.pem"
 CHECKSUM_URL = "https://curl.se/ca/cacert.pem.sha256"
-TARGET_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Data", "system_sources", "certificates", "cacert.pem")
+TARGET_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Data", "sources", "certificates", "cacert.pem")
 # Mozilla changes its list of roots every few months
 MAX_AGE_DAYS = 90
 DATE_PATTERN = re.compile(r"^## Certificate data from Mozilla as of: (.+)$", re.MULTILINE)

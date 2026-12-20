@@ -14,11 +14,14 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <termios.h>
 #include <unistd.h>
 
 #ifdef ESP_PLATFORM
 #include <sdkconfig.h>
 #endif
+
+#include <Tactility/app/shell/shell/sh_stdio.h>
 
 // A task with its stack in PSRAM can't write to internal flash, unless flash operations keep the cache enabled
 #ifdef CONFIG_SPI_FLASH_AUTO_SUSPEND
@@ -70,15 +73,21 @@ int main(int argc, char* argv[]) {
     // fully buffer it.
     setvbuf(stdout, nullptr, _IONBF, 0);
 
-    Shell::init();
+    sh_state interpreter;
+    Shell::init(interpreter);
 
     if (isCommandMode(argc, argv)) {
         const int status = runCommandMode(argc, argv);
-        Shell::shutdown();
+        sh_state_free(&interpreter);
         return status;
     }
 
-    LineEditor::setTerminalColumns(getTerminalColumns());
+    // The session reads Ctrl+C as a key, so a shell that runs this one doesn't send it as SIGINT
+    termios attributes {};
+    if (tcgetattr(STDIN_FILENO, &attributes) == 0) {
+        attributes.c_lflag &= ~ISIG;
+        tcsetattr(STDIN_FILENO, TCSANOW, &attributes);
+    }
 
     // "<name> <script> [arguments...]" runs the script first, like a command that is typed in the session
     if (argc >= 2) {
@@ -97,24 +106,33 @@ int main(int argc, char* argv[]) {
     void* editorMemory = memory_alloc_with_policy(sizeof(LineEditor), &policy);
     if (editorMemory == nullptr) {
         puts("shell: out of memory");
-        Shell::shutdown();
+        sh_state_free(&interpreter);
         return 1;
     }
     auto* editor = new (editorMemory) LineEditor();
+    editor->setTerminalColumns(getTerminalColumns());
     editor->begin(PROMPT);
 
     // Blocks until a byte arrives or the terminal app running this one closes its end (touch to
     // exit), which read() reports the same way any closed pipe does: 0, ending this loop. Typing
-    // `exit` ends it too: the interpreter's own builtin (sh_builtins.c) sets a flag Shell::execute()
+    // `exit` ends it too: the interpreter's own builtin (sh_builtins.c) sets a flag that Shell::execute()
     // has no way to unwind past on its own, so it's checked here after every line.
     char c;
-    while (read(STDIN_FILENO, &c, 1) == 1) {
+    const auto readKey = [&c] {
+        const int unreadKey = takeUnreadKey();
+        if (unreadKey >= 0) {
+            c = static_cast<char>(unreadKey);
+            return true;
+        }
+        return read(STDIN_FILENO, &c, 1) == 1;
+    };
+    while (readKey()) {
         const char* line = nullptr;
         if (editor->feed(c, &line)) {
-            Shell::execute(line);
+            Shell::execute(interpreter, line);
             // Print \n if output didn't end with it, to make the shell more readable.
             endLineIfNeeded();
-            if (Shell::shouldExit()) {
+            if (interpreter.exiting != 0) {
                 break;
             }
             editor->begin(PROMPT);
@@ -124,8 +142,9 @@ int main(int argc, char* argv[]) {
     editor->~LineEditor();
     memory_free(editorMemory);
 
-    const int exitCode = Shell::exitCode();
-    Shell::shutdown();
+    const int exitCode = interpreter.exit_code;
+    sh_state_free(&interpreter);
+    releaseStoredInput();
     return exitCode;
 }
 

@@ -539,10 +539,17 @@ static error_t co5300_draw_bitmap(Device* device, int32_t x_start, int32_t y_sta
 
     // The buffer is tightly packed for the requested rectangle. Clipping the rectangle without
     // repacking the rows would misalign everything after the first visible row, so reject
-    // out-of-bounds draws instead and let the caller clip.
-    if (x_start < 0 || y_start < 0 ||
-        x_end > config->horizontal_resolution || y_end > config->vertical_resolution ||
+    // out-of-bounds draws instead and let the caller clip. The resolution applies to the configured
+    // swap state, so axes that are swapped differently exchange the width and height.
+    const bool swapped = internal->swap_xy != config->swap_xy;
+    const int32_t width = swapped ? config->vertical_resolution : config->horizontal_resolution;
+    const int32_t height = swapped ? config->horizontal_resolution : config->vertical_resolution;
+    if (x_start < 0 || y_start < 0 || x_end > width || y_end > height ||
         x_start >= x_end || y_start >= y_end) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    // CASET and RASET need an even start and span
+    if (((x_start | y_start | x_end | y_end) & 1) != 0) {
         return ERROR_INVALID_ARGUMENT;
     }
 
@@ -667,12 +674,17 @@ static error_t co5300_get_backlight(Device* device, Device** backlight) {
 
 // BACKLIGHT availability is per-board (a board could wire a panel without using the panel's own
 // brightness command), so it can't live in the driver-wide static capability mask.
+//
+// The panel doesn't exchange rows and columns (MADCTL MV) correctly over QSPI, so there's no
+// DISPLAY_CAPABILITY_CAP_SWAP_XY and LVGL rotates 90 and 270 degrees in software.
 static bool co5300_has_capability(Device* device, uint32_t capability) {
-    uint32_t capabilities = DISPLAY_CAPABILITY_CAP_MIRROR | DISPLAY_CAPABILITY_CAP_SWAP_XY |
+    uint32_t capabilities = DISPLAY_CAPABILITY_CAP_MIRROR |
         DISPLAY_CAPABILITY_CAP_SET_GAP | DISPLAY_CAPABILITY_INVERT_COLOR |
-        DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLEEP;
+        DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLEEP | DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA;
     if (GET_CONFIG(device)->full_frame) {
         capabilities |= DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME;
+    } else {
+        capabilities |= DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH;
     }
     if (find_backlight(device) != nullptr) {
         capabilities |= DISPLAY_CAPABILITY_BACKLIGHT;
@@ -686,7 +698,7 @@ static void co5300_get_shape(Device* device, DisplayShape* shape) {
 }
 
 static const DisplayApi co5300_display_api = {
-    .capabilities = DISPLAY_CAPABILITY_CAP_MIRROR | DISPLAY_CAPABILITY_CAP_SWAP_XY |
+    .capabilities = DISPLAY_CAPABILITY_CAP_MIRROR |
         DISPLAY_CAPABILITY_CAP_SET_GAP | DISPLAY_CAPABILITY_INVERT_COLOR |
         DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLEEP,
     .reset = co5300_reset,

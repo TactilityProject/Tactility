@@ -1,0 +1,5 @@
+description: OmniVision OV02C10 2MP MIPI CSI camera sensor
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "ovti,ov02c10"

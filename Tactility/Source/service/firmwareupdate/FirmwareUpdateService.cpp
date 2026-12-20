@@ -768,7 +768,11 @@ int32_t workerMain(void* /*context*/) {
         lock();
         if (state->stopping || (!state->checkRequested && !state->installRequested)) {
             state->workerRunning = false;
+            // Freed while idle, as the client keeps its connection and the memory of it
+            HttpClient* client = state->client;
+            state->client = nullptr;
             unlock();
+            http_client_free(client);
             return 0;
         }
         // A forced update checks first, then installs what the check found

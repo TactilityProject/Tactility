@@ -230,6 +230,7 @@ void collect(lv_obj_t* grid, void* userData) {
             .image_recolor = icon.image_recolor,
             .user_data = nullptr,
             .checked = self->callbacks.is_checked != nullptr && self->callbacks.is_checked(self->obj, &entry.entry, entry.kind, self->callbacks.user_data),
+            .warning = false,
         };
         lvgl_tile_grid_add_item(grid, &item);
     }

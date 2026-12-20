@@ -97,6 +97,23 @@ struct CameraApi {
      * @return ERROR_NONE on success
      */
     error_t (*capture_jpeg)(CameraHandle handle, uint8_t** out_buf, size_t* out_len, uint8_t quality);
+
+    /**
+     * @brief Whether this camera has a flash LED. Optional: without it the camera has none.
+     * Can be called while the camera is closed.
+     * @param[in] device the camera device
+     * @return true when set_flash can be used
+     */
+    bool (*has_flash)(struct Device* device);
+
+    /**
+     * @brief Turns the flash LED on or off. Optional. The flash turns off when the handle is closed.
+     * @param[in] handle handle returned by open
+     * @param[in] enabled true to turn the flash on
+     * @retval ERROR_NONE on success
+     * @retval ERROR_NOT_SUPPORTED if the camera has no flash
+     */
+    error_t (*set_flash)(CameraHandle handle, bool enabled);
 };
 
 /** @brief See CameraApi::open */
@@ -122,6 +139,12 @@ error_t camera_set_rotation(CameraHandle handle, CameraRotation rotation);
 
 /** @brief See CameraApi::capture_jpeg */
 error_t camera_capture_jpeg(CameraHandle handle, uint8_t** out_buf, size_t* out_len, uint8_t quality);
+
+/** @brief See CameraApi::has_flash */
+bool camera_has_flash(struct Device* device);
+
+/** @brief See CameraApi::set_flash */
+error_t camera_set_flash(CameraHandle handle, bool enabled);
 
 extern const struct DeviceType CAMERA_TYPE;
 

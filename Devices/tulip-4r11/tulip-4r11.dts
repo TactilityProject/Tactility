@@ -1,11 +1,10 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/battery_sense.h>
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/esp32_adc_oneshot.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_usbhost.h>
@@ -27,19 +26,6 @@
 		compatible = "espressif,esp32-flash-fatfs";
 		partition-label = "data";
 		mount-path = "/data";
-	};
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
 	};
 
 	// Battery voltage is sensed through the 470K/470K divider (R34/R38) into GPIO3

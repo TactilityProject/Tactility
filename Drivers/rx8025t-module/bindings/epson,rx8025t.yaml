@@ -1,0 +1,5 @@
+description: Epson RX8025T RTC
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "epson,rx8025t"

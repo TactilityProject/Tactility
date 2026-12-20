@@ -58,6 +58,19 @@ TEST_CASE("Module registration") {
     CHECK_EQ(module_remove(&module), ERROR_NONE);
 }
 
+TEST_CASE("A module that was added before it was constructed can be ensured") {
+    static int symbol = 1;
+    static const struct ModuleSymbol symbols[] = { DEFINE_MODULE_SYMBOL(symbol), MODULE_SYMBOL_TERMINATOR };
+    struct Module module = { .name = "test", .start = test_start, .stop = test_stop, .symbols = symbols, .internal = nullptr };
+
+    REQUIRE_EQ(module_add(&module), ERROR_NONE);
+    CHECK_EQ(module_ensure_added(&module), ERROR_NONE);
+    CHECK_EQ(module_ensure_added(&module), ERROR_NONE);
+    uintptr_t address = 0;
+    CHECK(module_resolve_symbol_global("symbol", &address));
+    CHECK_EQ(module_ensure_destructed(&module), ERROR_NONE);
+}
+
 static int indexed_symbol_one = 1;
 static int indexed_symbol_two = 2;
 
@@ -627,4 +640,37 @@ TEST_CASE("Module external flag") {
     // The flag does not outlive the construction
     CHECK_EQ(module_destruct(&module), ERROR_NONE);
     CHECK_EQ(module_is_external(&module), false);
+}
+
+TEST_CASE("module_ensure_added makes symbols resolvable without starting the module") {
+    static int start_count = 0;
+    start_count = 0;
+    static int value = 0;
+    const ModuleSymbol symbols[] = {
+        { .name = "test_ensure_added_symbol", .symbol = &value },
+        MODULE_SYMBOL_TERMINATOR
+    };
+    Module module = {
+        .name = "test_ensure_added",
+        .start = [] { start_count++; return ERROR_NONE; },
+        .stop = [] { return ERROR_NONE; },
+        .drivers = nullptr,
+        .symbols = symbols,
+        .internal = nullptr
+    };
+
+    uintptr_t address = 0;
+    CHECK_FALSE(module_resolve_symbol_global("test_ensure_added_symbol", &address));
+
+    CHECK_EQ(module_ensure_added(&module), ERROR_NONE);
+    CHECK_EQ(module_ensure_added(&module), ERROR_NONE);
+    CHECK_EQ(start_count, 0);
+    CHECK_FALSE(module_is_started(&module));
+    CHECK(module_resolve_symbol_global("test_ensure_added_symbol", &address));
+    CHECK_EQ(address, reinterpret_cast<uintptr_t>(&value));
+
+    CHECK_EQ(module_ensure_started(&module), ERROR_NONE);
+    CHECK_EQ(start_count, 1);
+
+    CHECK_EQ(module_ensure_destructed(&module), ERROR_NONE);
 }

@@ -10,6 +10,7 @@ class DeviceTreeConfig:
     bindings: list[str] = field(default_factory=list)
     dts: str = ""
     dts_only: bool = False
+    include_dirs: list[str] = field(default_factory=list)
 
 def parse_config(file_path: str, project_root: str) -> DeviceTreeConfig:
     """
@@ -27,7 +28,10 @@ def parse_config(file_path: str, project_root: str) -> DeviceTreeConfig:
 
         # Try to see if it's a directory and contains module.yaml
         if os.path.isdir(abs_path):
+            config.include_dirs.append(abs_path)
             abs_path = os.path.join(abs_path, "module.yaml")
+        else:
+            config.include_dirs.append(os.path.dirname(abs_path))
 
         with open(abs_path, 'r') as f:
             data = yaml.safe_load(f) or {}

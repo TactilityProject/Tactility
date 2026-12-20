@@ -63,7 +63,7 @@ TEST_CASE("loadMonoFont loads the system monospace font with the terminal's glyp
     BinFontGlyph glyph;
     CHECK_FALSE(binfont_get_glyph(font, 0x2192, &glyph));
 
-    binfont_close(font);
+    lvgl::closeMonoFont(font);
 }
 
 TEST_CASE("updateFontCache and loadFonts use a custom regular font and size") {

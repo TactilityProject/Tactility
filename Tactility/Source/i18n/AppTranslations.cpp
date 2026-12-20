@@ -56,6 +56,7 @@ constexpr AppTranslation APP_TRANSLATIONS[] = {
     { "tactility.standbysettings", { "standbysettings" } },
     { "tactility.systeminfo", { "systeminfo" } },
     { "tactility.terminal", { "terminal" } },
+    { "tactility.terminalsettings", { "terminalsettings" } },
     { "tactility.timedatesettings", { "timedatesettings" } },
     { "tactility.timezone", { "timezone" } },
     { "tactility.touchcalibration", { "touchcalibration" } },

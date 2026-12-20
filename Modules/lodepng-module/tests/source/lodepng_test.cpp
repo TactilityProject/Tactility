@@ -9,8 +9,8 @@ TEST_CASE("lodepng decodes a PNG file") {
     unsigned width = 0;
     unsigned height = 0;
     REQUIRE_EQ(lodepng_decode32_file(&image, &width, &height, LODEPNG_TEST_LOGO), 0);
-    CHECK_EQ(width, 80);
-    CHECK_EQ(height, 103);
+    CHECK_EQ(width, 32);
+    CHECK_EQ(height, 32);
     lodepng_free(image);
 }
 

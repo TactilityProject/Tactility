@@ -66,6 +66,10 @@ int kill(pid_t pid, int sig) {
     return __wrap_kill(pid, sig);
 }
 
+int raise(int sig) {
+    return __wrap_raise(sig);
+}
+
 pid_t getpid() {
     return __wrap_getpid();
 }
@@ -247,8 +251,28 @@ int getchar() {
     return __wrap_getchar();
 }
 
+int ungetc(int c, FILE* stream) {
+    return __wrap_ungetc(c, stream);
+}
+
 int fgetc(FILE* stream) {
     return __wrap_fgetc(stream);
+}
+
+size_t fread(void* data, size_t size, size_t count, FILE* stream) {
+    return __wrap_fread(data, size, count, stream);
+}
+
+int feof(FILE* stream) noexcept {
+    return __wrap_feof(stream);
+}
+
+int ferror(FILE* stream) noexcept {
+    return __wrap_ferror(stream);
+}
+
+void clearerr(FILE* stream) noexcept {
+    __wrap_clearerr(stream);
 }
 
 char* fgets(char* buffer, int size, FILE* stream) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Tactility/DispatcherThread.h>
 #include <Tactility/Mutex.h>
 #include <Tactility/PubSub.h>
 #include <Tactility/service/Service.h>
@@ -20,7 +21,12 @@ class SoundService final : public Service {
     Device* streamDevice = nullptr;
     std::shared_ptr<PubSub<SoundEvent>> pubsub = std::make_shared<PubSub<SoundEvent>>();
 
+    // Handles media keys of HID devices away from the task of their transport
+    std::unique_ptr<DispatcherThread> mediaKeyThread;
+
     void findStreamDevice();
+    void onMediaKey(uint16_t usage);
+    static void onMediaKeyCallback(Device* device, uint16_t usage, bool pressed, void* context);
     void onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change);
     static void onDriverChangedCallback(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change, void* userData);
 

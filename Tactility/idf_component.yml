@@ -4,7 +4,7 @@ dependencies:
   espressif/esp_video:
     version: "2.6.0"
     rules:
-      - if: "target in [esp32s3, esp32p4]"
+      - if: "target in [esp32s3, esp32p4, esp32s31]"
   espressif/esp_new_jpeg:
     version: "^1.0.2"
     rules:
@@ -80,6 +80,10 @@ dependencies:
     rules:
       # More hardware seems to be supported - enable as needed
       - if: "target in [esp32p4]"
+  espressif/esp_lcd_ek79007:
+    version: "2.0.2~1"
+    rules:
+      - if: "target in [esp32p4]"
   espressif/esp_lcd_ili9881c:
     version: "1.1.0"
     rules:
@@ -115,10 +119,6 @@ dependencies:
       - if: "target in [esp32s3]"
   espressif/usb:
     version: "1.6.0"
-    rules:
-      - if: "target in [esp32s3, esp32p4, esp32s31]"
-  espressif/usb_host_hid:
-    version: "1.2.1"
     rules:
       - if: "target in [esp32s3, esp32p4, esp32s31]"
   # USB Audio Class host client: USB headphones/headsets output.

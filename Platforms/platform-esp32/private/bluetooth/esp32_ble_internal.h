@@ -29,6 +29,13 @@ constexpr size_t BLE_SCAN_RESULTS_MAX = 64;
 
 // ---- Per-module headers (structs, accessors, sub-API externs) ----
 
+/** A pairing that waits for the answer of the user */
+struct BlePendingPairing {
+    uint16_t conn_handle;
+    BtAddr addr;
+    uint8_t action;
+};
+
 #include <bluetooth/esp32_ble_spp.h>
 #include <bluetooth/esp32_ble_midi.h>
 #include <bluetooth/esp32_ble_hid.h>
@@ -47,12 +54,17 @@ struct BleCtx {
     // Radio / scan state (atomic — read from multiple tasks)
     std::atomic<BtRadioState> radio_state;
     std::atomic<bool>         scan_active;
-    // Set by the HID host while connecting or connected, to prevent a simultaneous central connection during name resolution
-    std::atomic<bool>         hid_host_active;
+    // Set while the central has peers that are connecting or connected
+    std::atomic<bool>         central_active;
 
     // Event subscriptions (guarded by subscriptionsMutex)
     Mutex subscriptionsMutex;
     BtEventSubscription* subscriptions;
+
+    // Guards pending_pairings
+    Mutex pairing_mutex;
+    BlePendingPairing pending_pairings[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    std::atomic<int> pair_agents;
 
     // Connection handles + active flags (atomic — accessed from multiple tasks)
     std::atomic<uint16_t> spp_conn_handle;
@@ -65,10 +77,6 @@ struct BleCtx {
     // Established links in either role, maintained from the GAP connect and disconnect events.
     // Tells an idle radio from one in use before swapping the bond set.
     std::atomic<int>      conn_count;
-    // Blocks the background scan's name resolution from starting another central connection.
-    std::atomic<bool>     name_res_abort;
-    // Link opened by name resolution to read a peer's GAP name, NONE when no read is in flight.
-    std::atomic<uint16_t> name_res_conn_handle;
     std::atomic<int>      pending_reset_count;
 
     // Timers
@@ -136,7 +144,7 @@ BleCtx* ble_get_ctx(struct Device* device);
 
 BtRadioState ble_get_radio_state(struct Device* device);
 
-bool ble_hid_get_host_active(struct Device* device);
+bool ble_central_is_active(struct Device* device);
 
 bool ble_get_scan_active(struct Device* device);
 void ble_set_scan_active(struct Device* device, bool v);
@@ -145,15 +153,14 @@ void ble_set_scan_active(struct Device* device, bool v);
 void ble_scan_clear_results(struct Device* device);
 
 /**
- * Stop the background scan and its name-resolution chain and cancel a connection attempt in
- * flight. A profile start needs an idle GAP, and name resolution keeps opening short-lived
- * central connections. Does not wait for the cancel, see ble_prepare_profile_start().
+ * Stop the background scan and cancel a connection attempt in flight. A profile start needs an
+ * idle GAP. Does not wait for the cancel, see ble_prepare_profile_start().
  */
 void ble_scan_abort(struct Device* device);
 
 /**
- * Prepare the radio for a peripheral profile start. Aborts the background scan and name
- * resolution, then waits off the host task until the GAP is idle.
+ * Prepare the radio for a peripheral profile start. Aborts the background scan, then waits off
+ * the host task until the GAP is idle.
  * @return false when the GAP is still busy after the timeout, the caller may still try.
  */
 bool ble_prepare_profile_start(struct Device* device);
@@ -191,6 +198,26 @@ bool ble_identity_derive_addr(uint32_t identity_hash, const uint8_t base[BT_ADDR
 bool ble_identity_bond_slot_activate(uint32_t identity_hash);
 
 /**
+ * Copies the bond with a peripheral of the central role from the bond store to the central bonds,
+ * which every identity uses. No-op without a bond.
+ * Writes NVS, so only on the NimBLE host task or the file operations task.
+ * @return false when the bond could not be saved
+ */
+bool ble_central_bonds_save(const ble_addr_t* peer_addr);
+
+/**
+ * Removes a peripheral from the central bonds. Writes NVS, see ble_central_bonds_save().
+ * @return false when the bond could not be removed, so it would be installed again
+ */
+bool ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]);
+
+/**
+ * Writes the central bonds to the bond store, on the file operations task.
+ * Called after the store loaded a bond set.
+ */
+void ble_central_bonds_install();
+
+/**
  * Run @a work on the file operations task and wait until it has finished. Flash and NVS writes
  * must not run on tasks with a stack in external RAM, which includes the LVGL task.
  * @warning Must not be called from the file operations task or while holding a lock that @a work takes.
@@ -212,8 +239,37 @@ bool ble_run_file_operation(file_ops_work_fn_t work, void* context);
 bool ble_identity_apply_pending(struct Device* device);
 
 // ---- GAP scan callback (defined in esp32_ble_scan.cpp) ----
+/** The GAP event handler of the peripheral role */
+int ble_gap_event_handler(struct ble_gap_event* event, void* arg);
+
+// The radio state machine: brings the NimBLE host up and down
+
+/** Sets the context of the NimBLE host callbacks, nullptr when the device stops */
+void ble_radio_attach(BleCtx* ctx);
+
+/** Turns the radio on. Call with radio_mutex held. */
+void ble_radio_enable(BleCtx* ctx);
+
+/** Turns the radio off. Call with radio_mutex held, never on the NimBLE host task. */
+void ble_radio_disable(BleCtx* ctx);
+
+/** The callback of BleCtx::disable_timer: turns the radio off when the controller doesn't respond */
+void ble_radio_disable_timer_callback(void* arg);
+
+/** Sets the IO capabilities for pairing: with a pairing agent it asks for passkeys */
+void ble_pairing_apply_io_capabilities(struct Device* device);
+
+/** Handles BLE_GAP_EVENT_PASSKEY_ACTION of both roles. Runs on the NimBLE host task. */
+void ble_pairing_on_passkey_action(struct Device* device, const struct ble_gap_event* event);
+
+/** Forgets a pairing that waits for an answer, at a disconnect or a change of the encryption */
+void ble_pairing_forget(struct Device* device, uint16_t conn_handle);
+
+error_t ble_pairing_respond(struct Device* device, const BtAddr addr, bool accept, uint32_t passkey);
+
+error_t ble_pairing_set_agent(struct Device* device, bool registered);
+
 int  ble_gap_disc_event_handler(struct ble_gap_event* event, void* arg);
-void ble_resolve_next_unnamed_peer(struct Device* device, size_t start_idx);
 
 // ---- Child driver definitions (one per profile sub-module) ----
 extern struct Driver esp32_ble_serial_driver;

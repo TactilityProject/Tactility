@@ -22,6 +22,7 @@ BOOLEAN: "true" | "false"
 
 INCLUDE_C: /#include <[\w\/.\-]+>/
 DEFINE_C: /#define[^\n]+/
+INCLUDE_DTS: /\/include\/[ \t]+"[^"]+"/
 
 PROPERTY_NAME: /#?[a-zA-Z0-9_\-,]+/
 
@@ -33,8 +34,9 @@ NUMBER: SIGNED_NUMBER | HEX_NUMBER
 PHANDLE: /&[0-9a-zA-Z_\-]+/
 C_VARIABLE: /[0-9a-zA-Z_]+/
 VALUE: NUMBER | PHANDLE | C_VARIABLE
-value: VALUE
-values: VALUE+
+cell: VALUE ("|" VALUE)* | "(" VALUE ("|" VALUE)* ")"
+value: cell
+values: cell+
 array: NUMBER+
 
 phandle_array_entry: "<" values ">"
@@ -48,7 +50,8 @@ NODE_NAME: /[a-zA-Z0-9_\-\/]+/
 NODE_ADDRESS: /[0-9a-zA-Z_]+/
 
 device: (NODE_ALIAS ":")? NODE_NAME ("@" NODE_ADDRESS)? "{" (device | device_property)* "};"
+node_reference: PHANDLE "{" (device | device_property)* "};"
 
 dts_version: /[0-9a-zA-Z\-]+/
 
-start: "/" dts_version "/;" (INCLUDE_C | DEFINE_C)* device+
+start: "/" dts_version "/;" (INCLUDE_C | DEFINE_C | INCLUDE_DTS)* (device | node_reference)+

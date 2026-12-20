@@ -58,7 +58,9 @@ struct Context {
 
 bool collectDevice(::Device* device, void* context) {
     auto* devices = static_cast<std::vector<::Device*>*>(context);
-    devices->push_back(device);
+    if (power_supply_powers_system(device)) {
+        devices->push_back(device);
+    }
     return true;
 }
 
@@ -76,7 +78,19 @@ void setPropertyLabelText(lv_obj_t* label, PowerSupplyProperty property, const P
         case POWER_SUPPLY_PROP_CURRENT:
             lv_label_set_text(label, i18n::format(tr("Current: {} mA"), { std::to_string(value.int_value) }).c_str());
             break;
+        case POWER_SUPPLY_PROP_SCOPE:
+            break;
     }
+}
+
+/** Hides the label while the value isn't available, e.g. when no battery is connected */
+void updatePropertyLabel(::Device* device, PowerSupplyProperty property, lv_obj_t* label) {
+    PowerSupplyPropertyValue value;
+    const bool available = power_supply_get_property(device, property, &value) == ERROR_NONE;
+    if (available) {
+        setPropertyLabelText(label, property, value);
+    }
+    lv_obj_set_hidden(label, !available);
 }
 
 void updateUi(Context* ctx) {
@@ -91,11 +105,8 @@ void updateUi(Context* ctx) {
             lv_obj_set_state(entry.quickChargeSwitch, LV_STATE_CHECKED, power_supply_is_quick_charge_enabled(entry.device));
         }
 
-        PowerSupplyPropertyValue value;
         for (auto& widget : entry.propertyWidgets) {
-            if (power_supply_get_property(entry.device, widget.property, &value) == ERROR_NONE) {
-                setPropertyLabelText(widget.label, widget.property, value);
-            }
+            updatePropertyLabel(entry.device, widget.property, widget.label);
         }
     }
 
@@ -245,11 +256,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
             lv_obj_add_event_cb(power_off_button, onPowerOffPressed, LV_EVENT_SHORT_CLICKED, nullptr);
         }
 
-        PowerSupplyPropertyValue value;
         for (auto property : DISPLAYED_PROPERTIES) {
-            if (power_supply_get_property(device, property, &value) == ERROR_NONE) {
+            if (power_supply_supports_property(device, property)) {
                 lv_obj_t* label = lv_label_create(card);
-                setPropertyLabelText(label, property, value);
+                updatePropertyLabel(device, property, label);
                 entry.propertyWidgets.push_back({ property, label });
             }
         }

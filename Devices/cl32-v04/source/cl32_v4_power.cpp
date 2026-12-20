@@ -138,6 +138,8 @@ static error_t pc_request(Device* device, PowerAction action, uint32_t) {
 static constexpr PowerControllerApi CL32_V4_POWER_CONTROLLER_API = {
     .supports = pc_supports,
     .request = pc_request,
+    .get_wake_sources = nullptr,
+    .get_wake_cause = nullptr,
 };
 
 // Registered in cl32_v04_module's driver list so driver_bind() has a valid ->internal, but never

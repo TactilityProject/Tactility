@@ -46,6 +46,8 @@ typedef struct sh_scope {
 
 typedef struct {
     sh_var *vars;       // shell variables
+    int in_subshell;
+    sh_var *subshell_env;   // what the current subshell changed in the environment, with the old values (NULL when unset)
     int last_status;    // $?
     int opt_errexit;    // set -e / -o errexit
     int opt_nounset;    // set -u / -o nounset
@@ -75,6 +77,8 @@ void        sh_state_free(sh_state *st);
 const char *sh_get(sh_state *st, const char *name);   // NULL if unset
 void        sh_set(sh_state *st, const char *name, const char *value);
 void        sh_unset(sh_state *st, const char *name);
+// Changes the environment, or removes the name from it when value is NULL. A subshell undoes this when it ends.
+void        sh_setenv(sh_state *st, const char *name, const char *value);
 // Mark NAME for export (mirror into the environment now and on future sets).
 void        sh_export(sh_state *st, const char *name);
 

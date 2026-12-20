@@ -14,7 +14,7 @@ The repository uses git submodules. Make sure to use `--recurse-submodules` on r
 ```bash
 cmake -B buildsim -G Ninja
 ninja -C buildsim              # build firmware + tests
-./buildsim/Firmware/Tactility   # run simulator
+./buildsim/Tactility/Tactility  # run simulator
 ```
 
 ## ESP32 firmware
@@ -24,6 +24,8 @@ python device.py <device-id>   # generate sdkconfig for device (e.g. lilygo-tdec
 idf.py build                   # build firmware
 idf.py flash monitor            # flash and monitor
 ```
+
+Firmware is optimized for size (`-Os`). `python device.py <device-id> --debug` optimizes for debugging (`-Og`, except on 4MB flash) and enables runtime checks: stack protection, comprehensive heap poisoning and LVGL object asserts. Debug builds are slower, so don't use them to measure performance. Debug settings must not change the layout of public structs (ADR 0030).
 
 Device IDs are the folder names under `Devices/` (e.g. `lilygo-tdeck`, `m5stack-cores3`, `generic-esp32`).
 

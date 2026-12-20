@@ -1,44 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <lvgl/ui_assets.h>
 #include <lvgl/fonts.h>
+#include <lvgl/svg.h>
 
 #include <lvgl.h>
 
-#include <stdlib.h>
-
-// Must match the sizes in Buildscripts/generate-ui-assets.py
-static const int32_t spinner_sizes[LVGL_UI_SPINNER_COUNT] = { 12, 16, 20, 24, 32, 36, 40 };
-static const int32_t cursor_sizes[LVGL_UI_CURSOR_COUNT] = { 12, 16, 20, 24, 32, 40 };
-
 static struct LvglUiAssets ui_assets;
+static lv_draw_buf_t* spinner_image = NULL;
+static lv_draw_buf_t* cursor_image = NULL;
 
 void lvgl_ui_assets_configure(const struct LvglUiAssets* assets) {
     ui_assets = *assets;
 }
 
-/** @return the index of the size that is the closest to target_size */
-static int nearest_size(const int32_t* sizes, int count, int32_t target_size) {
-    int nearest = 0;
-    for (int i = 1; i < count; i++) {
-        if (abs(sizes[i] - target_size) < abs(sizes[nearest] - target_size)) {
-            nearest = i;
-        }
+/** LVGL allocates draw buffers in external RAM when available */
+static lv_draw_buf_t* rasterize(const char* svg, size_t length) {
+    const uint32_t size = lvgl_get_text_font_height(FONT_SIZE_DEFAULT) * 3 / 2;
+    return lvgl_svg_rasterize_data(svg, length, size > 0 ? size : 1);
+}
+
+bool lvgl_ui_assets_load_spinner(const char* svg, size_t length) {
+    if (spinner_image == NULL) {
+        spinner_image = rasterize(svg, length);
     }
-    return nearest;
+    return spinner_image != NULL;
+}
+
+bool lvgl_ui_assets_load_cursor(void) {
+    if (cursor_image == NULL && ui_assets.cursor_svg != NULL) {
+        cursor_image = rasterize(ui_assets.cursor_svg, ui_assets.cursor_svg_length);
+    }
+    return cursor_image != NULL;
 }
 
 const lv_image_dsc_t* lvgl_get_spinner_image(void) {
-    if (ui_assets.spinner == NULL) {
-        return NULL;
-    }
-    const int32_t text_size = (int32_t)lvgl_get_text_font_height(FONT_SIZE_DEFAULT);
-    return &ui_assets.spinner[nearest_size(spinner_sizes, LVGL_UI_SPINNER_COUNT, text_size * 3 / 2)];
+    return (const lv_image_dsc_t*)spinner_image;
 }
 
 const lv_image_dsc_t* lvgl_get_cursor_image(void) {
-    if (ui_assets.cursor == NULL) {
-        return NULL;
-    }
-    const int32_t text_size = (int32_t)lvgl_get_text_font_height(FONT_SIZE_DEFAULT);
-    return &ui_assets.cursor[nearest_size(cursor_sizes, LVGL_UI_CURSOR_COUNT, text_size * 3 / 2)];
+    return (const lv_image_dsc_t*)cursor_image;
 }

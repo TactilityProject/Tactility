@@ -23,14 +23,12 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/bluetooth.h>
-#include <tactility/log.h>
+#include <tactility/Memory.hpp>
 
 #include <cstring>
 #include <localisation/tr.h>
 
 namespace tt::app::btpeersettings {
-
-constexpr auto* TAG = "BtPeerSettings";
 
 extern const ::AppManifest manifest;
 
@@ -40,7 +38,7 @@ struct Context {
     uint32_t appInstanceId;
     std::string addrHex;
     BtAddr addr = {};
-    BtProfileId profile = BT_PROFILE_HID_HOST;
+    BtProfileId profile = BT_PROFILE_CENTRAL;
 
     lv_obj_t* connectButton = nullptr;
     lv_obj_t* disconnectButton = nullptr;
@@ -115,13 +113,7 @@ void onBackPressed(lv_event_t* event) {
 void onToggleAutoConnect(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     bool is_on = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
-    BluetoothPairedDevice device;
-    if (bluetooth_paired_device_load(ctx->addr, &device) == ERROR_NONE) {
-        device.auto_connect = is_on;
-        if (bluetooth_paired_device_save(&device) != ERROR_NONE) {
-            LOG_E(TAG, "Failed to save auto-connect setting");
-        }
-    }
+    bluetooth_service_set_auto_connect(ctx->addr, is_on);
 }
 
 void createWidgets(lv_obj_t* parent, void* userData) {
@@ -218,9 +210,10 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
     Device* btDevice = nullptr;
-    BtEventSubscription btSub {};
-    if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &btDevice) == ERROR_NONE) {
-        if (bluetooth_event_subscribe(btDevice, &btSub, &event_group) != ERROR_NONE) {
+    // Too large for the stack of the app task
+    auto* btSub = tt::newObject<BtEventSubscription>();
+    if (btSub != nullptr && device_get_first_active_by_type(&BLUETOOTH_TYPE, &btDevice) == ERROR_NONE) {
+        if (bluetooth_event_subscribe(btDevice, btSub, &event_group) != ERROR_NONE) {
             device_put(btDevice);
             btDevice = nullptr;
         }
@@ -251,16 +244,17 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (btDevice != nullptr) {
             BtEvent bt_event {};
-            while (bluetooth_event_poll(&btSub, &bt_event) == ERROR_NONE) {
+            while (bluetooth_event_poll(btSub, &bt_event) == ERROR_NONE) {
                 onBtEvent(&ctx);
             }
         }
     }
 
     if (btDevice != nullptr) {
-        bluetooth_event_unsubscribe(btDevice, &btSub);
+        bluetooth_event_unsubscribe(btDevice, btSub);
         device_put(btDevice);
     }
+    if (btSub != nullptr) tt::deleteObject(btSub);
 
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

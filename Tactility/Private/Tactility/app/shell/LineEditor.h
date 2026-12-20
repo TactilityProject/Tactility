@@ -19,9 +19,9 @@ public:
     static constexpr size_t MAX_LINE = 256;
     static constexpr int HISTORY_SIZE = 16;
 
-    /** Terminal width in columns to assume, since there is no ioctl(TIOCGWINSZ) here. Call once at
-     * startup with whatever the terminal app passed on the command line. */
-    static void setTerminalColumns(int columns);
+    /** Terminal width in columns to assume, since there is no ioctl(TIOCGWINSZ) here. Call before
+     * begin(). */
+    void setTerminalColumns(int columns);
 
     /** Draws the prompt and resets the edit buffer. */
     void begin(const char* prompt);
@@ -39,8 +39,6 @@ public:
 private:
     void complete();
 
-    /** Terminal width in columns, used to work out how many rows the line occupies. */
-    int terminalColumns() const;
     void insert(char c);
     void backspace();
     void deleteForward();
@@ -50,6 +48,9 @@ private:
     void pushHistory(const char* line);
 
     const char* prompt = "$ ";
+
+    // Terminal width, used to work out how many rows the line occupies
+    int terminalColumns = 80;
 
     /*
      * Printable width of the prompt, which is not strlen() once it carries colour: SGR escapes take

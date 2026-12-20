@@ -196,6 +196,8 @@ error_t pc_request(Device* device, PowerAction action, uint32_t) {
 constexpr PowerControllerApi STICKY_POWER_CONTROLLER_API = {
     .supports = pc_supports,
     .request = pc_request,
+    .get_wake_sources = nullptr,
+    .get_wake_cause = nullptr,
 };
 
 error_t create_power_controller_child(Device* parent, Device*& out_child) {

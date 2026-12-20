@@ -156,3 +156,4 @@ TactilityApps
 4. `beta` is promoted to `stable`. CI tags it `v2.0.0` and publishes the `2.0.0` SDK.
 5. TactilityApps `beta` is promoted to `stable`, builds against the `2.0.0` SDK and publishes to `apps/stable/2/`.
 6. The firmware is approved and published on the `stable` channel. Devices update and find the catalog in `apps/stable/2/`.
+7. TactilityDocs gets the documentation of the release: `docs/main/` is copied to `docs/v2.0.0/` and pushed to `main`, which publishes https://docs.tactilityproject.org/v2.0.0/.

@@ -24,6 +24,16 @@ extern Driver pulse_count_backlight_driver;
 extern Driver gpio_button_driver;
 extern Driver rgb_led_gpio_driver;
 extern Driver rgb_led_pwm_driver;
+extern Driver hid_generic_driver;
+extern Driver hid_generic_keyboard_driver;
+extern Driver hid_generic_mouse_driver;
+extern Driver hid_over_gatt_driver;
+extern Driver ble_battery_driver;
+extern Driver ble_battery_power_supply_driver;
+extern Driver usb_host_composite_driver;
+extern Driver usb_host_hid_driver;
+extern Driver usb_host_midi_driver;
+extern Driver usb_host_midi_device_driver;
 
 /**
  * @warning Because the drivers have no owning module, they cannot be unbound.
@@ -42,6 +52,16 @@ static Driver* const KERNEL_DRIVERS[] = {
     &gpio_button_driver,
     &rgb_led_gpio_driver,
     &rgb_led_pwm_driver,
+    &hid_generic_driver,
+    &hid_generic_keyboard_driver,
+    &hid_generic_mouse_driver,
+    &hid_over_gatt_driver,
+    &ble_battery_driver,
+    &ble_battery_power_supply_driver,
+    &usb_host_composite_driver,
+    &usb_host_hid_driver,
+    &usb_host_midi_driver,
+    &usb_host_midi_device_driver,
     nullptr,
 };
 

@@ -1,13 +1,12 @@
 /dts-v1/;
 
+/include/ "dts/esp32s31.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_sdmmc.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_hog.h>
 
 #include <bindings/esp32_led_strip.h>
@@ -25,27 +24,6 @@
 	compatible = "root";
 	model = "Espressif ESP32-S31-Korvo-1";
 
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <62>;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
-	};
-
 	i2s0 {
 		compatible = "espressif,esp32-i2s";
 		port = <I2S_NUM_0>;
@@ -53,7 +31,7 @@
 		pin-ws = <&gpio0 4 GPIO_FLAG_NONE>;
 		pin-data-out = <&gpio0 5 GPIO_FLAG_NONE>;
 		pin-data-in = <&gpio0 6 GPIO_FLAG_NONE>;
-		pin-mclk = <&gpio0 2 GPIO_FLAG_NONE>;
+		// GPIO2 (MCLK) must stay unused: the board connects it to the data line of the speaker
 	};
 
 	i2c0 {
@@ -68,6 +46,8 @@
 			reg = <0x10>;
 			i2s = <&i2s0>;
 			pin-pa = <&gpio0 7 GPIO_FLAG_NONE>;
+			// The DAC reference needs 4 slots per frame, but the I2S controller sends 2
+			no-dac-ref;
 		};
 
 		/* GT1151 on the SUB3 subboard, protocol compatible with the GT911. Reset and interrupt

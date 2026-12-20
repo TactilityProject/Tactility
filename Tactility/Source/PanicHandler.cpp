@@ -29,6 +29,10 @@
 // CMakeLists.txt).
 #endif
 
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+#include <soc/cache_struct.h>
+#endif
+
 #include <cstring>
 
 extern "C" {
@@ -56,6 +60,26 @@ static bool isStackWatchpoint() {
     uint32_t debug_cause;
     asm volatile("rsr.debugcause %0" : "=r"(debug_cause));
     return (debug_cause & DEBUGCAUSE_DBREAK_MASK) != 0 && (debug_cause & (1 << 8)) != 0;
+}
+#endif
+
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+/**
+ * A cache error is reported by an interrupt on core 0, so the exception frame doesn't hold the access that failed.
+ * @return the address that the cache refused, or 0 when there was no cache error
+ */
+static uint32_t getCacheErrorAddress() {
+    const cache_l1_cache_acs_fail_int_st_reg_t status = { .val = CACHE.l1_cache_acs_fail_int_st.val };
+    if (status.l1_icache1_fail_int_st) {
+        return CACHE.l1_icache1_acs_fail_addr.val;
+    }
+    if (status.l1_icache0_fail_int_st) {
+        return CACHE.l1_icache0_acs_fail_addr.val;
+    }
+    if (status.l1_dcache_fail_int_st) {
+        return CACHE.l1_dcache_acs_fail_addr.val;
+    }
+    return 0;
 }
 #endif
 
@@ -159,6 +183,12 @@ void __wrap_esp_panic_handler(void* info) {
     crashData.callstackLength = 0;
     crashData.callstackCorrupted = false;
     crashData.faultAddress = reinterpret_cast<uint32_t>(panic_info->addr);
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+    const uint32_t cache_error_address = getCacheErrorAddress();
+    if (cache_error_address != 0) {
+        crashData.faultAddress = cache_error_address;
+    }
+#endif
 
     // g_panic_abort_details carries the actual assert()/abort() message when present; panic_info->reason
     // is ESP-IDF's generic description otherwise (e.g. "IllegalInstruction").

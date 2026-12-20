@@ -273,7 +273,7 @@ void* create(LocationHost* host) {
         return nullptr;
     }
 
-    provider->thread = thread_alloc_full("location_ip", 4096, threadMain, provider, -1);
+    provider->thread = thread_alloc_full("location_ip", 4608,threadMain, provider, -1);
     if (provider->thread != nullptr) {
         // Settings are loaded before providers start, so the thread doesn't access flash
         thread_set_stack_external(provider->thread, true);

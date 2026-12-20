@@ -1,16 +1,15 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_button.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <tactility/bindings/pwm_backlight.h>
@@ -31,19 +30,6 @@
 / {
 	compatible = "root";
 	model = "T-Embed CC1101 Plus";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	// Required to enable peripherals like BQ25896
 	peripheral-power-hog {
@@ -181,14 +167,6 @@
 		compatible = "gpio-button";
 		pin = <&gpio0 6 GPIO_FLAG_ACTIVE_LOW>; // Active low like the regular tembed-cc1101, without the deep sleep wake pull-up
 		short-press-code = <BUTTON_KEY_POWER>;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
 	};
 
 	usbhost0 {

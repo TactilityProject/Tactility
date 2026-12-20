@@ -3,6 +3,9 @@
 
 #include <app/instance.h>
 
+#include <stdbool.h>
+#include <stdio.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -23,6 +26,9 @@ AppInstanceId app_scheduler_current_app_id(void);
  * Returns only when not called from an app instance's own main task.
  */
 void app_scheduler_exit_current(int32_t status);
+
+/** @return true when @a file is the stdin that the calling app instance started with, which is closed when the instance ends */
+bool app_scheduler_owns_file(const FILE* file);
 
 /**
  * Called on the task of an app instance: right before the app runs, and after it ended (returned or exited).

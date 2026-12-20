@@ -63,6 +63,11 @@ sdmmc_card_t* esp32_sdmmc_fs_get_card(Esp32SdmmcHandle handle) {
 
 void esp32_sdmmc_fs_free(Esp32SdmmcHandle handle) {
     auto* fs_data = GET_DATA(handle);
+#if SOC_SDMMC_IO_POWER_EXTERNAL
+    if (fs_data->pwr_ctrl_handle) {
+        sd_pwr_ctrl_del_on_chip_ldo(fs_data->pwr_ctrl_handle);
+    }
+#endif
     delete fs_data;
 }
 
@@ -86,7 +91,8 @@ static error_t mount(void* data) {
 
 #if SOC_SDMMC_IO_POWER_EXTERNAL
     // Treat non-positive values as disabled to remain safe with zero-initialized configs.
-    if (config->on_chip_ldo_chan > 0) {
+    // The LDO stays on when mounting fails and after unmounting: it can also power the GPIO bank of other devices (e.g. touch I2C).
+    if (config->on_chip_ldo_chan > 0 && fs_data->pwr_ctrl_handle == nullptr) {
         sd_pwr_ctrl_ldo_config_t ldo_config = {
             .ldo_chan_id = static_cast<int>(config->on_chip_ldo_chan),
         };
@@ -95,12 +101,12 @@ static error_t mount(void* data) {
             LOG_E(TAG, "Failed to create SD power control driver, err=0x%x", pwr_err);
             return ERROR_NOT_SUPPORTED;
         }
-        host.pwr_ctrl_handle = fs_data->pwr_ctrl_handle;
 
         // On cold boot the SD card needs time for its supply rail to ramp up after the
         // on-chip LDO is enabled, otherwise the initial ACMD41 (send_op_cond) times out.
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    host.pwr_ctrl_handle = fs_data->pwr_ctrl_handle;
 #endif
 
     uint32_t slot_config_flags = 0;
@@ -133,12 +139,6 @@ static error_t mount(void* data) {
         } else {
             LOG_E(TAG, "Mounting failed: %s", esp_err_to_name(result));
         }
-#if SOC_SDMMC_IO_POWER_EXTERNAL
-        if (fs_data->pwr_ctrl_handle) {
-            sd_pwr_ctrl_del_on_chip_ldo(fs_data->pwr_ctrl_handle);
-            fs_data->pwr_ctrl_handle = nullptr;
-        }
-#endif
         return ERROR_UNDEFINED;
     }
 
@@ -158,13 +158,6 @@ static error_t unmount(void* data) {
     }
 
     fs_data->card = nullptr;
-
-#if SOC_SDMMC_IO_POWER_EXTERNAL
-    if (fs_data->pwr_ctrl_handle) {
-        sd_pwr_ctrl_del_on_chip_ldo(fs_data->pwr_ctrl_handle);
-        fs_data->pwr_ctrl_handle = nullptr;
-    }
-#endif
 
     LOG_I(TAG, "Unmounted %s", fs_data->mount_path.c_str());
 

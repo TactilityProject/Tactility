@@ -24,6 +24,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(window_manager_dialog_dismiss),
     DEFINE_MODULE_SYMBOL(window_manager_file_dialog),
     DEFINE_MODULE_SYMBOL(window_manager_emoji_dialog),
+    DEFINE_MODULE_SYMBOL(window_manager_color_dialog),
     DEFINE_MODULE_SYMBOL(window_manager_progress_dialog),
     DEFINE_MODULE_SYMBOL(window_manager_progress_dialog_set_progress),
     DEFINE_MODULE_SYMBOL(window_manager_progress_dialog_set_title),

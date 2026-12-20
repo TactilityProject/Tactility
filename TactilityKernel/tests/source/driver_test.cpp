@@ -13,6 +13,19 @@ TEST_CASE("driver_construct and driver_destruct should set and unset the correct
     CHECK_EQ(driver.internal, nullptr);
 }
 
+TEST_CASE("driver_get_add_count counts the drivers that were added") {
+    Driver driver = { 0 };
+    const uint32_t count = driver_get_add_count();
+
+    CHECK_EQ(driver_construct(&driver), ERROR_NONE);
+    CHECK_EQ(driver_get_add_count(), count);
+    CHECK_EQ(driver_add(&driver), ERROR_NONE);
+    CHECK_EQ(driver_get_add_count(), count + 1);
+    CHECK_EQ(driver_remove(&driver), ERROR_NONE);
+    CHECK_EQ(driver_destruct(&driver), ERROR_NONE);
+    CHECK_EQ(driver_get_add_count(), count + 1);
+}
+
 TEST_CASE("a driver without a module can be added, removed and destructed") {
     Driver driver = { 0 };
 

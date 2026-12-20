@@ -27,6 +27,9 @@ void* lvgl_ppa_get_or_create(size_t out_buffer_size_bytes);
 
 void lvgl_ppa_delete(void* ppa_handle);
 
+// True when the output buffer of the handle is in internal memory, false for NULL.
+bool lvgl_ppa_uses_internal_memory(const void* ppa_handle);
+
 // Rotates the tightly-packed w x h block at in_buff by rotation (LV_DISPLAY_ROTATION_90/180/270 -
 // numerically identical to ppa_srm_rotation_angle_t's CCW convention, see the .c file) into the
 // PPA's own output buffer and returns it. in_buff must have no row padding (PPA reads pic_w/pic_h

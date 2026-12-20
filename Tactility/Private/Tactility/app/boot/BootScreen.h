@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,11 +14,34 @@ struct Thread;
 
 namespace tt::app::boot {
 
-/** A PNG image in memory */
+/** A decoded image, or an empty one for no image */
 struct BootLogo {
-    const uint8_t* data = nullptr;
-    size_t size = 0;
+    /** The pixels, 4 bytes each (red, green, blue and alpha) without padding */
+    std::shared_ptr<uint8_t> rgba;
+    unsigned width = 0;
+    unsigned height = 0;
 };
+
+class BootScreen;
+
+/**
+ * Decodes a PNG image.
+ * @return the image, or an empty one when it can't be decoded
+ */
+BootLogo decodePngLogo(const uint8_t* data, size_t size);
+
+/**
+ * Decodes a baseline JPEG image.
+ * @return the image, or an empty one when it can't be decoded
+ */
+BootLogo decodeJpegLogo(const uint8_t* data, size_t size);
+
+/**
+ * Rasterizes an SVG image to fill a part of the display, at the same size in both orientations.
+ * @param[in] areaDivisor the image fills about 1 / areaDivisor of the display area
+ * @return the image, or an empty one when it can't be rasterized
+ */
+BootLogo rasterizeSvgLogo(const BootScreen& screen, const char* data, size_t size, int areaDivisor);
 
 /**
  * Draws boot screens directly to the display, for use while LVGL isn't running.
@@ -97,18 +121,17 @@ public:
      * Shows a logo that lights up with a ripple moving upwards, on a background thread.
      * Returns once the first frame is on the display.
      * The next show() or showQrCode() cancels it. end() waits for it to finish.
-     * @param[in] logo a PNG image
-     * @return false when the logo couldn't be decoded, which shows nothing
+     * @param[in] logo the image
+     * @return false when the logo is empty, which shows nothing
      */
     bool startLogoRipple(const BootLogo& logo);
 
     /**
      * Shows a logo with text lines below it, centered on a black background.
-     * @param[in] logo a PNG image, or empty for no logo
+     * @param[in] logo the image, or empty for no logo
      * @param[in] lines text lines, wrapped when they're too long for the display
-     * @return false when the logo couldn't be decoded, which shows no logo
      */
-    bool show(const BootLogo& logo, const std::vector<std::string>& lines);
+    void show(const BootLogo& logo, const std::vector<std::string>& lines);
 
     /**
      * Shows a QR code with text lines below it, centered on a black background. The set modules are white.
@@ -144,7 +167,7 @@ enum class BootChoice {
  * Shows the screen with the options "Reboot" and "Power off" below the lines, and blocks until one is confirmed.
  * Keyboards and encoders move the selection with the arrow keys, tab or the wheel, and confirm with enter.
  * A touch screen moves the selection with a tap and confirms with a long press.
- * @param[in] logo a PNG image, or empty for no logo
+ * @param[in] logo the image, or empty for no logo
  * @param[in] lines text lines above the options
  */
 BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines);
@@ -152,7 +175,7 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
 /**
  * Shows the screen with options below the lines, and blocks until one is confirmed. The input works like that of
  * waitForBootChoice().
- * @param[in] logo a PNG image, or empty for no logo
+ * @param[in] logo the image, or empty for no logo
  * @param[in] lines text lines above the options
  * @param[in] options labels of at most 9 characters
  * @param[in] initial the index of the option that is selected first

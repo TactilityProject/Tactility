@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "Aplicado ao reiniciar o terminal"
+
+msgid "Background"
+msgstr "Fundo"
+
+msgid "Bar"
+msgstr "Barra"
+
+msgid "Blink"
+msgstr "Piscar"
+
+msgid "Block"
+msgstr "Bloco"
+
+msgid "Colours"
+msgstr "Cores"
+
+msgid "Cursor"
+msgstr "Cursor"
+
+msgid "Downloading the font..."
+msgstr "Baixando a fonte..."
+
+msgid "Font size"
+msgstr "Tamanho da fonte"
+
+msgid "History"
+msgstr "Histórico"
+
+msgid "Off"
+msgstr "Desligado"
+
+msgid "Scrollback lines"
+msgstr "Linhas de histórico"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Terminal settings"
+msgstr "Configurações do terminal"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "Não foi possível baixar a fonte. Verifique a conexão com a internet."
+
+msgid "Underline"
+msgstr "Sublinhado"

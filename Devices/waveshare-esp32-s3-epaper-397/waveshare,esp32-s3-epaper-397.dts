@@ -1,15 +1,14 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <bindings/axp2101.h>
 #include <bindings/pcf85063.h>
@@ -23,19 +22,6 @@
 / {
 	compatible = "root";
 	model = "Waveshare ESP32-S3-ePaper-3.97";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	// NS4150B speaker amplifier enable, active high
 	amp_enable {
@@ -137,14 +123,6 @@
 		pin-up = <&gpio0 4 GPIO_FLAG_ACTIVE_LOW>;
 		pin-down = <&gpio0 6 GPIO_FLAG_ACTIVE_LOW>;
 		pin-press = <&gpio0 5 GPIO_FLAG_ACTIVE_LOW>;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
 	};
 
 	usbhost0 {

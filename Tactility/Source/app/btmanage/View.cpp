@@ -1,6 +1,7 @@
 #define L10N_APP "btmanage"
 #include <Tactility/i18n/AppDomain.h>
 #include <tactility/string/Format.hpp>
+#include <cstring>
 #include <string>
 
 #include <lvgl/lvgl.h>
@@ -46,9 +47,9 @@ static void onScanButtonClicked(lv_event_t* event) {
 
 struct PeerListItemData {
     void* context;
-    State* state;
     Bindings* bindings;
-    size_t index;
+    // The peer that the row shows, as the lists can change before the rows are rebuilt
+    BtAddr addr;
     bool isPaired;
 };
 
@@ -57,18 +58,12 @@ void View::onConnect(lv_event_t* event) {
 
     if (data->isPaired) {
         // Open the per-device settings screen for paired devices
-        auto peers = data->state->getPairedPeers();
-        if (data->index < peers.size()) {
-            char addr_hex[BLUETOOTH_ADDR_HEX_LENGTH + 1];
-            bluetooth_addr_to_hex(peers[data->index].addr, addr_hex);
-            btpeersettings::start(addr_hex);
-        }
+        char addr_hex[BLUETOOTH_ADDR_HEX_LENGTH + 1];
+        bluetooth_addr_to_hex(data->addr, addr_hex);
+        btpeersettings::start(addr_hex);
     } else {
         // Unrecognised scan result — initiate pairing
-        auto peers = data->state->getScanResults();
-        if (data->index < peers.size()) {
-            data->bindings->onPairPeer(data->context, peers[data->index].addr);
-        }
+        data->bindings->onPairPeer(data->context, data->addr);
     }
 }
 
@@ -98,7 +93,7 @@ static lv_obj_t* createSection(lv_obj_t* parent, const char* title) {
     return list;
 }
 
-void View::createPeerListItem(lv_obj_t* list, const BluetoothPeer& record, bool isPaired, size_t index) {
+void View::createPeerListItem(lv_obj_t* list, const BluetoothPeer& record, bool isPaired) {
     const auto percentage = mapRssiToPercentage(record.rssi);
     const auto label = record.name[0] == '\0'
         ? i18n::format(tr("Unknown ({}) {}%"), { tt::string::format("%02x%02x%02x%02x%02x%02x", record.addr[0], record.addr[1], record.addr[2], record.addr[3], record.addr[4], record.addr[5]), std::to_string(percentage) })
@@ -106,7 +101,8 @@ void View::createPeerListItem(lv_obj_t* list, const BluetoothPeer& record, bool 
 
     auto* button = lvgl_list_add_button(list, nullptr, label.c_str());
 
-    auto* item_data = new PeerListItemData { context, state, bindings, index, isPaired };
+    auto* item_data = new PeerListItemData { context, bindings, {}, isPaired };
+    memcpy(item_data->addr, record.addr, BT_ADDR_LEN);
     lv_obj_set_user_data(button, item_data);
     lv_obj_add_event_cb(button, onConnect, LV_EVENT_SHORT_CLICKED, item_data);
     lv_obj_add_event_cb(button, [](lv_event_t* e) {
@@ -154,7 +150,7 @@ void View::updatePeerList() {
         if (!paired.empty()) {
             auto* paired_section = createSection(peers_list, tr("Paired"));
             for (size_t i = 0; i < paired.size(); ++i) {
-                createPeerListItem(paired_section, paired[i], true, i);
+                createPeerListItem(paired_section, paired[i], true);
             }
             lvgl_list_hide_last_divider(paired_section);
         }
@@ -162,11 +158,11 @@ void View::updatePeerList() {
         // Scan results section
         auto scan_results = state->getScanResults();
         auto* available_section = createSection(peers_list, tr("Available"));
-        // Devices without a name are skipped. The index stays that of the scan results, which the click handler uses.
+        // Devices without a name are skipped
         bool hasNamedResults = false;
         for (size_t i = 0; i < scan_results.size(); ++i) {
             if (scan_results[i].name[0] != '\0') {
-                createPeerListItem(available_section, scan_results[i], false, i);
+                createPeerListItem(available_section, scan_results[i], false);
                 hasNamedResults = true;
             }
         }

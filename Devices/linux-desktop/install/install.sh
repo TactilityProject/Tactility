@@ -96,7 +96,7 @@ Type=Application
 Name=Tactility
 Comment=Tactility operating system
 Exec="$install_dir/Tactility"$extra_arguments
-Icon=$install_dir/icon.png
+Icon=$install_dir/icon.svg
 Terminal=false
 Categories=System;
 DESKTOP

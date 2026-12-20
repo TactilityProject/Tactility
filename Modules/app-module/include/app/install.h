@@ -85,6 +85,25 @@ typedef void (*AppModuleVisitorFn)(const struct AppModuleInfo* info, void* conte
  */
 void app_module_for_each(AppModuleVisitorFn visitor, void* context);
 
+/** A kernel module of an installed package that couldn't be loaded or started, so none of the package's modules run. */
+struct AppModuleFailure {
+    /** The id of the package that holds the module (see app_uninstall()). */
+    const char* package_id;
+    /** The name of the module's binary in the package manifest ("module.N.binary"). */
+    const char* binary;
+    /** The reason why the module couldn't be loaded or started. */
+    error_t error;
+};
+
+/** @warning The same restrictions apply as for AppModuleVisitorFn. */
+typedef void (*AppModuleFailureVisitorFn)(const struct AppModuleFailure* failure, void* context);
+
+/**
+ * Calls @a visitor once for every installed package with a kernel module that couldn't be loaded or started.
+ * Loading stops at the first module that fails, so there is one failure per package. Iteration order is unspecified.
+ */
+void app_module_for_each_failure(AppModuleFailureVisitorFn visitor, void* context);
+
 /**
  * Starts or stops a kernel module that was loaded from an installed package, with the module loader locked.
  * An uninstall or install can't unload the module's binary meanwhile, which is why this exists instead of

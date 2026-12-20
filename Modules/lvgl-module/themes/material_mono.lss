@@ -29,9 +29,11 @@
 @widget icon_button_tonal: lvgl_icon_button_tonal_class;
 @widget sliderbox: lvgl_sliderbox_class;
 @widget card: lvgl_card_class;
+@widget tile_card: lvgl_tile_card_class;
 @widget focus_container: lvgl_focus_container_class;
 @widget chip: lvgl_chip_class;
 @widget badge: lvgl_badge_class;
+@widget warning_badge: lvgl_warning_badge_class;
 @widget page_indicator: lvgl_page_indicator_class;
 @widget page_indicator_dot: lvgl_page_indicator_dot_class;
 @widget step_indicator: lvgl_step_indicator_class;
@@ -43,6 +45,7 @@
 @widget pathbar_button: lvgl_pathbar_button_class;
 @widget tabs: lvgl_tabs_class;
 @widget tabs_tab: lvgl_tabs_tab_class;
+@widget statusbar: lvgl_statusbar_class;
 @widget statusline: lvgl_statusline_class;
 @widget statusline_dot: lvgl_statusline_dot_class;
 
@@ -174,6 +177,9 @@
 // Badge (lvgl_badge_create): a small dot that marks an item, e.g. a favourite
 @badge-color: @color-on-surface;
 @badge-size: ((6) + ((8dp) - (6)) * $size / 100);
+// Warning badge (lvgl_warning_badge_create): a triangle with an exclamation mark, e.g. on an app that needs an update
+@warning-badge-color: @color-on-surface;
+@warning-badge-mark-color: @color-surface;
 
 // Scrollbar
 @scrollbar-color: @color-on-surface;
@@ -297,6 +303,9 @@
 @tab-pad: ((2) + ((@space-1) - (2)) * $spacing / 100);
 @tab-shape: @shape-control;
 @tab-page-pad: @density-container-pad;
+
+// Statusbar (lvgl_statusbar_create): shows the background, except as a strip at the side of the display
+@statusbar-side-color: mix(black, @color-surface, 20%);
 
 // Statusline (lvgl_statusline_create): the levels are shapes, as there are no colours.
 // OK is a filled circle, a warning an outlined circle and an error a filled square.
@@ -494,6 +503,11 @@ badge {
     radius: circle;
     bgColor: @badge-color;
     bgOpa: cover;
+}
+
+warning_badge {
+    bgColor: @warning-badge-color;
+    textColor: @warning-badge-mark-color;
 }
 
 chip {
@@ -854,6 +868,11 @@ tabview_tab {
 
 tabview_page {
     padAll: @tab-page-pad;
+}
+
+statusbar_side {
+    bgColor: @statusbar-side-color;
+    bgOpa: cover;
 }
 
 statusline {
@@ -1299,6 +1318,15 @@ apply(badge) {
     badge: default;
 }
 
+apply(warning_badge) {
+    warning_badge: default;
+}
+
+// The strip at the side of the display
+apply(statusbar) {
+    statusbar_side: state.user1;
+}
+
 apply(statusline) {
     statusline: default;
 }
@@ -1336,6 +1364,10 @@ apply(card) {
     // A card that is selected, e.g. a launcher tile, shows the selection outline of the theme
     focus_ring: state.focusKey;
     scrollbar: part.scrollbar;
+}
+
+apply(tile_card) {
+    @include card;
 }
 
 apply(focus_container) {

@@ -19,8 +19,21 @@ SPI controller. The kernel's generic device-type wrappers (`display.cpp`, `point
 lock either (ADR 0016).
 
 Power actions (restart, power off, suspend, light sleep, deep sleep) go through `power_request()` and `power_is_supported()` (`<tactility/power.h>`).
+Check `power_is_supported_with_wake_time()` before a sleep with a wake time: `power_is_supported()` only covers sleeps without one.
+`power_get_wake_cause()` tells what ended the last sleep, also after a deep sleep booted the system. Don't call `esp_sleep_get_wakeup_cause()`.
+Every ESP32 board has a `sleep0` node (`espressif,esp32-sleep`) from its MCU `.dtsi` that sleeps on a timer. Boards add wake pins with `&sleep0 { wakeup-gpios = <...>; };`.
 Hardware that can perform one provides a `POWER_CONTROLLER_TYPE` device, e.g. a child device of a PMIC next to its power supply, and drivers prepare for an action with `KERNEL_EVENT_POWER_PREPARE`.
 Don't use the deprecated `system_restart()`, `sleep_controller_deep_sleep()`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE` or the power off functions of `PowerSupplyApi` (ADR 0027).
+
+Displays that show only black and white report `DISPLAY_COLOR_FORMAT_MONOCHROME` (1 = white, MSB = leftmost pixel), not `GRAYSCALE8`, and their devices set `font.bitsPerPixel=1`.
+Their `draw_bitmap()` accepts partial areas aligned to 8 pixels in both directions, or the driver reports `DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME` (ADR 0029).
+Drivers whose panels only accept some areas report `DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH` or `DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA`, and the LVGL bridge rounds the areas. Don't round areas in board code. Code that calls `draw_bitmap()` directly respects these capabilities (ADR 0036).
+Drivers of `DISPLAY_CAPABILITY_SLOW_REFRESH` displays never DMA from the buffer that `draw_bitmap()` gets. On devices with PSRAM, these displays get a full height LVGL draw buffer in external RAM, so a redraw reaches the driver in one `draw_bitmap()` call. Their boards don't set `lvgl.drawBufferLines` or `lvgl.preferExternalRam` (ADR 0035).
+
+Drivers for USB devices that are connected to a USB host bind by compatible string on the USB host bus (`<tactility/drivers/usb_host_device.h>`): `usb,vvvv:pppp` for a whole device (`USB_HOST_DEVICE_TYPE`), or `usb,class:cc`, `usb,class:cc.ss` or `usb,class:cc.ss.pp` for a function (`USB_HOST_INTERFACE_TYPE`).
+They use the `usb_host_*` functions for transfers, never the USB functions of the platform. `on_data()` runs on the task of the transport: it doesn't block and does no file operations.
+A driver that is added while its device is connected is bound to it automatically, unless the function has a driver already (then after the device connects again): a transport calls `usb_host_device_rescan()` for its devices when `driver_get_add_count()` changed.
+Class backends of `esp32_usbhost` call `esp32_usbhost_owns_interface()` or `esp32_usbhost_owns_class()` before they open a device or claim an interface, and skip it when the bus has a driver for it (ADR 0037).
 
 Modules with drivers can be stored in:
 - TactilityKernel

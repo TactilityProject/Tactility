@@ -35,12 +35,39 @@ struct PowerControllerApi {
      * @retval ERROR_NONE when the action was performed
      */
     error_t (*request)(struct Device* device, enum PowerAction action, uint32_t wake_after_ms);
+
+    /**
+     * @brief Gets what can end a supported SUSPEND, LIGHT_SLEEP or DEEP_SLEEP.
+     * Optional: NULL means POWER_WAKE_SOURCE_TIMER and POWER_WAKE_SOURCE_OTHER.
+     * @param[in] device the power controller device
+     * @param[in] action a supported sleep action
+     * @return the PowerWakeSource flags
+     */
+    uint32_t (*get_wake_sources)(struct Device* device, enum PowerAction action);
+
+    /**
+     * @brief Gets the cause of the last wakeup from a sleep of this controller.
+     * Optional: NULL means POWER_WAKE_CAUSE_NONE.
+     * @param[in] device the power controller device
+     * @return the cause, or POWER_WAKE_CAUSE_NONE when the system didn't wake from a sleep of this controller
+     */
+    enum PowerWakeCause (*get_wake_cause)(struct Device* device);
 };
 
 /**
  * @brief Checks whether the specified power controller can perform an action.
  */
 bool power_controller_supports(struct Device* device, enum PowerAction action);
+
+/**
+ * @brief Gets the PowerWakeSource flags of a supported sleep action of the specified power controller.
+ */
+uint32_t power_controller_get_wake_sources(struct Device* device, enum PowerAction action);
+
+/**
+ * @brief Gets the cause of the last wakeup from a sleep of the specified power controller.
+ */
+enum PowerWakeCause power_controller_get_wake_cause(struct Device* device);
 
 /**
  * @brief Performs an action with the specified power controller, without emitting system events.

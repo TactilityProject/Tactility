@@ -18,6 +18,10 @@ struct BluetoothPeer {
     bool connected;
     /** Profile used to pair (BtProfileId value). Only meaningful for paired peers. */
     int profile;
+    /** A driver supports a service that the peer advertises, so it can be connected as central */
+    bool supported;
+    /** The advertised GAP appearance, 0 when unknown */
+    uint16_t appearance;
 };
 
 /**
@@ -40,10 +44,13 @@ void bluetooth_service_for_each_paired_peer(void* context, bool (*on_peer)(const
  */
 error_t bluetooth_service_set_radio_enabled(bool enabled);
 
-/** Connects to a peer. For the HID host profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED. */
+/** Connects to a peer. For the central profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED. */
 void bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile);
 
 void bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile);
+
+/** Saves whether a saved peer is connected automatically, and stops waiting for it when not. */
+void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled);
 
 /** Removes the bond with the peer and forgets the saved device. */
 void bluetooth_service_unpair(const BtAddr addr);

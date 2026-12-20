@@ -13,7 +13,7 @@
 #include <tactility/drivers/bluetooth_midi.h>
 #include <tactility/drivers/bluetooth_serial.h>
 #include <tactility/drivers/power_supply.h>
-#include <tactility/drivers/usb_host_hid.h>
+#include <tactility/drivers/hid.h>
 #include <tactility/drivers/usb_host_midi.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/wifi.h>
@@ -108,7 +108,7 @@ static const char* getPowerStatusIcon() {
     // TODO: Support multiple power devices?
     Device* power = nullptr;
     device_for_each_of_type(&POWER_SUPPLY_TYPE, &power, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_CAPACITY)) {
+        if (device_is_ready(device) && power_supply_powers_system(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_CAPACITY)) {
             *static_cast<Device**>(context) = device;
             return false;
         }
@@ -297,18 +297,26 @@ class StatusbarService final : public Service {
         }
     }
 
+    static bool isUsbHidConnected() {
+        bool connected = false;
+        device_for_each_of_type(&HID_DEVICE_TYPE, &connected, [](Device* device, void* context) -> bool {
+            HidInfo info;
+            if (device_is_ready(device) && hid_get_info(device, &info) == ERROR_NONE && info.bus == HID_BUS_USB) {
+                *static_cast<bool*>(context) = true;
+                return false;
+            }
+            return true;
+        });
+        return connected;
+    }
+
     static bool isHidOrMidiConnected() {
-        Device* hid_dev = nullptr;
-        device_get_first_active_by_type(&USB_HOST_HID_TYPE, &hid_dev);
         Device* midi_dev = nullptr;
         device_get_first_active_by_type(&USB_HOST_MIDI_TYPE, &midi_dev);
 
         // These devices only exist while connected
-        bool connected = hid_dev != nullptr || midi_dev != nullptr;
+        bool connected = midi_dev != nullptr || isUsbHidConnected();
 
-        if (hid_dev) {
-            device_put(hid_dev);
-        }
         if (midi_dev) {
             device_put(midi_dev);
         }
