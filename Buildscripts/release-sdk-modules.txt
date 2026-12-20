@@ -19,3 +19,5 @@ binfont-module
 notification-module
 nanopb-module
 jpeg-module
+lodepng-module
+mesh-module
