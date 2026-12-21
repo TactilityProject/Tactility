@@ -97,7 +97,28 @@ const UsbHostTransportApi fakeTransportApi = {
 struct UsbDevice {
     FakeTransport transport;
     UsbHostDeviceConfig config {};
-    Device device {};
+    const char* deviceName = nullptr;
+    Device* device = nullptr;
+
+    /** Creates the USB device and adds and starts it. The device stays when this fails. */
+    error_t addStart() {
+        REQUIRE_EQ(device_create(nullptr, deviceName, &config, sizeof(config), &device), ERROR_NONE);
+        return usb_host_device_add_start(device);
+    }
+
+    error_t destroy() {
+        const error_t error = device_destroy(device);
+        if (error == ERROR_NONE) {
+            device = nullptr;
+        }
+        return error;
+    }
+
+    ~UsbDevice() {
+        if (device != nullptr) {
+            device_destroy(device);
+        }
+    }
 
     UsbDevice(const char* name, const uint8_t* configuration, size_t length) {
         config.info = {
@@ -114,8 +135,7 @@ struct UsbDevice {
         config.configuration_descriptor_length = length;
         config.transport = &fakeTransportApi;
         config.transport_context = &transport;
-        device.name = name;
-        device.config = &config;
+        deviceName = name;
     }
 };
 
@@ -159,7 +179,7 @@ struct Subscription {
 
 TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
     UsbDevice usb("usbmidi", MIDI_CONFIGURATION, sizeof(MIDI_CONFIGURATION));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
 
     // Audio Control has no driver
     CHECK_EQ(findDevice("usbmidi.0"), nullptr);
@@ -184,7 +204,7 @@ TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
         SUBCASE("every event packet of a transfer becomes a message") {
             // Note on and note off on cable 0, a control change on cable 1
             const uint8_t data[] = { 0x09, 0x90, 60, 100, 0x08, 0x80, 60, 0, 0x1B, 0xB1, 7, 127 };
-            usb_host_device_receive(&usb.device, EP_MIDI_IN, data, sizeof(data));
+            usb_host_device_receive(usb.device, EP_MIDI_IN, data, sizeof(data));
             const auto messages = subscription.take();
             REQUIRE_EQ(messages.size(), 3);
             CHECK_EQ(messages[0].cable, 0);
@@ -200,7 +220,7 @@ TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
 
         SUBCASE("reserved packets and an incomplete packet are left out") {
             const uint8_t data[] = { 0x00, 0, 0, 0, 0x01, 0, 0, 0, 0x09, 0x90, 64, 90, 0x09, 0x90 };
-            usb_host_device_receive(&usb.device, EP_MIDI_IN, data, sizeof(data));
+            usb_host_device_receive(usb.device, EP_MIDI_IN, data, sizeof(data));
             const auto messages = subscription.take();
             REQUIRE_EQ(messages.size(), 1);
             CHECK_EQ(messages[0].data1, 64);
@@ -208,12 +228,12 @@ TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
 
         SUBCASE("data of another endpoint is left out") {
             const uint8_t data[] = { 0x09, 0x90, 60, 100 };
-            usb_host_device_receive(&usb.device, EP_MIDI_OUT, data, sizeof(data));
+            usb_host_device_receive(usb.device, EP_MIDI_OUT, data, sizeof(data));
             CHECK(subscription.take().empty());
         }
     }
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
     CHECK(usb.transport.listening.empty());
     REQUIRE_EQ(usb.transport.released.size(), 1);
     CHECK_EQ(usb.transport.released[0], 1);
@@ -225,7 +245,7 @@ TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
 
 TEST_CASE("MIDI Streaming inside an interface association without a driver is used") {
     UsbDevice usb("usbmidi", ASSOCIATION_CONFIGURATION, sizeof(ASSOCIATION_CONFIGURATION));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
 
     CHECK_EQ(findDevice("usbmidi.0"), nullptr);
     Device* midi = findDevice("usbmidi.1_midi");
@@ -233,22 +253,22 @@ TEST_CASE("MIDI Streaming inside an interface association without a driver is us
     // An interrupt endpoint is used when the interface has no bulk endpoint
     REQUIRE_EQ(usb.transport.listening.size(), 1);
     CHECK_EQ(usb.transport.listening[0], EP_INTERRUPT_IN);
-    CHECK(usb_host_device_is_interface_bound(&usb.device, 1));
-    CHECK_FALSE(usb_host_device_is_interface_bound(&usb.device, 0));
+    CHECK(usb_host_device_is_interface_bound(usb.device, 1));
+    CHECK_FALSE(usb_host_device_is_interface_bound(usb.device, 0));
 
     // A rescan keeps the interface where it is
-    CHECK_FALSE(usb_host_device_rescan(&usb.device));
+    CHECK_FALSE(usb_host_device_rescan(usb.device));
     CHECK_EQ(findDevice("usbmidi.1_midi"), midi);
     CHECK_EQ(usb.transport.claimed.size(), 1);
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("Two USB MIDI devices work at the same time") {
     UsbDevice first("usbmidia", MIDI_CONFIGURATION, sizeof(MIDI_CONFIGURATION));
     UsbDevice second("usbmidib", MIDI_CONFIGURATION, sizeof(MIDI_CONFIGURATION));
-    REQUIRE_EQ(usb_host_device_add_start(&first.device, nullptr), ERROR_NONE);
-    REQUIRE_EQ(usb_host_device_add_start(&second.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(first.addStart(), ERROR_NONE);
+    REQUIRE_EQ(second.addStart(), ERROR_NONE);
     Device* first_midi = findDevice("usbmidia.1_midi");
     Device* second_midi = findDevice("usbmidib.1_midi");
     REQUIRE_NE(first_midi, nullptr);
@@ -258,20 +278,20 @@ TEST_CASE("Two USB MIDI devices work at the same time") {
         Subscription first_subscription(first_midi);
         Subscription second_subscription(second_midi);
         const uint8_t data[] = { 0x09, 0x90, 72, 80 };
-        usb_host_device_receive(&second.device, EP_MIDI_IN, data, sizeof(data));
+        usb_host_device_receive(second.device, EP_MIDI_IN, data, sizeof(data));
         CHECK(first_subscription.take().empty());
         CHECK_EQ(second_subscription.take().size(), 1);
     }
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&first.device), ERROR_NONE);
+    REQUIRE_EQ(first.destroy(), ERROR_NONE);
     CHECK_NE(findDevice("usbmidib.1_midi"), nullptr);
-    REQUIRE_EQ(usb_host_device_stop_remove(&second.device), ERROR_NONE);
+    REQUIRE_EQ(second.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("A MIDI Streaming interface without an IN endpoint gets no MIDI device") {
     UsbDevice usb("usbmidi", OUTPUT_ONLY_CONFIGURATION, sizeof(OUTPUT_ONLY_CONFIGURATION));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
     CHECK_EQ(findDevice("usbmidi.0"), nullptr);
     CHECK(usb.transport.claimed.empty());
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
 }

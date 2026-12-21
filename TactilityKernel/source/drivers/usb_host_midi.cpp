@@ -131,7 +131,7 @@ constexpr size_t EVENT_PACKET_SIZE = 4;
 constexpr uint8_t CODE_INDEX_FIRST = 0x02;
 
 struct UsbHostMidi {
-    Device midi {};
+    Device* midi = nullptr;
     char name[NAME_SIZE] {};
     uint8_t interface_number = 0;
     uint8_t endpoint = 0;
@@ -159,19 +159,13 @@ static void on_data(Device* device, uint8_t endpoint_address, const uint8_t* dat
             .data1 = data[i + 2],
             .data2 = data[i + 3],
         };
-        usb_midi_event_emit(&context->midi, &message);
+        usb_midi_event_emit(context->midi, &message);
     }
 }
 
 static error_t add_midi_device(UsbHostMidi& context, Device* parent) {
     snprintf(context.name, sizeof(context.name), "%s_midi", parent->name);
-    context.midi.name = context.name;
-    return device_construct_add_start_child(&context.midi, parent, &usb_host_midi_device_driver, nullptr);
-}
-
-/** @retval ERROR_RESOURCE_BUSY the device is removed, but a reference to it is held: call again after it was released */
-static error_t remove_midi_device(UsbHostMidi& context) {
-    return device_stop_remove_destruct(&context.midi);
+    return device_create_child(parent, context.name, &usb_host_midi_device_driver, &context.midi);
 }
 
 static error_t start_device(Device* device) {
@@ -208,12 +202,7 @@ static error_t start_device(Device* device) {
     if (error != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
         usb_host_release_interface(device, function.interface_number);
-        if (context->midi.internal == nullptr) {
-            tt::deleteObject(context);
-        } else {
-            // A task that got the MIDI device while it started still uses it, so its memory is kept
-            LOG_E(TAG, "%s is still referenced", context->name);
-        }
+        tt::deleteObject(context);
         return error;
     }
     LOG_I(TAG, "%s connected", context->name);
@@ -224,8 +213,7 @@ static error_t stop_device(Device* device) {
     auto* context = static_cast<UsbHostMidi*>(device_get_driver_data(device));
     // No message is emitted once this returned
     usb_host_endpoint_listen(device, context->endpoint, false);
-    // The MIDI device lives in the context, so it stays while a reference to it remains
-    const error_t error = remove_midi_device(*context);
+    const error_t error = device_destroy_child(&context->midi);
     if (error != ERROR_NONE) {
         return error;
     }

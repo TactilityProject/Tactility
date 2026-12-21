@@ -24,6 +24,9 @@
 #include <usb/msc_host_vfs.h>
 #include <esp_vfs_fat.h>
 
+#include <algorithm>
+#include <iterator>
+
 namespace {
 auto constexpr TAG = "esp32_usbhost_msc";
 }
@@ -71,7 +74,7 @@ struct UsbMscContext {
     std::atomic<bool> proc_running{false};
     Device*           host                  = nullptr;
     // USB_HOST_MSC_TYPE device per mounted drive, indexed by slot
-    Device            devices[MAX_MSC_DEVICES] = {};
+    Device*           devices[MAX_MSC_DEVICES] = {};
     bool              device_active[MAX_MSC_DEVICES] = {};
 };
 
@@ -124,8 +127,9 @@ static error_t msc_device_destroy(UsbMscContext* ctx, int slot) {
     if (!ctx->device_active[slot]) {
         return ERROR_NONE;
     }
-    error_t error = esp32_usbhost_device_destroy(ctx->host, &ctx->devices[slot]);
+    error_t error = esp32_usbhost_device_destroy(ctx->host, ctx->devices[slot]);
     if (error == ERROR_NONE) {
+        ctx->devices[slot] = nullptr;
         ctx->device_active[slot] = false;
     }
     return error;
@@ -288,7 +292,8 @@ static void msc_proc_task(void* arg) {
 static bool api_eject(struct Device* device, const char* mount_path) {
     auto* ctx = static_cast<UsbMscContext*>(device_get_driver_data(device));
     if (!ctx) return false;
-    const int slot = static_cast<int>(device - ctx->devices);
+    const int slot = static_cast<int>(std::find(std::begin(ctx->devices), std::end(ctx->devices), device) - std::begin(ctx->devices));
+    if (slot == MAX_MSC_DEVICES) return false;
 
     taskENTER_CRITICAL(&ctx->devs_lock);
     msc_dev_entry_t* entry = nullptr;

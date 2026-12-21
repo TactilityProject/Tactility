@@ -18,7 +18,8 @@ struct DeviceType;
  * @file hid.h
  * @brief HID bus: devices that speak HID reports, independent of the transport (USB, Bluetooth LE).
  *
- * A transport creates one HID_DEVICE_TYPE device per HID interface or peer with hid_device_add_start().
+ * A transport creates one HID_DEVICE_TYPE device per HID interface or peer with device_create() and starts it with
+ * hid_device_add_start().
  * The device is bound to the most specific HID driver that matches its compatible string:
  * "hid,vvvv:pppp" (vendor and product id, lower case hex), then "hid,vvvv", then "hid,generic".
  * The kernel's generic driver handles keyboards, mice and consumer controls. A module adds drivers
@@ -66,7 +67,7 @@ struct HidTransportApi {
 };
 
 /**
- * @brief The `config` of a HID_DEVICE_TYPE device, set by the transport. Must stay valid while the device exists.
+ * @brief The `config` of a HID_DEVICE_TYPE device, set by the transport. The memory it points to stays valid until the device is released.
  */
 struct HidDeviceConfig {
     struct HidInfo info;
@@ -100,21 +101,16 @@ extern const struct DeviceType HID_DEVICE_TYPE;
 
 /**
  * @brief Binds @a device to the best matching HID driver, then adds and starts it.
- * The caller sets `name` and `config` (a HidDeviceConfig) of @a device beforehand.
+ * @a device comes from device_create() with a HidDeviceConfig as config. The transport frees the memory that the
+ * config points to in the release function of the device (device_set_release()), and removes the device with
+ * device_destroy(), also when this fails.
  * Starting it starts the driver, which may add child devices: call it from a task that may do that,
  * not from an event callback of a radio or USB stack.
- * @param[in,out] device the device to construct
- * @param[in] parent the parent device, or NULL
+ * @param[in,out] device the device to add
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND no driver matches (not even the generic one)
  */
-error_t hid_device_add_start(struct Device* device, struct Device* parent);
-
-/**
- * @brief Stops, removes and destructs a device that was created with hid_device_add_start().
- * @retval ERROR_RESOURCE_BUSY the device is removed, but a reference to it is held: call again after it was released
- */
-error_t hid_device_stop_remove(struct Device* device);
+error_t hid_device_add_start(struct Device* device);
 
 /**
  * @brief Passes an input report to the driver of @a device.

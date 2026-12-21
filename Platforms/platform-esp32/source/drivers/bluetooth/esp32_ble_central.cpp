@@ -40,7 +40,7 @@ constexpr size_t MAX_PEERS = CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
 constexpr int32_t CONNECT_TIMEOUT_MS = 5000;
 constexpr TickType_t DISCOVERY_TIMEOUT = pdMS_TO_TICKS(10000);
 constexpr TickType_t CANCEL_TIMEOUT = pdMS_TO_TICKS(1000);
-// A device that is still referenced when its peer disconnects is torn down again until then
+// A device whose driver can't stop when its peer disconnects is torn down again until then
 constexpr TickType_t TEARDOWN_TIMEOUT = pdMS_TO_TICKS(5000);
 constexpr TickType_t TEARDOWN_RETRY_INTERVAL = pdMS_TO_TICKS(50);
 // Keeps a peer that connects but can't be used from being reconnected in a loop
@@ -66,8 +66,11 @@ struct CentralPeer {
     // False while a connection to any of several peers is pending
     bool addressKnown = true;
     uint8_t slot = 0;
-    // Owned by the worker
-    bool deviceAdded = false;
+    // From device_create(), owned by the worker. Its release frees deviceHold.
+    Device* device = nullptr;
+    struct PeerDeviceHold* deviceHold = nullptr;
+    // The central while the peer is listed, and each device until it is released. The last one frees the peer.
+    std::atomic<int> owners {1};
     // Set while the device is started, guarded by CentralState::mutex so the NimBLE host task
     // doesn't pass a notification while the worker stops the device
     bool active = false;
@@ -83,9 +86,21 @@ struct CentralPeer {
     char name[BT_NAME_MAX + 1] = {};
     char deviceName[DEVICE_NAME_SIZE] = {};
     BlePeerConfig config = {};
-    Device device = {};
     // Only used by the NimBLE host task
     uint8_t notifyBuffer[GATT_MAX_ATTRIBUTE_SIZE] = {};
+};
+
+// The GATT database that the config of a device points to, moved here when the peer changed its services
+struct RetiredDatabase {
+    tt::std::vector<BleGattService> services;
+    tt::std::vector<BleGattCharacteristic> characteristics;
+    tt::std::vector<BleGattDescriptor> descriptors;
+};
+
+// The release context of a peer device
+struct PeerDeviceHold {
+    CentralPeer* peer = nullptr;
+    RetiredDatabase* database = nullptr;
 };
 
 struct CentralState {
@@ -640,6 +655,40 @@ static bool hasDriver(const CentralPeer* peer) {
     return ble_peer_is_supported(services.data(), services.size());
 }
 
+static void putPeer(CentralPeer* peer) {
+    if (peer->owners.fetch_sub(1) == 1) {
+        tt::deleteObject(peer);
+    }
+}
+
+static void releaseDevice(void* context) {
+    auto* hold = static_cast<PeerDeviceHold*>(context);
+    CentralPeer* peer = hold->peer;
+    if (hold->database != nullptr) {
+        tt::deleteObject(hold->database);
+    }
+    tt::deleteObject(hold);
+    putPeer(peer);
+}
+
+/** Creates the device of the peer, which owns the peer until it is released */
+static error_t createDevice(CentralPeer* peer) {
+    auto* hold = tt::newObject<PeerDeviceHold>();
+    if (hold == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    hold->peer = peer;
+    const error_t error = device_create(s_state->bleDevice, peer->deviceName, &peer->config, sizeof(peer->config), &peer->device);
+    if (error != ERROR_NONE) {
+        tt::deleteObject(hold);
+        return error;
+    }
+    peer->owners.fetch_add(1);
+    peer->deviceHold = hold;
+    device_set_release(peer->device, releaseDevice, hold);
+    return ERROR_NONE;
+}
+
 /** Binds the peer to a driver. A peer without one stays connected for a grace period. */
 static void addDevice(CentralPeer* peer) {
     if (!hasDriver(peer)) {
@@ -658,22 +707,24 @@ static void addDevice(CentralPeer* peer) {
     peer->config.service_count = peer->client.services.size();
     peer->config.transport = &GATT_CLIENT_TRANSPORT;
     peer->config.transport_context = &peer->client;
-    peer->device = {};
-    peer->device.name = peer->deviceName;
-    peer->device.config = &peer->config;
 
-    const error_t error = ble_peer_add_start(&peer->device, s_state->bleDevice);
+    error_t error = createDevice(peer);
+    if (error == ERROR_NONE) {
+        error = ble_peer_add_start(peer->device);
+        // A rollback that didn't finish leaves the device for the release to tear down
+        if (error != ERROR_NONE && device_destroy(peer->device) == ERROR_NONE) {
+            peer->device = nullptr;
+            peer->deviceHold = nullptr;
+        }
+    }
     if (error != ERROR_NONE) {
         LOG_W(TAG, "%s not added: %s, disconnecting", peer->deviceName, error_to_string(error));
-        // A rollback that didn't finish leaves the device for the release to tear down
-        peer->deviceAdded = device_is_constructed(&peer->device);
         mutex_lock(&s_state->mutex);
         startBackoff(peer->addr);
         mutex_unlock(&s_state->mutex);
         terminate(peer);
         return;
     }
-    peer->deviceAdded = true;
     // The disconnect clears connected with the mutex held, and its release runs after this task
     mutex_lock(&s_state->mutex);
     const bool connected = peer->client.connected.load();
@@ -709,21 +760,20 @@ static void setupPeerTask(void* context) {
     }
 }
 
-/** Stops, removes and destructs the device, resuming after the steps that succeeded before */
+/** Stops and removes the device, resuming after the steps that succeeded before. The peer keeps its reference. */
 static error_t tearDownDevice(Device* device) {
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            return error;
-        }
-    }
-    return device_destruct(device);
+    return device_stop_remove(device);
 }
 
-/** Tears the device down, and tries again while it's still referenced */
+/** Releases the reference to the removed device */
+static void putDevice(CentralPeer* peer) {
+    Device* device = peer->device;
+    peer->device = nullptr;
+    peer->deviceHold = nullptr;
+    device_put(device);
+}
+
+/** Tears the device down, and tries again while its driver can't stop */
 static error_t tearDownDeviceWithRetry(Device* device) {
     const TickType_t start = xTaskGetTickCount();
     error_t error = tearDownDevice(device);
@@ -743,8 +793,8 @@ static void releasePeer(CentralPeer* peer) {
     peer->active = false;
     const bool wasRetiring = peer->retiring;
     mutex_unlock(&s_state->mutex);
-    if (peer->deviceAdded) {
-        const error_t error = wasRetiring ? tearDownDevice(&peer->device) : tearDownDeviceWithRetry(&peer->device);
+    if (peer->device != nullptr) {
+        const error_t error = wasRetiring ? tearDownDevice(peer->device) : tearDownDeviceWithRetry(peer->device);
         if (error != ERROR_NONE) {
             if (!wasRetiring) {
                 LOG_E(TAG, "%s can't be removed yet: %s", peer->deviceName, error_to_string(error));
@@ -758,7 +808,6 @@ static void releasePeer(CentralPeer* peer) {
             }
             return;
         }
-        peer->deviceAdded = false;
     }
     mutex_lock(&s_state->mutex);
     s_state->peers[peer->slot] = nullptr;
@@ -767,7 +816,10 @@ static void releasePeer(CentralPeer* peer) {
     if (peer->addressKnown && !wasRetiring) {
         fireProfileState(peer->addr, BT_PROFILE_STATE_IDLE);
     }
-    tt::deleteObject(peer);
+    if (peer->device != nullptr) {
+        putDevice(peer);
+    }
+    putPeer(peer);
 }
 
 /** Tries again to free the peers that are retiring */
@@ -802,18 +854,34 @@ static void serviceChangedTask(void* context) {
     }
     LOG_I(TAG, "%s changed its services", peer->deviceName);
     peer->serviceChangedHandle.store(0);
-    if (peer->deviceAdded) {
+    if (peer->device != nullptr) {
         mutex_lock(&s_state->mutex);
         peer->active = false;
         mutex_unlock(&s_state->mutex);
-        const error_t error = tearDownDeviceWithRetry(&peer->device);
+        const error_t error = tearDownDeviceWithRetry(peer->device);
         if (error != ERROR_NONE) {
             // The release after the disconnect tears it down
             LOG_W(TAG, "%s can't be removed: %s, disconnecting", peer->deviceName, error_to_string(error));
             terminate(peer);
             return;
         }
-        peer->deviceAdded = false;
+        // Holders of the removed device keep the database that its config points to
+        auto* database = tt::newObject<RetiredDatabase>(RetiredDatabase {
+            std::move(peer->client.services),
+            std::move(peer->client.characteristics),
+            std::move(peer->client.descriptors)
+        });
+        if (database == nullptr) {
+            // The database stays in the client, and the release after the disconnect frees the peer
+            putDevice(peer);
+            terminate(peer);
+            return;
+        }
+        peer->deviceHold->database = database;
+        peer->client.services = {};
+        peer->client.characteristics = {};
+        peer->client.descriptors = {};
+        putDevice(peer);
     }
     bool from_cache = false;
     if (!setUpDatabase(peer, false, &from_cache)) {
@@ -958,7 +1026,7 @@ static void onNotification(CentralPeer* peer, const ble_gap_event* event) {
     os_mbuf_copydata(event->notify_rx.om, 0, length, peer->notifyBuffer);
     mutex_lock(&s_state->mutex);
     if (peer->active) {
-        ble_peer_notify(&peer->device, event->notify_rx.attr_handle, peer->notifyBuffer, length);
+        ble_peer_notify(peer->device, event->notify_rx.attr_handle, peer->notifyBuffer, length);
     }
     mutex_unlock(&s_state->mutex);
 }
@@ -1356,7 +1424,7 @@ static void removePeer(CentralPeer* peer) {
     s_state->peers[peer->slot] = nullptr;
     updateCentralActive();
     mutex_unlock(&s_state->mutex);
-    tt::deleteObject(peer);
+    putPeer(peer);
 }
 
 error_t ble_central_connect(Device* device, const BtAddr addr) {

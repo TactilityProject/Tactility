@@ -128,6 +128,19 @@ static const HidTransportApi FAKE_TRANSPORT_API = {
     .send_report = fake_send_report,
 };
 
+/** A HID device from device_create() that was added and started, or nullptr */
+static Device* add_hid(const char* name, const HidDeviceConfig& config) {
+    Device* device = nullptr;
+    if (device_create(nullptr, name, &config, sizeof(config), &device) != ERROR_NONE) {
+        return nullptr;
+    }
+    if (hid_device_add_start(device) != ERROR_NONE) {
+        device_destroy(device);
+        return nullptr;
+    }
+    return device;
+}
+
 static Device* get_started(const char* name) {
     Device* device = nullptr;
     if (device_get_by_name(name, &device) != ERROR_NONE) {
@@ -148,9 +161,9 @@ TEST_CASE("generic HID driver creates a keyboard and translates its reports") {
         .transport = &FAKE_TRANSPORT_API,
         .transport_context = &transport,
     };
-    Device hid = { .name = "hid_test_kb", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
-    CHECK_EQ(device_get_type(&hid), &HID_DEVICE_TYPE);
+    Device* hid = add_hid("hid_test_kb", config);
+    REQUIRE(hid != nullptr);
+    CHECK_EQ(device_get_type(hid), &HID_DEVICE_TYPE);
 
     Device* keyboard = get_started("hid_test_kb_keyboard");
     REQUIRE(keyboard != nullptr);
@@ -165,7 +178,7 @@ TEST_CASE("generic HID driver creates a keyboard and translates its reports") {
 
     KeyboardKeyData key;
     const uint8_t shift_a[] = { KEYBOARD_HID_MOD_LEFT_SHIFT, 0, 0x04, 0, 0, 0, 0, 0 };
-    hid_report_input(&hid, 0, shift_a, sizeof(shift_a));
+    hid_report_input(hid, 0, shift_a, sizeof(shift_a));
     REQUIRE_EQ(keyboard_read_key(keyboard, &key), ERROR_NONE);
     CHECK_EQ(key.key, (uint32_t)'A');
     CHECK(key.pressed);
@@ -174,9 +187,9 @@ TEST_CASE("generic HID driver creates a keyboard and translates its reports") {
 
     // Shift released while the key is held, then the key: the release reports the pressed key
     const uint8_t a[] = { 0, 0, 0x04, 0, 0, 0, 0, 0 };
-    hid_report_input(&hid, 0, a, sizeof(a));
+    hid_report_input(hid, 0, a, sizeof(a));
     const uint8_t none[8] = {};
-    hid_report_input(&hid, 0, none, sizeof(none));
+    hid_report_input(hid, 0, none, sizeof(none));
     REQUIRE_EQ(keyboard_read_key(keyboard, &key), ERROR_NONE);
     CHECK_EQ(key.key, (uint32_t)'A');
     CHECK_FALSE(key.pressed);
@@ -185,16 +198,16 @@ TEST_CASE("generic HID driver creates a keyboard and translates its reports") {
 
     // Caps Lock toggles the LED and changes letters, it isn't a key of its own
     const uint8_t caps_lock[] = { 0, 0, 0x39, 0, 0, 0, 0, 0 };
-    hid_report_input(&hid, 0, caps_lock, sizeof(caps_lock));
-    hid_report_input(&hid, 0, none, sizeof(none));
+    hid_report_input(hid, 0, caps_lock, sizeof(caps_lock));
+    hid_report_input(hid, 0, none, sizeof(none));
     CHECK_EQ(transport.sent_count, 2);
     CHECK_EQ(transport.sent_data[0], 0x03);
-    hid_report_input(&hid, 0, a, sizeof(a));
+    hid_report_input(hid, 0, a, sizeof(a));
     REQUIRE_EQ(keyboard_read_key(keyboard, &key), ERROR_NONE);
     CHECK_EQ(key.key, (uint32_t)'A');
     CHECK(key.pressed);
 
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
     CHECK(get_started("hid_test_kb_keyboard") == nullptr);
 }
 
@@ -222,15 +235,15 @@ TEST_CASE("generic HID driver creates a mouse and emits consumer keys") {
         .transport = &FAKE_TRANSPORT_API,
         .transport_context = nullptr,
     };
-    Device hid = { .name = "hid_test_mouse", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* hid = add_hid("hid_test_mouse", config);
+    REQUIRE(hid != nullptr);
     CHECK(get_started("hid_test_mouse_keyboard") == nullptr);
     Device* mouse = get_started("hid_test_mouse_mouse");
     REQUIRE(mouse != nullptr);
 
     const uint8_t move[] = { 0x02, 0x05, 0xFD, 0x01 };
-    hid_report_input(&hid, 1, move, sizeof(move));
-    hid_report_input(&hid, 1, move, sizeof(move));
+    hid_report_input(hid, 1, move, sizeof(move));
+    hid_report_input(hid, 1, move, sizeof(move));
     int32_t dx = 0;
     int32_t dy = 0;
     CHECK_EQ(mouse_read_delta(mouse, &dx, &dy), ERROR_NONE);
@@ -248,14 +261,14 @@ TEST_CASE("generic HID driver creates a mouse and emits consumer keys") {
     consumer_events = {};
     REQUIRE_EQ(hid_consumer_key_callback_add(on_consumer_key, nullptr), ERROR_NONE);
     const uint8_t play_pause[] = { HID_CONSUMER_USAGE_PLAY_PAUSE, 0x00 };
-    hid_report_input(&hid, 2, play_pause, sizeof(play_pause));
+    hid_report_input(hid, 2, play_pause, sizeof(play_pause));
     CHECK_EQ(consumer_events.count, 1);
-    CHECK_EQ(consumer_events.device, &hid);
+    CHECK_EQ(consumer_events.device, hid);
     CHECK_EQ(consumer_events.usage, HID_CONSUMER_USAGE_PLAY_PAUSE);
     CHECK(consumer_events.pressed);
 
     // Removing the device releases the held key
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
     CHECK_EQ(consumer_events.count, 2);
     CHECK_FALSE(consumer_events.pressed);
     CHECK_EQ(hid_consumer_key_callback_remove(on_consumer_key, nullptr), ERROR_NONE);
@@ -293,27 +306,27 @@ TEST_CASE("hid_device_add_start prefers a driver of the vendor over the generic 
         .transport = nullptr,
         .transport_context = nullptr,
     };
-    Device vendor_hid = { .name = "hid_test_vendor0", .config = &vendor_config };
-    REQUIRE_EQ(hid_device_add_start(&vendor_hid, nullptr), ERROR_NONE);
-    CHECK_EQ(device_get_driver(&vendor_hid), &vendor_driver);
+    Device* vendor_hid = add_hid("hid_test_vendor0", vendor_config);
+    REQUIRE(vendor_hid != nullptr);
+    CHECK_EQ(device_get_driver(vendor_hid), &vendor_driver);
     const uint8_t report[] = { 1 };
-    hid_report_input(&vendor_hid, 0, report, sizeof(report));
-    CHECK_EQ(vendor_input_device, &vendor_hid);
-    CHECK_EQ(hid_send_report(&vendor_hid, HID_REPORT_OUTPUT, 0, report, sizeof(report)), ERROR_NOT_SUPPORTED);
+    hid_report_input(vendor_hid, 0, report, sizeof(report));
+    CHECK_EQ(vendor_input_device, vendor_hid);
+    CHECK_EQ(hid_send_report(vendor_hid, HID_REPORT_OUTPUT, 0, report, sizeof(report)), ERROR_NOT_SUPPORTED);
     HidInfo info;
-    CHECK_EQ(hid_get_info(&vendor_hid, &info), ERROR_NONE);
+    CHECK_EQ(hid_get_info(vendor_hid, &info), ERROR_NONE);
     CHECK_EQ(info.product_id, 0x5678);
 
     // Another vendor falls back to the generic driver, which uses the boot keyboard layout without a descriptor
     HidDeviceConfig other_config = vendor_config;
     other_config.info.vendor_id = 0x1111;
-    Device other_hid = { .name = "hid_test_other0", .config = &other_config };
-    REQUIRE_EQ(hid_device_add_start(&other_hid, nullptr), ERROR_NONE);
-    CHECK_NE(device_get_driver(&other_hid), &vendor_driver);
+    Device* other_hid = add_hid("hid_test_other0", other_config);
+    REQUIRE(other_hid != nullptr);
+    CHECK_NE(device_get_driver(other_hid), &vendor_driver);
     CHECK(get_started("hid_test_other0_keyboard") != nullptr);
 
-    CHECK_EQ(hid_device_stop_remove(&vendor_hid), ERROR_NONE);
-    CHECK_EQ(hid_device_stop_remove(&other_hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(vendor_hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(other_hid), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&vendor_driver), ERROR_NONE);
 }
 
@@ -347,26 +360,26 @@ TEST_CASE("a HID device on the generic driver moves to a driver of its product t
         .transport = nullptr,
         .transport_context = nullptr,
     };
-    Device hid = { .name = "hid_test_late0", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
-    Driver* generic = device_get_driver(&hid);
+    Device* hid = add_hid("hid_test_late0", config);
+    REQUIRE(hid != nullptr);
+    Driver* generic = device_get_driver(hid);
     CHECK(get_started("hid_test_late0_keyboard") != nullptr);
 
     REQUIRE_EQ(driver_construct_add(&product_driver), ERROR_NONE);
-    CHECK_EQ(device_get_driver(&hid), &product_driver);
-    CHECK(device_is_ready(&hid));
+    CHECK_EQ(device_get_driver(hid), &product_driver);
+    CHECK(device_is_ready(hid));
     CHECK(get_started("hid_test_late0_keyboard") == nullptr);
     vendor_input_device = nullptr;
     const uint8_t report[] = { 1 };
-    hid_report_input(&hid, 0, report, sizeof(report));
-    CHECK_EQ(vendor_input_device, &hid);
-    CHECK_NE(device_get_driver(&hid), generic);
+    hid_report_input(hid, 0, report, sizeof(report));
+    CHECK_EQ(vendor_input_device, hid);
+    CHECK_NE(device_get_driver(hid), generic);
 
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&product_driver), ERROR_NONE);
 }
 
-TEST_CASE("a HID device keeps the generic driver while one of its children is in use") {
+TEST_CASE("a HID device moves to a vendor driver while one of its children is held") {
     HidDeviceConfig config = {
         .info = { HID_BUS_USB, 0x4322, 0x0001, 1 },
         .report_descriptor = nullptr,
@@ -374,20 +387,21 @@ TEST_CASE("a HID device keeps the generic driver while one of its children is in
         .transport = nullptr,
         .transport_context = nullptr,
     };
-    Device hid = { .name = "hid_test_busy0", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
-    Driver* generic = device_get_driver(&hid);
+    Device* hid = add_hid("hid_test_busy0", config);
+    REQUIRE(hid != nullptr);
+    Driver* generic = device_get_driver(hid);
     Device* keyboard = nullptr;
     REQUIRE_EQ(device_get_by_name("hid_test_busy0_keyboard", &keyboard), ERROR_NONE);
 
     REQUIRE_EQ(driver_construct_add(&busy_vendor_driver), ERROR_NONE);
-    CHECK_EQ(device_get_driver(&hid), generic);
-    CHECK(device_is_ready(&hid));
-    CHECK_EQ(get_started("hid_test_busy0_keyboard"), keyboard);
-    CHECK(device_is_ready(keyboard));
+    CHECK_NE(device_get_driver(hid), generic);
+    CHECK(device_is_ready(hid));
+    // The holder keeps the memory of the removed keyboard
+    CHECK_FALSE(device_is_added(keyboard));
+    CHECK_EQ(get_started("hid_test_busy0_keyboard"), nullptr);
 
     device_put(keyboard);
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&busy_vendor_driver), ERROR_NONE);
 }
 
@@ -433,8 +447,8 @@ TEST_CASE("generic HID driver keeps held controls of other reports and sends the
         .transport = &FAKE_TRANSPORT_API,
         .transport_context = &transport,
     };
-    Device hid = { .name = "hid_test_split", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* hid = add_hid("hid_test_split", config);
+    REQUIRE(hid != nullptr);
 
     // Num Lock is bit 0 of byte 1
     CHECK_EQ(transport.sent_count, 1);
@@ -446,14 +460,14 @@ TEST_CASE("generic HID driver keeps held controls of other reports and sends the
     Device* mouse = get_started("hid_test_split_mouse");
     REQUIRE(mouse != nullptr);
     const uint8_t left_button[] = { 0x01 };
-    hid_report_input(&hid, 1, left_button, sizeof(left_button));
+    hid_report_input(hid, 1, left_button, sizeof(left_button));
     const uint8_t move[] = { 0x04, 0x02 };
-    hid_report_input(&hid, 2, move, sizeof(move));
+    hid_report_input(hid, 2, move, sizeof(move));
     bool pressed = false;
     CHECK_EQ(mouse_get_button_pressed(mouse, 0, &pressed), ERROR_NONE);
     CHECK(pressed);
     const uint8_t no_buttons[] = { 0x00 };
-    hid_report_input(&hid, 1, no_buttons, sizeof(no_buttons));
+    hid_report_input(hid, 1, no_buttons, sizeof(no_buttons));
     CHECK_EQ(mouse_get_button_pressed(mouse, 0, &pressed), ERROR_NONE);
     CHECK_FALSE(pressed);
 
@@ -461,10 +475,10 @@ TEST_CASE("generic HID driver keeps held controls of other reports and sends the
     CHECK_EQ(mouse_read_wheel(mouse, &wheel), ERROR_NOT_SUPPORTED);
     CHECK_EQ(wheel, 0);
 
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
 }
 
-TEST_CASE("hid_device_stop_remove finishes once a held child is released") {
+TEST_CASE("device_destroy removes a HID device whose child is held") {
     FakeTransport transport;
     HidDeviceConfig config = {
         .info = { HID_BUS_USB, 0, 0, 0 },
@@ -473,16 +487,16 @@ TEST_CASE("hid_device_stop_remove finishes once a held child is released") {
         .transport = &FAKE_TRANSPORT_API,
         .transport_context = &transport,
     };
-    Device hid = { .name = "hid_test_held", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* hid = add_hid("hid_test_held", config);
+    REQUIRE(hid != nullptr);
     Device* keyboard = nullptr;
     REQUIRE_EQ(device_get_by_name("hid_test_held_keyboard", &keyboard), ERROR_NONE);
 
-    CHECK_NE(hid_device_stop_remove(&hid), ERROR_NONE);
-    CHECK(device_is_ready(&hid));
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
+    CHECK_FALSE(device_is_added(keyboard));
+    Device* found = nullptr;
+    CHECK_EQ(device_get_by_name("hid_test_held", &found), ERROR_NOT_FOUND);
     device_put(keyboard);
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
-    CHECK_FALSE(device_is_constructed(&hid));
 }
 
 static int duplicate_calls = 0;

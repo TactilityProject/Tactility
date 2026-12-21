@@ -175,24 +175,27 @@ bool ble_peer_is_supported(const BleUuid* services, size_t count) {
     return false;
 }
 
-error_t ble_peer_add_start(Device* device, Device* parent) {
+error_t ble_peer_add_start(Device* device) {
     Driver* driver = find_driver(*get_config(device));
     if (driver == nullptr) {
         LOG_I(TAG, "No driver for %s", device->name);
         return ERROR_NOT_FOUND;
     }
 
-    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
+    device_set_driver(device, driver);
+    error_t error = device_add(device);
+    if (error == ERROR_NONE) {
+        error = device_start(device);
+        if (error != ERROR_NONE) {
+            device_remove(device);
+        }
+    }
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
     return ERROR_NONE;
-}
-
-error_t ble_peer_stop_remove(Device* device) {
-    return device_stop_remove_destruct(device);
 }
 
 void ble_peer_notify(Device* device, uint16_t handle, const uint8_t* data, size_t length) {

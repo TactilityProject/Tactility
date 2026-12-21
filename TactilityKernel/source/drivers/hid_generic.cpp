@@ -62,7 +62,7 @@ struct GenericHid {
     uint8_t led_report_id = 0;
     size_t led_report_length = 0;
 
-    Device keyboard = {};
+    Device* keyboard = nullptr;
     char keyboard_name[NAME_SIZE] = {};
     bool keyboard_added = false;
     Mutex key_mutex = {};
@@ -80,7 +80,7 @@ struct GenericHid {
     bool num_lock = true;
     bool scroll_lock = false;
 
-    Device mouse = {};
+    Device* mouse = nullptr;
     char mouse_name[NAME_SIZE] = {};
     bool mouse_added = false;
     std::atomic<int32_t> mouse_dx {0};
@@ -90,7 +90,7 @@ struct GenericHid {
     bool mouse_has_wheel = false;
     uint8_t mouse_buttons_by_report[REPORT_ID_COUNT] = {};
 
-    Device gamepad = {};
+    Device* gamepad = nullptr;
     char gamepad_name[NAME_SIZE] = {};
     bool gamepad_added = false;
     Mutex gamepad_mutex = {};
@@ -784,7 +784,7 @@ void handle_gamepad_report(GenericHid& context, uint8_t report_id, const uint8_t
     }
     const GamepadState current = state;
     mutex_unlock(&context.gamepad_mutex);
-    gamepad_publish(&context.gamepad, &previous, &current);
+    gamepad_publish(context.gamepad, &previous, &current);
 }
 
 error_t generic_gamepad_get_info(Device* device, GamepadInfo* out_info) {
@@ -906,33 +906,46 @@ void handle_consumer_report(GenericHid& context, uint8_t report_id, const uint8_
 
 // region Child devices
 
-error_t add_child(GenericHid& context, Device& child, char* name, const char* suffix, Driver* driver) {
+error_t add_child(GenericHid& context, Device*& child, char* name, const char* suffix, Driver* driver) {
     snprintf(name, NAME_SIZE, "%s_%s", context.hid->name, suffix);
-    child = Device {};
-    child.name = name;
-    const error_t error = device_construct_add_start_child(&child, context.hid, driver, &context);
+    Device* device = nullptr;
+    error_t error = device_create(context.hid, name, nullptr, 0, &device);
+    if (error == ERROR_NONE) {
+        device_set_driver(device, driver);
+        device_set_driver_data(device, &context);
+        error = device_add(device);
+        if (error == ERROR_NONE) {
+            error = device_start(device);
+        }
+        if (error != ERROR_NONE) {
+            device_destroy(device);
+        } else {
+            child = device;
+        }
+    }
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to add %s: %s", name, error_to_string(error));
     }
     return error;
 }
 
-/** Keeps the child when a reference to it is held, so it can be removed again later */
-error_t remove_child(Device& child, bool& added) {
+/** Keeps the child when its driver can't stop, so it can be removed again later */
+error_t remove_child(Device*& child, bool& added) {
     if (!added) {
         return ERROR_NONE;
     }
-    const error_t error = hid_device_stop_remove(&child);
+    const error_t error = device_destroy(child);
     if (error != ERROR_NONE) {
-        LOG_W(TAG, "Failed to remove %s: %s", child.name, error_to_string(error));
+        LOG_W(TAG, "Failed to remove %s: %s", child->name, error_to_string(error));
         return error;
     }
+    child = nullptr;
     added = false;
     return ERROR_NONE;
 }
 
 /** Brings back a child after a removal that another child made pointless */
-void restore_child(GenericHid& context, Device& child, bool was_added, bool& added, char* name, const char* suffix, Driver* driver) {
+void restore_child(GenericHid& context, Device*& child, bool was_added, bool& added, char* name, const char* suffix, Driver* driver) {
     if (!was_added) {
         return;
     }
@@ -940,13 +953,13 @@ void restore_child(GenericHid& context, Device& child, bool was_added, bool& add
         added = add_child(context, child, name, suffix, driver) == ERROR_NONE;
         return;
     }
-    // In use, so its removal ended before it was destructed
-    if (!device_is_added(&child) && device_add(&child) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to add %s again", child.name);
+    // Its removal ended before it was destroyed
+    if (!device_is_added(child) && device_add(child) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to add %s again", child->name);
         return;
     }
-    if (device_start(&child) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to start %s again", child.name);
+    if (device_start(child) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start %s again", child->name);
     }
 }
 
@@ -1026,7 +1039,6 @@ static error_t start_device(Device* device) {
 
 static error_t stop_device(Device* device) {
     auto* context = get_context(device);
-    // The children live in the context, which stays until no references to them are held
     const bool had_keyboard = context->keyboard_added;
     const bool had_mouse = context->mouse_added;
     const bool had_gamepad = context->gamepad_added;
@@ -1037,7 +1049,7 @@ static error_t stop_device(Device* device) {
         context->gamepad_state = GamepadState {};
         const GamepadState released = context->gamepad_state;
         mutex_unlock(&context->gamepad_mutex);
-        gamepad_publish(&context->gamepad, &previous, &released);
+        gamepad_publish(context->gamepad, &previous, &released);
     }
     const error_t keyboard_error = remove_child(context->keyboard, context->keyboard_added);
     const error_t mouse_error = remove_child(context->mouse, context->mouse_added);

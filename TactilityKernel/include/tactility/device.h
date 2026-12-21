@@ -130,6 +130,22 @@ error_t device_destruct(struct Device* device);
  */
 error_t device_create(struct Device* parent, const char* name, const void* config, size_t config_size, struct Device** out_device);
 
+/** Frees what a device from device_create() uses, see device_set_release() */
+typedef void (*DeviceReleaseFunction)(void* context);
+
+/**
+ * Set a function that runs when the last device_put() frees a device from device_create(), after it was removed.
+ * A transport whose memory the configuration of the device points to frees that memory there, so the memory stays
+ * valid while references to the device are held. The transport keeps its own reference while it uses the memory,
+ * and releases it last.
+ * The function runs on the task of the last device_put(): it must not block or do file operations.
+ *
+ * @param[in] device non-null device from device_create()
+ * @param[in] release nullable function
+ * @param[in] context passed to @a release
+ */
+void device_set_release(struct Device* device, DeviceReleaseFunction release, void* context);
+
 /**
  * Stop and remove a device from device_create(), and release the reference that device_create() returned.
  * When it fails, call it again later: it continues with the steps that are left. After it succeeded, the device can
@@ -205,6 +221,18 @@ error_t device_start(struct Device* device);
  * @retval ERROR_NONE on success, or if the device wasn't started
  */
 error_t device_stop(struct Device* device);
+
+/**
+ * Stop and remove a device when it's added, and keep it constructed.
+ * A transport uses it for a device from device_create() that it still needs after the removal, and releases its
+ * reference with device_put() when it's done.
+ * When it fails, call it again later: it continues with the steps that are left.
+ *
+ * @param[in] device non-null device
+ * @retval ERROR_NONE on success, also when the device wasn't added
+ * @return otherwise the error of device_stop() or device_remove()
+ */
+error_t device_stop_remove(struct Device* device);
 
 /**
  * Stop, remove and destruct a device.

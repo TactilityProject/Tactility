@@ -103,6 +103,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_stop_remove_destruct),
     DEFINE_MODULE_SYMBOL(device_create),
     DEFINE_MODULE_SYMBOL(device_destroy),
+    DEFINE_MODULE_SYMBOL(device_set_release),
+    DEFINE_MODULE_SYMBOL(device_stop_remove),
     DEFINE_MODULE_SYMBOL(device_construct_add_start_child),
     DEFINE_MODULE_SYMBOL(device_create_child),
     DEFINE_MODULE_SYMBOL(device_destroy_child),
@@ -353,7 +355,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(ble_uuid_equals),
     DEFINE_MODULE_SYMBOL(ble_uuid_to_string),
     DEFINE_MODULE_SYMBOL(ble_peer_add_start),
-    DEFINE_MODULE_SYMBOL(ble_peer_stop_remove),
     DEFINE_MODULE_SYMBOL(ble_peer_notify),
     DEFINE_MODULE_SYMBOL(ble_peer_get_address),
     DEFINE_MODULE_SYMBOL(ble_peer_get_name),
@@ -375,7 +376,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLE_PEER_TYPE),
     // drivers/hid
     DEFINE_MODULE_SYMBOL(hid_device_add_start),
-    DEFINE_MODULE_SYMBOL(hid_device_stop_remove),
     DEFINE_MODULE_SYMBOL(hid_report_input),
     DEFINE_MODULE_SYMBOL(hid_get_info),
     DEFINE_MODULE_SYMBOL(hid_get_report_descriptor),
@@ -692,7 +692,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // drivers/usb_host_device
     DEFINE_MODULE_SYMBOL(usb_descriptor_next),
     DEFINE_MODULE_SYMBOL(usb_host_device_add_start),
-    DEFINE_MODULE_SYMBOL(usb_host_device_stop_remove),
     DEFINE_MODULE_SYMBOL(usb_host_device_receive),
     DEFINE_MODULE_SYMBOL(usb_host_device_is_interface_bound),
     DEFINE_MODULE_SYMBOL(usb_host_device_rescan),

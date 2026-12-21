@@ -32,21 +32,20 @@ error_t esp32_usbhost_run_on_worker(struct Device* host, void (*function)(void* 
 error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(void* context), void* context);
 
 /**
- * Constructs, adds and starts a device on the worker task.
+ * Creates, adds and starts a device with device_create() on the worker task.
  * The driver data is set before the device starts.
  * @param[in] host the USB host device
- * @param[in,out] device storage that must outlive a successful esp32_usbhost_device_destroy()
+ * @param[out] out_device the device, set when it started
  * @param[in] parent the parent of the new device
  * @retval ERROR_NONE when the device started
  */
-error_t esp32_usbhost_device_create(struct Device* host, struct Device* device, struct Device* parent, const char* name, struct Driver* driver, void* driver_data);
+error_t esp32_usbhost_device_create(struct Device* host, struct Device** out_device, struct Device* parent, const char* name, struct Driver* driver, void* driver_data);
 
 /**
- * Stops, removes and destructs a device on the worker task.
- * Waits a while for references held by other tasks to be released.
+ * device_destroy() on the worker task.
  * @param[in] host the USB host device
- * @param[in,out] device a device created with esp32_usbhost_device_create()
- * @retval ERROR_NONE when the device was destructed
- * @retval ERROR_RESOURCE_BUSY when references are still held. The device storage is still in use and calling this again retries.
+ * @param[in] device a device created with esp32_usbhost_device_create()
+ * @retval ERROR_NONE when the device was removed. The last reference to it frees it.
+ * @return otherwise the error of device_destroy(). Calling this again retries.
  */
 error_t esp32_usbhost_device_destroy(struct Device* host, struct Device* device);

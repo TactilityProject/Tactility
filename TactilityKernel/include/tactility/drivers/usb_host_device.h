@@ -20,7 +20,7 @@ struct DeviceType;
  * @brief USB host bus: the USB devices that are connected to a USB host, independent of the host controller.
  *
  * A transport (the driver of a USB host) creates one USB_HOST_DEVICE_TYPE device per connected USB device
- * with usb_host_device_add_start(). The device is bound to the driver with the compatible string
+ * with device_create() and starts it with usb_host_device_add_start(). The device is bound to the driver with the compatible string
  * "usb,vvvv:pppp" (vendor and product id, lower case hex), which then owns every interface.
  *
  * Without such a driver, the kernel's composite driver adds one USB_HOST_INTERFACE_TYPE child per function:
@@ -206,26 +206,18 @@ extern const struct DeviceType USB_HOST_INTERFACE_TYPE;
 /**
  * @brief Binds @a device to the driver for its vendor and product id, or else to the composite driver,
  * then adds and starts it.
- * The caller sets `name` and `config` (a UsbHostDeviceConfig) of @a device beforehand. Both must stay valid
- * until usb_host_device_stop_remove() succeeded.
+ * @a device comes from device_create() with a UsbHostDeviceConfig as config. The transport frees the memory
+ * that the config points to in the release function of the device (device_set_release()).
  * Starting it starts drivers, which do transfers and may add child devices: call it from a task that may
  * do that, not from the task that handles the events of the USB stack.
- * @param[in,out] device the device to construct
- * @param[in] parent the parent device (the USB host), or NULL
+ * The transport removes the device with device_stop_remove() or device_destroy(), also when this fails. It stops
+ * delivering data first and makes pending transfers fail. The removal fails when a driver can't stop yet: call it
+ * again later.
+ * @param[in,out] device the device to add
  * @retval ERROR_NONE on success, also when no driver was found for any function
- * @return any other error when the device wasn't started. A task may hold a reference to it then: call
- * usb_host_device_stop_remove() until it succeeds before @a device is used again or freed.
+ * @return any other error when the device wasn't started
  */
-error_t usb_host_device_add_start(struct Device* device, struct Device* parent);
-
-/**
- * @brief Stops, removes and destructs a device that was created with usb_host_device_add_start(), also
- * when that failed.
- * The transport stops delivering data first and makes pending transfers fail.
- * @retval ERROR_RESOURCE_BUSY a reference to the device is held: call again after it was released
- * @retval ERROR_RESOURCE a driver failed to stop, e.g. while a reference to an interface device is held: call again after it was released
- */
-error_t usb_host_device_stop_remove(struct Device* device);
+error_t usb_host_device_add_start(struct Device* device);
 
 /**
  * @brief Passes the data of an IN endpoint to the driver that listens to it.

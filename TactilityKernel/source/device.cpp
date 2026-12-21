@@ -89,6 +89,9 @@ struct DeviceInternal {
     int32_t ref_count = 0;
     // Made by device_create(): the last device_put() after the removal frees it
     bool created = false;
+    // Runs when a device from device_create() is freed
+    DeviceReleaseFunction release = nullptr;
+    void* release_context = nullptr;
     // The number of calls into the driver that are in progress (see device_call_begin()), and CALLS_BLOCKED
     std::atomic<uint32_t> calls { CALLS_BLOCKED };
 };
@@ -211,10 +214,15 @@ error_t device_create(Device* parent, const char* name, const void* config, size
 /** Frees a device from device_create() that has no references and was removed */
 static void free_created(Device* device) {
     Device* parent = device->parent;
+    const DeviceReleaseFunction release = device->internal->release;
+    void* release_context = device->internal->release_context;
     const error_t error = destruct(device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Can't free %s: %s", device->name, error_to_string(error));
         return;
+    }
+    if (release != nullptr) {
+        release(release_context);
     }
     memory_free(device);
     if (parent != nullptr) {
@@ -222,15 +230,21 @@ static void free_created(Device* device) {
     }
 }
 
+error_t device_stop_remove(Device* device) {
+    if (!device_is_added(device)) {
+        return ERROR_NONE;
+    }
+    const error_t error = device_stop(device);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    return device_remove(device);
+}
+
 error_t device_destroy(Device* device) {
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            return error;
-        }
+    const error_t error = device_stop_remove(device);
+    if (error != ERROR_NONE) {
+        return error;
     }
     device_put(device);
     return ERROR_NONE;
@@ -698,6 +712,14 @@ error_t device_get(Device* device) {
     internal->ref_count++;
     unlock_internal(internal);
     return ERROR_NONE;
+}
+
+void device_set_release(Device* device, DeviceReleaseFunction release, void* context) {
+    check(device->internal->created);
+    lock_internal(device->internal);
+    device->internal->release = release;
+    device->internal->release_context = context;
+    unlock_internal(device->internal);
 }
 
 void device_put(Device* device) {

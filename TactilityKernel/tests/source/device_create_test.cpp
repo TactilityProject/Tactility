@@ -99,3 +99,25 @@ TEST_CASE("device_destruct refuses a device from device_create()") {
     CHECK_EQ(device_destruct(device), ERROR_INVALID_STATE);
     CHECK_EQ(device_destroy(device), ERROR_NONE);
 }
+
+TEST_CASE("the release function runs when the last reference is released") {
+    Parent parent;
+    Device* device = create_started(&parent.device, "created_device", { 1 });
+    int released = 0;
+    device_set_release(device, [](void* context) { (*static_cast<int*>(context))++; }, &released);
+    REQUIRE_EQ(device_get(device), ERROR_NONE);
+
+    CHECK_EQ(device_destroy(device), ERROR_NONE);
+    CHECK_EQ(released, 0);
+    device_put(device);
+    CHECK_EQ(released, 1);
+}
+
+TEST_CASE("the release function runs for a device that was never added") {
+    Device* device = nullptr;
+    REQUIRE_EQ(device_create(nullptr, "created_device", nullptr, 0, &device), ERROR_NONE);
+    int released = 0;
+    device_set_release(device, [](void* context) { (*static_cast<int*>(context))++; }, &released);
+    CHECK_EQ(device_destroy(device), ERROR_NONE);
+    CHECK_EQ(released, 1);
+}

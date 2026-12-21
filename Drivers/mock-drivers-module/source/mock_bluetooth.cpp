@@ -140,7 +140,8 @@ struct MockPeerState {
     std::atomic<bool> deviceAdded { false };
     char deviceName[24] = {};
     BlePeerConfig config = {};
-    Device peerDevice = {};
+    // From device_create(). The state is the transport context and lives in MockBluetoothCtx, so it isn't released.
+    Device* peerDevice = nullptr;
 };
 
 struct MockBluetoothCtx {
@@ -294,7 +295,8 @@ const BlePeerTransportApi MOCK_TRANSPORT = {
 
 void removePeerDevice(MockBluetoothCtx* ctx, size_t index) {
     MockPeerState& state = ctx->peers[index];
-    if (state.deviceAdded && ble_peer_stop_remove(&state.peerDevice) == ERROR_NONE) {
+    if (state.peerDevice != nullptr && device_destroy(state.peerDevice) == ERROR_NONE) {
+        state.peerDevice = nullptr;
         state.deviceAdded = false;
     }
 }
@@ -304,7 +306,7 @@ error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
     MockPeerState& state = ctx->peers[index];
     // Still in use after a previous connection
     removePeerDevice(ctx, index);
-    if (state.deviceAdded) {
+    if (state.peerDevice != nullptr) {
         return ERROR_RESOURCE_BUSY;
     }
     state.owner = ctx;
@@ -317,12 +319,18 @@ error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
     state.config.service_count = MOCK_PEERS[index].gatt.serviceCount;
     state.config.transport = &MOCK_TRANSPORT;
     state.config.transport_context = &state;
-    state.peerDevice = {};
-    state.peerDevice.name = state.deviceName;
-    state.peerDevice.config = &state.config;
-    const error_t error = ble_peer_add_start(&state.peerDevice, ctx->device);
-    state.deviceAdded = error == ERROR_NONE;
-    return error;
+    error_t error = device_create(ctx->device, state.deviceName, &state.config, sizeof(state.config), &state.peerDevice);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    error = ble_peer_add_start(state.peerDevice);
+    if (error != ERROR_NONE) {
+        device_destroy(state.peerDevice);
+        state.peerDevice = nullptr;
+        return error;
+    }
+    state.deviceAdded = true;
+    return ERROR_NONE;
 }
 
 // endregion

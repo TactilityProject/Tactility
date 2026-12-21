@@ -54,7 +54,8 @@ struct UsbHostHid {
     // Guards interface, which is nullptr when the interface device is gone
     Mutex mutex {};
     Device* interface = nullptr;
-    Device hid {};
+    // Created by this driver, which holds a reference until it stops. Its release frees the context.
+    Device* hid = nullptr;
     HidDeviceConfig config {};
     char name[NAME_SIZE] {};
     uint8_t interface_number = 0;
@@ -160,6 +161,10 @@ const HidTransportApi HID_TRANSPORT_API = {
     .send_report = send_report,
 };
 
+void release_context(void* context) {
+    tt::deleteObject(static_cast<UsbHostHid*>(context));
+}
+
 } // namespace
 
 extern "C" {
@@ -175,7 +180,7 @@ static void on_data(Device* device, uint8_t endpoint_address, const uint8_t* dat
         data++;
         length--;
     }
-    hid_report_input(&context->hid, report_id, data, length);
+    hid_report_input(context->hid, report_id, data, length);
 }
 
 static error_t start_device(Device* device) {
@@ -227,27 +232,27 @@ static error_t start_device(Device* device) {
     context->config.transport = &HID_TRANSPORT_API;
     context->config.transport_context = context;
     snprintf(context->name, sizeof(context->name), "%s_hid", device->name);
-    context->hid.name = context->name;
-    context->hid.config = &context->config;
+    error = device_create(device, context->name, &context->config, sizeof(context->config), &context->hid);
+    if (error != ERROR_NONE) {
+        usb_host_release_interface(device, function.interface_number);
+        tt::deleteObject(context);
+        return error;
+    }
+    device_set_release(context->hid, release_context, context);
 
     device_set_driver_data(device, context);
     // Reports only arrive once this function returned
     error = usb_host_endpoint_listen(device, endpoint.address, true);
     if (error == ERROR_NONE) {
-        error = hid_device_add_start(&context->hid, device);
+        error = hid_device_add_start(context->hid);
     }
     if (error != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
         usb_host_release_interface(device, function.interface_number);
-        if (context->hid.internal == nullptr) {
-            tt::deleteObject(context);
-        } else {
-            // A task that got the HID device while it started still uses it, so its memory is kept
-            LOG_E(TAG, "%s is still referenced", context->name);
-            mutex_lock(&context->mutex);
-            context->interface = nullptr;
-            mutex_unlock(&context->mutex);
-        }
+        mutex_lock(&context->mutex);
+        context->interface = nullptr;
+        mutex_unlock(&context->mutex);
+        device_destroy(context->hid);
         return error;
     }
     return ERROR_NONE;
@@ -257,14 +262,17 @@ static error_t stop_device(Device* device) {
     auto* context = get_context(device);
     // No report is passed on once this returned
     usb_host_endpoint_listen(device, context->endpoint, false);
-    // The HID device lives in the context, so it stays while a reference to it remains
-    const error_t error = hid_device_stop_remove(&context->hid);
+    const error_t error = device_stop_remove(context->hid);
     if (error != ERROR_NONE) {
         return error;
     }
     usb_host_release_interface(device, context->interface_number);
     device_set_driver_data(device, nullptr);
-    tt::deleteObject(context);
+    // Reports that holders of the HID device send fail from now on
+    mutex_lock(&context->mutex);
+    context->interface = nullptr;
+    mutex_unlock(&context->mutex);
+    device_put(context->hid);
     return ERROR_NONE;
 }
 

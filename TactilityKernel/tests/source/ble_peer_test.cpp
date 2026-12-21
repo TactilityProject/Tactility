@@ -138,7 +138,26 @@ struct Peer {
     BleGattCharacteristic measurement {};
     std::vector<BleGattService> services;
     BlePeerConfig config {};
-    Device device {};
+    Device* device = nullptr;
+
+    /** Creates the peer device and adds and starts it */
+    error_t addStart() {
+        REQUIRE_EQ(device_create(nullptr, "ble_peer_test", &config, sizeof(config), &device), ERROR_NONE);
+        const error_t error = ble_peer_add_start(device);
+        if (error != ERROR_NONE) {
+            device_destroy(device);
+            device = nullptr;
+        }
+        return error;
+    }
+
+    error_t destroy() {
+        const error_t error = device_destroy(device);
+        if (error == ERROR_NONE) {
+            device = nullptr;
+        }
+        return error;
+    }
 
     explicit Peer(std::initializer_list<const char*> serviceUuids) {
         ble_uuid_from_16(0x2902, &cccd.uuid);
@@ -162,8 +181,12 @@ struct Peer {
         config.service_count = services.size();
         config.transport = &fakeTransportApi;
         config.transport_context = &transport;
-        device.name = "ble_peer_test";
-        device.config = &config;
+    }
+
+    ~Peer() {
+        if (device != nullptr) {
+            device_destroy(device);
+        }
     }
 };
 
@@ -222,45 +245,45 @@ TEST_CASE("ble_uuid_parse rejects text that is not a UUID") {
 TEST_CASE("ble_peer_add_start binds the driver of a service and passes notifications") {
     DriverFixture drivers;
     Peer peer({ "1800", "180d" });
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
-    CHECK_EQ(device_get_driver(&peer.device), &heartRateDriver);
-    CHECK(device_is_ready(&peer.device));
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
+    CHECK_EQ(device_get_driver(peer.device), &heartRateDriver);
+    CHECK(device_is_ready(peer.device));
 
     const uint8_t measurement[] = { 0x00, 72 };
-    ble_peer_notify(&peer.device, 12, measurement, sizeof(measurement));
+    ble_peer_notify(peer.device, 12, measurement, sizeof(measurement));
     CHECK_EQ(heartRateLog.notifiedHandle, 12);
     CHECK_EQ(heartRateLog.notified, std::vector<uint8_t>({ 0x00, 72 }));
 
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("ble_peer_add_start prefers the driver of a 128-bit service") {
     DriverFixture drivers;
     Peer peer({ "180d", "6e400001-b5a3-f393-e0a9-e50e24dcca9e" });
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
-    CHECK_EQ(device_get_driver(&peer.device), &vendorDriver);
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
+    CHECK_EQ(device_get_driver(peer.device), &vendorDriver);
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("ble_peer_add_start fails without a driver for the services") {
     DriverFixture drivers;
     Peer peer({ "1800", "1819" });
-    CHECK_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NOT_FOUND);
+    CHECK_EQ(peer.addStart(), ERROR_NOT_FOUND);
 }
 
 TEST_CASE("ble_peer functions find attributes and go through the transport") {
     DriverFixture drivers;
     Peer peer({ "180d" });
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
 
     BtAddr addr;
-    ble_peer_get_address(&peer.device, addr);
+    ble_peer_get_address(peer.device, addr);
     CHECK_EQ(addr[5], 6);
-    CHECK_EQ(std::string(ble_peer_get_name(&peer.device)), "Sensor");
+    CHECK_EQ(std::string(ble_peer_get_name(peer.device)), "Sensor");
 
     BleUuid uuid;
     ble_uuid_from_16(0x180D, &uuid);
-    const BleGattService* service = ble_peer_find_service(&peer.device, &uuid);
+    const BleGattService* service = ble_peer_find_service(peer.device, &uuid);
     REQUIRE(service != nullptr);
     ble_uuid_from_16(0x2A37, &uuid);
     const BleGattCharacteristic* characteristic = ble_gatt_service_find_characteristic(service, &uuid);
@@ -272,54 +295,54 @@ TEST_CASE("ble_peer functions find attributes and go through the transport") {
 
     uint8_t value[2];
     size_t length = 0;
-    REQUIRE_EQ(ble_peer_read(&peer.device, characteristic->handle, value, sizeof(value), &length, 0), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_read(peer.device, characteristic->handle, value, sizeof(value), &length, 0), ERROR_NONE);
     CHECK_EQ(length, 3);
     CHECK_EQ(value[0], 12);
     CHECK_EQ(value[1], 0x42);
 
     const uint8_t command[] = { 1 };
-    REQUIRE_EQ(ble_peer_write(&peer.device, 20, command, sizeof(command), true, 0), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_write(peer.device, 20, command, sizeof(command), true, 0), ERROR_NONE);
     CHECK_EQ(peer.transport.writtenHandle, 20);
     CHECK_EQ(peer.transport.written, std::vector<uint8_t>({ 1 }));
 
-    REQUIRE_EQ(ble_peer_set_notify(&peer.device, characteristic->handle, true, 0), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_set_notify(peer.device, characteristic->handle, true, 0), ERROR_NONE);
     CHECK(peer.transport.notifyEnabled);
     CHECK_EQ(peer.transport.notifyHandle, 12);
-    CHECK_EQ(ble_peer_get_mtu(&peer.device), 185);
-    REQUIRE_EQ(ble_peer_disconnect(&peer.device), ERROR_NONE);
+    CHECK_EQ(ble_peer_get_mtu(peer.device), 185);
+    REQUIRE_EQ(ble_peer_disconnect(peer.device), ERROR_NONE);
     CHECK(peer.transport.disconnected);
 
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("ble_peer link functions check their arguments and go through the transport") {
     DriverFixture drivers;
     Peer peer({ "180d" });
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
 
-    CHECK(ble_peer_is_connected(&peer.device));
+    CHECK(ble_peer_is_connected(peer.device));
     int8_t rssi = 0;
-    REQUIRE_EQ(ble_peer_get_rssi(&peer.device, &rssi), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_get_rssi(peer.device, &rssi), ERROR_NONE);
     CHECK_EQ(rssi, -42);
 
     BleConnectionParams params = { .interval_min = 6, .interval_max = 12, .latency = 0, .supervision_timeout = 400 };
-    REQUIRE_EQ(ble_peer_set_connection_params(&peer.device, &params), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_set_connection_params(peer.device, &params), ERROR_NONE);
     CHECK_EQ(peer.transport.connectionParams.interval_max, 12);
     BleConnectionParams too_short = { .interval_min = 5, .interval_max = 12, .latency = 0, .supervision_timeout = 400 };
-    CHECK_EQ(ble_peer_set_connection_params(&peer.device, &too_short), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(ble_peer_set_connection_params(peer.device, &too_short), ERROR_INVALID_ARGUMENT);
     BleConnectionParams inverted = { .interval_min = 24, .interval_max = 12, .latency = 0, .supervision_timeout = 400 };
-    CHECK_EQ(ble_peer_set_connection_params(&peer.device, &inverted), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(ble_peer_set_connection_params(peer.device, &inverted), ERROR_INVALID_ARGUMENT);
 
-    REQUIRE_EQ(ble_peer_set_phy(&peer.device, BLE_PHY_2M), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_set_phy(peer.device, BLE_PHY_2M), ERROR_NONE);
     CHECK_EQ(peer.transport.phyMask, BLE_PHY_2M);
-    CHECK_EQ(ble_peer_set_phy(&peer.device, 0), ERROR_INVALID_ARGUMENT);
-    CHECK_EQ(ble_peer_set_phy(&peer.device, 0x08), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(ble_peer_set_phy(peer.device, 0), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(ble_peer_set_phy(peer.device, 0x08), ERROR_INVALID_ARGUMENT);
 
-    CHECK_EQ(ble_peer_set_data_length(&peer.device, 251), ERROR_NOT_SUPPORTED);
+    CHECK_EQ(ble_peer_set_data_length(peer.device, 251), ERROR_NOT_SUPPORTED);
 
-    REQUIRE_EQ(ble_peer_disconnect(&peer.device), ERROR_NONE);
-    CHECK_FALSE(ble_peer_is_connected(&peer.device));
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(ble_peer_disconnect(peer.device), ERROR_NONE);
+    CHECK_FALSE(ble_peer_is_connected(peer.device));
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("ble_peer_is_supported finds a driver for an advertised service") {

@@ -149,7 +149,7 @@ static void on_driver_event(Driver* driver, DriverEvent event, void*) {
     mutex_unlock(&report_gate.swap_mutex);
 }
 
-error_t hid_device_add_start(Device* device, Device* parent) {
+error_t hid_device_add_start(Device* device) {
     // Devices on the generic driver move to a more specific driver that is added later
     if (!driver_listener_added.exchange(true)) {
         driver_listener_add(on_driver_event, nullptr);
@@ -160,7 +160,14 @@ error_t hid_device_add_start(Device* device, Device* parent) {
         return ERROR_NOT_FOUND;
     }
 
-    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
+    device_set_driver(device, driver);
+    error_t error = device_add(device);
+    if (error == ERROR_NONE) {
+        error = device_start(device);
+        if (error != ERROR_NONE) {
+            device_remove(device);
+        }
+    }
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
         return error;
@@ -176,10 +183,6 @@ error_t hid_device_add_start(Device* device, Device* parent) {
         mutex_unlock(&report_gate.swap_mutex);
     }
     return ERROR_NONE;
-}
-
-error_t hid_device_stop_remove(Device* device) {
-    return device_stop_remove_destruct(device);
 }
 
 void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, size_t length) {

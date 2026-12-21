@@ -46,7 +46,7 @@ constexpr auto* BUS_SERVICE = "org.freedesktop.DBus";
 constexpr size_t MAX_PEER_DEVICES = 8;
 // A peer whose driver failed to start is tried again after this time
 constexpr uint32_t START_RETRY_MS = 10000;
-// Waits for the holders of a peer device reference when the client is destroyed
+// Waits for the drivers of the peer devices that can't stop yet when the client is destroyed
 constexpr int DESTROY_TEARDOWN_ATTEMPTS = 50;
 constexpr size_t DEVICE_NAME_SIZE = 16;
 constexpr uint16_t DEFAULT_MTU = 23;
@@ -76,14 +76,15 @@ struct BluezPeer {
     std::vector<BleGattCharacteristic> characteristics;
     std::vector<BleGattDescriptor> descriptors;
     BlePeerConfig config = {};
-    Device device = {};
+    // From device_create(). Its release frees the peer, and the worker holds a reference until it removed the device.
+    Device* device = nullptr;
     // Only used by the worker, which also dispatches the notifications
     bool active = false;
     // Cleared when the peer disconnected, before its device stops
     std::atomic<bool> connected {true};
     // Set when the device was announced as bound
     bool bound = false;
-    // The device waits to be destructed, e.g. because a reference to it is still held
+    // The device couldn't be stopped yet
     bool retiring = false;
 };
 
@@ -357,6 +358,9 @@ const Attribute* find_attribute(const BluezPeer* peer, uint16_t handle) {
 
 error_t transport_read(void* context, uint16_t handle, uint8_t* data, size_t capacity, size_t* out_length, TickType_t timeout) {
     auto* peer = static_cast<BluezPeer*>(context);
+    if (!peer->connected) {
+        return ERROR_INVALID_STATE;
+    }
     const Attribute* attribute = find_attribute(peer, handle);
     if (attribute == nullptr) {
         return ERROR_NOT_FOUND;
@@ -383,6 +387,9 @@ error_t transport_read(void* context, uint16_t handle, uint8_t* data, size_t cap
 
 error_t transport_write(void* context, uint16_t handle, const uint8_t* data, size_t length, bool with_response, TickType_t timeout) {
     auto* peer = static_cast<BluezPeer*>(context);
+    if (!peer->connected) {
+        return ERROR_INVALID_STATE;
+    }
     const Attribute* attribute = find_attribute(peer, handle);
     if (attribute == nullptr) {
         return ERROR_NOT_FOUND;
@@ -421,6 +428,9 @@ error_t transport_write(void* context, uint16_t handle, const uint8_t* data, siz
 
 error_t transport_set_notify(void* context, uint16_t handle, bool enabled, TickType_t timeout) {
     auto* peer = static_cast<BluezPeer*>(context);
+    if (!peer->connected) {
+        return ERROR_INVALID_STATE;
+    }
     const Attribute* attribute = find_attribute(peer, handle);
     if (attribute == nullptr || attribute->isDescriptor) {
         return ERROR_NOT_FOUND;
@@ -439,6 +449,9 @@ uint16_t transport_get_mtu(void* context) {
 
 error_t transport_disconnect(void* context) {
     auto* peer = static_cast<BluezPeer*>(context);
+    if (!peer->connected) {
+        return ERROR_INVALID_STATE;
+    }
     const PosixDbusLock dbus_lock;
     error_t error;
     call(peer->gatt->connection, dbus_message_new_method_call(BLUEZ_SERVICE, peer->path.c_str(), DEVICE_INTERFACE, "Disconnect"), 5000, &error);
@@ -506,7 +519,7 @@ DBusHandlerResult on_message(DBusConnection*, DBusMessage* message, void* contex
         for_each_property(&properties, [peer, handle](const char* key, DBusMessageIter* value) {
             if (strcmp(key, "Value") == 0) {
                 const std::vector<uint8_t> bytes = read_bytes(value);
-                ble_peer_notify(&peer->device, handle, bytes.data(), bytes.size());
+                ble_peer_notify(peer->device, handle, bytes.data(), bytes.size());
             }
         });
         break;
@@ -537,21 +550,8 @@ void set_unsupported(BluezGatt* gatt, const BtAddr addr, TickType_t retryAt) {
     unsupported.push_back(peer);
 }
 
-/**
- * Continues the teardown of a peer device from the step where it stopped.
- * @return true when the device was destructed, or never constructed
- */
-bool finish_teardown(Device* device) {
-    if (device->internal == nullptr) {
-        return true;
-    }
-    if (device_is_ready(device) && device_stop(device) != ERROR_NONE) {
-        return false;
-    }
-    if (device_is_added(device) && device_remove(device) != ERROR_NONE) {
-        return false;
-    }
-    return device_destruct(device) == ERROR_NONE;
+void release_peer(void* peer) {
+    tt::deleteObject(static_cast<BluezPeer*>(peer));
 }
 
 bool is_connected(const BluezConnectedPeer* peers, size_t count, const BtAddr addr) {
@@ -577,15 +577,15 @@ bool remove_peer(BluezGatt* gatt, size_t slot) {
             gatt->onBound(gatt->context, peer->addr, false);
         }
     }
-    if (!finish_teardown(&peer->device)) {
+    if (device_stop_remove(peer->device) != ERROR_NONE) {
         if (!peer->retiring) {
-            LOG_W(TAG, "%s is still in use, it is removed later", peer->deviceName);
+            LOG_W(TAG, "%s can't stop yet, it is removed later", peer->deviceName);
         }
         peer->retiring = true;
         return false;
     }
     gatt->peers[slot] = nullptr;
-    tt::deleteObject(peer);
+    device_put(peer->device);
     return true;
 }
 
@@ -619,8 +619,6 @@ void add_peer(BluezGatt* gatt, const BluezConnectedPeer& connected) {
     peer->config.service_count = peer->services.size();
     peer->config.transport = &TRANSPORT_API;
     peer->config.transport_context = peer;
-    peer->device.name = peer->deviceName;
-    peer->device.config = &peer->config;
 
     std::vector<BleUuid> uuids;
     for (const auto& service : peer->services) {
@@ -632,16 +630,15 @@ void add_peer(BluezGatt* gatt, const BluezConnectedPeer& connected) {
         tt::deleteObject(peer);
         return;
     }
-    const error_t error = ble_peer_add_start(&peer->device, gatt->bluetooth);
-    if (error != ERROR_NONE) {
+    if (device_create(gatt->bluetooth, peer->deviceName, &peer->config, sizeof(peer->config), &peer->device) != ERROR_NONE) {
+        tt::deleteObject(peer);
+        return;
+    }
+    device_set_release(peer->device, release_peer, peer);
+    if (ble_peer_add_start(peer->device) != ERROR_NONE) {
         set_unsupported(gatt, peer->addr, get_ticks() + millis_to_ticks(START_RETRY_MS));
-        if (finish_teardown(&peer->device)) {
-            tt::deleteObject(peer);
-        } else {
-            // A reference to the device is still held
-            peer->retiring = true;
-            *free_slot = peer;
-        }
+        peer->connected.store(false);
+        device_destroy(peer->device);
         return;
     }
     peer->active = true;
@@ -705,8 +702,8 @@ void bluez_gatt_destroy(BluezGatt* gatt) {
         dbus_bus_remove_match(gatt->connection, NOTIFICATION_MATCH_RULE, nullptr);
     }
     if (!freed) {
-        // Freeing them would leave the holders of their device references with dangling pointers
-        LOG_E(TAG, "Peer devices are still in use, their memory is leaked");
+        // Their drivers still use the client
+        LOG_E(TAG, "Peer devices can't stop, their memory is leaked");
         return;
     }
     tt::deleteObject(gatt);

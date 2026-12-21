@@ -78,7 +78,26 @@ struct BatteryPeer {
     BleGattCharacteristic hidCharacteristics[2] {};
     BleGattService services[2] {};
     BlePeerConfig config {};
-    Device device {};
+    Device* device = nullptr;
+
+    /** Creates the peer device and adds and starts it */
+    error_t addStart() {
+        REQUIRE_EQ(device_create(nullptr, "ble_battery_test_peer", &config, sizeof(config), &device), ERROR_NONE);
+        const error_t error = ble_peer_add_start(device);
+        if (error != ERROR_NONE) {
+            device_destroy(device);
+            device = nullptr;
+        }
+        return error;
+    }
+
+    error_t destroy() {
+        const error_t error = device_destroy(device);
+        if (error == ERROR_NONE) {
+            device = nullptr;
+        }
+        return error;
+    }
 
     explicit BatteryPeer(bool withHid) {
         ble_uuid_from_16(0x2A19, &batteryCharacteristics[0].uuid);
@@ -112,21 +131,15 @@ struct BatteryPeer {
         config.service_count = count;
         config.transport = &FAKE_TRANSPORT_API;
         config.transport_context = &gatt;
-        device.name = "ble_battery_test_peer";
-        device.config = &config;
     }
-};
 
-/** Stops a started peer before its storage goes out of scope */
-struct PeerGuard {
-    Device* device;
-    bool started = false;
-    ~PeerGuard() {
-        if (started) {
-            ble_peer_stop_remove(device);
+    ~BatteryPeer() {
+        if (device != nullptr) {
+            device_destroy(device);
         }
     }
 };
+
 
 int get_capacity(Device* device) {
     PowerSupplyPropertyValue value { -1 };
@@ -138,15 +151,13 @@ int get_capacity(Device* device) {
 
 TEST_CASE("ble_battery adds a power supply with the battery level of the peer") {
     BatteryPeer peer(false);
-    PeerGuard peerGuard { &peer.device };
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
-    peerGuard.started = true;
-    CHECK_EQ(std::string(device_get_driver(&peer.device)->name), "ble_battery");
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
+    CHECK_EQ(std::string(device_get_driver(peer.device)->name), "ble_battery");
 
     Device* battery = nullptr;
     REQUIRE_EQ(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
     device_put(battery);
-    CHECK_EQ(device_get_parent(battery), &peer.device);
+    CHECK_EQ(device_get_parent(battery), peer.device);
     CHECK(device_is_ready(battery));
     CHECK(power_supply_supports_property(battery, POWER_SUPPLY_PROP_CAPACITY));
     CHECK_FALSE(power_supply_supports_property(battery, POWER_SUPPLY_PROP_VOLTAGE));
@@ -155,14 +166,13 @@ TEST_CASE("ble_battery adds a power supply with the battery level of the peer") 
     CHECK_EQ(peer.gatt.subscribed, std::vector<uint16_t>({ BATTERY_LEVEL_HANDLE }));
 
     const uint8_t level[] = { 42 };
-    ble_peer_notify(&peer.device, BATTERY_LEVEL_HANDLE, level, sizeof(level));
+    ble_peer_notify(peer.device, BATTERY_LEVEL_HANDLE, level, sizeof(level));
     CHECK_EQ(get_capacity(battery), 42);
     const uint8_t invalid[] = { 200 };
-    ble_peer_notify(&peer.device, BATTERY_LEVEL_HANDLE, invalid, sizeof(invalid));
+    ble_peer_notify(peer.device, BATTERY_LEVEL_HANDLE, invalid, sizeof(invalid));
     CHECK_EQ(get_capacity(battery), 100);
 
-    peerGuard.started = false;
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
     CHECK_NE(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
     CHECK(peer.gatt.subscribed.empty());
 }
@@ -170,46 +180,40 @@ TEST_CASE("ble_battery adds a power supply with the battery level of the peer") 
 TEST_CASE("ble_battery refuses a peer whose battery level can't be read") {
     BatteryPeer peer(false);
     peer.gatt.values.erase(BATTERY_LEVEL_HANDLE);
-    CHECK_NE(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
+    CHECK_NE(peer.addStart(), ERROR_NONE);
     Device* battery = nullptr;
     CHECK_NE(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
 }
 
-TEST_CASE("ble_battery keeps the peer until the power supply is released") {
+TEST_CASE("ble_battery removes a power supply that is held with the peer") {
     BatteryPeer peer(false);
-    PeerGuard peerGuard { &peer.device };
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
-    peerGuard.started = true;
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
     Device* battery = nullptr;
     REQUIRE_EQ(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
 
-    CHECK_NE(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    CHECK_EQ(peer.destroy(), ERROR_NONE);
     // The reference keeps the removed power supply valid, but it doesn't answer anymore
+    CHECK_FALSE(device_is_added(battery));
     PowerSupplyPropertyValue value;
     CHECK_EQ(power_supply_get_property(battery, POWER_SUPPLY_PROP_CAPACITY, &value), ERROR_INVALID_STATE);
     device_put(battery);
-    peerGuard.started = false;
-    CHECK_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
 }
 
 TEST_CASE("hid_over_gatt adds the power supply of the Battery service next to the HID device") {
     BatteryPeer peer(true);
-    PeerGuard peerGuard { &peer.device };
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
-    peerGuard.started = true;
-    CHECK_EQ(std::string(device_get_driver(&peer.device)->name), "hid_over_gatt");
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
+    CHECK_EQ(std::string(device_get_driver(peer.device)->name), "hid_over_gatt");
 
     Device* battery = nullptr;
     REQUIRE_EQ(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
     device_put(battery);
-    CHECK_EQ(device_get_parent(battery), &peer.device);
+    CHECK_EQ(device_get_parent(battery), peer.device);
     CHECK_EQ(get_capacity(battery), 73);
     const uint8_t level[] = { 10 };
-    ble_peer_notify(&peer.device, BATTERY_LEVEL_HANDLE, level, sizeof(level));
+    ble_peer_notify(peer.device, BATTERY_LEVEL_HANDLE, level, sizeof(level));
     CHECK_EQ(get_capacity(battery), 10);
 
-    peerGuard.started = false;
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
     CHECK_NE(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
     CHECK(peer.gatt.subscribed.empty());
 }
