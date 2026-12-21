@@ -3,6 +3,7 @@
 #include <mesh_meshtastic/meshtastic_protocol.h>
 
 #include <mesh/backend.h>
+#include <mesh/random.h>
 #include <mesh/tx_queue.h>
 
 #include <tactility/Memory.hpp>
@@ -23,12 +24,6 @@
 #include <ctime>
 #include <unistd.h>
 #include <utility>
-
-#ifdef ESP_PLATFORM
-#include <esp_random.h>
-#else
-#include <random>
-#endif
 
 constexpr auto* TAG = "meshtastic";
 
@@ -181,12 +176,9 @@ uint64_t getMillis() {
 }
 
 uint32_t randomU32() {
-#ifdef ESP_PLATFORM
-    return esp_random();
-#else
-    static std::random_device device;
-    return device();
-#endif
+    uint32_t value;
+    mesh_random(&value, sizeof(value));
+    return value;
 }
 
 uint32_t newPacketId() {

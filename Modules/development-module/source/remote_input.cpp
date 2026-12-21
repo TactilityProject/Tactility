@@ -12,6 +12,7 @@
 
 #include <cstring>
 #include <new>
+#include <utility>
 
 namespace {
 
@@ -24,7 +25,10 @@ constexpr MemoryPolicy MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABI
 
 struct RemoteInput {
     Mutex mutex {};
+    /** The kinds that have a device, which can be one that was in use when it was destroyed */
     uint8_t enabled = 0;
+    /** The kinds that the current session can send input for. Guarded by the mutex. */
+    uint8_t accepted = 0;
 
     Device keyboard {};
     Device touch {};
@@ -140,39 +144,22 @@ Driver touchDriver = {
 bool createDevice(RemoteInput* input, Device* device, const char* name, Driver* driver) {
     *device = Device {};
     device->name = name;
-    if (device_construct(device) != ERROR_NONE) {
-        return false;
-    }
-    device_set_driver_data(device, input);
-    device_set_driver(device, driver);
-    device->flags |= DEVICE_FLAG_VIRTUAL | DEVICE_FLAG_DYNAMIC;
-    if (device_add(device) != ERROR_NONE) {
-        device_destruct(device);
-        return false;
-    }
-    if (device_start(device) != ERROR_NONE) {
-        device_remove(device);
-        device_destruct(device);
-        return false;
-    }
-    return true;
+    device->flags = DEVICE_FLAG_VIRTUAL | DEVICE_FLAG_DYNAMIC;
+    return device_construct_add_start_child(device, nullptr, driver, input) == ERROR_NONE;
 }
 
-void destroyDevice(Device* device) {
-    device_stop(device);
-    device_remove(device);
+/** @return false when the device is still in use, then a next call continues */
+bool destroyDevice(Device* device) {
     // Other tasks can still hold a reference for a short while after the device stopped
-    for (int attempt = 0; attempt < 100; attempt++) {
-        const error_t error = device_destruct(device);
-        if (error != ERROR_RESOURCE_BUSY) {
-            if (error != ERROR_NONE) {
-                LOG_E(TAG, "Failed to destruct %s", device->name);
-            }
-            return;
-        }
+    error_t error = device_stop_remove_destruct(device);
+    for (int attempt = 0; error == ERROR_RESOURCE_BUSY && attempt < 100; attempt++) {
         vTaskDelay(pdMS_TO_TICKS(10));
+        error = device_stop_remove_destruct(device);
     }
-    LOG_E(TAG, "Device %s is still in use", device->name);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to destroy %s: %s", device->name, error_to_string(error));
+    }
+    return error == ERROR_NONE;
 }
 
 struct Kind {
@@ -187,9 +174,15 @@ const Kind KINDS[] = {
     { DEVELOPMENT_REMOTE_INPUT_TOUCH, &RemoteInput::touch, "remote_touch0", &touchDriver },
 };
 
+/** Freed input with a device that was still in use. There is one remote session at a time, and the next one continues with it. */
+RemoteInput* retiredInput = nullptr;
+
 } // namespace
 
 RemoteInput* remote_input_alloc() {
+    if (retiredInput != nullptr) {
+        return ::std::exchange(retiredInput, nullptr);
+    }
     auto* input = static_cast<RemoteInput*>(memory_alloc_with_policy(sizeof(RemoteInput), &MEMORY_POLICY));
     if (input == nullptr) {
         return nullptr;
@@ -215,7 +208,10 @@ RemoteInput* remote_input_alloc() {
 }
 
 void remote_input_free(RemoteInput* input) {
-    remote_input_set_enabled(input, 0);
+    if (!remote_input_set_enabled(input, 0)) {
+        retiredInput = input;
+        return;
+    }
     for (const Kind& kind : KINDS) {
         driver_remove_destruct(kind.driver);
     }
@@ -225,26 +221,39 @@ void remote_input_free(RemoteInput* input) {
 
 bool remote_input_set_enabled(RemoteInput* input, uint8_t mask) {
     bool success = true;
+    mutex_lock(&input->mutex);
+    input->accepted = 0;
+    mutex_unlock(&input->mutex);
     for (const Kind& kind : KINDS) {
         const bool wanted = (mask & kind.bit) != 0;
         const bool present = (input->enabled & kind.bit) != 0;
         Device* device = &(input->*kind.device);
-        if (wanted && !present) {
-            if (createDevice(input, device, kind.name, kind.driver)) {
-                input->enabled |= kind.bit;
-            } else {
-                LOG_E(TAG, "Failed to create %s", kind.name);
-                success = false;
-            }
-        } else if (!wanted && present) {
+        // A device that is present but not added was in use when it was destroyed
+        if (present && (!wanted || !device_is_added(device))) {
             // Cleared first so that stale state doesn't leak into the next session
             mutex_lock(&input->mutex);
             input->keyHead = 0;
             input->keyCount = 0;
             input->touchCount = 0;
             mutex_unlock(&input->mutex);
-            destroyDevice(device);
+            if (!destroyDevice(device)) {
+                success = false;
+                continue;
+            }
             input->enabled &= ~kind.bit;
+        }
+        if (wanted && (input->enabled & kind.bit) == 0) {
+            if (createDevice(input, device, kind.name, kind.driver)) {
+                input->enabled |= kind.bit;
+            } else {
+                LOG_E(TAG, "Failed to create %s", kind.name);
+                success = false;
+            }
+        }
+        if (wanted && (input->enabled & kind.bit) != 0) {
+            mutex_lock(&input->mutex);
+            input->accepted |= kind.bit;
+            mutex_unlock(&input->mutex);
         }
     }
     return success;
@@ -252,7 +261,7 @@ bool remote_input_set_enabled(RemoteInput* input, uint8_t mask) {
 
 void remote_input_key(RemoteInput* input, uint32_t key, bool pressed, bool ctrl, bool alt) {
     mutex_lock(&input->mutex);
-    if ((input->enabled & DEVELOPMENT_REMOTE_INPUT_KEYBOARD) != 0 && input->keyCount < KEY_QUEUE_CAPACITY) {
+    if ((input->accepted & DEVELOPMENT_REMOTE_INPUT_KEYBOARD) != 0 && input->keyCount < KEY_QUEUE_CAPACITY) {
         KeyboardKeyData data {};
         data.key = key;
         data.pressed = pressed;
@@ -267,7 +276,7 @@ void remote_input_key(RemoteInput* input, uint32_t key, bool pressed, bool ctrl,
 
 void remote_input_touch(RemoteInput* input, const RemoteTouchPoint* points, uint8_t count) {
     mutex_lock(&input->mutex);
-    if ((input->enabled & DEVELOPMENT_REMOTE_INPUT_TOUCH) != 0) {
+    if ((input->accepted & DEVELOPMENT_REMOTE_INPUT_TOUCH) != 0) {
         input->touchCount = count < REMOTE_INPUT_MAX_TOUCH_POINTS ? count : REMOTE_INPUT_MAX_TOUCH_POINTS;
         for (uint8_t i = 0; i < input->touchCount; i++) {
             input->touchPoints[i] = points[i];

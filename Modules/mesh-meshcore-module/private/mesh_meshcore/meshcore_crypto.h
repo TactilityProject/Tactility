@@ -14,6 +14,3 @@ bool meshcore_hmac_sha256(const uint8_t* key, size_t key_length, const uint8_t* 
 
 /** SHA-256 truncated to @a hash_size */
 void meshcore_sha256(uint8_t* hash, size_t hash_size, const uint8_t* data, size_t length);
-
-/** Fill @a buffer with random bytes */
-void meshcore_random(uint8_t* buffer, size_t length);

@@ -292,9 +292,21 @@ const BlePeerTransportApi MOCK_TRANSPORT = {
     .set_data_length = transportSetDataLength,
 };
 
+void removePeerDevice(MockBluetoothCtx* ctx, size_t index) {
+    MockPeerState& state = ctx->peers[index];
+    if (state.deviceAdded && ble_peer_stop_remove(&state.peerDevice) == ERROR_NONE) {
+        state.deviceAdded = false;
+    }
+}
+
 /** Adds the device of a peer that connected as central. Without a driver for it, it isn't added. */
 error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
     MockPeerState& state = ctx->peers[index];
+    // Still in use after a previous connection
+    removePeerDevice(ctx, index);
+    if (state.deviceAdded) {
+        return ERROR_RESOURCE_BUSY;
+    }
     state.owner = ctx;
     state.index = index;
     snprintf(state.deviceName, sizeof(state.deviceName), "mock_ble_peer%u", static_cast<unsigned>(index));
@@ -311,14 +323,6 @@ error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
     const error_t error = ble_peer_add_start(&state.peerDevice, ctx->device);
     state.deviceAdded = error == ERROR_NONE;
     return error;
-}
-
-void removePeerDevice(MockBluetoothCtx* ctx, size_t index) {
-    MockPeerState& state = ctx->peers[index];
-    if (state.deviceAdded) {
-        ble_peer_stop_remove(&state.peerDevice);
-        state.deviceAdded = false;
-    }
 }
 
 // endregion

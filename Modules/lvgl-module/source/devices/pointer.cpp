@@ -281,7 +281,7 @@ error_t lvgl_pointer_add(struct Device* device, lv_display_t* display, uint8_t m
         if (wrapper == NULL) {
             break;
         }
-        wrapper->device = device;
+        wrapper->bind(device);
 
         lv_indev_t* indev = lv_indev_create();
         if (indev == NULL) {

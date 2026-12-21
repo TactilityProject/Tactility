@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/drivers/button.h>
 #include <tactility/error.h>
 
@@ -79,6 +80,8 @@ error_t button_callback_remove(button_event_callback_t callback) {
 }
 
 error_t button_is_pressed(Device* device, bool* pressed) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     if (BUTTON_DRIVER_API(driver)->is_pressed == nullptr) {
         return ERROR_NOT_SUPPORTED;

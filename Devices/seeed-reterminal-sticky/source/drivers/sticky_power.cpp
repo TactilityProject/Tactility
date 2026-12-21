@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sticky_power.h"
 
-#include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio_controller.h>
@@ -200,47 +199,6 @@ constexpr PowerControllerApi STICKY_POWER_CONTROLLER_API = {
     .get_wake_cause = nullptr,
 };
 
-error_t create_power_controller_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "sticky-power-controller", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, &sticky_power_controller_driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-void destroy_power_controller_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
-
 // endregion
 
 error_t acquire_input(const GpioPinSpec& pin, GpioDescriptor** out_descriptor) {
@@ -282,7 +240,7 @@ error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
-    error_t error = create_power_controller_child(device, internal->power_controller_device);
+    error_t error = device_create_child(device, "sticky-power-controller", &sticky_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to create power-controller device");
         system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
@@ -309,7 +267,10 @@ error_t stop(Device* device) {
         return ERROR_NONE;
     }
 
-    destroy_power_controller_child(internal->power_controller_device);
+    const error_t error = device_destroy_child(&internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
     gpio_descriptor_release(internal->external_power_descriptor);
     gpio_descriptor_release(internal->charge_status_descriptor);

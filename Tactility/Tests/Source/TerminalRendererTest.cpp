@@ -61,7 +61,7 @@ bool isFilledWith(uint16_t colour) {
 TEST_CASE("terminal renderer: the margins around the grid have the background colour") {
     pixels.assign(WIDTH * HEIGHT, 0x1234);
     REQUIRE_EQ(driver_construct_add(&displayDriver), ERROR_NONE);
-    REQUIRE_EQ(device_construct_add(&displayDevice, "terminal_test,display"), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&displayDevice, "terminal_test,display"), ERROR_NONE);
     BinFont* font = tt::lvgl::loadMonoFont();
     REQUIRE(font != nullptr);
     REQUIRE_EQ(vterm_init(), ERROR_NONE);
@@ -89,6 +89,7 @@ TEST_CASE("terminal renderer: the margins around the grid have the background co
     vterm_set_palette(originalPalette);
     vterm_deinit();
     tt::lvgl::closeMonoFont(font);
+    device_stop(&displayDevice);
     device_remove(&displayDevice);
     device_destruct(&displayDevice);
     driver_remove_destruct(&displayDriver);

@@ -6,8 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-// Constructs, parents, binds and starts a dynamically-built Device. Mirrors
-// device_construct_add_start(), but with a device_set_parent() call inserted between construct and add
+// Constructs, parents, binds and starts a dynamically-built Device with the driver of a compatible string.
 bool construct_add_start(Device* device, Device* parent, const char* compatible);
 
 // Same as construct_add_start(), but doesn't start the device - for a device registered with

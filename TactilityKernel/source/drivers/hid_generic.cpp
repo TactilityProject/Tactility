@@ -910,23 +910,9 @@ error_t add_child(GenericHid& context, Device& child, char* name, const char* su
     snprintf(name, NAME_SIZE, "%s_%s", context.hid->name, suffix);
     child = Device {};
     child.name = name;
-    error_t error = device_construct(&child);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_driver_data(&child, &context);
-    device_set_parent(&child, context.hid);
-    device_set_driver(&child, driver);
-    error = device_add(&child);
-    if (error == ERROR_NONE) {
-        error = device_start(&child);
-        if (error != ERROR_NONE) {
-            device_remove(&child);
-        }
-    }
+    const error_t error = device_construct_add_start_child(&child, context.hid, driver, &context);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to add %s: %s", name, error_to_string(error));
-        device_destruct(&child);
     }
     return error;
 }

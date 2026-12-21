@@ -14,8 +14,8 @@ static error_t start() {
 
 static error_t stop() {
     cl32_v4_display_detect_stop();
-    cl32_v4_display_teardown();
-    return ERROR_NONE;
+    // The module keeps running while the display is in use, and the next stop continues
+    return cl32_v4_display_teardown();
 }
 
 static Driver* const cl32_drivers[] = {

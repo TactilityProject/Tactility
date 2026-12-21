@@ -16,7 +16,7 @@ static void on_device_event(Device* device, DeviceEvent event, void*) {
     if (device_get_type(device) != &UART_CONTROLLER_TYPE) {
         return;
     }
-    if (event == DEVICE_EVENT_STARTED) {
+    if (event == DEVICE_EVENT_STARTED || event == DEVICE_EVENT_STOP_FAILED) {
         gps_ledger_sync();
     } else if (event == DEVICE_EVENT_STOPPING) {
         gps_ledger_remove_children_of(device);

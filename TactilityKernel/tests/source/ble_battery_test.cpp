@@ -184,8 +184,9 @@ TEST_CASE("ble_battery keeps the peer until the power supply is released") {
     REQUIRE_EQ(device_get_by_name("ble_battery_test_peer_battery", &battery), ERROR_NONE);
 
     CHECK_NE(ble_peer_stop_remove(&peer.device), ERROR_NONE);
-    // The removed power supply still answers while it is referenced
-    CHECK_EQ(get_capacity(battery), 73);
+    // The reference keeps the removed power supply valid, but it doesn't answer anymore
+    PowerSupplyPropertyValue value;
+    CHECK_EQ(power_supply_get_property(battery, POWER_SUPPLY_PROP_CAPACITY, &value), ERROR_INVALID_STATE);
     device_put(battery);
     peerGuard.started = false;
     CHECK_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);

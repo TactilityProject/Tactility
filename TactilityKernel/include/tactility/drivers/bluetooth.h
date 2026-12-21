@@ -417,14 +417,6 @@ extern const struct DeviceType BLUETOOTH_TYPE;
 // These are the only functions external code should call.
 // The BluetoothApi struct above is the internal driver interface only.
 
-/**
- * Find the first ready Bluetooth device.
- * Use this instead of referencing BLUETOOTH_TYPE directly from external apps,
- * since data symbols may not be exported by the ELF loader.
- * @return the first ready Device of BLUETOOTH_TYPE, or NULL if none found.
- */
-struct Device* bluetooth_find_first_ready_device(void);
-
 error_t bluetooth_get_radio_state(struct Device* device, enum BtRadioState* state);
 error_t bluetooth_set_radio_enabled(struct Device* device, bool enabled);
 

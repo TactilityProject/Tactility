@@ -37,32 +37,15 @@ static bool construct_add_start(Device* device, Device* parent, const char* name
     device->parent = nullptr;
     device->internal = nullptr;
 
-    error_t error = device_construct(device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to construct %s: %s", name, error_to_string(error));
-        return false;
-    }
-
-    device_set_parent(device, parent);
-
     Driver* driver = driver_find_compatible(compatible);
     if (driver == nullptr) {
         LOG_E(TAG, "No driver registered for %s", compatible);
-        device_destruct(device);
-        return false;
-    }
-    device_set_driver(device, driver);
-
-    if (device_add(device) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to add %s", name);
-        device_destruct(device);
         return false;
     }
 
-    if (device_start(device) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to start %s", name);
-        device_remove(device);
-        device_destruct(device);
+    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start %s: %s", name, error_to_string(error));
         return false;
     }
 

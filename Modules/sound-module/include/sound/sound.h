@@ -56,7 +56,7 @@ bool sound_get_switch_to_new_devices(void);
 /** Sets and saves whether a device that is connected becomes the default device of the directions that it supports */
 void sound_set_switch_to_new_devices(bool enabled);
 
-/** @return the device that the audio stream uses for @a direction, or NULL when there is none */
+/** @return the device that the audio stream uses for @a direction, or NULL when there is none. The caller must call device_put() on it. */
 struct Device* sound_get_active_device(enum AudioCodecDirection direction);
 
 /**

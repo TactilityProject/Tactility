@@ -5,6 +5,7 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 #include <tactility/driver_listener.h>
 #include <tactility/log.h>
@@ -159,22 +160,9 @@ error_t hid_device_add_start(Device* device, Device* parent) {
         return ERROR_NOT_FOUND;
     }
 
-    error_t error = device_construct(device);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_parent(device, parent);
-    device_set_driver(device, driver);
-    error = device_add(device);
-    if (error != ERROR_NONE) {
-        device_destruct(device);
-        return error;
-    }
-    error = device_start(device);
+    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
-        device_remove(device);
-        device_destruct(device);
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
@@ -191,17 +179,7 @@ error_t hid_device_add_start(Device* device, Device* parent) {
 }
 
 error_t hid_device_stop_remove(Device* device) {
-    // A retry after ERROR_RESOURCE_BUSY finds the device removed already
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            return error;
-        }
-    }
-    return device_destruct(device);
+    return device_stop_remove_destruct(device);
 }
 
 void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, size_t length) {
@@ -213,7 +191,7 @@ void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, si
     report_gate.in_flight++;
     mutex_unlock(&report_gate.mutex);
 
-    if (device_is_ready(device)) {
+    if (const DeviceCall call(device); call.error == ERROR_NONE) {
         const auto* api = static_cast<const HidDriverApi*>(device_get_driver(device)->api);
         if (api != nullptr && api->on_input_report != nullptr) {
             api->on_input_report(device, report_id, data, length);

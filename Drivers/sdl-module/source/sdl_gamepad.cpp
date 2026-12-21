@@ -247,22 +247,7 @@ SdlGamepad* add_gamepad(const Slot& slot) {
     snprintf(gamepad->name, sizeof(gamepad->name), "gamepad%lu", static_cast<unsigned long>(host->next_index++));
     gamepad->device.name = gamepad->name;
 
-    error_t error = device_construct(&gamepad->device);
-    if (error == ERROR_NONE) {
-        device_set_driver_data(&gamepad->device, gamepad);
-        device_set_parent(&gamepad->device, host->device);
-        device_set_driver(&gamepad->device, &sdl_gamepad_driver);
-        error = device_add(&gamepad->device);
-        if (error == ERROR_NONE) {
-            error = device_start(&gamepad->device);
-            if (error != ERROR_NONE) {
-                device_remove(&gamepad->device);
-            }
-        }
-        if (error != ERROR_NONE) {
-            device_destruct(&gamepad->device);
-        }
-    }
+    const error_t error = device_construct_add_start_child(&gamepad->device, host->device, &sdl_gamepad_driver, gamepad);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to add %s: %s", gamepad->name, error_to_string(error));
         delete_gamepad(gamepad);

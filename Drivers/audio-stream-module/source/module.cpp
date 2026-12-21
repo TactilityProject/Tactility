@@ -42,10 +42,11 @@ static error_t start() {
 }
 
 static error_t stop() {
-    if (device_is_added(&audio_stream_device)) {
-        device_stop(&audio_stream_device);
-        device_remove(&audio_stream_device);
-        device_destruct(&audio_stream_device);
+    if (device_is_constructed(&audio_stream_device)) {
+        const error_t error = device_stop_remove_destruct(&audio_stream_device);
+        if (error != ERROR_NONE) {
+            return error;
+        }
     }
 
     /* We crash when destruct fails, because if a single driver fails to destruct,

@@ -125,19 +125,26 @@ void onSentence(GpsProvider& provider, const GpsEvent& event) {
     }
 }
 
+/** Releases a referenced device */
+void release(Device*& device) {
+    if (device != nullptr) {
+        device_put(device);
+        device = nullptr;
+    }
+}
+
 // Unsubscribes before the driver stops, as the subscription can't be removed afterwards
 void onDeviceEvent(Device* device, DeviceEvent event, void*) {
-    if (event != DEVICE_EVENT_STOPPING) {
+    if (event != DEVICE_EVENT_STOPPING && event != DEVICE_EVENT_STOPPED) {
         return;
     }
     recursive_mutex_lock(&mutex.handle);
     if (instance != nullptr) {
-        if (device == instance->device) {
+        if (event == DEVICE_EVENT_STOPPING && device == instance->device) {
             gps_event_unsubscribe(device, &instance->subscription);
-            instance->device = nullptr;
-        }
-        if (device == instance->startedDevice) {
-            instance->startedDevice = nullptr;
+            release(instance->device);
+        } else if (event == DEVICE_EVENT_STOPPED && device == instance->startedDevice) {
+            release(instance->startedDevice);
         }
     }
     recursive_mutex_unlock(&mutex.handle);
@@ -156,7 +163,9 @@ void startFirstDevice(GpsProvider& provider) {
     }
     if (!device_is_ready(device)) {
         if (device_start(device) == ERROR_NONE) {
+            release(provider.startedDevice);
             provider.startedDevice = device;
+            return;
         } else {
             LOG_W(TAG, "Failed to start %s", device->name);
             provider.nextStartAttemptMs = now + START_RETRY_INTERVAL_MS;
@@ -181,7 +190,6 @@ bool subscribe(GpsProvider& provider) {
         return false;
     }
     LOG_I(TAG, "Using %s", device->name);
-    device_put(device);
     provider.device = device;
     provider.epoch = {};
     return true;
@@ -203,7 +211,7 @@ void receive(GpsProvider& provider) {
         case GPS_EVENT_MESSAGE_GSA:
             break;
         case GPS_EVENT_UNSUBSCRIBED:
-            provider.device = nullptr;
+            release(provider.device);
             break;
     }
 }
@@ -229,7 +237,7 @@ int32_t threadMain(void* context) {
     recursive_mutex_lock(&mutex.handle);
     if (provider.device != nullptr) {
         gps_event_unsubscribe(provider.device, &provider.subscription);
-        provider.device = nullptr;
+        release(provider.device);
     }
     if (provider.startedDevice != nullptr) {
         Device* device = provider.startedDevice;
@@ -237,6 +245,7 @@ int32_t threadMain(void* context) {
         if (device_stop(device) != ERROR_NONE) {
             LOG_W(TAG, "Failed to stop %s", device->name);
         }
+        device_put(device);
     }
     recursive_mutex_unlock(&mutex.handle);
     return 0;

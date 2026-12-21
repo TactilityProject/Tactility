@@ -5,12 +5,6 @@
 
 #include <cstring>
 
-#ifdef ESP_PLATFORM
-#include <esp_random.h>
-#else
-#include <random>
-#endif
-
 namespace {
 
 psa_key_id_t importKey(psa_key_type_t type, psa_algorithm_t algorithm, psa_key_usage_t usage, const uint8_t* key, size_t length) {
@@ -46,15 +40,4 @@ void meshcore_sha256(uint8_t* hash, size_t hash_size, const uint8_t* data, size_
     size_t fullLength = 0;
     psa_hash_compute(PSA_ALG_SHA_256, data, length, full, sizeof(full), &fullLength);
     memcpy(hash, full, hash_size < sizeof(full) ? hash_size : sizeof(full));
-}
-
-void meshcore_random(uint8_t* buffer, size_t length) {
-#ifdef ESP_PLATFORM
-    esp_fill_random(buffer, length);
-#else
-    std::random_device device;
-    for (size_t i = 0; i < length; i++) {
-        buffer[i] = static_cast<uint8_t>(device());
-    }
-#endif
 }

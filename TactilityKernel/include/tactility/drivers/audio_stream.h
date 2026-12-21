@@ -183,7 +183,7 @@ struct AudioStreamApi {
      * @brief Gets the codec that is bound for the given direction.
      * @param[in] device the audio stream device
      * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
-     * @param[out] out_codec the bound codec, or NULL when none is bound
+     * @param[out] out_codec the bound codec, or NULL when none is bound. The caller must call device_put() on it.
      * @retval ERROR_NONE on success
      */
     error_t (*get_codec)(struct Device* device, enum AudioCodecDirection direction, struct Device** out_codec);

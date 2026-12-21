@@ -2,6 +2,7 @@
 #include <tactility/drivers/usb_host_device.h>
 
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
@@ -82,22 +83,9 @@ Driver* find_function_driver(const UsbHostInterface& function) {
 }
 
 error_t add_start(Device* device, Device* parent, Driver* driver) {
-    error_t error = device_construct(device);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_parent(device, parent);
-    device_set_driver(device, driver);
-    error = device_add(device);
-    if (error != ERROR_NONE) {
-        device_destruct(device);
-        return error;
-    }
-    error = device_start(device);
+    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
-        device_remove(device);
-        device_destruct(device);
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
@@ -109,21 +97,12 @@ error_t stop_remove(Device* device) {
     if (device->internal == nullptr) {
         return ERROR_NONE;
     }
-    // A retry after ERROR_RESOURCE_BUSY finds the device removed already
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            return error;
-        }
-    }
-    return device_destruct(device);
+    return device_stop_remove_destruct(device);
 }
 
 void deliver(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
-    if (!device_is_ready(device)) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) {
         return;
     }
     const auto* api = static_cast<const UsbHostDriverApi*>(device_get_driver(device)->api);

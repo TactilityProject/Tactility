@@ -2,6 +2,7 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/drivers/gamepad.h>
 #include <tactility/error.h>
 
@@ -40,16 +41,22 @@ void queue_event(GamepadEventSubscription* sub, const GamepadEvent& event) {
 extern "C" {
 
 error_t gamepad_get_info(Device* device, GamepadInfo* out_info) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     return GAMEPAD_DRIVER_API(driver)->get_info(device, out_info);
 }
 
 error_t gamepad_get_state(Device* device, GamepadState* out_state) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     return GAMEPAD_DRIVER_API(driver)->get_state(device, out_state);
 }
 
 error_t gamepad_set_rumble(Device* device, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     if (GAMEPAD_DRIVER_API(driver)->set_rumble == nullptr) {
         return ERROR_NOT_SUPPORTED;

@@ -47,7 +47,7 @@ struct Context {
     std::unique_ptr<Timer> scanTimer = nullptr;
     // State
     ScanState scanState = ScanStateInitial;
-    struct Device* portDevice = nullptr;
+    std::string portName;
     int32_t selectedBus = 0;
     std::vector<uint8_t> scannedAddresses;
     /** Row and column sizes of the results grid, which must outlive the grid layout */
@@ -129,11 +129,12 @@ bool hasDeviceAt(struct Device* port, uint8_t address) {
     return true;
 }
 
+/** Finds the selected bus. Release it with device_put(). */
 bool getPort(Context* ctx, struct Device** outPort) {
     if (ctx->mutex.lock(100 / portTICK_PERIOD_MS)) {
-        *outPort = ctx->portDevice;
+        const std::string name = ctx->portName;
         ctx->mutex.unlock();
-        return true;
+        return device_get_by_name(name.c_str(), outPort) == ERROR_NONE;
     } else {
         LOG_W(TAG, "Mutex acquisition timeout (%s)", "getPort");
         return false;
@@ -197,6 +198,8 @@ void updateViews(Context* ctx) {
             } else {
                 lv_label_set_text(title, i18n::format(count == 1 ? tr("{} device found") : tr("{} devices found"), { std::to_string(count) }).c_str());
             }
+            Device* port = nullptr;
+            device_get_by_name(ctx->portName.c_str(), &port);
             for (size_t i = 0; i < count; i++) {
                 const uint8_t address = ctx->scannedAddresses[i];
                 const auto row = static_cast<int32_t>(i + 1);
@@ -208,8 +211,11 @@ void updateViews(Context* ctx) {
 
                 auto* names_label = lv_label_create(ctx->scanListWidget);
                 lv_label_set_long_mode(names_label, LV_LABEL_LONG_MODE_WRAP);
-                lv_label_set_text(names_label, getDeviceNames(ctx->portDevice, address).c_str());
+                lv_label_set_text(names_label, port != nullptr ? getDeviceNames(port, address).c_str() : "");
                 lv_obj_set_grid_cell(names_label, LV_GRID_ALIGN_STRETCH, 1, 1, LV_GRID_ALIGN_START, row, 1);
+            }
+            if (port != nullptr) {
+                device_put(port);
             }
         } else {
             lv_obj_set_hidden(ctx->scanListWidget, true);
@@ -252,6 +258,7 @@ void onScanTimer(Context* ctx) {
 
     if (!device_is_ready(safe_port)) {
         LOG_E(TAG, "I2C port not started");
+        device_put(safe_port);
         onScanTimerFinished(ctx);
         return;
     }
@@ -270,6 +277,8 @@ void onScanTimer(Context* ctx) {
             break;
         }
     }
+
+    device_put(safe_port);
 
     LOG_I(TAG, "Scan thread finalizing");
 
@@ -324,14 +333,14 @@ void startScanning(Context* ctx) {
 }
 
 void selectBus(Context* ctx, int32_t selected) {
-    struct Device* found_device;
-    if (!getActivePortAtIndex(selected, &found_device)) {
+    const auto names = getPortNames();
+    if (selected < 0 || static_cast<size_t>(selected) >= names.size()) {
         return;
     }
 
     if (ctx->mutex.lock(100 / portTICK_PERIOD_MS)) {
         ctx->scannedAddresses.clear();
-        ctx->portDevice = found_device;
+        ctx->portName = names[selected];
         ctx->selectedBus = selected;
         ctx->scanState = ScanStateInitial;
         ctx->mutex.unlock();
@@ -414,9 +423,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_hidden(scan_list, true);
     ctx->scanListWidget = scan_list;
 
-    struct Device* dummy;
     const int32_t last_bus = getLastBusIndex();
-    selectBus(ctx, getActivePortAtIndex(last_bus, &dummy) ? last_bus : 0);
+    selectBus(ctx, last_bus >= 0 && static_cast<size_t>(last_bus) < getPortNames().size() ? last_bus : 0);
 }
 
 // Mirrors the old model's onHide(): stop any in-flight scan before this app's task exits

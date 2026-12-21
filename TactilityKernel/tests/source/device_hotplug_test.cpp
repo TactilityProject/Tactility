@@ -3,8 +3,24 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/freertos/task.h>
 
 #include <atomic>
+
+/**
+ * Keeps the polling timer of kernel_init() from running, for tests that count polls.
+ * The test must not block while this exists.
+ */
+class NoTimerPolls {
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+
+public:
+    NoTimerPolls() {
+        static_assert(configTIMER_TASK_PRIORITY < configMAX_PRIORITIES - 1);
+        vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+    }
+    ~NoTimerPolls() { vTaskPrioritySet(nullptr, priority); }
+};
 
 static bool probe_present = false;
 static int probe_driver_start_called = 0;
@@ -26,6 +42,7 @@ static Driver probe_driver = {
 };
 
 TEST_CASE("device_hotplug_poll_once starts/stops a probe-capable device after debounce") {
+    const NoTimerPolls no_timer_polls;
     probe_present = false;
     probe_driver_start_called = 0;
     probe_driver_stop_called = 0;
@@ -126,6 +143,7 @@ static Driver mandatory_driver = {
 };
 
 TEST_CASE("device_hotplug_poll_once starts a mandatory (probe == NULL) device unconditionally on the first call") {
+    const NoTimerPolls no_timer_polls;
     mandatory_driver_start_called = 0;
 
     static Device device {
@@ -251,6 +269,7 @@ static Driver counting_driver = {
 };
 
 TEST_CASE("device_hotplug_poll_once probes every registered device once per poll, also after its round counter wraps") {
+    const NoTimerPolls no_timer_polls;
     static Device first {
         .name = "hotplug_counting_first",
         .config = nullptr,

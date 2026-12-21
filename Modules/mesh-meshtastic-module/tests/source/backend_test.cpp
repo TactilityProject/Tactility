@@ -125,6 +125,8 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     });
     REQUIRE_EQ(device_start(&local), ERROR_NONE);
     teardown.add([] { device_stop(&local); });
+    // The weakest signal has the shortest contention window: a rebroadcast waits at most 7 slots of 20 ms
+    mock_radio_set_rx_snr(&local, -20.0f);
     REQUIRE_EQ(device_start(&remote), ERROR_NONE);
     teardown.add([] { device_stop(&remote); });
 
@@ -177,7 +179,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     MeshtasticHeader rebroadcast;
     REQUIRE(waitFor([&] {
         return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
-    }, 1500));
+    }));
     CHECK_EQ(rebroadcast.from, header.from);
     CHECK_EQ(rebroadcast.hopLimit, 2);
     CHECK_EQ(rebroadcast.hopStart, 3);
@@ -193,7 +195,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     header.hopLimit = 3;
     meshtastic_write_header(header, frame);
     REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
-    CHECK_FALSE(waitFor([&] { return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && event.length == sizeof(frame); }, 300));
+    CHECK_FALSE(waitFor([&] { return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && event.length == sizeof(frame); }, 50));
 
     // A rebroadcast that waits in the transmit queue for a busy channel is dropped when another node sends the packet on
     mock_radio_set_busy_for(&local, 10000);
@@ -204,7 +206,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     REQUIRE(waitFor([] {
         MeshInfo info;
         return mesh_get_info(&info) == ERROR_NONE && info.tx_queue_length > 0;
-    }, 1500));
+    }));
     MeshtasticHeader forwarded = header;
     forwarded.hopLimit = 2;
     forwarded.relayNode = 0x99;
@@ -217,7 +219,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     mock_radio_set_busy_for(&local, 0);
     CHECK_FALSE(waitFor([&] {
         return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
-    }, 100));
+    }, 50));
 
     // A channel message of this node that another node sends on was heard by the mesh
     uint32_t seq = 0;

@@ -43,6 +43,7 @@ struct PropertyWidget {
 };
 
 struct DeviceEntry {
+    // Referenced until the device stops or the widgets are destroyed, then it's nullptr
     ::Device* device = nullptr;
     lv_obj_t* enableSwitch = nullptr;
     lv_obj_t* quickChargeSwitch = nullptr;
@@ -58,7 +59,7 @@ struct Context {
 
 bool collectDevice(::Device* device, void* context) {
     auto* devices = static_cast<std::vector<::Device*>*>(context);
-    if (power_supply_powers_system(device)) {
+    if (power_supply_powers_system(device) && device_get(device) == ERROR_NONE) {
         devices->push_back(device);
     }
     return true;
@@ -93,10 +94,32 @@ void updatePropertyLabel(::Device* device, PowerSupplyProperty property, lv_obj_
     lv_obj_set_hidden(label, !available);
 }
 
+/** Lets a device that stopped be removed. Its widgets stay, without values. */
+void releaseDevice(DeviceEntry& entry) {
+    device_put(entry.device);
+    entry.device = nullptr;
+    for (auto* widget : { entry.enableSwitch, entry.quickChargeSwitch }) {
+        if (widget != nullptr) {
+            lv_obj_add_state(widget, LV_STATE_DISABLED);
+        }
+    }
+    for (auto& widget : entry.propertyWidgets) {
+        lv_obj_set_hidden(widget.label, true);
+    }
+}
+
 void updateUi(Context* ctx) {
     lvgl_lock();
 
     for (auto& entry : ctx->entries) {
+        if (entry.device == nullptr) {
+            continue;
+        }
+        if (!device_is_ready(entry.device)) {
+            releaseDevice(entry);
+            continue;
+        }
+
         if (entry.enableSwitch != nullptr) {
             lv_obj_set_state(entry.enableSwitch, LV_STATE_CHECKED, power_supply_is_allowed_to_charge(entry.device));
         }
@@ -175,7 +198,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_grow(wrapper, 1);
     lv_obj_set_flex_flow(wrapper, LV_FLEX_FLOW_COLUMN);
 
-    ctx->entries.clear();
     ctx->entries.reserve(devices.size());
 
     const bool power_off_supported = power_is_supported(POWER_ACTION_POWER_OFF);
@@ -270,6 +292,11 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
 void destroyWidgets(void* userData) {
     auto* ctx = static_cast<Context*>(userData);
+    for (const auto& entry : ctx->entries) {
+        if (entry.device != nullptr) {
+            device_put(entry.device);
+        }
+    }
     ctx->entries.clear();
 }
 

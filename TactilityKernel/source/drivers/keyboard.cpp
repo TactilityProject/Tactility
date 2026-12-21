@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/device_listener.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/error.h>
@@ -189,12 +190,13 @@ error_t keyboard_read_key(Device* device, KeyboardKeyData* data) {
     // hasn't confirmed presence, or it's since detached) - a sync caller like LVGL's indev still
     // polls it every tick regardless, so bail out rather than touching the driver's (possibly
     // unallocated) state.
-    if (!device_is_ready(device)) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) {
         *data = {};
         mutex_lock(&subscriptions_mutex.handle);
         forget_held_key(device);
         mutex_unlock(&subscriptions_mutex.handle);
-        return ERROR_INVALID_STATE;
+        return call.error;
     }
 
     const auto* driver = device_get_driver(device);
@@ -234,6 +236,8 @@ void keyboard_emit_key(Device* device, KeyboardKeyData data) {
 }
 
 error_t keyboard_get_backlight(Device* device, Device** backlight_device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
 
     if (KEYBOARD_DRIVER_API(driver)->get_backlight == nullptr) {

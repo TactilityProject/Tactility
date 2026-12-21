@@ -115,47 +115,6 @@ struct Bq25896Internal {
     Device* power_controller_device = nullptr;
 };
 
-static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
-    auto* child = new (std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-static void destroy_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
-
 static error_t start(Device* device) {
     auto* parent = device_get_parent(device);
     check(device_get_type(parent) == &I2C_CONTROLLER_TYPE);
@@ -172,15 +131,15 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_child(device, "bq25896-power-supply", &bq25896_power_supply_driver, internal->power_supply_device);
+    error_t error = device_create_child(device, "bq25896-power-supply", &bq25896_power_supply_driver, &internal->power_supply_device);
     if (error != ERROR_NONE) {
         delete internal;
         return error;
     }
 
-    error = create_child(device, "bq25896-power-controller", &bq25896_power_controller_driver, internal->power_controller_device);
+    error = device_create_child(device, "bq25896-power-controller", &bq25896_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
-        destroy_child(internal->power_supply_device);
+        check(device_destroy_child(&internal->power_supply_device) == ERROR_NONE);
         delete internal;
         return error;
     }
@@ -191,8 +150,13 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Bq25896Internal*>(device_get_driver_data(device));
-    destroy_child(internal->power_controller_device);
-    destroy_child(internal->power_supply_device);
+    error_t error = device_destroy_child(&internal->power_controller_device);
+    if (error == ERROR_NONE) {
+        error = device_destroy_child(&internal->power_supply_device);
+    }
+    if (error != ERROR_NONE) {
+        return error;
+    }
     device_set_driver_data(device, nullptr);
     delete internal;
     return ERROR_NONE;

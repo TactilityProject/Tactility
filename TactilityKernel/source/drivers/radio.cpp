@@ -2,6 +2,7 @@
 #include <tactility/drivers/radio.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 #include <tactility/time.h>
 
@@ -446,10 +447,14 @@ error_t radio_tx_event_poll(RadioTxEventSubscription* sub, RadioTxEvent* out_eve
 // endregion
 
 error_t radio_get_state(struct Device* device, enum RadioState* state) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return RADIO_API(device)->get_radio_state(device, state);
 }
 
 error_t radio_set_enabled(struct Device* device, bool enabled) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     if (enabled) {
         const auto region = radio_get_region(device);
         if (region != RADIO_REGION_UNSET && is_limited_by_region(device)) {
@@ -463,22 +468,32 @@ error_t radio_set_enabled(struct Device* device, bool enabled) {
 }
 
 error_t radio_set_modulation(struct Device* device, enum RadioModulation modulation) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return RADIO_API(device)->set_modulation(device, modulation);
 }
 
 error_t radio_get_modulation(struct Device* device, enum RadioModulation* modulation) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return RADIO_API(device)->get_modulation(device, modulation);
 }
 
 bool radio_can_transmit(struct Device* device, enum RadioModulation modulation) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return false;
     return RADIO_API(device)->can_transmit(device, modulation);
 }
 
 bool radio_can_receive(struct Device* device, enum RadioModulation modulation) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return false;
     return RADIO_API(device)->can_receive(device, modulation);
 }
 
 error_t radio_set_parameter(struct Device* device, enum RadioParameter parameter, int32_t value) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto region = radio_get_region(device);
     if (region != RADIO_REGION_UNSET && is_limited_by_region(device)) {
         if (parameter == RADIO_PARAMETER_FREQUENCY && !is_in_any_band(region, value)) {
@@ -492,32 +507,44 @@ error_t radio_set_parameter(struct Device* device, enum RadioParameter parameter
 }
 
 error_t radio_get_parameter(struct Device* device, enum RadioParameter parameter, int32_t* value) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return RADIO_API(device)->get_parameter(device, parameter, value);
 }
 
 error_t radio_transmit(struct Device* device, const uint8_t* data, size_t length, RadioTxId* id) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return RADIO_API(device)->transmit(device, data, length, id);
 }
 
 error_t radio_get_rssi(struct Device* device, float* rssi) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* api = RADIO_API(device);
     if (api->get_rssi == nullptr) return ERROR_NOT_SUPPORTED;
     return api->get_rssi(device, rssi);
 }
 
 error_t radio_is_receiving(struct Device* device, bool* receiving) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* api = RADIO_API(device);
     if (api->is_receiving == nullptr) return ERROR_NOT_SUPPORTED;
     return api->is_receiving(device, receiving);
 }
 
 error_t radio_set_antenna(struct Device* device, uint32_t antenna) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* api = RADIO_API(device);
     if (api->set_antenna == nullptr) return ERROR_NOT_SUPPORTED;
     return api->set_antenna(device, antenna);
 }
 
 error_t radio_get_antenna(struct Device* device, uint32_t* antenna) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* api = RADIO_API(device);
     if (api->get_antenna == nullptr) return ERROR_NOT_SUPPORTED;
     return api->get_antenna(device, antenna);

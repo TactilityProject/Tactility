@@ -61,6 +61,7 @@ static void saveChange(Device* device, enum AudioCodecDirection direction, enum 
         audio_stream_get_mute(device, direction, &settings.muted);
     }
     sound_set_device_settings(codec->name, direction, &settings);
+    device_put(codec);
 }
 
 void SoundService::onDriverChanged(Device* device, enum AudioCodecDirection direction, enum AudioStreamChange change) {

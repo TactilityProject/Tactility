@@ -154,18 +154,26 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
     REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
     teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
+    REQUIRE_EQ(mesh_set_backend("meshcore"), ERROR_NONE);
+    // Fast modulation: the library waits less than 500 ms for the transmission of even the longest packet
+    const MeshRadioSettings settings = { .frequency = 869525000, .bandwidth = 250000, .spreading_factor = 7 };
+    REQUIRE_EQ(mesh_set_radio_settings("meshcore", &settings), ERROR_NONE);
     REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
     teardown.add([] { CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE); });
-    REQUIRE_EQ(mesh_set_backend("meshcore"), ERROR_NONE);
     REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+    // The backend announces itself with a zero hop and a flooded advert, which must not compete with the messages below
+    REQUIRE(waitFor([] {
+        MeshInfo info;
+        return mesh_get_info(&info) == ERROR_NONE && info.frames_sent >= 2;
+    }));
 
     // Tune the other node's radio like the backend
     MeshRadioProfile profile;
     REQUIRE_EQ(meshcore_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile), ERROR_NONE);
     REQUIRE_EQ(radio_set_modulation(&remote, profile.modulation), ERROR_NONE);
-    radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, profile.frequency);
-    radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, profile.bandwidth);
-    radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, profile.spreading_factor);
+    radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, settings.frequency);
+    radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, settings.bandwidth);
+    radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, settings.spreading_factor);
     radio_set_parameter(&remote, RADIO_PARAMETER_SYNC_WORD, profile.sync_word);
     REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
     teardown.add([] { radio_set_enabled(&remote, false); });
@@ -215,7 +223,7 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
 
     SUBCASE("a transmission that takes longer than the library expects isn't reported as failed") {
         // Like a radio that listens before it talks
-        mock_radio_set_tx_delay(&local, 1500);
+        mock_radio_set_tx_delay(&local, 500);
         uint32_t seq = 0;
         REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "slow radio", &seq), ERROR_NONE);
         bool failed = false;
@@ -231,7 +239,7 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
 
     SUBCASE("a frame that finds the channel busy longer than the library waits is still sent") {
         // Like a radio that receives a packet
-        mock_radio_set_busy_for(&local, 1500);
+        mock_radio_set_busy_for(&local, 500);
         uint32_t seq = 0;
         REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "busy radio", &seq), ERROR_NONE);
         bool failed = false;

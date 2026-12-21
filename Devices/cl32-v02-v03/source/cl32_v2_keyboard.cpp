@@ -76,34 +76,15 @@ bool cl32_create_keyboard(Device* i2c0) {
         .internal = nullptr,
     };
 
-    error_t error = device_construct(&cl32_keyboard_device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to construct keyboard: %s", error_to_string(error));
-        return false;
-    }
-
-    device_set_parent(&cl32_keyboard_device, i2c0);
-
     Driver* driver = driver_find_compatible("ti,tca8418");
     if (driver == nullptr) {
         LOG_E(TAG, "No driver registered for ti,tca8418");
-        device_destruct(&cl32_keyboard_device);
-        return false;
-    }
-    device_set_driver(&cl32_keyboard_device, driver);
-
-    error = device_add(&cl32_keyboard_device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to add keyboard: %s", error_to_string(error));
-        device_destruct(&cl32_keyboard_device);
         return false;
     }
 
-    error = device_start(&cl32_keyboard_device);
+    const error_t error = device_construct_add_start_child(&cl32_keyboard_device, i2c0, driver, nullptr);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start keyboard: %s", error_to_string(error));
-        device_remove(&cl32_keyboard_device);
-        device_destruct(&cl32_keyboard_device);
         return false;
     }
 
@@ -111,12 +92,15 @@ bool cl32_create_keyboard(Device* i2c0) {
     return true;
 }
 
-void cl32_destroy_keyboard() {
+error_t cl32_destroy_keyboard() {
     if (!cl32_keyboard_created) {
-        return;
+        return ERROR_NONE;
     }
-    device_stop(&cl32_keyboard_device);
-    device_remove(&cl32_keyboard_device);
-    device_destruct(&cl32_keyboard_device);
+    const error_t error = device_stop_remove_destruct(&cl32_keyboard_device);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to destroy %s: %s", cl32_keyboard_device.name, error_to_string(error));
+        return error;
+    }
     cl32_keyboard_created = false;
+    return ERROR_NONE;
 }

@@ -146,7 +146,9 @@ void KeyboardInput::applyExclusive() {
 }
 
 bool KeyboardInput::collect(Device* device, void* context) {
-    static_cast<std::vector<Device*>*>(context)->push_back(device);
+    if (device_get(device) == ERROR_NONE) {
+        static_cast<std::vector<Device*>*>(context)->push_back(device);
+    }
     return true;
 }
 
@@ -181,6 +183,9 @@ void KeyboardInput::rescan() {
         } else {
             ++it;
         }
+    }
+    for (Device* device : found) {
+        device_put(device);
     }
 
     // A keyboard connected since the last scan gets an enabled LVGL indev of its own.

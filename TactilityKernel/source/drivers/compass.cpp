@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/compass.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 
 #include <cmath>
 
@@ -9,11 +10,15 @@
 extern "C" {
 
 error_t compass_read_field(Device* device, CompassData* data) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     return COMPASS_DRIVER_API(driver)->read_field(device, data);
 }
 
 error_t compass_read_heading(Device* device, float* heading_deg) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     auto* api = COMPASS_DRIVER_API(driver);
     if (api->read_heading) return api->read_heading(device, heading_deg);

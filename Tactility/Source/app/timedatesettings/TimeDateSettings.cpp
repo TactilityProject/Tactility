@@ -46,11 +46,14 @@ struct Context {
     TaskEventGroup* eventGroup = nullptr;
     uint32_t selectDateFormatBit = 0;
     uint32_t gpsSyncChangedBit = 0;
+    uint32_t timeFormatChangedBit = 0;
     // Read when the app starts, as widgets can't read files
     bool hasGps = false;
     bool gpsSyncAtBoot = false;
+    bool timeFormat24h = true;
     // Guarded by the LVGL lock, and refreshed by the app's task
     bool locationEnabled = false;
+    std::string timeZoneName;
     uint32_t pendingTimeZoneDialogId = 0;
     /** Signaled by the date format dialog, which stores the selected index in dateFormatResult first */
     uint32_t dateFormatResultBit = 0;
@@ -88,9 +91,9 @@ void onBackPressed(lv_event_t* event) {
 }
 
 void onTimeFormatChanged(lv_event_t* event) {
-    auto* widget = lv_event_get_target_obj(event);
-    bool show_24 = lv_obj_has_state(widget, LV_STATE_CHECKED);
-    settings::setTimeFormat24Hour(show_24);
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->timeFormat24h = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
+    task_event_group_signal(ctx->eventGroup, ctx->timeFormatChangedBit);
 }
 
 void onGpsSyncChanged(lv_event_t* event) {
@@ -198,12 +201,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_grow(time_24h_label, 1);
 
     auto* time_24h_switch = lv_switch_create(time_format_row);
-    lv_obj_add_event_cb(time_24h_switch, onTimeFormatChanged, LV_EVENT_VALUE_CHANGED, nullptr);
-    if (settings::isTimeFormat24Hour()) {
-        lv_obj_add_state(time_24h_switch, LV_STATE_CHECKED);
-    } else {
-        lv_obj_remove_state(time_24h_switch, LV_STATE_CHECKED);
-    }
+    lv_obj_add_event_cb(time_24h_switch, onTimeFormatChanged, LV_EVENT_VALUE_CHANGED, ctx);
+    lv_obj_set_state(time_24h_switch, LV_STATE_CHECKED, ctx->timeFormat24h);
 
     // "Date format        MM/DD/YYYY [Select]"
 
@@ -258,11 +257,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_scrollable(timezone_row, false);
 
     ctx->timeZoneLabel = createTitleAndValue(timezone_row, tr("Timezone"));
-    std::string timeZoneName = settings::getTimeZoneName();
-    if (timeZoneName.empty()) {
-        timeZoneName = tr("not set");
-    }
-    lv_label_set_text(ctx->timeZoneLabel, timeZoneName.c_str());
+    lv_label_set_text(ctx->timeZoneLabel, ctx->timeZoneName.empty() ? tr("not set") : ctx->timeZoneName.c_str());
 
     auto* timezone_button = lv_button_create(timezone_row);
     auto* timezone_icon = lv_label_create(timezone_button);
@@ -278,6 +273,16 @@ void destroyWidgets(void* userData) {
     ctx->gpsSyncLabel = nullptr;
 }
 
+/** Saves the switches that changed, for the event group bits in @a flags */
+void saveSwitches(Context* ctx, uint32_t flags) {
+    if (flags & ctx->gpsSyncChangedBit) {
+        settings::setGpsTimeSyncAtBoot(ctx->gpsSyncAtBoot);
+    }
+    if (flags & ctx->timeFormatChangedBit) {
+        settings::setTimeFormat24Hour(ctx->timeFormat24h);
+    }
+}
+
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -289,7 +294,10 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.selectDateFormatBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.dateFormatResultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.gpsSyncChangedBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.timeFormatChangedBit) == ERROR_NONE);
 
+    ctx.timeZoneName = settings::getTimeZoneName();
+    ctx.timeFormat24h = settings::isTimeFormat24Hour();
     ctx.hasGps = device_exists_of_type(&GPS_TYPE);
     if (ctx.hasGps) {
         ctx.gpsSyncAtBoot = settings::isGpsTimeSyncAtBoot();
@@ -323,9 +331,7 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.dateFormatResultBit) {
             onDateFormatSelectionResult(&ctx);
         }
-        if (flags & ctx.gpsSyncChangedBit) {
-            settings::setGpsTimeSyncAtBoot(ctx.gpsSyncAtBoot);
-        }
+        saveSwitches(&ctx, flags);
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -341,6 +347,7 @@ int32_t appMain(int argc, char* argv[]) {
                             LOG_I(TAG, "Result name=%s code=%s", name.c_str(), timezone::getLastCode().c_str());
                             if (!name.empty()) {
                                 lvgl_lock();
+                                ctx.timeZoneName = name;
                                 if (ctx.timeZoneLabel != nullptr) {
                                     lv_label_set_text(ctx.timeZoneLabel, name.c_str());
                                 }
@@ -358,6 +365,11 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     window_manager_remove(window);
+    // A switch can change between the last wait and the removal of the window
+    uint32_t flags = 0;
+    task_event_group_wait_any(&event_group, &flags, 0);
+    saveSwitches(&ctx, flags);
+
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

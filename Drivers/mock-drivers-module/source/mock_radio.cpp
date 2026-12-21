@@ -36,6 +36,7 @@ struct MockRadioCtx {
     uint32_t txDelayMs = 0;
     /** Transmissions until then find the channel busy */
     uint64_t busyUntilMicros = 0;
+    float rxSnr = MOCK_RX_SNR;
     Timer* txTimer = nullptr;
     bool txWaiting = false;
     RadioTxId waitingId = 0;
@@ -152,7 +153,7 @@ error_t apiGetParameter(Device* device, RadioParameter parameter, int32_t* value
 void deliver(MockRadioCtx* ctx, const uint8_t* data, size_t length, RadioTxId txId) {
     for (MockRadioCtx* peer = ether; peer != nullptr; peer = peer->next) {
         if (peer != ctx && peer->state == RADIO_STATE_ON && isTunedAlike(ctx, peer)) {
-            radio_rx_event_emit(peer->device, data, length, MOCK_RX_RSSI, MOCK_RX_SNR);
+            radio_rx_event_emit(peer->device, data, length, MOCK_RX_RSSI, peer->rxSnr);
         }
     }
     radio_tx_event_emit(ctx->device, txId, RADIO_TRANSMISSION_STATE_TRANSMITTED);
@@ -303,6 +304,12 @@ void mock_radio_set_tx_delay(Device* device, uint32_t delay_ms) {
 void mock_radio_set_busy_for(Device* device, uint32_t duration_ms) {
     mutex_lock(&etherMutex.handle);
     GET_CTX(device)->busyUntilMicros = get_micros_since_boot() + static_cast<uint64_t>(duration_ms) * 1000;
+    mutex_unlock(&etherMutex.handle);
+}
+
+void mock_radio_set_rx_snr(Device* device, float snr) {
+    mutex_lock(&etherMutex.handle);
+    GET_CTX(device)->rxSnr = snr;
     mutex_unlock(&etherMutex.handle);
 }
 

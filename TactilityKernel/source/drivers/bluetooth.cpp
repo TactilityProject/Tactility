@@ -1,6 +1,7 @@
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 
 #define BT_API(device) ((const struct BluetoothApi*)device_get_driver(device)->api)
@@ -24,27 +25,17 @@ static RadioRequestCallbacks radio_request_callbacks;
 
 extern "C" {
 
-// ---- Device lookup ----
-
-struct Device* bluetooth_find_first_ready_device() {
-    struct Device* found = nullptr;
-    device_for_each_of_type(&BLUETOOTH_TYPE, &found, [](struct Device* dev, void* ctx) -> bool {
-        if (device_is_ready(dev)) {
-            *static_cast<struct Device**>(ctx) = dev;
-            return false;
-        }
-        return true;
-    });
-    return found;
-}
-
 // ---- Core radio / scan ----
 
 error_t bluetooth_get_radio_state(struct Device* device, enum BtRadioState* state) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->get_radio_state(device, state);
 }
 
 error_t bluetooth_set_radio_enabled(struct Device* device, bool enabled) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const error_t error = BT_API(device)->set_radio_enabled(device, enabled);
     if (error == ERROR_NONE) {
         mutex_lock(&radio_request_callbacks.mutex);
@@ -86,9 +77,8 @@ error_t bluetooth_radio_request_callback_remove(BtRadioRequestCallback callback,
 }
 
 bool bluetooth_is_radio_on_or_pending(struct Device* device) {
-    if (!device_is_ready(device)) {
-        return false;
-    }
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return false;
     enum BtRadioState state;
     if (BT_API(device)->get_radio_state(device, &state) != ERROR_NONE) {
         return false;
@@ -97,51 +87,73 @@ bool bluetooth_is_radio_on_or_pending(struct Device* device) {
 }
 
 error_t bluetooth_scan_start(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->scan_start(device);
 }
 
 error_t bluetooth_scan_stop(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->scan_stop(device);
 }
 
 bool bluetooth_is_scanning(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return false;
     return BT_API(device)->is_scanning(device);
 }
 
 bool bluetooth_is_peripheral_active(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return false;
     return BT_API(device)->is_peripheral_active(device);
 }
 
 // ---- Pairing ----
 
 error_t bluetooth_pair(struct Device* device, const BtAddr addr) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->pair(device, addr);
 }
 
 error_t bluetooth_unpair(struct Device* device, const BtAddr addr) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->unpair(device, addr);
 }
 
 error_t bluetooth_get_paired_peers(struct Device* device, struct BtPeerRecord* out, size_t* count) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->get_paired_peers(device, out, count);
 }
 
 // ---- Connect / disconnect ----
 
 error_t bluetooth_host_connect(struct Device* device, const BtAddr addr) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->host_connect(device, addr);
 }
 
 error_t bluetooth_host_disconnect(struct Device* device, const BtAddr addr) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->host_disconnect(device, addr);
 }
 
 error_t bluetooth_host_connect_any(struct Device* device, const BtAddr* addrs, size_t count) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     if (BT_API(device)->host_connect_any == nullptr) return ERROR_NOT_SUPPORTED;
     return BT_API(device)->host_connect_any(device, addrs, count);
 }
 
 error_t bluetooth_pair_respond(struct Device* device, const BtAddr addr, bool accept, uint32_t passkey) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     if (BT_API(device)->pair_respond == nullptr) return ERROR_NOT_SUPPORTED;
     return BT_API(device)->pair_respond(device, addr, accept, passkey);
 }
@@ -155,7 +167,11 @@ error_t bluetooth_event_subscribe(struct Device* device, struct BtEventSubscript
     sub->internal.closed = false;
     sub->internal.constructed = true;
 
-    error_t result = BT_API(device)->event_subscribe(device, sub, event_group);
+    const DeviceCall call(device);
+    error_t result = call.error;
+    if (result == ERROR_NONE) {
+        result = BT_API(device)->event_subscribe(device, sub, event_group);
+    }
     if (result != ERROR_NONE) {
         sub->internal.constructed = false;
         mutex_destruct(&sub->internal.ring_mutex);
@@ -164,7 +180,12 @@ error_t bluetooth_event_subscribe(struct Device* device, struct BtEventSubscript
 }
 
 error_t bluetooth_event_unsubscribe(struct Device* device, struct BtEventSubscription* sub) {
-    error_t result = BT_API(device)->event_unsubscribe(device, sub);
+    // Afterwards, a stopped driver has closed the subscription and doesn't use it anymore
+    error_t result = device_call_begin_wait(device);
+    if (result == ERROR_NONE) {
+        result = BT_API(device)->event_unsubscribe(device, sub);
+        device_call_end(device);
+    }
     // sub was never subscribed, or was already unsubscribed. ring_mutex was never constructed,
     // unsafe to lock or destruct.
     if (!sub->internal.constructed) {
@@ -198,11 +219,15 @@ error_t bluetooth_event_poll(struct BtEventSubscription* sub, struct BtEvent* ou
 }
 
 error_t bluetooth_set_pair_agent(struct Device* device, bool registered) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     if (BT_API(device)->set_pair_agent == nullptr) return ERROR_NOT_SUPPORTED;
     return BT_API(device)->set_pair_agent(device, registered);
 }
 
 error_t bluetooth_get_connected_peers(struct Device* device, BtAddr* out, size_t* count) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     if (BT_API(device)->get_connected_peers == nullptr) return ERROR_NOT_SUPPORTED;
     return BT_API(device)->get_connected_peers(device, out, count);
 }
@@ -242,18 +267,26 @@ void bluetooth_event_queue(struct BtEventSubscription* sub, const struct BtEvent
 }
 
 error_t bluetooth_set_device_name(struct Device* device, const char* name) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->set_device_name(device, name);
 }
 
 error_t bluetooth_get_device_name(struct Device* device, char* buf, size_t buf_len) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->get_device_name(device, buf, buf_len);
 }
 
 error_t bluetooth_set_identity(struct Device* device, const char* identity) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->set_identity(device, identity);
 }
 
 error_t bluetooth_get_identity(struct Device* device, char* buf, size_t buf_len) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return BT_API(device)->get_identity(device, buf, buf_len);
 }
 
