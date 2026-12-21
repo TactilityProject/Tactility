@@ -13,7 +13,6 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/check.h>
-#include <tactility/Memory.hpp>
 #include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/concurrent/timer.h>
 #include <tactility/delay.h>
@@ -553,29 +552,30 @@ error_t device_construct_add_start_child(Device* device, Device* parent, Driver*
 }
 
 error_t device_create_child(Device* parent, const char* name, Driver* driver, Device** out_child) {
-    auto* child = tt::newObject<Device>();
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
+    Device* child = nullptr;
+    error_t error = device_create(parent, name, nullptr, 0, &child);
+    if (error != ERROR_NONE) {
+        return error;
     }
-    child->name = name;
-    const error_t error = device_construct_add_start_child(child, parent, driver, nullptr);
+    device_set_driver(child, driver);
+    error = device_add(child);
     if (error == ERROR_NONE) {
-        *out_child = child;
-    } else if (device_is_constructed(child)) {
-        LOG_E(TAG, "%s is still referenced, so its memory isn't freed", name);
-    } else {
-        tt::deleteObject(child);
+        error = device_start(child);
     }
-    return error;
+    if (error != ERROR_NONE) {
+        device_destroy(child);
+        return error;
+    }
+    *out_child = child;
+    return ERROR_NONE;
 }
 
 error_t device_destroy_child(Device** child) {
     if (*child == nullptr) {
         return ERROR_NONE;
     }
-    const error_t error = device_stop_remove_destruct(*child);
+    const error_t error = device_destroy(*child);
     if (error == ERROR_NONE) {
-        tt::deleteObject(*child);
         *child = nullptr;
     }
     return error;

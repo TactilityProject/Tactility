@@ -233,25 +233,25 @@ error_t device_stop_remove_destruct(struct Device* device);
 error_t device_construct_add_start_child(struct Device* device, struct Device* parent, struct Driver* driver, void* driver_data);
 
 /**
- * Allocate, construct, add and start a child device, e.g. from the start function of the parent's driver.
+ * Create, add and start a child device with device_create(), e.g. from the start function of the parent's driver.
  *
  * @param[in] parent non-null parent device
- * @param[in] name non-null name, which must stay valid until the child is destroyed
+ * @param[in] name non-null name, which is copied
  * @param[in] driver non-null driver
  * @param[out] out_child receives the child on success, untouched on failure
  * @retval ERROR_OUT_OF_MEMORY if the allocation failed
  * @retval ERROR_NONE on success, then release the child with device_destroy_child()
- * @return otherwise the error of device_construct_add_start_child()
+ * @return otherwise the error of device_add() or device_start()
  */
 error_t device_create_child(struct Device* parent, const char* name, struct Driver* driver, struct Device** out_child);
 
 /**
- * Stop, remove, destruct and free a device that was created with device_create_child().
+ * device_destroy() for a device that was created with device_create_child(). The last device_put() frees it.
  * When it fails, the child is kept. Call it again later: it continues with the steps that are left.
  *
  * @param[in,out] child non-null pointer to the child. Set to NULL on success. Does nothing when it points to NULL.
  * @retval ERROR_NONE on success
- * @return otherwise the error of device_stop_remove_destruct()
+ * @return otherwise the error of device_destroy()
  */
 error_t device_destroy_child(struct Device** child);
 
