@@ -461,6 +461,8 @@ const struct DeviceType* device_get_type(struct Device* device);
 
 /**
  * Iterate through all the known devices
+ * The iteration goes over a snapshot that holds a reference to each device, and the callbacks run without locks:
+ * they can add, remove, look up and start or stop devices. A device that was removed after the snapshot is skipped.
  * The devices are only valid during the callback. Call device_get() in the callback to use a device afterwards.
  * This also applies to the other device_for_each functions.
  *

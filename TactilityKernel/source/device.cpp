@@ -738,22 +738,48 @@ const DeviceType* device_get_type(Device* device) {
     return device->internal->driver ? device->internal->driver->device_type : NULL;
 }
 
-void device_for_each(void* callback_context, bool(*on_device)(Device* device, void* context)) {
+/** Calls on_device for the devices of the snapshot that are still added, then releases their references */
+static void visit_snapshot(const std::vector<Device*>& snapshot, void* callback_context, bool(*on_device)(Device* device, void* context)) {
+    bool visiting = true;
+    for (auto* device : snapshot) {
+        if (visiting && device_is_added(device)) {
+            visiting = on_device(device, callback_context);
+        }
+        device_put(device);
+    }
+}
+
+/** Takes a reference to every device of the ledger, or to those of @a type when @a filter_type is set */
+static std::vector<Device*> take_ledger_snapshot(bool filter_type, const DeviceType* type) {
+    std::vector<Device*> snapshot;
     ledger_lock();
+    snapshot.reserve(ledger.devices.size());
     for (auto* device : ledger.devices) {
-        if (!on_device(device, callback_context)) {
-            break;
+        const auto* driver = device->internal->driver;
+        const bool matches = !filter_type || (driver != nullptr && driver->device_type == type);
+        if (matches && device_get(device) == ERROR_NONE) {
+            snapshot.push_back(device);
         }
     }
     ledger_unlock();
+    return snapshot;
+}
+
+void device_for_each(void* callback_context, bool(*on_device)(Device* device, void* context)) {
+    visit_snapshot(take_ledger_snapshot(false, nullptr), callback_context, on_device);
 }
 
 void device_for_each_child(Device* device, void* callbackContext, bool(*on_device)(Device* device, void* context)) {
-    for (auto* child_device : device->internal->children) {
-        if (!on_device(child_device, callbackContext)) {
-            break;
+    std::vector<Device*> snapshot;
+    device_lock(device);
+    snapshot.reserve(device->internal->children.size());
+    for (auto* child : device->internal->children) {
+        if (device_get(child) == ERROR_NONE) {
+            snapshot.push_back(child);
         }
     }
+    device_unlock(device);
+    visit_snapshot(snapshot, callbackContext, on_device);
 }
 
 size_t device_get_child_count(Device* device) {
@@ -761,18 +787,7 @@ size_t device_get_child_count(Device* device) {
 }
 
 void device_for_each_of_type(const DeviceType* type, void* callbackContext, bool(*on_device)(Device* device, void* context)) {
-    ledger_lock();
-    for (auto* device : ledger.devices) {
-        auto* driver = device->internal->driver;
-        if (driver != nullptr) {
-            if (driver->device_type == type) {
-                if (!on_device(device, callbackContext)) {
-                    break;
-                }
-            }
-        }
-    }
-    ledger_unlock();
+    visit_snapshot(take_ledger_snapshot(true, type), callbackContext, on_device);
 }
 
 bool device_exists_of_type(const DeviceType* type) {
