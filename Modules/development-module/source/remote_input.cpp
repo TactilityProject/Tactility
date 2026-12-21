@@ -25,7 +25,10 @@ constexpr MemoryPolicy MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABI
 
 struct RemoteInput {
     Mutex mutex {};
+    /** The kinds that have a device, which can be one that was in use when it was destroyed */
     uint8_t enabled = 0;
+    /** The kinds that the current session can send input for. Guarded by the mutex. */
+    uint8_t accepted = 0;
 
     Device keyboard {};
     Device touch {};
@@ -218,6 +221,9 @@ void remote_input_free(RemoteInput* input) {
 
 bool remote_input_set_enabled(RemoteInput* input, uint8_t mask) {
     bool success = true;
+    mutex_lock(&input->mutex);
+    input->accepted = 0;
+    mutex_unlock(&input->mutex);
     for (const Kind& kind : KINDS) {
         const bool wanted = (mask & kind.bit) != 0;
         const bool present = (input->enabled & kind.bit) != 0;
@@ -244,13 +250,18 @@ bool remote_input_set_enabled(RemoteInput* input, uint8_t mask) {
                 success = false;
             }
         }
+        if (wanted && (input->enabled & kind.bit) != 0) {
+            mutex_lock(&input->mutex);
+            input->accepted |= kind.bit;
+            mutex_unlock(&input->mutex);
+        }
     }
     return success;
 }
 
 void remote_input_key(RemoteInput* input, uint32_t key, bool pressed, bool ctrl, bool alt) {
     mutex_lock(&input->mutex);
-    if ((input->enabled & DEVELOPMENT_REMOTE_INPUT_KEYBOARD) != 0 && input->keyCount < KEY_QUEUE_CAPACITY) {
+    if ((input->accepted & DEVELOPMENT_REMOTE_INPUT_KEYBOARD) != 0 && input->keyCount < KEY_QUEUE_CAPACITY) {
         KeyboardKeyData data {};
         data.key = key;
         data.pressed = pressed;
@@ -265,7 +276,7 @@ void remote_input_key(RemoteInput* input, uint32_t key, bool pressed, bool ctrl,
 
 void remote_input_touch(RemoteInput* input, const RemoteTouchPoint* points, uint8_t count) {
     mutex_lock(&input->mutex);
-    if ((input->enabled & DEVELOPMENT_REMOTE_INPUT_TOUCH) != 0) {
+    if ((input->accepted & DEVELOPMENT_REMOTE_INPUT_TOUCH) != 0) {
         input->touchCount = count < REMOTE_INPUT_MAX_TOUCH_POINTS ? count : REMOTE_INPUT_MAX_TOUCH_POINTS;
         for (uint8_t i = 0; i < input->touchCount; i++) {
             input->touchPoints[i] = points[i];

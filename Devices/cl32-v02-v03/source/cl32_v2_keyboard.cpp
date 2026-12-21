@@ -92,14 +92,15 @@ bool cl32_create_keyboard(Device* i2c0) {
     return true;
 }
 
-void cl32_destroy_keyboard() {
+error_t cl32_destroy_keyboard() {
     if (!cl32_keyboard_created) {
-        return;
+        return ERROR_NONE;
     }
     const error_t error = device_stop_remove_destruct(&cl32_keyboard_device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to destroy %s: %s", cl32_keyboard_device.name, error_to_string(error));
-        return;
+        return error;
     }
     cl32_keyboard_created = false;
+    return ERROR_NONE;
 }

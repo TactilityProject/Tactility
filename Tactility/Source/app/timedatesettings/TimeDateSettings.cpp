@@ -273,6 +273,16 @@ void destroyWidgets(void* userData) {
     ctx->gpsSyncLabel = nullptr;
 }
 
+/** Saves the switches that changed, for the event group bits in @a flags */
+void saveSwitches(Context* ctx, uint32_t flags) {
+    if (flags & ctx->gpsSyncChangedBit) {
+        settings::setGpsTimeSyncAtBoot(ctx->gpsSyncAtBoot);
+    }
+    if (flags & ctx->timeFormatChangedBit) {
+        settings::setTimeFormat24Hour(ctx->timeFormat24h);
+    }
+}
+
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -321,12 +331,7 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.dateFormatResultBit) {
             onDateFormatSelectionResult(&ctx);
         }
-        if (flags & ctx.gpsSyncChangedBit) {
-            settings::setGpsTimeSyncAtBoot(ctx.gpsSyncAtBoot);
-        }
-        if (flags & ctx.timeFormatChangedBit) {
-            settings::setTimeFormat24Hour(ctx.timeFormat24h);
-        }
+        saveSwitches(&ctx, flags);
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -360,6 +365,11 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     window_manager_remove(window);
+    // A switch can change between the last wait and the removal of the window
+    uint32_t flags = 0;
+    task_event_group_wait_any(&event_group, &flags, 0);
+    saveSwitches(&ctx, flags);
+
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

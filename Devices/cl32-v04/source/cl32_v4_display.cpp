@@ -196,14 +196,15 @@ void cl32_v4_display_detect_stop() {
     device_listener_remove(on_spi1_started, nullptr);
 }
 
-void cl32_v4_display_teardown() {
+error_t cl32_v4_display_teardown() {
     if (display_created) {
         const error_t error = device_stop_remove_destruct(&display_device);
         if (error != ERROR_NONE) {
             LOG_E(TAG, "Failed to destroy display: %s", error_to_string(error));
-            return;
+            return error;
         }
         display_created = false;
     }
     did_probe = false;
+    return ERROR_NONE;
 }

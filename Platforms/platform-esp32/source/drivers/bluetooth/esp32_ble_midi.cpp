@@ -252,6 +252,8 @@ static error_t esp32_ble_midi_start_device(struct Device* device) {
 }
 
 static error_t esp32_ble_midi_stop_device(struct Device* device) {
+    // Its callback uses this device
+    ble_midi_stop_keepalive(device);
     BleMidiCtx* mctx = (BleMidiCtx*)device_get_driver_data(device);
     if (mctx != nullptr) {
         vSemaphoreDelete(mctx->rx_mutex);

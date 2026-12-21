@@ -302,14 +302,25 @@ void rebuildGpsDeviceList(Context* ctx) {
 
     ::std::vector<Device*> devices;
     device_for_each_of_type(&GPS_TYPE, &devices, [](Device* device, void* context) {
+        // The rows show the name of the UART, which can be removed before the GPS is released
+        auto* parent = device_get_parent(device);
+        if (parent != nullptr && device_get(parent) != ERROR_NONE) {
+            return true;
+        }
         if (device_get(device) == ERROR_NONE) {
             static_cast<::std::vector<Device*>*>(context)->push_back(device);
+        } else if (parent != nullptr) {
+            device_put(parent);
         }
         return true;
     });
     for (auto* device : devices) {
         createGpsDeviceRow(ctx, device);
+        auto* parent = device_get_parent(device);
         device_put(device);
+        if (parent != nullptr) {
+            device_put(parent);
+        }
     }
 
     if (devices.empty()) {

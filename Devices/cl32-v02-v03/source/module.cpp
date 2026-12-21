@@ -11,8 +11,8 @@ static error_t start() {
 
 static error_t stop() {
     cl32_power_detect_stop();
-    cl32_teardown_devices();
-    return ERROR_NONE;
+    // The module keeps running while a device is in use, and the next stop continues
+    return cl32_teardown_devices();
 }
 
 static Driver* const cl32_drivers[] = {

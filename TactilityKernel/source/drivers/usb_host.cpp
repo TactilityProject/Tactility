@@ -12,8 +12,7 @@ const struct DeviceType USB_HOST_TYPE = {
 };
 
 error_t usb_host_is_class_supported(struct Device* host, enum UsbClass usb_class, bool* supported) {
-    const DeviceCall call(host);
-    if (call.error != ERROR_NONE) return call.error;
+    // Works while the host is stopped, as the driver only reads the configuration
     return USB_HOST_API(device_get_driver(host))->is_class_supported(host, usb_class, supported);
 }
 

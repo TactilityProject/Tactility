@@ -321,10 +321,17 @@ error_t device_call_begin(Device* device) {
     return ERROR_NONE;
 }
 
+static bool is_started(DeviceInternal* internal) {
+    lock_internal(internal);
+    const bool started = internal->state.started;
+    unlock_internal(internal);
+    return started;
+}
+
 error_t device_call_begin_wait(Device* device) {
     error_t error = device_call_begin(device);
-    // The device stays ready until the driver has stopped
-    while (error != ERROR_NONE && device_is_ready(device)) {
+    // The device stays started until the driver has stopped
+    while (error != ERROR_NONE && is_started(device->internal)) {
         delay_millis(1);
         error = device_call_begin(device);
     }
@@ -352,8 +359,10 @@ static bool block_calls(DeviceInternal* internal) {
 /** Requires the lock of the device */
 static Device* find_running_child(Device* device) {
     for (auto* child : device->internal->children) {
-        const auto& state = child->internal->state;
-        if ((state.started || state.starting) && !is_owned_by_parent(child, device)) {
+        lock_internal(child->internal);
+        const bool running = child->internal->state.started || child->internal->state.starting;
+        unlock_internal(child->internal);
+        if (running && !is_owned_by_parent(child, device)) {
             return child;
         }
     }

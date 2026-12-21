@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/esp32_grove.h>
@@ -14,9 +15,14 @@
 #define TAG "esp32_grove"
 
 struct Esp32GroveInternal {
+    /** Held while the mode changes */
+    Mutex mutex {};
     Device* child_device = nullptr;
     void* child_config = nullptr;
     char* child_name = nullptr;
+    /** The mode that child_config was made for */
+    GroveMode child_mode = GROVE_MODE_DISABLED;
+    /** The mode that the port works in */
     GroveMode current_mode = GROVE_MODE_DISABLED;
 };
 
@@ -35,6 +41,9 @@ static error_t stop_child(Device* device) {
             const error_t error = device_stop_remove_destruct(data->child_device);
             if (error != ERROR_NONE) {
                 LOG_E(TAG, "%s: failed to destroy child device: %s", device->name, error_to_string(error));
+                if (!device_is_ready(data->child_device)) {
+                    data->current_mode = GROVE_MODE_DISABLED;
+                }
                 return error;
             }
         }
@@ -43,9 +52,9 @@ static error_t stop_child(Device* device) {
     }
 
     if (data->child_config) {
-        if (data->current_mode == GROVE_MODE_UART) {
+        if (data->child_mode == GROVE_MODE_UART) {
             delete static_cast<Esp32UartConfig*>(data->child_config);
-        } else if (data->current_mode == GROVE_MODE_I2C) {
+        } else if (data->child_mode == GROVE_MODE_I2C) {
             delete static_cast<Esp32I2cMasterConfig*>(data->child_config);
         }
         data->child_config = nullptr;
@@ -144,6 +153,7 @@ static error_t start_child(Device* device, GroveMode mode) {
     }
 
     data->child_device->config = data->child_config;
+    data->child_mode = mode;
 
     error_t err = device_construct_add_start(data->child_device, compatible);
     if (err != ERROR_NONE) {
@@ -161,10 +171,12 @@ static error_t start_device(Device* device) {
 
     auto* data = new(std::nothrow) Esp32GroveInternal();
     if (!data) return ERROR_OUT_OF_MEMORY;
+    mutex_construct(&data->mutex);
     device_set_driver_data(device, data);
 
     if (start_child(device, config->defaultMode) != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
+        mutex_destruct(&data->mutex);
         delete data;
         return ERROR_RESOURCE;
     }
@@ -178,13 +190,14 @@ static error_t stop_device(Device* device) {
 
     const error_t error = stop_child(device);
     if (error != ERROR_NONE) return error;
+    mutex_destruct(&data->mutex);
     delete data;
     device_set_driver_data(device, nullptr);
 
     return ERROR_NONE;
 }
 
-static error_t esp32_grove_set_mode(Device* device, enum GroveMode mode) {
+static error_t change_mode(Device* device, GroveMode mode) {
     auto* data = GET_DATA(device);
     // A child that isn't ready was in use when the mode was changed
     const bool child_ready = data->child_device == nullptr || device_is_ready(data->child_device);
@@ -194,6 +207,14 @@ static error_t esp32_grove_set_mode(Device* device, enum GroveMode mode) {
     if (err != ERROR_NONE) return err;
 
     return start_child(device, mode);
+}
+
+static error_t esp32_grove_set_mode(Device* device, enum GroveMode mode) {
+    auto* data = GET_DATA(device);
+    mutex_lock(&data->mutex);
+    const error_t error = change_mode(device, mode);
+    mutex_unlock(&data->mutex);
+    return error;
 }
 
 static error_t esp32_grove_get_mode(Device* device, enum GroveMode* mode) {

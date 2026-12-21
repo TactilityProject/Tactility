@@ -13,6 +13,8 @@
 
 #include <cstring>
 
+#include <initializer_list>
+
 constexpr auto* TAG = "cl32-detect";
 
 // Revision 2 and 3 boards are both plain tca8418 keyboards with different physical key layouts.
@@ -63,14 +65,17 @@ Cl32HardwareRevision cl32_hardware_revision() {
     return cl32_revision;
 }
 
-void cl32_teardown_devices() {
+error_t cl32_teardown_devices() {
     // The keyboards bind the shared ti,tca8418 driver (owned by tca8418-module), so they don't block
     // this module's driver destruction. They are torn down so a later start can recreate them.
-    cl32_destroy_keyboard();
-    cl32_v3_destroy_keyboard();
-    cl32_v3_destroy_fuel_gauge();
+    for (const error_t error : { cl32_destroy_keyboard(), cl32_v3_destroy_keyboard(), cl32_v3_destroy_fuel_gauge() }) {
+        if (error != ERROR_NONE) {
+            return error;
+        }
+    }
 
     did_probe = false;
+    return ERROR_NONE;
 }
 
 void cl32_power_detect_start() {

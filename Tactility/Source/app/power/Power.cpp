@@ -43,7 +43,7 @@ struct PropertyWidget {
 };
 
 struct DeviceEntry {
-    // Referenced until the widgets are destroyed
+    // Referenced until the device stops or the widgets are destroyed, then it's nullptr
     ::Device* device = nullptr;
     lv_obj_t* enableSwitch = nullptr;
     lv_obj_t* quickChargeSwitch = nullptr;
@@ -94,10 +94,32 @@ void updatePropertyLabel(::Device* device, PowerSupplyProperty property, lv_obj_
     lv_obj_set_hidden(label, !available);
 }
 
+/** Lets a device that stopped be removed. Its widgets stay, without values. */
+void releaseDevice(DeviceEntry& entry) {
+    device_put(entry.device);
+    entry.device = nullptr;
+    for (auto* widget : { entry.enableSwitch, entry.quickChargeSwitch }) {
+        if (widget != nullptr) {
+            lv_obj_add_state(widget, LV_STATE_DISABLED);
+        }
+    }
+    for (auto& widget : entry.propertyWidgets) {
+        lv_obj_set_hidden(widget.label, true);
+    }
+}
+
 void updateUi(Context* ctx) {
     lvgl_lock();
 
     for (auto& entry : ctx->entries) {
+        if (entry.device == nullptr) {
+            continue;
+        }
+        if (!device_is_ready(entry.device)) {
+            releaseDevice(entry);
+            continue;
+        }
+
         if (entry.enableSwitch != nullptr) {
             lv_obj_set_state(entry.enableSwitch, LV_STATE_CHECKED, power_supply_is_allowed_to_charge(entry.device));
         }
@@ -271,7 +293,9 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 void destroyWidgets(void* userData) {
     auto* ctx = static_cast<Context*>(userData);
     for (const auto& entry : ctx->entries) {
-        device_put(entry.device);
+        if (entry.device != nullptr) {
+            device_put(entry.device);
+        }
     }
     ctx->entries.clear();
 }

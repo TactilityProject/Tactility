@@ -43,14 +43,15 @@ bool cl32_v3_create_fuel_gauge(Device* i2c0) {
     return true;
 }
 
-void cl32_v3_destroy_fuel_gauge() {
+error_t cl32_v3_destroy_fuel_gauge() {
     if (!cl32_v3_fuel_gauge_created) {
-        return;
+        return ERROR_NONE;
     }
     const error_t error = device_stop_remove_destruct(&cl32_v3_fuel_gauge_device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to destroy %s: %s", cl32_v3_fuel_gauge_device.name, error_to_string(error));
-        return;
+        return error;
     }
     cl32_v3_fuel_gauge_created = false;
+    return ERROR_NONE;
 }
