@@ -61,6 +61,35 @@ struct Device {
     struct DeviceInternal* internal;
 };
 
+/*
+ * Device lifecycle
+ *
+ * A constructed device is in one of these states:
+ *
+ *   Constructed --device_add()--> Added --device_start()--> Starting --> Started
+ *   Started --device_stop()--> Stopping --> Added
+ *   Added --device_remove()--> Removing --> Constructed
+ *   Constructed --device_destruct()--> not constructed
+ *
+ * Starting, Stopping and Removing are transient: the call that entered them runs the driver or the listeners without
+ * the device's lock. When it fails, the device goes back to the state before it (Added, Started or Added).
+ * device_is_added() is true in Added, Starting, Started and Stopping. device_is_ready() is true in Started and Stopping.
+ *
+ * What each call returns in each state:
+ *
+ *   State         device_add()   device_start()  device_stop()   device_remove()   device_destruct()
+ *   Constructed   ERROR_NONE     INVALID_STATE   INVALID_STATE   INVALID_STATE     ERROR_NONE (1)
+ *   Added         INVALID_STATE  ERROR_NONE (2)  ERROR_NONE      ERROR_NONE        INVALID_STATE
+ *   Starting      INVALID_STATE  RESOURCE_BUSY   ERROR_NONE      INVALID_STATE     INVALID_STATE
+ *   Started       INVALID_STATE  ERROR_NONE      ERROR_NONE (3)  INVALID_STATE     INVALID_STATE
+ *   Stopping      INVALID_STATE  ERROR_NONE      RESOURCE_BUSY   INVALID_STATE     INVALID_STATE
+ *   Removing      INVALID_STATE  INVALID_STATE   INVALID_STATE   INVALID_STATE     INVALID_STATE
+ *
+ * (1) ERROR_RESOURCE_BUSY with device_get() references, ERROR_INVALID_STATE with children.
+ * (2) ERROR_INVALID_STATE without a driver, ERROR_RESOURCE_BUSY while the parent stops, and the errors of a failed start.
+ * (3) The errors of a failed stop, see device_stop().
+ */
+
 /**
  * Initialize the properties of a device.
  *
