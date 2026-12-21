@@ -103,4 +103,8 @@ bool app_package_manifest_is_runnable(const struct PackageManifest* manifest) {
     return app_package_manifest_is_compatible(&without_sdk);
 }
 
+bool app_package_manifest_can_load_modules(const struct PackageManifest* manifest) {
+    return manifest->target_sdk[0] != '\0' && app_package_manifest_is_sdk_compatible(manifest->target_sdk);
+}
+
 } // extern "C"

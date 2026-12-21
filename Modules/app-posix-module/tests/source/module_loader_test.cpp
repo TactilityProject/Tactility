@@ -339,3 +339,51 @@ TEST_CASE("what a module acquires while an app starts or stops it isn't attribut
     app_scheduler_set_current_app_id(0);
     app_resources_release(app_id);
 }
+
+TEST_CASE("a scan loads the modules of a package only when it is built for this SDK version") {
+    path_loader();
+    char root[] = "/tmp/app_module_scan_test_XXXXXX";
+    REQUIRE(mkdtemp(root) != nullptr);
+    REQUIRE_EQ(app_manager_install_path_add(root), ERROR_NONE);
+
+    const auto add_package = [&](const std::string& id, const std::string& sdk_line) {
+        const std::string package_path = std::string(root) + "/" + id;
+        const std::string binary_path = package_path + (MODULE_INSTALL_DIR_BINARY_PATH + strlen(MODULE_INSTALL_DIR_PATH));
+        std::filesystem::create_directories(std::filesystem::path(binary_path).parent_path());
+        std::filesystem::copy_file(MODULE_INSTALL_DIR_BINARY_PATH, binary_path);
+        std::ofstream(package_path + "/manifest.properties")
+            << "manifest.version=0.3\n"
+               "id=" << id << "\n"
+               "version.name=1.0.0\n"
+               "version.code=1\n"
+            << sdk_line <<
+               "target.platforms=all\n"
+               "module.0.binary=module_fixture\n"
+               "app.0.id=" << id << ".app\n"
+               "app.0.name=App\n"
+               "app.0.binary=main\n";
+    };
+    add_package("test.module.sdk.older", "target.sdk=0.8.0\n");
+    add_package("test.module.sdk.newer", "target.sdk=99.0.0\n");
+    add_package("test.module.sdk.empty", "target.sdk=\n");
+
+    const int starts_before = g_starts;
+    app_manager_install_path_scan();
+    CHECK_EQ(g_starts, starts_before);
+    for (const char* id : { "test.module.sdk.older", "test.module.sdk.newer", "test.module.sdk.empty" }) {
+        CAPTURE(id);
+        PackageSummary package;
+        CHECK_EQ(app_manager_find_package(id, &package), ERROR_NONE);
+        AppStartContext context;
+        REQUIRE_EQ(app_start_context_from_id((std::string(id) + ".app").c_str(), &context), ERROR_NONE);
+        AppInstanceId instance_id = 0;
+        CHECK_EQ(app_start_with_context(&context, &instance_id), ERROR_NOT_SUPPORTED);
+        CHECK_EQ(app_uninstall(id), ERROR_NONE);
+    }
+
+    add_package("test.module.sdk.current", "target.sdk=" TT_VERSION "\n");
+    app_manager_install_path_scan();
+    CHECK_EQ(g_starts, starts_before + 1);
+    CHECK_EQ(app_uninstall("test.module.sdk.current"), ERROR_NONE);
+    std::filesystem::remove_all(root);
+}

@@ -678,7 +678,12 @@ void app_manager_install_path_scan(void) {
             continue;
         }
 
-        if (app_package_manifest_is_runnable(&new_packages[r]) &&
+        if (app_package_manifest_is_runnable(&new_packages[r]) && !new_module_binaries[r].empty() &&
+            !app_package_manifest_can_load_modules(&new_packages[r])) {
+            LOG_E(TAG, "Not loading the modules of %s: built for SDK \"%s\", this firmware is %s", new_packages[r].id, new_packages[r].target_sdk, TT_VERSION);
+            // It stays registered, so it can be updated or uninstalled
+            app_manager_set_package_modules_failed(new_packages[r].id);
+        } else if (app_package_manifest_is_runnable(&new_packages[r]) &&
             app_module_loader_load_package(new_package_ids[r], record->path, new_module_binaries[r]) != ERROR_NONE) {
             LOG_E(TAG, "Failed to load modules of package %s", new_packages[r].id);
             // It stays registered, so it can be updated or uninstalled
