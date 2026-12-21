@@ -29,6 +29,31 @@
 /** Set in DeviceInternal::calls while no call into the driver can begin */
 constexpr uint32_t CALLS_BLOCKED = 1u << 31;
 
+/**
+ * The lifecycle of a device. Changed with `mutex` held, and read without it by the queries.
+ * Constructed -> Added (device_add()) -> Starting -> Started (device_start()) -> Stopping -> Added (device_stop())
+ * -> Removing -> Constructed (device_remove()). A failed start, stop or removal returns to the state before it.
+ */
+enum class DeviceState : uint8_t {
+    Constructed,
+    Added,
+    // driver_bind() runs with `mutex` released
+    Starting,
+    Started,
+    // driver_unbind() runs with `mutex` released
+    Stopping,
+    // device_remove() updates the parent and the ledger and notifies the listeners with `mutex` released
+    Removing
+};
+
+static bool is_added(DeviceState state) {
+    return state != DeviceState::Constructed && state != DeviceState::Removing;
+}
+
+static bool is_started(DeviceState state) {
+    return state == DeviceState::Started || state == DeviceState::Stopping;
+}
+
 struct DeviceInternal {
     /** Address of the API exposed by the device instance. */
     Driver* driver = nullptr;
@@ -39,7 +64,7 @@ struct DeviceInternal {
     // start_device - device_add_child() then locks the PARENT (this same device) again on the
     // same thread. A plain Mutex would deadlock here.
     // NOTE: device_start()/device_stop() do NOT hold this across the driver's
-    // start_device/stop_device callback (see state.starting/state.stopping below) - that callback
+    // start_device/stop_device callback (see DeviceState::Starting and DeviceState::Stopping) - that callback
     // can add/remove child devices, which takes ledger_lock, and lookup helpers
     // (device_get_by_name() etc.) take ledger_lock then this mutex via device_get(). Holding both
     // at once in opposite orders would ABBA-deadlock against those lookups.
@@ -48,20 +73,7 @@ struct DeviceInternal {
     // sees driver data that is being created or torn down. Callbacks may start or stop child
     // devices, which take the child's own callback_mutex.
     struct RecursiveMutex callback_mutex {};
-    /** The device state */
-    struct {
-        int start_result = 0;
-        bool started : 1 = false;
-        bool added : 1 = false;
-        // Set while driver_bind()/driver_unbind() runs, with `mutex` released. Blocks concurrent
-        // device_start()/device_stop() calls from racing the same transition; state.stopping is
-        // also checked by device_get() so no new ref can be acquired while a stop is in flight.
-        bool starting : 1 = false;
-        bool stopping : 1 = false;
-        // Set while device_remove() updates the parent and the ledger and notifies the listeners, with `mutex` released.
-        // Blocks device_destruct() and device_add() until the removal or its rollback finishes.
-        bool removing : 1 = false;
-    } state;
+    std::atomic<DeviceState> state { DeviceState::Constructed };
     /** Attached child devices */
     std::vector<Device*> children {};
     // device_hotplug_poll_once() state. `round` and `registered` are guarded by the ledger mutex.
@@ -71,7 +83,7 @@ struct DeviceInternal {
         uint8_t round = 0; // The last poll round that processed this device
         bool registered = false;
     } hotplug;
-    // Outstanding device_get() holders. Guarded by `mutex`. Independent of state.started -
+    // Outstanding device_get() holders. Guarded by `mutex`. Independent of the state -
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
     // across a device_stop(). device_destruct() refuses to run while this is > 0.
     int32_t ref_count = 0;
@@ -127,7 +139,7 @@ error_t device_destruct(Device* device) {
         unlock_internal(device->internal);
         return ERROR_RESOURCE_BUSY;
     }
-    if (internal->state.started || internal->state.added || internal->state.removing) {
+    if (internal->state != DeviceState::Constructed) {
         unlock_internal(device->internal);
         return ERROR_INVALID_STATE;
     }
@@ -149,7 +161,7 @@ error_t device_destruct(Device* device) {
 /** Add a child to the list of children */
 static void device_add_child(Device* device, Device* child) {
     device_lock(device);
-    check(device->internal->state.added);
+    check(is_added(device->internal->state));
     device->internal->children.push_back(child);
     device_unlock(device);
 }
@@ -168,7 +180,7 @@ error_t device_add(Device* device) {
     LOG_D(TAG, "add %s", device->name);
 
     lock_internal(device->internal);
-    const bool invalid = device->internal->state.started || device->internal->state.added || device->internal->state.removing;
+    const bool invalid = device->internal->state != DeviceState::Constructed;
     unlock_internal(device->internal);
     if (invalid) {
         return ERROR_INVALID_STATE;
@@ -185,7 +197,7 @@ error_t device_add(Device* device) {
         device_add_child(parent, device);
     }
 
-    device->internal->state.added = true;
+    device->internal->state = DeviceState::Added;
     return ERROR_NONE;
 }
 
@@ -196,12 +208,11 @@ error_t device_remove(Device* device) {
     // Cleared under the lock that device_start() checks it with, so the device can't be started anymore.
     // The lock is released before taking ledger_lock, as lookups take ledger_lock first.
     lock_internal(internal);
-    if (internal->state.started || internal->state.starting || !internal->state.added) {
+    if (internal->state != DeviceState::Added) {
         unlock_internal(internal);
         return ERROR_INVALID_STATE;
     }
-    internal->state.added = false;
-    internal->state.removing = true;
+    internal->state = DeviceState::Removing;
     unlock_internal(internal);
 
     // Remove self from parent's children list
@@ -222,7 +233,7 @@ error_t device_remove(Device* device) {
     device_listener_notify(device, DEVICE_EVENT_REMOVED);
 
     lock_internal(internal);
-    internal->state.removing = false;
+    internal->state = DeviceState::Constructed;
     unlock_internal(internal);
     return ERROR_NONE;
 
@@ -234,8 +245,7 @@ failed_ledger_lookup:
     }
 
     lock_internal(internal);
-    internal->state.added = true;
-    internal->state.removing = false;
+    internal->state = DeviceState::Added;
     unlock_internal(internal);
     return ERROR_NOT_FOUND;
 }
@@ -259,29 +269,29 @@ error_t device_start(Device* device) {
     auto* internal = device->internal;
     lock_internal(internal);
 
-    if (!internal->state.added || internal->driver == nullptr) {
+    if (!is_added(internal->state) || internal->driver == nullptr) {
         unlock_internal(internal);
         return ERROR_INVALID_STATE;
     }
 
     // Already started
-    if (internal->state.started) {
+    if (is_started(internal->state)) {
         unlock_internal(internal);
         return ERROR_NONE;
     }
 
     // Already starting on another thread
-    if (internal->state.starting) {
+    if (internal->state == DeviceState::Starting) {
         unlock_internal(internal);
         return ERROR_RESOURCE_BUSY;
     }
-    internal->state.starting = true;
+    internal->state = DeviceState::Starting;
     unlock_internal(internal);
 
-    // Checked after `starting` is set, so device_stop() of the parent either sees this device or is seen here
+    // Checked after the state is Starting, so device_stop() of the parent either sees this device or is seen here
     if (device->parent != nullptr && !is_owned_by_parent(device, device->parent) && device_is_stopping(device->parent)) {
         lock_internal(internal);
-        internal->state.starting = false;
+        internal->state = DeviceState::Added;
         unlock_internal(internal);
         return ERROR_RESOURCE_BUSY;
     }
@@ -294,9 +304,7 @@ error_t device_start(Device* device) {
     recursive_mutex_unlock(&internal->callback_mutex);
 
     lock_internal(internal);
-    internal->state.starting = false;
-    internal->state.started = (bind_error == ERROR_NONE);
-    internal->state.start_result = bind_error;
+    internal->state = (bind_error == ERROR_NONE) ? DeviceState::Started : DeviceState::Added;
     if (bind_error == ERROR_NONE) {
         internal->calls.fetch_and(~CALLS_BLOCKED);
     }
@@ -321,17 +329,10 @@ error_t device_call_begin(Device* device) {
     return ERROR_NONE;
 }
 
-static bool is_started(DeviceInternal* internal) {
-    lock_internal(internal);
-    const bool started = internal->state.started;
-    unlock_internal(internal);
-    return started;
-}
-
 error_t device_call_begin_wait(Device* device) {
     error_t error = device_call_begin(device);
     // The device stays started until the driver has stopped
-    while (error != ERROR_NONE && is_started(device->internal)) {
+    while (error != ERROR_NONE && is_started(device->internal->state)) {
         delay_millis(1);
         error = device_call_begin(device);
     }
@@ -359,9 +360,8 @@ static bool block_calls(DeviceInternal* internal) {
 /** Requires the lock of the device */
 static Device* find_running_child(Device* device) {
     for (auto* child : device->internal->children) {
-        lock_internal(child->internal);
-        const bool running = child->internal->state.started || child->internal->state.starting;
-        unlock_internal(child->internal);
+        const DeviceState state = child->internal->state;
+        const bool running = state == DeviceState::Starting || is_started(state);
         if (running && !is_owned_by_parent(child, device)) {
             return child;
         }
@@ -373,7 +373,7 @@ static Device* find_running_child(Device* device) {
 static void cancel_stop(Device* device) {
     device_listener_notify(device, DEVICE_EVENT_STOP_FAILED);
     lock_internal(device->internal);
-    device->internal->state.stopping = false;
+    device->internal->state = DeviceState::Started;
     unlock_internal(device->internal);
 }
 
@@ -382,22 +382,22 @@ error_t device_stop(Device* device) {
     auto* internal = device->internal;
     lock_internal(internal);
 
-    if (!internal->state.added) {
+    if (!is_added(internal->state)) {
         unlock_internal(internal);
         return ERROR_INVALID_STATE;
     }
 
-    if (!internal->state.started) {
+    if (!is_started(internal->state)) {
         unlock_internal(internal);
         return ERROR_NONE;
     }
 
     // Already stopping on another thread
-    if (internal->state.stopping) {
+    if (internal->state == DeviceState::Stopping) {
         unlock_internal(internal);
         return ERROR_RESOURCE_BUSY;
     }
-    internal->state.stopping = true;
+    internal->state = DeviceState::Stopping;
     unlock_internal(internal);
 
     device_listener_notify(device, DEVICE_EVENT_STOPPING);
@@ -431,9 +431,7 @@ error_t device_stop(Device* device) {
     }
 
     lock_internal(internal);
-    internal->state.stopping = false;
-    internal->state.started = false;
-    internal->state.start_result = 0;
+    internal->state = DeviceState::Added;
     unlock_internal(internal);
 
     device_listener_notify(device, DEVICE_EVENT_STOPPED);
@@ -555,7 +553,7 @@ on_construct_add_error:
 }
 
 void device_set_parent(Device* device, Device* parent) {
-    assert(!device->internal->state.started);
+    assert(!is_started(device->internal->state));
     device->parent = parent;
 }
 
@@ -572,14 +570,11 @@ Driver* device_get_driver(Device* device) {
 }
 
 bool device_is_ready(const Device* device) {
-    return device->internal->state.started;
+    return is_started(device->internal->state);
 }
 
 bool device_is_stopping(const Device* device) {
-    lock_internal(device->internal);
-    const bool stopping = device->internal->state.stopping;
-    unlock_internal(device->internal);
-    return stopping;
+    return device->internal->state == DeviceState::Stopping;
 }
 
 bool device_is_compatible(const Device* device, const char* compatible) {
@@ -596,7 +591,7 @@ void* device_get_driver_data(Device* device) {
 }
 
 bool device_is_added(const Device* device) {
-    return device->internal->state.added;
+    return is_added(device->internal->state);
 }
 
 void device_lock(Device* device) {
@@ -743,7 +738,7 @@ error_t device_get_first_active_by_type(const DeviceType* type, Device** out_dev
     Device* found = nullptr;
     for (auto* device : ledger.devices) {
         auto* driver = device->internal->driver;
-        if (driver != nullptr && driver->device_type == type && device->internal->state.started) {
+        if (driver != nullptr && driver->device_type == type && is_started(device->internal->state)) {
             found = device;
             break;
         }
@@ -765,7 +760,7 @@ bool device_has_active_by_type(const struct DeviceType* type) {
     bool found = false;
     for (auto* device : ledger.devices) {
         auto* driver = device->internal->driver;
-        if (driver != nullptr && driver->device_type == type && device->internal->state.started) {
+        if (driver != nullptr && driver->device_type == type && is_started(device->internal->state)) {
             found = true;
             break;
         }
@@ -874,7 +869,7 @@ static error_t poll_hotplug_device(Device* device) {
 
     lock_internal(internal);
     auto* driver = internal->driver;
-    const bool started = internal->state.started;
+    const bool started = is_started(internal->state);
     unlock_internal(internal);
 
     if (driver == nullptr) {
