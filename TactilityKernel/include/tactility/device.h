@@ -106,11 +106,40 @@ error_t device_construct(struct Device* device);
  * the device: keep it and try again later.
  *
  * @param[in,out] device non-null device pointer
- * @retval ERROR_INVALID_STATE if the device is started, added, being removed, or has children
+ * @retval ERROR_INVALID_STATE if the device is started, added, being removed, has children, or was made by device_create()
  * @retval ERROR_RESOURCE_BUSY if the device has outstanding device_get() references
  * @retval ERROR_NONE on success
  */
 error_t device_destruct(struct Device* device);
+
+/**
+ * Allocates and constructs a device, for devices that appear while the system runs, such as those of USB and
+ * Bluetooth. The device has a copy of @a name and @a config, so the caller can free them, and DEVICE_FLAG_DYNAMIC.
+ * It holds a reference to @a parent until it is freed.
+ * The caller gets the first reference to the device. Set the driver and other properties, then add and start it.
+ * device_destroy() stops and removes it and releases that reference. The last device_put() frees it.
+ *
+ * @param[in] parent nullable parent device
+ * @param[in] name non-null name of the device
+ * @param[in] config nullable configuration of the driver, copied when @a config_size isn't 0
+ * @param[in] config_size the size of @a config in bytes, or 0 to keep the pointer
+ * @param[out] out_device the device
+ * @retval ERROR_OUT_OF_MEMORY the device couldn't be allocated
+ * @retval ERROR_INVALID_STATE @a parent isn't constructed
+ * @retval ERROR_NONE on success
+ */
+error_t device_create(struct Device* parent, const char* name, const void* config, size_t config_size, struct Device** out_device);
+
+/**
+ * Stop and remove a device from device_create(), and release the reference that device_create() returned.
+ * When it fails, call it again later: it continues with the steps that are left. After it succeeded, the device can
+ * be freed at any time, so don't use it anymore.
+ *
+ * @param[in,out] device non-null device from device_create()
+ * @retval ERROR_NONE on success
+ * @return otherwise the error of device_stop() or device_remove()
+ */
+error_t device_destroy(struct Device* device);
 
 /**
  * Register a device to all relevant systems:
@@ -387,6 +416,8 @@ error_t device_get(struct Device* device);
  * Release a reference previously taken with a successful device_get() (or a successful
  * device_get_by_name()/device_get_first_by_type()/device_get_first_active_by_type()/
  * device_get_first_by_compatible()).
+ *
+ * Frees a device from device_create() when it releases the last reference after the device was removed.
  *
  * @param[in,out] device non-null device pointer previously passed to a successful device_get() call
  */

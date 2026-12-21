@@ -101,6 +101,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_start),
     DEFINE_MODULE_SYMBOL(device_stop),
     DEFINE_MODULE_SYMBOL(device_stop_remove_destruct),
+    DEFINE_MODULE_SYMBOL(device_create),
+    DEFINE_MODULE_SYMBOL(device_destroy),
     DEFINE_MODULE_SYMBOL(device_construct_add_start_child),
     DEFINE_MODULE_SYMBOL(device_create_child),
     DEFINE_MODULE_SYMBOL(device_destroy_child),

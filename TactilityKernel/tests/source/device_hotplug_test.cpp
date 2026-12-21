@@ -178,7 +178,8 @@ static std::atomic<int> blocking_driver_stop_called { 0 };
 static std::atomic<bool> blocking_probe_saw_stop { false };
 
 static error_t blocking_driver_probe(Device*) {
-    if (blocking_probe_block) {
+    // Only the first probe() blocks: the hotplug timer can probe the device too
+    if (blocking_probe_block.exchange(false)) {
         blocking_probe_entered = true;
         while (!blocking_probe_release) {
             delay_millis(1);

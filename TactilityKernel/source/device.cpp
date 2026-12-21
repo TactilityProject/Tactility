@@ -11,6 +11,7 @@
 #include <tactility/device_listener_internal.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 #include <tactility/check.h>
 #include <tactility/Memory.hpp>
 #include <tactility/concurrent/recursive_mutex.h>
@@ -87,6 +88,8 @@ struct DeviceInternal {
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
     // across a device_stop(). device_destruct() refuses to run while this is > 0.
     int32_t ref_count = 0;
+    // Made by device_create(): the last device_put() after the removal frees it
+    bool created = false;
     // The number of calls into the driver that are in progress (see device_call_begin()), and CALLS_BLOCKED
     std::atomic<uint32_t> calls { CALLS_BLOCKED };
 };
@@ -130,7 +133,7 @@ error_t device_construct(Device* device) {
     return ERROR_NONE;
 }
 
-error_t device_destruct(Device* device) {
+static error_t destruct(Device* device) {
     lock_internal(device->internal);
 
     auto* internal = device->internal;
@@ -155,6 +158,82 @@ error_t device_destruct(Device* device) {
     recursive_mutex_destruct(&internal->callback_mutex);
     delete internal;
 
+    return ERROR_NONE;
+}
+
+error_t device_destruct(Device* device) {
+    if (device->internal->created) {
+        return ERROR_INVALID_STATE;
+    }
+    return destruct(device);
+}
+
+/** The memory of a device from device_create(): the device, then the configuration and the name */
+static size_t get_config_offset() {
+    return (sizeof(Device) + alignof(max_align_t) - 1) / alignof(max_align_t) * alignof(max_align_t);
+}
+
+error_t device_create(Device* parent, const char* name, const void* config, size_t config_size, Device** out_device) {
+    if (parent != nullptr && device_get(parent) != ERROR_NONE) {
+        return ERROR_INVALID_STATE;
+    }
+    const size_t config_offset = get_config_offset();
+    const size_t name_offset = config_offset + config_size;
+    const MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    auto* memory = static_cast<uint8_t*>(memory_alloc_with_policy(name_offset + strlen(name) + 1, &policy));
+    if (memory == nullptr) {
+        if (parent != nullptr) device_put(parent);
+        return ERROR_OUT_OF_MEMORY;
+    }
+    if (config_size > 0) {
+        memcpy(memory + config_offset, config, config_size);
+    }
+    strcpy(reinterpret_cast<char*>(memory + name_offset), name);
+
+    auto* device = new (memory) Device {
+        .address = 0,
+        .name = reinterpret_cast<const char*>(memory + name_offset),
+        .config = config_size > 0 ? memory + config_offset : config,
+        .parent = parent,
+        .flags = DEVICE_FLAG_DYNAMIC,
+        .internal = nullptr
+    };
+    if (device_construct(device) != ERROR_NONE) {
+        memory_free(memory);
+        if (parent != nullptr) device_put(parent);
+        return ERROR_OUT_OF_MEMORY;
+    }
+    device->internal->created = true;
+    device->internal->ref_count = 1;
+    *out_device = device;
+    return ERROR_NONE;
+}
+
+/** Frees a device from device_create() that has no references and was removed */
+static void free_created(Device* device) {
+    Device* parent = device->parent;
+    const error_t error = destruct(device);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Can't free %s: %s", device->name, error_to_string(error));
+        return;
+    }
+    memory_free(device);
+    if (parent != nullptr) {
+        device_put(parent);
+    }
+}
+
+error_t device_destroy(Device* device) {
+    if (device_is_added(device)) {
+        error_t error = device_stop(device);
+        if (error == ERROR_NONE) {
+            error = device_remove(device);
+        }
+        if (error != ERROR_NONE) {
+            return error;
+        }
+    }
+    device_put(device);
     return ERROR_NONE;
 }
 
@@ -626,7 +705,11 @@ void device_put(Device* device) {
     lock_internal(internal);
     check(internal->ref_count > 0);
     internal->ref_count--;
+    const bool release = internal->created && internal->ref_count == 0 && internal->state == DeviceState::Constructed;
     unlock_internal(internal);
+    if (release) {
+        free_created(device);
+    }
 }
 
 const DeviceType* device_get_type(Device* device) {
