@@ -61,6 +61,7 @@
 #include <tactility/error.h>
 #include <tactility/firmware/firmware.h>
 #include <tactility/file_ops.h>
+#include <tactility/kernel_worker.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/filesystem/directory.h>
@@ -757,6 +758,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(file_ops_queue),
     DEFINE_MODULE_SYMBOL(file_ops_poll),
     DEFINE_MODULE_SYMBOL(file_ops_await),
+    // kernel_worker
+    DEFINE_MODULE_SYMBOL(kernel_worker_queue),
+    DEFINE_MODULE_SYMBOL(kernel_worker_is_current),
     // concurrent/dispatcher
     DEFINE_MODULE_SYMBOL(dispatcher_alloc),
     DEFINE_MODULE_SYMBOL(dispatcher_free),
