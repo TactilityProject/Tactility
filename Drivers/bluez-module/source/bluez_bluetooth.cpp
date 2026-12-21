@@ -9,6 +9,7 @@
 
 #include "bluez_gatt.h"
 
+#include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -1617,6 +1619,182 @@ error_t stop_device(Device* device) {
 
 // endregion
 
+// region Presence signals
+
+constexpr auto* PRESENCE_TASK_NAME = "bluez_presence";
+constexpr int PRESENCE_RECONNECT_MS = 5000;
+constexpr const char* PRESENCE_MATCH_RULES[] = {
+    "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager'",
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'",
+};
+
+/** @return true when the interfaces of InterfacesAdded or InterfacesRemoved include the adapter */
+bool lists_adapter(DBusMessage* message) {
+    DBusMessageIter iter;
+    if (!dbus_message_iter_init(message, &iter) || !dbus_message_iter_next(&iter) || dbus_message_iter_get_arg_type(&iter) != DBUS_TYPE_ARRAY) {
+        return false;
+    }
+    DBusMessageIter items;
+    dbus_message_iter_recurse(&iter, &items);
+    while (dbus_message_iter_get_arg_type(&items) != DBUS_TYPE_INVALID) {
+        DBusMessageIter item = items;
+        // InterfacesAdded has a dictionary of interfaces, InterfacesRemoved an array of names
+        if (dbus_message_iter_get_arg_type(&items) == DBUS_TYPE_DICT_ENTRY) {
+            dbus_message_iter_recurse(&items, &item);
+        }
+        if (dbus_message_iter_get_arg_type(&item) == DBUS_TYPE_STRING) {
+            const char* name = nullptr;
+            dbus_message_iter_get_basic(&item, &name);
+            if (strcmp(name, ADAPTER_INTERFACE) == 0) {
+                return true;
+            }
+        }
+        dbus_message_iter_next(&items);
+    }
+    return false;
+}
+
+/** An adapter was added or removed, or BlueZ started or stopped */
+bool changes_presence(DBusMessage* message) {
+    if (dbus_message_is_signal(message, DBUS_INTERFACE_DBUS, "NameOwnerChanged")) {
+        return true;
+    }
+    return (dbus_message_is_signal(message, OBJECT_MANAGER_INTERFACE, "InterfacesAdded") ||
+            dbus_message_is_signal(message, OBJECT_MANAGER_INTERFACE, "InterfacesRemoved")) &&
+        lists_adapter(message);
+}
+
+// endregion
+
+// region Presence watch
+
+/** Watches the signals that change the presence of the device, so it's probed on a change instead of polled */
+struct PresenceWatch {
+    Mutex mutex {};
+    Device* device = nullptr;
+    bool started = false;
+
+    PresenceWatch() { mutex_construct(&mutex); }
+};
+
+PresenceWatch& presence() {
+    static PresenceWatch* instance = tt::newObject<PresenceWatch>();
+    check(instance != nullptr);
+    return *instance;
+}
+
+void notify_presence() {
+    auto& state = presence();
+    mutex_lock(&state.mutex);
+    if (state.device != nullptr) {
+        device_hotplug_notify(state.device);
+    }
+    mutex_unlock(&state.mutex);
+}
+
+DBusHandlerResult on_presence_signal(DBusConnection*, DBusMessage* message, void*) {
+    if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_SIGNAL && changes_presence(message)) {
+        notify_presence();
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+/** @return the connection with the signal matches, or nullptr when there is no system bus */
+DBusConnection* open_presence_connection() {
+    const PosixDbusLock dbus_lock;
+    dbus_threads_init_default();
+    DBusConnection* connection = open_system_bus();
+    if (connection == nullptr) {
+        return nullptr;
+    }
+    for (const char* rule : PRESENCE_MATCH_RULES) {
+        dbus_bus_add_match(connection, rule, nullptr);
+    }
+    dbus_connection_add_filter(connection, on_presence_signal, nullptr, nullptr);
+    return connection;
+}
+
+void close_presence_connection(DBusConnection* connection) {
+    const PosixDbusLock dbus_lock;
+    dbus_connection_remove_filter(connection, on_presence_signal, nullptr);
+    close_system_bus(connection);
+}
+
+int32_t presence_main(void*) {
+    while (true) {
+        DBusConnection* connection = open_presence_connection();
+        if (connection == nullptr) {
+            delay_millis(PRESENCE_RECONNECT_MS);
+            continue;
+        }
+        int fd = -1;
+        {
+            const PosixDbusLock dbus_lock;
+            if (!dbus_connection_get_unix_fd(connection, &fd)) {
+                fd = -1;
+            }
+        }
+        // Signals that were sent before the matches were added are missed
+        notify_presence();
+        while (fd >= 0) {
+            {
+                const PosixDbusLock dbus_lock;
+                dbus_connection_read_write(connection, 0);
+                while (dbus_connection_dispatch(connection) == DBUS_DISPATCH_DATA_REMAINS) {
+                }
+            }
+            pollfd poll_fd = { .fd = fd, .events = POLLIN, .revents = 0 };
+            if (poll(&poll_fd, 1, -1) < 0 && errno != EINTR) {
+                break;
+            }
+            if ((poll_fd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                LOG_W(TAG, "The connection for presence changes was lost");
+                break;
+            }
+        }
+        close_presence_connection(connection);
+        delay_millis(PRESENCE_RECONNECT_MS);
+    }
+}
+
+/** One device per driver is watched, others are polled */
+error_t watch(Device* device, bool enable) {
+    auto& state = presence();
+    error_t error = ERROR_NONE;
+    mutex_lock(&state.mutex);
+    if (!enable) {
+        if (state.device == device) {
+            state.device = nullptr;
+        }
+    } else if (state.device != nullptr) {
+        error = ERROR_RESOURCE_BUSY;
+    } else if (!state.started) {
+        // Connects on its own task, as connecting blocks. It runs until the system stops.
+        auto* thread = thread_alloc_full(PRESENCE_TASK_NAME, 8192, presence_main, nullptr, -1);
+        if (thread == nullptr) {
+            error = ERROR_OUT_OF_MEMORY;
+        } else {
+            // A task that blocks in a system call keeps the CPU of the simulator, so it gets the priority of the idle
+            // task, which then takes turns with it
+            thread_set_priority(thread, THREAD_PRIORITY_NONE);
+            if (thread_start(thread) != ERROR_NONE) {
+                thread_free(thread);
+                error = ERROR_RESOURCE;
+            } else {
+                state.started = true;
+            }
+        }
+    }
+    if (enable && error == ERROR_NONE) {
+        state.device = device;
+    }
+    mutex_unlock(&state.mutex);
+    return error;
+}
+
+// endregion
+
+
 } // namespace
 
 extern "C" {
@@ -1629,6 +1807,7 @@ Driver bluez_bluetooth_driver = {
     .probe = probe,
     .api = (const void*)&bluez_bluetooth_api,
     .device_type = &BLUETOOTH_TYPE,
+    .watch = watch,
     .internal = nullptr
 };
 

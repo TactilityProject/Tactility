@@ -395,3 +395,151 @@ TEST_CASE("a slow probe() of the hotplug poller doesn't delay software timers") 
     CHECK_EQ(error, ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&slow_driver), ERROR_NONE);
 }
+
+static std::atomic<bool> watch_present { false };
+static std::atomic<int> watch_probe_calls { 0 };
+static std::atomic<int> watch_calls { 0 };
+static std::atomic<int> unwatch_calls { 0 };
+static std::atomic<error_t> watch_result { ERROR_NONE };
+static std::atomic<bool> watch_start_block { false };
+static std::atomic<bool> watch_start_entered { false };
+
+static error_t watch_driver_probe(Device*) {
+    watch_probe_calls++;
+    return watch_present ? ERROR_NONE : ERROR_NOT_FOUND;
+}
+
+static error_t watch_driver_start(Device*) {
+    watch_start_entered = true;
+    while (watch_start_block) {
+        delay_millis(1);
+    }
+    return ERROR_NONE;
+}
+
+static error_t watch_driver_stop(Device*) { return ERROR_NONE; }
+
+static error_t watch_driver_watch(Device*, bool watch) {
+    if (!watch) {
+        unwatch_calls++;
+        return ERROR_NONE;
+    }
+    watch_calls++;
+    return watch_result;
+}
+
+static Driver watch_driver = {
+    .name = "hotplug_test_watch_driver",
+    .compatible = (const char*[]) { "hotplug_test,watch", nullptr },
+    .start_device = watch_driver_start,
+    .stop_device = watch_driver_stop,
+    .probe = watch_driver_probe,
+    .api = nullptr,
+    .device_type = nullptr,
+    .watch = watch_driver_watch,
+    .internal = nullptr,
+};
+
+static bool wait_for_started(Device* device, bool started, int timeout_ms) {
+    for (int waited = 0; device_is_ready(device) != started && waited < timeout_ms; waited++) {
+        delay_millis(1);
+    }
+    return device_is_ready(device) == started;
+}
+
+struct WatchedDevice {
+    Device device {
+        .name = "hotplug_watched_device",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+
+    explicit WatchedDevice(error_t watch_error) {
+        watch_present = false;
+        watch_probe_calls = 0;
+        watch_calls = 0;
+        unwatch_calls = 0;
+        watch_result = watch_error;
+        watch_start_block = false;
+        watch_start_entered = false;
+        check(driver_construct_add(&watch_driver) == ERROR_NONE);
+        check(device_construct_add(&device, "hotplug_test,watch") == ERROR_NONE);
+        device_hotplug_register(&device);
+    }
+
+    ~WatchedDevice() {
+        device_hotplug_unregister(&device);
+        CHECK_EQ(device_stop(&device), ERROR_NONE);
+        CHECK_EQ(device_remove(&device), ERROR_NONE);
+        // A notification that is queued holds a reference
+        error_t error;
+        for (int tries = 0; (error = device_destruct(&device)) == ERROR_RESOURCE_BUSY && tries < 1000; tries++) {
+            delay_millis(1);
+        }
+        CHECK_EQ(error, ERROR_NONE);
+        CHECK_EQ(driver_remove_destruct(&watch_driver), ERROR_NONE);
+    }
+};
+
+TEST_CASE("a watched device isn't polled, and starts and stops on device_hotplug_notify") {
+    WatchedDevice watched(ERROR_NONE);
+    CHECK_EQ(watch_calls.load(), 1);
+
+    watch_present = true;
+    delay_millis(1500);
+    CHECK_EQ(watch_probe_calls.load(), 0);
+    CHECK_FALSE(device_is_ready(&watched.device));
+
+    device_hotplug_notify(&watched.device);
+    CHECK(wait_for_started(&watched.device, true, 500));
+
+    watch_present = false;
+    device_hotplug_notify(&watched.device);
+    CHECK(wait_for_started(&watched.device, false, 500));
+
+    device_hotplug_unregister(&watched.device);
+    CHECK_EQ(unwatch_calls.load(), 1);
+}
+
+TEST_CASE("device_hotplug_poll_once probes a watched device") {
+    WatchedDevice watched(ERROR_NONE);
+    watch_present = true;
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    CHECK(device_is_ready(&watched.device));
+}
+
+TEST_CASE("a device whose watch fails is polled") {
+    WatchedDevice watched(ERROR_NOT_SUPPORTED);
+    watch_present = true;
+    CHECK(wait_for_started(&watched.device, true, 3000));
+    device_hotplug_unregister(&watched.device);
+    CHECK_EQ(unwatch_calls.load(), 0);
+}
+
+TEST_CASE("a notification for a device that is starting is handled by a later poll") {
+    WatchedDevice watched(ERROR_NONE);
+    watch_present = true;
+    watch_start_block = true;
+    // The poll at boot starts the device
+    auto* starter = thread_alloc_full("hotplug_starter", 4096, [](void*) -> int32_t {
+        return device_hotplug_poll_once();
+    }, nullptr, -1);
+    REQUIRE(starter != nullptr);
+    CHECK_EQ(thread_start(starter), ERROR_NONE);
+    while (!watch_start_entered) {
+        delay_millis(1);
+    }
+
+    // The hardware is gone while the device starts
+    watch_present = false;
+    const int probe_calls = watch_probe_calls;
+    device_hotplug_notify(&watched.device);
+    delay_millis(50);
+    CHECK_EQ(watch_probe_calls.load(), probe_calls);
+    watch_start_block = false;
+    CHECK_EQ(thread_join(starter, 1000, 1), ERROR_NONE);
+    thread_free(starter);
+    CHECK(device_is_ready(&watched.device));
+
+    CHECK(wait_for_started(&watched.device, false, 3000));
+}

@@ -578,6 +578,14 @@ void device_hotplug_register(struct Device* device);
 void device_hotplug_unregister(struct Device* device);
 
 /**
+ * Requests a probe of @a device on the kernel worker, for a driver that watches its devices (Driver::watch). The
+ * result takes effect without debouncing. Requests that arrive before the probe ran are combined.
+ * Call it from a task, not from an interrupt handler. Doesn't block.
+ * @param[in] device a device that the driver watches
+ */
+void device_hotplug_notify(struct Device* device);
+
+/**
  * Starts/stops every device_hotplug_register()'d device per its driver's probe() (or
  * unconditionally, once, if probe is NULL), debounced across DEVICE_HOTPLUG_DEBOUNCE_COUNT
  * calls. Never removes/destructs a device.

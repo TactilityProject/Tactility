@@ -75,6 +75,10 @@ struct DeviceInternal {
         bool present = false;
         uint8_t round = 0; // The last poll round that processed this device
         bool registered = false;
+        // The driver reports presence changes with device_hotplug_notify(), so the timer doesn't poll it
+        std::atomic<bool> watched { false };
+        // A probe was requested with device_hotplug_notify() and hasn't run yet
+        std::atomic<bool> notified { false };
     } hotplug;
     // Outstanding device_get() holders. Guarded by `mutex`. Independent of the state -
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
@@ -920,8 +924,10 @@ static uint32_t hotplug_fast_polls_left = HOTPLUG_FAST_POLL_COUNT;
 // Set while a poll is queued on the kernel worker or runs there, so a slow probe() doesn't make polls pile up
 static std::atomic<bool> hotplug_poll_pending { false };
 
+static error_t poll_hotplug_devices(bool include_watched);
+
 static void hotplug_poll_on_worker(void*) {
-    device_hotplug_poll_once();
+    poll_hotplug_devices(false);
     hotplug_poll_pending = false;
 }
 
@@ -948,18 +954,43 @@ void device_hotplug_register(Device* device) {
         // The round wraps around, so a device that was never polled could hold any value, including the next
         // round's. One round behind the current one is never mistaken for already processed.
         hotplug.round = static_cast<uint8_t>(hotplug_round - 1);
+    } else {
+        ledger_unlock();
+        return;
+    }
+    auto* driver = device->internal->driver;
+    ledger_unlock();
+
+    // Runs without the ledger lock: never run driver code under a lock
+    if (driver == nullptr || driver->probe == nullptr || driver->watch == nullptr || driver->watch(device, true) != ERROR_NONE) {
+        return;
+    }
+    ledger_lock();
+    const bool registered = hotplug.registered;
+    if (registered) {
+        hotplug.watched = true;
     }
     ledger_unlock();
+    if (!registered) {
+        driver->watch(device, false);
+    }
 }
 
 void device_hotplug_unregister(Device* device) {
     ledger_lock();
     auto& hotplug = device->internal->hotplug;
-    if (hotplug.registered) {
-        hotplug.registered = false;
-        device->flags &= ~DEVICE_FLAG_HOTPLUG;
+    if (!hotplug.registered) {
+        ledger_unlock();
+        return;
     }
+    hotplug.registered = false;
+    device->flags &= ~DEVICE_FLAG_HOTPLUG;
+    const bool watched = hotplug.watched.exchange(false);
+    auto* driver = device->internal->driver;
     ledger_unlock();
+    if (watched) {
+        driver->watch(device, false);
+    }
 }
 
 /**
@@ -967,11 +998,15 @@ void device_hotplug_unregister(Device* device) {
  * Devices that are added or removed during a poll can't make it skip or repeat a device.
  * @return the device, pinned with device_get(), or nullptr when every device was processed
  */
-static Device* next_hotplug_device(uint8_t round) {
+static Device* next_hotplug_device(uint8_t round, bool include_watched) {
     ledger_lock();
     for (Device* device : ledger.devices) {
         auto& hotplug = device->internal->hotplug;
         if (!hotplug.registered || hotplug.round == round) {
+            continue;
+        }
+        // A watched device is only polled when a notification wasn't handled yet
+        if (!include_watched && hotplug.watched && !hotplug.notified) {
             continue;
         }
         hotplug.round = round;
@@ -986,11 +1021,16 @@ static Device* next_hotplug_device(uint8_t round) {
 }
 
 /**
- * Starts or stops @a device per its driver's probe(), or starts it when it has no probe
+ * Starts or stops @a device per its driver's probe(), or starts it when it has no probe.
+ * The result of a watched device takes effect without debouncing.
  * @return the error of a device without probe() that failed to start
  */
 static error_t poll_hotplug_device(Device* device) {
     auto* internal = device->internal;
+    const bool watched = internal->hotplug.watched;
+    if (watched) {
+        internal->hotplug.notified = false;
+    }
 
     lock_internal(internal);
     auto* driver = internal->driver;
@@ -1012,6 +1052,10 @@ static error_t poll_hotplug_device(Device* device) {
     }
 
     if (!probe) {
+        // The next poll of the timer probes it
+        if (watched) {
+            internal->hotplug.notified = true;
+        }
         return ERROR_NONE;
     }
 
@@ -1021,7 +1065,9 @@ static error_t poll_hotplug_device(Device* device) {
 
     lock_internal(internal);
     bool act = false;
-    if (present == internal->hotplug.present) {
+    if (watched) {
+        act = present != internal->hotplug.present;
+    } else if (present == internal->hotplug.present) {
         internal->hotplug.consecutive = 0;
     } else if (++internal->hotplug.consecutive >= DEVICE_HOTPLUG_DEBOUNCE_COUNT) {
         // hotplug.present isn't committed yet - only once the action below actually
@@ -1032,15 +1078,48 @@ static error_t poll_hotplug_device(Device* device) {
     }
     unlock_internal(internal);
 
-    if (act && (present ? device_start(device) : device_stop(device)) == ERROR_NONE) {
-        lock_internal(internal);
-        internal->hotplug.present = present;
-        unlock_internal(internal);
+    if (act) {
+        if ((present ? device_start(device) : device_stop(device)) == ERROR_NONE) {
+            lock_internal(internal);
+            internal->hotplug.present = present;
+            unlock_internal(internal);
+        } else if (watched) {
+            // Tried again by the next poll of the timer
+            internal->hotplug.notified = true;
+        }
     }
     return ERROR_NONE;
 }
 
+static void notified_on_worker(void* context) {
+    auto* device = static_cast<Device*>(context);
+    ledger_lock();
+    const bool watched = device->internal->hotplug.registered && device->internal->hotplug.watched;
+    ledger_unlock();
+    if (watched) {
+        poll_hotplug_device(device);
+    } else {
+        device->internal->hotplug.notified = false;
+    }
+    device_put(device);
+}
+
+void device_hotplug_notify(Device* device) {
+    auto& hotplug = device->internal->hotplug;
+    if (hotplug.notified.exchange(true)) {
+        return;
+    }
+    // When it can't be queued, the next poll of the timer probes it
+    if (device_get(device) == ERROR_NONE && kernel_worker_queue(notified_on_worker, device) != ERROR_NONE) {
+        device_put(device);
+    }
+}
+
 error_t device_hotplug_poll_once(void) {
+    return poll_hotplug_devices(true);
+}
+
+static error_t poll_hotplug_devices(bool include_watched) {
     ledger_lock();
     const uint8_t round = ++hotplug_round;
     ledger_unlock();
@@ -1048,7 +1127,7 @@ error_t device_hotplug_poll_once(void) {
     // One device at a time, without the ledger lock: starting or stopping a device may add or remove child devices
     error_t first_mandatory_error = ERROR_NONE;
     Device* device;
-    while ((device = next_hotplug_device(round)) != nullptr) {
+    while ((device = next_hotplug_device(round, include_watched)) != nullptr) {
         const error_t error = poll_hotplug_device(device);
         if (error != ERROR_NONE && first_mandatory_error == ERROR_NONE) {
             first_mandatory_error = error;
