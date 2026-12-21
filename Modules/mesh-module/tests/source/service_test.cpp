@@ -957,11 +957,11 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "after busy", &seq), ERROR_NONE);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
 
-        // A frame is tried for at least 4 seconds, and then counts as one failed frame
+        // A frame is tried until the limit of 1 second in short_channel_busy_limit.cpp, and then counts as one failed frame
         reportBusy = true;
         busyCount = 0;
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
-        delay_millis(3000);
+        delay_millis(600);
         CHECK_NE(getDelivery(seq), MESH_DELIVERY_FAILED);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
         CHECK_GT(busyCount, 4);

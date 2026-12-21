@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <mesh/mesh_settings.h>
+#include <mesh/random.h>
 
 #include <service/paths.h>
 
@@ -13,12 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#ifdef ESP_PLATFORM
-#include <esp_random.h>
-#else
-#include <random>
-#endif
 
 constexpr auto* TAG = "mesh_settings";
 constexpr auto* SETTINGS_FILE_NAME = "settings.properties";
@@ -41,12 +36,9 @@ constexpr auto* KEY_TELEMETRY_SHARING = "telemetrySharing";
 constexpr auto* LEGACY_DEFAULT_NODE_NAME = "Tactility";
 
 static uint32_t random_u32() {
-#ifdef ESP_PLATFORM
-    return esp_random();
-#else
-    std::random_device device;
-    return device();
-#endif
+    uint32_t value;
+    mesh_random(&value, sizeof(value));
+    return value;
 }
 
 /**

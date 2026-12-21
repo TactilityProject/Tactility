@@ -22,6 +22,9 @@ void mock_radio_set_tx_delay(struct Device* device, uint32_t delay_ms);
 /** Reports RADIO_TRANSMISSION_STATE_CHANNEL_BUSY for the transmissions of the next @a duration_ms, like a radio that receives a packet */
 void mock_radio_set_busy_for(struct Device* device, uint32_t duration_ms);
 
+/** Sets the SNR in dB that the radio reports for the packets it receives */
+void mock_radio_set_rx_snr(struct Device* device, float snr);
+
 #ifdef __cplusplus
 }
 #endif

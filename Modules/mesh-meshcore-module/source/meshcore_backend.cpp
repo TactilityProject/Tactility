@@ -4,6 +4,7 @@
 #include <mesh_meshcore/meshcore_protocol.h>
 
 #include <mesh/backend.h>
+#include <mesh/random.h>
 
 #include <Mesh.h>
 #include <helpers/AdvertDataHelpers.h>
@@ -384,7 +385,7 @@ public:
 
 class Random final : public mesh::RNG {
 public:
-    void random(uint8_t* destination, size_t size) override { meshcore_random(destination, size); }
+    void random(uint8_t* destination, size_t size) override { mesh_random(destination, size); }
 };
 
 /** The system clock. MeshCore nodes don't set it, as Tactility keeps the time. */
@@ -1620,7 +1621,7 @@ error_t requestTelemetry(void* context, const MeshAddress* node) {
     }
     PendingTelemetry pending {};
     memcpy(pending.publicKey, node->bytes, MESHCORE_PUBLIC_KEY_SIZE);
-    meshcore_random(reinterpret_cast<uint8_t*>(&pending.tag), sizeof(pending.tag));
+    mesh_random(&pending.tag, sizeof(pending.tag));
     const error_t result = backend->node->requestTelemetry(node->bytes, pending.tag);
     if (result != ERROR_NONE) {
         return result;
