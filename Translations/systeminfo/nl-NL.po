@@ -131,3 +131,9 @@ msgstr "Lokale build"
 
 msgid "Branch {}"
 msgstr "Branch {}"
+
+msgid "Failed devices"
+msgstr "Mislukte apparaten"
+
+msgid "Waiting for another device"
+msgstr "Wacht op een ander apparaat"

@@ -7,6 +7,7 @@
 #include <tactility/freertos/task.h>
 
 #include <atomic>
+#include <initializer_list>
 
 /**
  * Keeps the polls of kernel_init() from running, for tests that count polls.
@@ -577,6 +578,7 @@ TEST_CASE("a device without probe() that fails to start isn't ready and is only 
         device_hotplug_register(&device);
         CHECK_NE(device_hotplug_poll_once(), ERROR_NONE);
         CHECK_FALSE(device_is_ready(&device));
+        CHECK_EQ(device_get_start_error(&device), ERROR_RESOURCE);
         calls = failing_driver_start_called;
         CHECK_EQ(calls, 1);
         CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
@@ -597,4 +599,107 @@ TEST_CASE("a device without probe() that fails to start isn't ready and is only 
     CHECK_EQ(device_remove(&device), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&failing_driver), ERROR_NONE);
+}
+
+/** Starts when the device named by its config is ready, or right away without a config */
+static error_t dependent_driver_start(Device* device) {
+    if (device->config == nullptr) {
+        return ERROR_NONE;
+    }
+    Device* dependency = nullptr;
+    if (device_get_by_name(static_cast<const char*>(device->config), &dependency) != ERROR_NONE) {
+        return ERROR_PROBE_DEFER;
+    }
+    const bool ready = device_is_ready(dependency);
+    device_put(dependency);
+    return ready ? ERROR_NONE : ERROR_PROBE_DEFER;
+}
+
+static Driver dependent_driver = {
+    .name = "hotplug_test_dependent_driver",
+    .compatible = (const char*[]) { "hotplug_test,dependent", nullptr },
+    .start_device = dependent_driver_start,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = nullptr,
+    .device_type = nullptr,
+    .internal = nullptr,
+};
+
+/** Two devices of the dependent driver, a and b, with the name of the device that each needs (or nullptr) */
+struct DependentDevices {
+    Device a;
+    Device b;
+
+    DependentDevices(const char* a_needs, const char* b_needs) :
+        a { .name = "hotplug_dependent_a", .config = a_needs, .parent = nullptr },
+        b { .name = "hotplug_dependent_b", .config = b_needs, .parent = nullptr } {
+        check(driver_construct_add(&dependent_driver) == ERROR_NONE);
+        check(device_construct_add(&a, "hotplug_test,dependent") == ERROR_NONE);
+        check(device_construct_add(&b, "hotplug_test,dependent") == ERROR_NONE);
+    }
+
+    ~DependentDevices() {
+        for (auto* device : { &b, &a }) {
+            device_hotplug_unregister(device);
+            CHECK_EQ(device_stop(device), ERROR_NONE);
+            CHECK_EQ(device_remove(device), ERROR_NONE);
+            CHECK_EQ(device_destruct(device), ERROR_NONE);
+        }
+        CHECK_EQ(driver_remove_destruct(&dependent_driver), ERROR_NONE);
+    }
+};
+
+TEST_CASE("a device that is registered before the device it needs starts in the same poll") {
+    const NoTimerPolls no_timer_polls;
+    DependentDevices devices("hotplug_dependent_b", nullptr);
+    device_hotplug_register(&devices.a);
+    device_hotplug_register(&devices.b);
+
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    CHECK(device_is_ready(&devices.a));
+    CHECK(device_is_ready(&devices.b));
+    CHECK_EQ(device_get_start_error(&devices.a), ERROR_NONE);
+}
+
+TEST_CASE("a device whose dependency is missing waits, and doesn't stop the poll") {
+    const NoTimerPolls no_timer_polls;
+    DependentDevices devices("hotplug_missing_device", nullptr);
+    device_hotplug_register(&devices.a);
+    device_hotplug_register(&devices.b);
+
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    CHECK_FALSE(device_is_ready(&devices.a));
+    CHECK_EQ(device_get_start_error(&devices.a), ERROR_PROBE_DEFER);
+    CHECK(device_is_ready(&devices.b));
+}
+
+TEST_CASE("devices that need each other wait, and the poll ends") {
+    const NoTimerPolls no_timer_polls;
+    DependentDevices devices("hotplug_dependent_b", "hotplug_dependent_a");
+    device_hotplug_register(&devices.a);
+    device_hotplug_register(&devices.b);
+
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    CHECK_FALSE(device_is_ready(&devices.a));
+    CHECK_FALSE(device_is_ready(&devices.b));
+    CHECK_EQ(device_get_start_error(&devices.a), ERROR_PROBE_DEFER);
+    CHECK_EQ(device_get_start_error(&devices.b), ERROR_PROBE_DEFER);
+}
+
+TEST_CASE("a waiting device starts after the device it needs was started by others") {
+    DependentDevices devices("hotplug_dependent_b", nullptr);
+    {
+        const NoTimerPolls no_timer_polls;
+        device_hotplug_register(&devices.a);
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+        CHECK_FALSE(device_is_ready(&devices.a));
+    }
+
+    // b isn't registered with the poller
+    CHECK_EQ(device_start(&devices.b), ERROR_NONE);
+    for (int waited = 0; !device_is_ready(&devices.a) && waited < 3000; waited++) {
+        delay_millis(1);
+    }
+    CHECK(device_is_ready(&devices.a));
 }

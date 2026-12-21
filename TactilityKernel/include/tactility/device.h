@@ -346,6 +346,16 @@ struct Device* device_get_parent(struct Device* device);
 bool device_is_ready(const struct Device* device);
 
 /**
+ * The result of the last start of the device's driver.
+ * @param[in] device non-null device pointer
+ * @retval ERROR_NONE the last start succeeded, or the device was never started
+ * @retval ERROR_PROBE_DEFER the device waits for another device to start
+ * @retval ERROR_NOT_FOUND probe() reported that the hardware is absent
+ * @return otherwise the error of start_device
+ */
+error_t device_get_start_error(const struct Device* device);
+
+/**
  * Indicates whether device_stop() is running for the device. It's set before the DEVICE_EVENT_STOPPING
  * listeners are notified, and cleared after the driver stopped.
  *

@@ -850,6 +850,32 @@ void buildTasks(Context* ctx, lv_obj_t* tasks_tab) {
 }
 #endif
 
+/** A device that isn't ready because its start failed or waits for another device. Absent hardware isn't listed. */
+bool isFailedDevice(Device* device) {
+    const error_t error = device_get_start_error(device);
+    return !device_is_ready(device) && error != ERROR_NONE && error != ERROR_NOT_FOUND;
+}
+
+void addFailedDevices(lv_obj_t* about_tab) {
+    size_t count = 0;
+    device_for_each(&count, [](Device* device, void* context) {
+        *static_cast<size_t*>(context) += isFailedDevice(device) ? 1 : 0;
+        return true;
+    });
+    if (count == 0) {
+        return;
+    }
+    auto* card = createInfoCard(about_tab, tr("Failed devices"));
+    device_for_each(card, [](Device* device, void* context) {
+        if (isFailedDevice(device)) {
+            const error_t error = device_get_start_error(device);
+            const char* reason = error == ERROR_PROBE_DEFER ? tr("Waiting for another device") : error_to_string(error);
+            addInfoRow(static_cast<lv_obj_t*>(context), device->name, reason);
+        }
+        return true;
+    });
+}
+
 void buildAbout(Context* ctx, lv_obj_t* about_tab) {
     // The name and version in the middle, then what the device and the software are
     auto* about_header = lv_obj_create(about_tab);
@@ -885,6 +911,8 @@ void buildAbout(Context* ctx, lv_obj_t* about_tab) {
         addInfoRow(device_card, tr("Display"), resolution.c_str());
         device_put(display);
     }
+
+    addFailedDevices(about_tab);
 
     auto* software_card = createInfoCard(about_tab, tr("Software"));
 #ifdef ESP_PLATFORM

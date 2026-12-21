@@ -131,3 +131,9 @@ msgstr "ローカルビルド"
 
 msgid "Branch {}"
 msgstr "ブランチ {}"
+
+msgid "Failed devices"
+msgstr "失敗したデバイス"
+
+msgid "Waiting for another device"
+msgstr "他のデバイスを待機中"

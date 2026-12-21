@@ -131,3 +131,9 @@ msgstr "Lokaler Build"
 
 msgid "Branch {}"
 msgstr "Branch {}"
+
+msgid "Failed devices"
+msgstr "Fehlerhafte Geräte"
+
+msgid "Waiting for another device"
+msgstr "Wartet auf ein anderes Gerät"

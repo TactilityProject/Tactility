@@ -130,6 +130,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_exists_of_type),
     DEFINE_MODULE_SYMBOL(device_get),
     DEFINE_MODULE_SYMBOL(device_hotplug_notify),
+    DEFINE_MODULE_SYMBOL(device_get_start_error),
     DEFINE_MODULE_SYMBOL(device_put),
     DEFINE_MODULE_SYMBOL(device_get_by_name),
     DEFINE_MODULE_SYMBOL(device_get_first_by_type),

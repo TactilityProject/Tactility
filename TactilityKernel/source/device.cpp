@@ -67,6 +67,8 @@ struct DeviceInternal {
     // The poller doesn't probe a device that is starting or stopping.
     std::atomic<bool> probing { false };
     std::atomic<DeviceState> state { DeviceState::Constructed };
+    /** The error of the last start that failed, or ERROR_NONE after a start succeeded */
+    std::atomic<error_t> start_error { ERROR_NONE };
     /** Attached child devices */
     std::vector<Device*> children {};
     // device_hotplug_poll_once() state. `round` and `registered` are guarded by the ledger mutex.
@@ -81,6 +83,8 @@ struct DeviceInternal {
         std::atomic<bool> notified { false };
         // A device without probe() that failed to start isn't tried again until it is registered again
         std::atomic<bool> start_failed { false };
+        // The value of device_start_count when the start was deferred. Tried again once another device started.
+        std::atomic<uint32_t> deferred_at { 0 };
     } hotplug;
     // Outstanding device_get() holders. Guarded by `mutex`. Independent of the state -
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
@@ -360,6 +364,9 @@ static void wait_for_probe(DeviceInternal* internal) {
     }
 }
 
+// Successful starts since boot, so deferred devices are only tried again after another device started
+static std::atomic<uint32_t> device_start_count { 0 };
+
 error_t device_start(Device* device) {
     LOG_I(TAG, "start %s", device->name);
     auto* internal = device->internal;
@@ -398,14 +405,19 @@ error_t device_start(Device* device) {
 
     lock_internal(internal);
     internal->state = (bind_error == ERROR_NONE) ? DeviceState::Started : DeviceState::Added;
+    internal->start_error = bind_error;
     if (bind_error == ERROR_NONE) {
         internal->calls.fetch_and(~CALLS_BLOCKED);
     }
     unlock_internal(internal);
 
     if (bind_error != ERROR_NONE) {
-        return bind_error == ERROR_NOT_FOUND ? ERROR_NOT_FOUND : ERROR_RESOURCE;
+        if (bind_error == ERROR_NOT_FOUND || bind_error == ERROR_PROBE_DEFER) {
+            return bind_error;
+        }
+        return ERROR_RESOURCE;
     }
+    device_start_count++;
 
     device_listener_notify(device, DEVICE_EVENT_STARTED);
 
@@ -664,6 +676,10 @@ Driver* device_get_driver(Device* device) {
 
 bool device_is_ready(const Device* device) {
     return is_started(device->internal->state);
+}
+
+error_t device_get_start_error(const Device* device) {
+    return device->internal->start_error;
 }
 
 bool device_is_stopping(const Device* device) {
@@ -1051,11 +1067,17 @@ static error_t poll_hotplug_device(Device* device) {
     }
 
     if (driver->probe == nullptr) {
-        if (started || internal->hotplug.start_failed) {
+        const uint32_t start_count = device_start_count;
+        if (started || internal->hotplug.start_failed ||
+            (internal->start_error == ERROR_PROBE_DEFER && internal->hotplug.deferred_at == start_count)) {
             return ERROR_NONE;
         }
         const error_t error = device_start(device);
-        if (error != ERROR_NONE) {
+        if (error == ERROR_PROBE_DEFER) {
+            internal->hotplug.deferred_at = start_count;
+            LOG_D(TAG, "%s waits for another device", device->name);
+        } else if (error != ERROR_NONE && error != ERROR_RESOURCE_BUSY && error != ERROR_INVALID_STATE) {
+            // Busy or invalid means another task starts it, or it can't start yet
             internal->hotplug.start_failed = true;
             LOG_E(TAG, "%s failed to start: %s", device->name, error_to_string(error));
         }
@@ -1130,22 +1152,38 @@ error_t device_hotplug_poll_once(void) {
     return poll_hotplug_devices(true);
 }
 
+static error_t poll_hotplug_round(bool include_watched);
+
+// Deferred devices are tried again in another round as long as devices start, so a wrong order doesn't delay them
 static error_t poll_hotplug_devices(bool include_watched) {
+    error_t error;
+    uint32_t start_count;
+    do {
+        start_count = device_start_count;
+        error = poll_hotplug_round(include_watched);
+    } while (error == ERROR_PROBE_DEFER && device_start_count != start_count);
+    return error == ERROR_PROBE_DEFER ? ERROR_NONE : error;
+}
+
+static error_t poll_hotplug_round(bool include_watched) {
     ledger_lock();
     const uint8_t round = ++hotplug_round;
     ledger_unlock();
 
     // One device at a time, without the ledger lock: starting or stopping a device may add or remove child devices
     error_t first_start_error = ERROR_NONE;
+    bool deferred = false;
     Device* device;
     while ((device = next_hotplug_device(round, include_watched)) != nullptr) {
         const error_t error = poll_hotplug_device(device);
-        if (error != ERROR_NONE && first_start_error == ERROR_NONE) {
+        if (error == ERROR_PROBE_DEFER) {
+            deferred = true;
+        } else if (error != ERROR_NONE && first_start_error == ERROR_NONE) {
             first_start_error = error;
         }
         device_put(device);
     }
-    return first_start_error;
+    return deferred ? ERROR_PROBE_DEFER : first_start_error;
 }
 
 void device_hotplug_start_polling(void) {
