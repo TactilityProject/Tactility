@@ -88,7 +88,7 @@ TEST_CASE("location service lists the descriptions of its subscribers") {
     REQUIRE(location_subscribe_with_precision(&second, &group, "A description that is too long to fit", LOCATION_PRECISION_PRECISE) == ERROR_NONE);
 
     std::vector<std::string> descriptions;
-    location_for_each_subscriber(&descriptions, [](const char* description, LocationPrecision, void* context) {
+    location_for_each_subscriber_with_precision(&descriptions, [](const char* description, LocationPrecision, void* context) {
         static_cast<std::vector<std::string>*>(context)->push_back(description);
     });
     // The most recent subscription is first
@@ -103,14 +103,14 @@ TEST_CASE("location service lists the descriptions of its subscribers") {
     LocationSubscription accented {};
     REQUIRE(location_subscribe_with_precision(&accented, &group, "aaaaaaaaaaaaaaaaaaaaaaa\xC3\xA9", LOCATION_PRECISION_PRECISE) == ERROR_NONE);
     descriptions.clear();
-    location_for_each_subscriber(&descriptions, [](const char* description, LocationPrecision, void* context) {
+    location_for_each_subscriber_with_precision(&descriptions, [](const char* description, LocationPrecision, void* context) {
         static_cast<std::vector<std::string>*>(context)->push_back(description);
     });
     REQUIRE(descriptions.size() == 2);
     CHECK(descriptions[0] == "aaaaaaaaaaaaaaaaaaaaaaa");
     CHECK(location_unsubscribe(&accented) == ERROR_NONE);
     descriptions.clear();
-    location_for_each_subscriber(&descriptions, [](const char* description, LocationPrecision, void* context) {
+    location_for_each_subscriber_with_precision(&descriptions, [](const char* description, LocationPrecision, void* context) {
         static_cast<std::vector<std::string>*>(context)->push_back(description);
     });
     REQUIRE(descriptions.size() == 1);
@@ -353,7 +353,7 @@ TEST_CASE("approximate subscriptions get approximate fixes") {
     REQUIRE(waitUntil([] { return fakeHost != nullptr; }));
 
     std::vector<LocationPrecision> precisions;
-    location_for_each_subscriber(&precisions, [](const char*, LocationPrecision precision, void* context) {
+    location_for_each_subscriber_with_precision(&precisions, [](const char*, LocationPrecision precision, void* context) {
         static_cast<std::vector<LocationPrecision>*>(context)->push_back(precision);
     });
     REQUIRE(precisions.size() == 2);
@@ -362,10 +362,12 @@ TEST_CASE("approximate subscriptions get approximate fixes") {
 
     Location reported = makeLocation(51.054321, 3.721234);
     reported.altitude = 12.0f;
-    location_host_report(fakeHost, &reported);
-
     Location location;
-    REQUIRE(location_subscription_get(&precise, &location) == ERROR_NONE);
+    // The provider only accepts fixes once the service marked it as running
+    REQUIRE(waitUntil([&] {
+        location_host_report(fakeHost, &reported);
+        return location_subscription_get(&precise, &location) == ERROR_NONE;
+    }));
     CHECK(location.latitude == doctest::Approx(51.054321));
     CHECK(location.altitude == doctest::Approx(12.0));
     REQUIRE(location_subscription_get(&approximate, &location) == ERROR_NONE);

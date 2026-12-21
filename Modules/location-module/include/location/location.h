@@ -100,7 +100,7 @@ error_t location_get(struct Location* location);
 
 /**
  * Caller-owned subscription: the service signals @a bit on the event group whenever a new current fix is reported.
- * Read the fix with location_get().
+ * Read the fix with location_subscription_get().
  * @warning Fields other than `bit` are for internal use only.
  */
 struct LocationSubscription {
@@ -152,7 +152,14 @@ error_t location_unsubscribe(struct LocationSubscription* sub);
  * Calls @a callback for each subscription, in subscription order, with the precision that the subscription asked for.
  * The service lock is held during the callback, so it must only copy the description and precision.
  */
-void location_for_each_subscriber(void* context, void (*callback)(const char* description, enum LocationPrecision precision, void* context));
+void location_for_each_subscriber_with_precision(void* context, void (*callback)(const char* description, enum LocationPrecision precision, void* context));
+
+/**
+ * Same as location_for_each_subscriber_with_precision(), without the precision.
+ * @deprecated Use location_for_each_subscriber_with_precision()
+ */
+__attribute__((deprecated("Use location_for_each_subscriber_with_precision()")))
+void location_for_each_subscriber(void* context, void (*callback)(const char* description, void* context));
 
 /** @return true when location services are enabled and there is at least one subscription */
 bool location_is_in_use(void);

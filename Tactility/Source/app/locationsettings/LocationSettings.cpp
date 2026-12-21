@@ -63,7 +63,7 @@ constexpr PrecisionOption PRECISION_OPTIONS[] = {
 constexpr uint32_t SUBSCRIBERS_REFRESH_MS = 1000;
 
 struct Subscriber {
-    tt::std::string description;
+    ::std::string description;
     LocationPrecision precision;
 
     bool operator==(const Subscriber&) const = default;
@@ -127,8 +127,8 @@ std::string getStatusText(const Context* ctx) {
 
 void readSubscribers(Context* ctx) {
     ctx->subscribers.clear();
-    location_for_each_subscriber(&ctx->subscribers, [](const char* description, LocationPrecision precision, void* context) {
-        static_cast<tt::std::vector<Subscriber>*>(context)->push_back({ description, precision });
+    location_for_each_subscriber_with_precision(&ctx->subscribers, [](const char* description, LocationPrecision precision, void* context) {
+        static_cast<::std::vector<Subscriber>*>(context)->push_back({ description, precision });
     });
 }
 

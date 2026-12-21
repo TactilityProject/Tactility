@@ -581,10 +581,18 @@ error_t location_unsubscribe(LocationSubscription* sub) {
     return result;
 }
 
-void location_for_each_subscriber(void* context, void (*callback)(const char* description, LocationPrecision precision, void* context)) {
+void location_for_each_subscriber_with_precision(void* context, void (*callback)(const char* description, LocationPrecision precision, void* context)) {
     mutex_lock(&mutex.handle);
     for (auto* sub = subscriptions; sub != nullptr; sub = sub->internal.next) {
         callback(sub->internal.description, static_cast<LocationPrecision>(sub->internal.precision), context);
+    }
+    mutex_unlock(&mutex.handle);
+}
+
+void location_for_each_subscriber(void* context, void (*callback)(const char* description, void* context)) {
+    mutex_lock(&mutex.handle);
+    for (auto* sub = subscriptions; sub != nullptr; sub = sub->internal.next) {
+        callback(sub->internal.description, context);
     }
     mutex_unlock(&mutex.handle);
 }
