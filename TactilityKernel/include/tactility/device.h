@@ -562,7 +562,8 @@ error_t device_get_first_by_compatible(const char* compatible, struct Device** o
 
 /**
  * Registers @a device with the hotplug poller (see device_hotplug_poll_once()): started once
- * probe() (or immediately if NULL) reports present, stopped when it reports absent. Sets
+ * probe() (or immediately if NULL) reports present, stopped when it reports absent. A device without probe() that
+ * fails to start is logged, stays not ready and isn't tried again until it is registered again. Sets
  * DEVICE_FLAG_HOTPLUG on @a device if its driver has a `probe`. A device never registered here
  * is never touched by the poller. No-op if already registered. Safe to call concurrently with
  * device_hotplug_poll_once() and with device_hotplug_unregister().
@@ -590,7 +591,7 @@ void device_hotplug_notify(struct Device* device);
  * unconditionally, once, if probe is NULL), debounced across DEVICE_HOTPLUG_DEBOUNCE_COUNT
  * calls. Never removes/destructs a device.
  * @retval ERROR_NONE on success
- * @retval (other) a mandatory (probe == NULL) device failed to start
+ * @retval (other) the error of the first device without probe() that failed to start
  */
 error_t device_hotplug_poll_once(void);
 

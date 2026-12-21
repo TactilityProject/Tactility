@@ -543,3 +543,58 @@ TEST_CASE("a notification for a device that is starting is handled by a later po
 
     CHECK(wait_for_started(&watched.device, false, 3000));
 }
+
+static std::atomic<int> failing_driver_start_called { 0 };
+
+static error_t failing_driver_start(Device*) {
+    failing_driver_start_called++;
+    return ERROR_RESOURCE;
+}
+
+static Driver failing_driver = {
+    .name = "hotplug_test_failing_driver",
+    .compatible = (const char*[]) { "hotplug_test,failing", nullptr },
+    .start_device = failing_driver_start,
+    .stop_device = nullptr,
+    .probe = nullptr,
+    .api = nullptr,
+    .device_type = nullptr,
+    .internal = nullptr,
+};
+
+TEST_CASE("a device without probe() that fails to start isn't ready and is only tried again after it is registered again") {
+    static Device device {
+        .name = "hotplug_failing_device",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+    failing_driver_start_called = 0;
+    CHECK_EQ(driver_construct_add(&failing_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&device, "hotplug_test,failing"), ERROR_NONE);
+    int calls;
+    {
+        const NoTimerPolls no_timer_polls;
+        device_hotplug_register(&device);
+        CHECK_NE(device_hotplug_poll_once(), ERROR_NONE);
+        CHECK_FALSE(device_is_ready(&device));
+        calls = failing_driver_start_called;
+        CHECK_EQ(calls, 1);
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+    }
+    // Covers the polls of the timer too
+    delay_millis(1100);
+    CHECK_EQ(failing_driver_start_called.load(), calls);
+
+    {
+        const NoTimerPolls no_timer_polls;
+        device_hotplug_unregister(&device);
+        device_hotplug_register(&device);
+        CHECK_NE(device_hotplug_poll_once(), ERROR_NONE);
+        CHECK_EQ(failing_driver_start_called.load(), calls + 1);
+    }
+
+    device_hotplug_unregister(&device);
+    CHECK_EQ(device_remove(&device), ERROR_NONE);
+    CHECK_EQ(device_destruct(&device), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&failing_driver), ERROR_NONE);
+}

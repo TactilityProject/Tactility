@@ -79,6 +79,8 @@ struct DeviceInternal {
         std::atomic<bool> watched { false };
         // A probe was requested with device_hotplug_notify() and hasn't run yet
         std::atomic<bool> notified { false };
+        // A device without probe() that failed to start isn't tried again until it is registered again
+        std::atomic<bool> start_failed { false };
     } hotplug;
     // Outstanding device_get() holders. Guarded by `mutex`. Independent of the state -
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
@@ -951,6 +953,7 @@ void device_hotplug_register(Device* device) {
             device->flags |= DEVICE_FLAG_HOTPLUG;
         }
         hotplug.registered = true;
+        hotplug.start_failed = false;
         // The round wraps around, so a device that was never polled could hold any value, including the next
         // round's. One round behind the current one is never mistaken for already processed.
         hotplug.round = static_cast<uint8_t>(hotplug_round - 1);
@@ -1048,7 +1051,15 @@ static error_t poll_hotplug_device(Device* device) {
     }
 
     if (driver->probe == nullptr) {
-        return started ? ERROR_NONE : device_start(device);
+        if (started || internal->hotplug.start_failed) {
+            return ERROR_NONE;
+        }
+        const error_t error = device_start(device);
+        if (error != ERROR_NONE) {
+            internal->hotplug.start_failed = true;
+            LOG_E(TAG, "%s failed to start: %s", device->name, error_to_string(error));
+        }
+        return error;
     }
 
     if (!probe) {
@@ -1125,16 +1136,16 @@ static error_t poll_hotplug_devices(bool include_watched) {
     ledger_unlock();
 
     // One device at a time, without the ledger lock: starting or stopping a device may add or remove child devices
-    error_t first_mandatory_error = ERROR_NONE;
+    error_t first_start_error = ERROR_NONE;
     Device* device;
     while ((device = next_hotplug_device(round, include_watched)) != nullptr) {
         const error_t error = poll_hotplug_device(device);
-        if (error != ERROR_NONE && first_mandatory_error == ERROR_NONE) {
-            first_mandatory_error = error;
+        if (error != ERROR_NONE && first_start_error == ERROR_NONE) {
+            first_start_error = error;
         }
         device_put(device);
     }
-    return first_mandatory_error;
+    return first_start_error;
 }
 
 void device_hotplug_start_polling(void) {
