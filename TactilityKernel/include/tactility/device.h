@@ -586,7 +586,10 @@ void device_hotplug_unregister(struct Device* device);
  */
 error_t device_hotplug_poll_once(void);
 
-/** Starts a timer that calls device_hotplug_poll_once() every 100 ms for the first 2 seconds, then every second. */
+/**
+ * Starts a timer that runs device_hotplug_poll_once() on the kernel worker every 100 ms for the first 2 seconds, then
+ * every second. A tick is skipped while the previous poll is still queued or runs.
+ */
 void device_hotplug_start_polling(void);
 
 #ifdef __cplusplus

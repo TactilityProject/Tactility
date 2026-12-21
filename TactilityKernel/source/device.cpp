@@ -15,6 +15,7 @@
 #include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/timer.h>
+#include <tactility/kernel_worker.h>
 #include <tactility/delay.h>
 #include <tactility/time.h>
 
@@ -916,8 +917,19 @@ constexpr uint32_t HOTPLUG_INTERVAL_MS = 1000;
 /** Only the timer task touches it */
 static uint32_t hotplug_fast_polls_left = HOTPLUG_FAST_POLL_COUNT;
 
-static void hotplug_timer_callback(void*) {
+// Set while a poll is queued on the kernel worker or runs there, so a slow probe() doesn't make polls pile up
+static std::atomic<bool> hotplug_poll_pending { false };
+
+static void hotplug_poll_on_worker(void*) {
     device_hotplug_poll_once();
+    hotplug_poll_pending = false;
+}
+
+// probe(), start_device and stop_device run on the kernel worker, so a slow driver doesn't delay the other timers
+static void hotplug_timer_callback(void*) {
+    if (!hotplug_poll_pending.exchange(true) && kernel_worker_queue(hotplug_poll_on_worker, nullptr) != ERROR_NONE) {
+        hotplug_poll_pending = false;
+    }
     if (hotplug_fast_polls_left > 0 && --hotplug_fast_polls_left == 0 &&
         timer_set_interval_from_callback(hotplug_timer, pdMS_TO_TICKS(HOTPLUG_INTERVAL_MS)) != ERROR_NONE) {
         // The command queue was full, so it's tried again on the next poll

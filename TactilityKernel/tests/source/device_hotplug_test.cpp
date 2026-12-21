@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include <tactility/concurrent/thread.h>
+#include <tactility/concurrent/timer.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -8,7 +9,7 @@
 #include <atomic>
 
 /**
- * Keeps the polling timer of kernel_init() from running, for tests that count polls.
+ * Keeps the polls of kernel_init() from running, for tests that count polls.
  * The test must not block while this exists.
  */
 class NoTimerPolls {
@@ -325,4 +326,72 @@ TEST_CASE("device_hotplug_poll_once probes every registered device once per poll
     CHECK_EQ(device_remove(&first), ERROR_NONE);
     CHECK_EQ(device_destruct(&first), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&counting_driver), ERROR_NONE);
+}
+
+static std::atomic<bool> slow_probe_block { false };
+static std::atomic<bool> slow_probe_entered { false };
+static std::atomic<bool> slow_probe_done { false };
+
+static error_t slow_driver_probe(Device*) {
+    if (slow_probe_block.exchange(false)) {
+        slow_probe_entered = true;
+        delay_millis(1500);
+        slow_probe_done = true;
+    }
+    return ERROR_NOT_FOUND;
+}
+
+static Driver slow_driver = {
+    .name = "hotplug_test_slow_driver",
+    .compatible = (const char*[]) { "hotplug_test,slow", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .probe = slow_driver_probe,
+    .api = nullptr,
+    .device_type = nullptr,
+    .internal = nullptr,
+};
+
+TEST_CASE("a slow probe() of the hotplug poller doesn't delay software timers") {
+    static Device device {
+        .name = "hotplug_slow_probe_device",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+    CHECK_EQ(driver_construct_add(&slow_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&device, "hotplug_test,slow"), ERROR_NONE);
+    slow_probe_entered = false;
+    slow_probe_done = false;
+    slow_probe_block = true;
+    device_hotplug_register(&device);
+
+    // The polls of kernel_init() run at least every second
+    for (int waited = 0; !slow_probe_entered && waited < 3000; waited++) {
+        delay_millis(1);
+    }
+    REQUIRE(slow_probe_entered);
+
+    static std::atomic<int> ticks { 0 };
+    ticks = 0;
+    Timer* timer = timer_alloc(TIMER_TYPE_PERIODIC, pdMS_TO_TICKS(10), [](void*) { ticks++; }, nullptr);
+    REQUIRE(timer != nullptr);
+    CHECK_EQ(timer_start(timer), ERROR_NONE);
+    delay_millis(500);
+    CHECK_EQ(timer_stop(timer), ERROR_NONE);
+    timer_free(timer);
+    // About 50 while probe() still blocks
+    CHECK_GE(ticks.load(), 40);
+
+    device_hotplug_unregister(&device);
+    while (!slow_probe_done) {
+        delay_millis(1);
+    }
+    CHECK_EQ(device_remove(&device), ERROR_NONE);
+    // The poll releases its reference after probe() returned
+    error_t error;
+    for (int tries = 0; (error = device_destruct(&device)) == ERROR_RESOURCE_BUSY && tries < 1000; tries++) {
+        delay_millis(1);
+    }
+    CHECK_EQ(error, ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&slow_driver), ERROR_NONE);
 }
