@@ -141,6 +141,7 @@ error_t device_remove(struct Device* device);
  * Attach the driver.
  *
  * @warning must call device_construct() and device_add() first
+ * Runs on the caller's task, also on the kernel worker (<tactility/kernel_worker.h>).
  * The driver's start_device callback runs without the device's lock, so it can add and start child devices.
  * Calling device_start() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
  *
@@ -156,6 +157,7 @@ error_t device_start(struct Device* device);
 /**
  * Detach the driver.
  *
+ * Runs on the caller's task, also on the kernel worker (<tactility/kernel_worker.h>).
  * The driver's stop_device callback runs without the device's lock, so it can stop and remove child devices.
  * Calling device_stop() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
  * It first waits up to a second for calls into the driver that are in progress. New calls fail with ERROR_INVALID_STATE.

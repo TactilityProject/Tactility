@@ -85,6 +85,16 @@ error_t file_ops_queue(file_ops_work_fn_t work, void* context, struct FileOpsSub
 bool file_ops_is_worker(void);
 
 /**
+ * Runs work on the file operations task and waits until it has completed. Runs it directly when the caller is the
+ * file operations task.
+ * @param[in] work the function to run
+ * @param[in] context passed to @a work
+ * @retval ERROR_NONE the work has run
+ * @return otherwise the error of file_ops_subscribe() or file_ops_queue(), and the work hasn't run
+ */
+error_t file_ops_run(file_ops_work_fn_t work, void* context);
+
+/**
  * Non-blocking: consumes one completion of work that was queued with @a sub.
  * @retval ERROR_NONE a completion was consumed
  * @retval ERROR_TIMEOUT no queued work has completed

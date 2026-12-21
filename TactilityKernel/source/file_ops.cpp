@@ -275,6 +275,26 @@ bool file_ops_is_worker(void) {
     return current != nullptr && state().workerTask.load() == current;
 }
 
+error_t file_ops_run(file_ops_work_fn_t work, void* context) {
+    if (file_ops_is_worker()) {
+        work(context);
+        return ERROR_NONE;
+    }
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    error_t error = file_ops_subscribe(&subscription, &group);
+    if (error == ERROR_NONE) {
+        error = file_ops_queue(work, context, &subscription);
+        if (error == ERROR_NONE) {
+            file_ops_await(&subscription, portMAX_DELAY);
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    return error;
+}
+
 error_t file_ops_await(FileOpsSubscription* sub, TickType_t timeout) {
     if (file_ops_poll(sub) == ERROR_NONE) {
         return ERROR_NONE;

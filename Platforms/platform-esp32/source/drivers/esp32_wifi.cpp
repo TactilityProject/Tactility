@@ -18,6 +18,7 @@
 #include <tactility/drivers/esp32_wifi_radio.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/error_esp32.h>
+#include <tactility/file_ops.h>
 #include <tactility/log.h>
 #include <tactility/time.h>
 
@@ -936,7 +937,11 @@ error_t stop_device(Device* device) {
     api_access_point_stop(device);
 
     if (ctx->radioState == WIFI_RADIO_STATE_ON) {
-        bring_down_wifi(ctx);
+        // Stopping the radio accesses NVS in the internal flash, which the caller's task can't do when its stack is in external RAM
+        if (file_ops_run([](void* context) { bring_down_wifi(static_cast<Esp32WifiCtx*>(context)); }, ctx) != ERROR_NONE) {
+            LOG_E(TAG, "Can't stop the radio on the file operations task");
+            bring_down_wifi(ctx);
+        }
     }
 
     // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still

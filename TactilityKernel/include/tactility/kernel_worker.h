@@ -15,6 +15,9 @@ extern "C" {
  * The task has its stack in external RAM, so the function must not access the internal flash (NVS, preferences,
  * partitions or file systems on it). Hand that work to file_ops (<tactility/file_ops.h>).
  * The context must stay valid until the function has run.
+ * device_start() and device_stop() run on the caller's task, so a driver callback that the function causes can start
+ * and stop child devices directly. The function must not wait for work that it queues on the worker, as that work only
+ * runs after it returns.
  */
 typedef void (*kernel_worker_fn_t)(void* context);
 

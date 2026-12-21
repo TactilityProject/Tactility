@@ -756,6 +756,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(file_ops_tag),
     DEFINE_MODULE_SYMBOL(file_ops_unsubscribe),
     DEFINE_MODULE_SYMBOL(file_ops_queue),
+    DEFINE_MODULE_SYMBOL(file_ops_run),
     DEFINE_MODULE_SYMBOL(file_ops_poll),
     DEFINE_MODULE_SYMBOL(file_ops_await),
     // kernel_worker
