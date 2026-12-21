@@ -134,6 +134,24 @@ TEST_CASE("module loader keeps a module that is in use loaded") {
     path_loader().unload(holder);
 }
 
+// app_ids of the copy is only valid during the visit
+static AppPackage find_registered_package(const char* package_id) {
+    struct Search {
+        const char* package_id;
+        AppPackage out;
+        bool found;
+    } search { package_id, {}, false };
+    app_manager_for_each_package([](const AppPackage* package, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (strcmp(package->package.id, search->package_id) == 0) {
+            search->out = *package;
+            search->found = true;
+        }
+    }, &search);
+    REQUIRE(search.found);
+    return search.out;
+}
+
 static int count_failures(const char* package_id) {
     struct Search {
         const char* package_id;
@@ -249,13 +267,8 @@ TEST_CASE("a scanned package with a module that doesn't load can be uninstalled"
     REQUIRE_EQ(app_manager_install_path_add(root), ERROR_NONE);
     app_manager_install_path_scan();
 
-    bool is_compatible = false;
-    app_manager_for_each_package([](const AppPackage* package, void* context) {
-        if (strcmp(package->package.id, "test.module.broken") == 0) {
-            *static_cast<bool*>(context) = package->compatible;
-        }
-    }, &is_compatible);
-    CHECK(is_compatible);
+    CHECK(find_registered_package("test.module.broken").compatible);
+    CHECK(find_registered_package("test.module.broken").modules_failed);
     CHECK_EQ(count_failures("test.module.broken"), 1);
 
     // The app needs the module
@@ -374,6 +387,7 @@ TEST_CASE("a scan loads the modules of a package only when it is built for this 
         CAPTURE(id);
         PackageSummary package;
         CHECK_EQ(app_manager_find_package(id, &package), ERROR_NONE);
+        CHECK(find_registered_package(id).modules_failed);
         AppStartContext context;
         REQUIRE_EQ(app_start_context_from_id((std::string(id) + ".app").c_str(), &context), ERROR_NONE);
         AppInstanceId instance_id = 0;
@@ -384,6 +398,7 @@ TEST_CASE("a scan loads the modules of a package only when it is built for this 
     add_package("test.module.sdk.current", "target.sdk=" TT_VERSION "\n");
     app_manager_install_path_scan();
     CHECK_EQ(g_starts, starts_before + 1);
+    CHECK_FALSE(find_registered_package("test.module.sdk.current").modules_failed);
     CHECK_EQ(app_uninstall("test.module.sdk.current"), ERROR_NONE);
     std::filesystem::remove_all(root);
 }

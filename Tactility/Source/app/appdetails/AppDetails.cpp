@@ -64,7 +64,7 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out) {
         if (search->found) return;
         if (package->app_id_count == 0 && search->appId == package->package.id) {
             search->found = true;
-            search->out = { package->package.id, {} };
+            search->out = { package->package.id, {}, package->modules_failed };
             return;
         }
         for (size_t i = 0; i < package->app_id_count; i++) {
@@ -72,6 +72,7 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out) {
                 search->found = true;
                 search->out.id = package->package.id;
                 search->out.appIds.assign(package->app_ids, package->app_ids + package->app_id_count);
+                search->out.modulesFailed = package->modules_failed;
                 return;
             }
         }
@@ -225,6 +226,27 @@ bool isRequirementMet(const PackageManifest& package, int keep) {
     return text;
 }
 
+/** Why the modules of a package weren't loaded */
+::std::string getModulesFailedReason(const ::std::string& packageId, const PackageManifest& package) {
+    if (package.target_sdk[0] == '\0') {
+        return tr("Not loaded: built for an unknown SDK version");
+    }
+    if (!app_package_manifest_is_sdk_compatible(package.target_sdk)) {
+        return tr("Not loaded: built for another SDK version");
+    }
+    struct Search {
+        const ::std::string& packageId;
+        ::std::string reason;
+    } search { packageId, {} };
+    app_module_for_each_failure([](const AppModuleFailure* failure, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (search->reason.empty() && search->packageId == failure->package_id) {
+            search->reason = i18n::format(tr("{} failed to load: {}"), { failure->binary, error_to_string(failure->error) });
+        }
+    }, &search);
+    return search.reason.empty() ? tr("Not loaded") : search.reason;
+}
+
 void addPackageDetails(State& state, const char* installPath) {
     const ::std::string manifestPath = ::std::string(installPath) + "/manifest.properties";
     auto* package = newObject<PackageManifest>();
@@ -249,6 +271,9 @@ void addPackageDetails(State& state, const char* installPath) {
     }
     if (package->requires_ram > 0) {
         state.compatibility.push_back({ tr("Memory"), i18n::format(tr("{} MB or more"), { ::std::to_string(package->requires_ram) }), !isRequirementMet(*package, 3) });
+    }
+    if (state.package.modulesFailed) {
+        state.compatibility.push_back({ tr("Modules"), getModulesFailedReason(state.package.id, *package), true });
     }
 
     state.about.push_back({ tr("Version code"), ::std::to_string(package->version_code), false });
@@ -488,7 +513,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_column(actions, spacing, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(actions, spacing, LV_STATE_DEFAULT);
 
-    if (hasApps(state) && (state.compatible || state.needsUpdate)) {
+    if (hasApps(state) && (state.compatible || state.needsUpdate) && !state.package.modulesFailed) {
         auto* open = lvgl_icon_button_create_variant(actions, LVGL_ICON_BUTTON_FILLED);
         lv_obj_add_event_cb(open, onOpenPressed, LV_EVENT_SHORT_CLICKED, ctx);
         lv_label_set_text(lv_label_create(open), tr("Open"));
@@ -511,9 +536,14 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
     lvgl_grid_navigation_add(actions);
 
+    const char* warningText = nullptr;
     if (!state.compatible) {
-        const char* text = state.needsUpdate ? tr("This app needs an update to work with this firmware. Update it in App Hub.") : tr("Not compatible with this device");
-        auto* warning = createLabel(content, text, FONT_SIZE_DEFAULT);
+        warningText = state.needsUpdate ? tr("This app needs an update to work with this firmware. Update it in App Hub.") : tr("Not compatible with this device");
+    } else if (state.package.modulesFailed) {
+        warningText = tr("The modules of this app weren't loaded, so it can't start.");
+    }
+    if (warningText != nullptr) {
+        auto* warning = createLabel(content, warningText, FONT_SIZE_DEFAULT);
         lv_obj_set_width(warning, LV_PCT(100));
         lv_label_set_long_mode(warning, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(warning, lv_palette_main(LV_PALETTE_RED), LV_STATE_DEFAULT);

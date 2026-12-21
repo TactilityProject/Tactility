@@ -121,6 +121,8 @@ struct AppPackage {
     const char* const* app_ids;
     /** Compatible apart from target_sdk when the package was registered: its apps can be started. */
     bool runnable;
+    /** The modules of the package weren't loaded, so its apps can't start. See app_module_for_each_failure() for the reason. */
+    bool modules_failed;
 };
 
 typedef void (*AppPackageVisitorFn)(const struct AppPackage* pkg, void* context);

@@ -292,7 +292,7 @@ void app_manager_for_each_package(AppPackageVisitorFn visitor, void* context) {
         for (const auto& app_id : record.app_ids) {
             app_id_ptrs.push_back(app_id.c_str());
         }
-        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data(), .runnable = record.runnable };
+        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data(), .runnable = record.runnable, .modules_failed = record.modules_failed };
         visitor(&pkg, context);
     }
     mutex_unlock(&ledger.mutex);
