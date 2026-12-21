@@ -124,6 +124,7 @@ error_t device_destruct(Device* device) {
 
     device->internal = nullptr;
     recursive_mutex_unlock(&internal->mutex);
+    recursive_mutex_destruct(&internal->mutex);
     recursive_mutex_destruct(&internal->callback_mutex);
     delete internal;
 

@@ -110,28 +110,29 @@ error_t device_remove(struct Device* device);
  * Attach the driver.
  *
  * @warning must call device_construct() and device_add() first
- * @warning the driver's start_device callback must not call device_lock()/device_get()/
- *          device_start()/device_stop() on this same device - device_start() holds this
- *          device's lock for its entire body, so doing so would deadlock.
+ * The driver's start_device callback runs without the device's lock, so it can add and start child devices.
+ * Calling device_start() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
+ *
  * @param[in,out] device non-null device pointer
- * @retval ERROR_INVALID_STATE if the device is already started or not added
+ * @retval ERROR_INVALID_STATE if the device is not added or has no driver
+ * @retval ERROR_RESOURCE_BUSY if the device is already being started
  * @retval ERROR_NOT_FOUND probe() reported the device isn't present
  * @retval ERROR_RESOURCE when driver binding fails
- * @retval ERROR_NONE on success
+ * @retval ERROR_NONE on success, or if the device was already started
  */
 error_t device_start(struct Device* device);
 
 /**
  * Detach the driver.
  *
- * @warning the driver's stop_device callback must not call device_lock()/device_get()/
- *          device_start()/device_stop() on this same device - device_stop() holds this
- *          device's lock for its entire body, so doing so would deadlock.
+ * The driver's stop_device callback runs without the device's lock, so it can stop and remove child devices.
+ * Calling device_stop() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
+ *
  * @param[in,out] device non-null device pointer
  * @retval ERROR_INVALID_STATE if the device is not added
- * @retval ERROR_RESOURCE_BUSY if the device is being stopped by another task
+ * @retval ERROR_RESOURCE_BUSY if the device is already being stopped
  * @retval ERROR_RESOURCE when driver unbinding fails
- * @retval ERROR_NONE on success
+ * @retval ERROR_NONE on success, or if the device wasn't started
  */
 error_t device_stop(struct Device* device);
 
@@ -356,7 +357,6 @@ bool device_exists_of_type(const struct DeviceType* type) ;
  * @param[in] name non-null device name to look up
  * @param[out] out_device receives the found device on success; untouched on failure
  * @retval ERROR_NOT_FOUND if no device with that name exists
- * @retval ERROR_INVALID_STATE if found but not started (no reference taken)
  * @retval ERROR_NONE on success; caller must call device_put(*out_device) exactly once
  */
 error_t device_get_by_name(const char* name, struct Device** out_device);
@@ -396,7 +396,6 @@ bool device_has_active_by_type(const struct DeviceType* type);
  * @param[in] compatible non-null compatible string to match
  * @param[out] out_device receives the found device on success; untouched on failure
  * @retval ERROR_NOT_FOUND if no matching device exists
- * @retval ERROR_INVALID_STATE if found but not started (no reference taken)
  * @retval ERROR_NONE on success; caller must call device_put(*out_device) exactly once
  */
 error_t device_get_first_by_compatible(const char* compatible, struct Device** out_device);

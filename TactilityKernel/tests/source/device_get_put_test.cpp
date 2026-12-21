@@ -6,6 +6,7 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/freertos/freertos.h>
 
 namespace {
 
@@ -262,4 +263,16 @@ TEST_CASE("device_remove should fail while the device is being started") {
     CHECK_EQ(device_remove(&device), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&blocking_test_driver), ERROR_NONE);
+}
+
+TEST_CASE("device_destruct should free the mutexes of the device") {
+    constexpr int ITERATIONS = 100;
+    Device device = { .name = "destruct_no_leak", .config = nullptr, .parent = nullptr };
+
+    const size_t free_before = xPortGetFreeHeapSize();
+    for (int i = 0; i < ITERATIONS; i++) {
+        REQUIRE_EQ(device_construct(&device), ERROR_NONE);
+        REQUIRE_EQ(device_destruct(&device), ERROR_NONE);
+    }
+    CHECK_GE(xPortGetFreeHeapSize(), free_before);
 }
