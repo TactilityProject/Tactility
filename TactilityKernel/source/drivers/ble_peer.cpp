@@ -2,6 +2,7 @@
 #include <tactility/drivers/ble_peer.h>
 
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 #include <tactility/log.h>
 
@@ -181,22 +182,9 @@ error_t ble_peer_add_start(Device* device, Device* parent) {
         return ERROR_NOT_FOUND;
     }
 
-    error_t error = device_construct(device);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_parent(device, parent);
-    device_set_driver(device, driver);
-    error = device_add(device);
-    if (error != ERROR_NONE) {
-        device_destruct(device);
-        return error;
-    }
-    error = device_start(device);
+    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
-        device_remove(device);
-        device_destruct(device);
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
@@ -204,18 +192,12 @@ error_t ble_peer_add_start(Device* device, Device* parent) {
 }
 
 error_t ble_peer_stop_remove(Device* device) {
-    error_t error = device_stop(device);
-    if (error == ERROR_NONE) {
-        error = device_remove(device);
-    }
-    if (error == ERROR_NONE) {
-        error = device_destruct(device);
-    }
-    return error;
+    return device_stop_remove_destruct(device);
 }
 
 void ble_peer_notify(Device* device, uint16_t handle, const uint8_t* data, size_t length) {
-    if (!device_is_ready(device)) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) {
         return;
     }
     const auto* api = static_cast<const BlePeerDriverApi*>(device_get_driver(device)->api);

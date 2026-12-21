@@ -25,26 +25,4 @@ std::vector<std::string> getPortNames() {
     return config_names;
 }
 
-bool getActivePortAtIndex(int32_t index, struct Device** out) {
-    struct Context {
-        int32_t targetIndex;
-        int32_t currentIndex;
-        struct Device* foundDevice;
-    } context = { index, 0, nullptr };
-
-    device_for_each_of_type(&I2C_CONTROLLER_TYPE, &context, [](auto* device, auto* ctx) {
-        auto* c = static_cast<Context*>(ctx);
-        if (device_is_ready(device)) {
-            if (c->currentIndex == c->targetIndex) {
-                c->foundDevice = device;
-                return false;
-            }
-            c->currentIndex++;
-        }
-        return true;
-    });
-    *out = context.foundDevice;
-    return context.foundDevice != nullptr;
-}
-
 }

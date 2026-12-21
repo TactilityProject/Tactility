@@ -99,6 +99,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_remove),
     DEFINE_MODULE_SYMBOL(device_start),
     DEFINE_MODULE_SYMBOL(device_stop),
+    DEFINE_MODULE_SYMBOL(device_stop_remove_destruct),
+    DEFINE_MODULE_SYMBOL(device_construct_add_start_child),
+    DEFINE_MODULE_SYMBOL(device_create_child),
+    DEFINE_MODULE_SYMBOL(device_destroy_child),
     DEFINE_MODULE_SYMBOL(device_construct_add),
     DEFINE_MODULE_SYMBOL(device_construct_add_start),
     DEFINE_MODULE_SYMBOL(device_set_parent),
@@ -525,7 +529,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(uart_controller_flush_input),
     DEFINE_MODULE_SYMBOL(UART_CONTROLLER_TYPE),
     // drivers/bluetooth
-    DEFINE_MODULE_SYMBOL(bluetooth_find_first_ready_device),
     DEFINE_MODULE_SYMBOL(bluetooth_get_radio_state),
     DEFINE_MODULE_SYMBOL(bluetooth_set_radio_enabled),
     DEFINE_MODULE_SYMBOL(bluetooth_is_radio_on_or_pending),

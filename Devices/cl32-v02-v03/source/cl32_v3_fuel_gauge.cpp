@@ -27,34 +27,15 @@ bool cl32_v3_create_fuel_gauge(Device* i2c0) {
         .internal = nullptr,
     };
 
-    error_t error = device_construct(&cl32_v3_fuel_gauge_device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to construct the fuel gauge: %s", error_to_string(error));
-        return false;
-    }
-
-    device_set_parent(&cl32_v3_fuel_gauge_device, i2c0);
-
     Driver* driver = driver_find_compatible("maxim,max17048");
     if (driver == nullptr) {
         LOG_E(TAG, "No driver registered for maxim,max17048");
-        device_destruct(&cl32_v3_fuel_gauge_device);
-        return false;
-    }
-    device_set_driver(&cl32_v3_fuel_gauge_device, driver);
-
-    error = device_add(&cl32_v3_fuel_gauge_device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to add the fuel gauge: %s", error_to_string(error));
-        device_destruct(&cl32_v3_fuel_gauge_device);
         return false;
     }
 
-    error = device_start(&cl32_v3_fuel_gauge_device);
+    const error_t error = device_construct_add_start_child(&cl32_v3_fuel_gauge_device, i2c0, driver, nullptr);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start the fuel gauge: %s", error_to_string(error));
-        device_remove(&cl32_v3_fuel_gauge_device);
-        device_destruct(&cl32_v3_fuel_gauge_device);
         return false;
     }
 
@@ -66,8 +47,10 @@ void cl32_v3_destroy_fuel_gauge() {
     if (!cl32_v3_fuel_gauge_created) {
         return;
     }
-    device_stop(&cl32_v3_fuel_gauge_device);
-    device_remove(&cl32_v3_fuel_gauge_device);
-    device_destruct(&cl32_v3_fuel_gauge_device);
+    const error_t error = device_stop_remove_destruct(&cl32_v3_fuel_gauge_device);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to destroy %s: %s", cl32_v3_fuel_gauge_device.name, error_to_string(error));
+        return;
+    }
     cl32_v3_fuel_gauge_created = false;
 }

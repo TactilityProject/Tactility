@@ -55,8 +55,6 @@ struct Esp32WifiCtx {
     WifiRadioState radioState = WIFI_RADIO_STATE_OFF;
     WifiStationState stationState = WIFI_STATION_STATE_DISCONNECTED;
     WifiAccessPointState accessPointState = WIFI_ACCESS_POINT_STATE_STOPPED;
-    // Exists while the access point runs
-    esp_netif_t* accessPointNetif = nullptr;
     bool scanning = false;
     char targetSsid[33] = {};
     esp_netif_ip_info_t ipInfo{};
@@ -98,9 +96,11 @@ wifi_mode_t g_radioMode = WIFI_MODE_NULL;
 // Owners per mode bit, as several owners can share one: a bit leaves the mode when its last owner released
 int g_staOwnerCount = 0;
 int g_apOwnerCount = 0;
-// The station netif exists for as long as the station bit is active, and it's created before the radio starts,
-// so the netif always handles the station's start event. A netif that is created after the radio started doesn't get an IP address.
+// The netifs are created before the radio starts for the first time, so they always handle the start event.
+// A netif that is created after the radio started doesn't get an IP address.
+// They are never destroyed: received packets that wait in a socket point to the netif, also after the radio stopped.
 esp_netif_t* g_staNetif = nullptr;
+esp_netif_t* g_apNetif = nullptr;
 
 // Netifs that were started and not stopped or destroyed since
 std::mutex g_startedNetifMutex;
@@ -132,13 +132,9 @@ void mark_netif_stopped(const void* netif) {
     }
 }
 
-// Must be called with the radio mutex held
-void destroy_station_netif_if(bool destroy) {
-    if (destroy && g_staNetif != nullptr) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(g_staNetif);
-        esp_netif_destroy(g_staNetif);
-        g_staNetif = nullptr;
-    }
+// Called before the radio stops, because lwip sends packets for as long as the netif is up
+void stop_netif(esp_netif_t* netif) {
+    esp_netif_action_stop(netif, nullptr, 0, nullptr);
 }
 
 int& modeOwnerCount(wifi_mode_t mode_bit) {
@@ -683,26 +679,9 @@ constexpr uint8_t ACCESS_POINT_DEFAULT_CHANNEL = 1;
 constexpr uint8_t ACCESS_POINT_MAX_CHANNEL = 13;
 constexpr uint8_t ACCESS_POINT_DEFAULT_MAX_CONNECTIONS = 4;
 
-// Detaches the netif from the internal WiFi event handlers before it is destroyed,
-// otherwise the Wi-Fi driver keeps a pointer to the freed netif.
-void destroy_access_point_netif(Esp32WifiCtx* ctx) {
-    if (ctx->accessPointNetif != nullptr) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(ctx->accessPointNetif);
-        esp_netif_destroy(ctx->accessPointNetif);
-        ctx->accessPointNetif = nullptr;
-    }
-}
-
-// The netif is detached before the radio is released, otherwise esp_netif_destroy() can race with esp_wifi_stop()'s own netif teardown.
-void release_access_point(Esp32WifiCtx* ctx) {
-    if (ctx->accessPointNetif != nullptr) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(ctx->accessPointNetif);
-    }
+void release_access_point() {
+    stop_netif(g_apNetif);
     esp32_wifi_radio_release(WIFI_MODE_AP);
-    if (ctx->accessPointNetif != nullptr) {
-        esp_netif_destroy(ctx->accessPointNetif);
-        ctx->accessPointNetif = nullptr;
-    }
 }
 
 void fire_access_point_event(Esp32WifiCtx* ctx, WifiAccessPointState state) {
@@ -731,8 +710,10 @@ error_t api_access_point_start(Device* device, const WifiAccessPointConfig* conf
     if (started) return ERROR_INVALID_STATE;
 
     // The netif and its address exist before the radio starts, so that the netif handles the start event of the access point
-    ctx->accessPointNetif = esp_netif_create_default_wifi_ap();
-    if (ctx->accessPointNetif == nullptr) {
+    if (g_apNetif == nullptr) {
+        g_apNetif = esp_netif_create_default_wifi_ap();
+    }
+    if (g_apNetif == nullptr) {
         LOG_E(TAG, "esp_netif_create_default_wifi_ap() failed");
         return ERROR_RESOURCE;
     }
@@ -743,21 +724,19 @@ error_t api_access_point_start(Device* device, const WifiAccessPointConfig* conf
     ip_info.gw.addr = ESP_IP4TOADDR(192, 168, 4, 1);
     ip_info.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
 
-    const esp_err_t stop_dhcp_result = esp_netif_dhcps_stop(ctx->accessPointNetif);
-    const esp_err_t set_ip_result = esp_netif_set_ip_info(ctx->accessPointNetif, &ip_info);
-    const esp_err_t start_dhcp_result = esp_netif_dhcps_start(ctx->accessPointNetif);
+    const esp_err_t stop_dhcp_result = esp_netif_dhcps_stop(g_apNetif);
+    const esp_err_t set_ip_result = esp_netif_set_ip_info(g_apNetif, &ip_info);
+    const esp_err_t start_dhcp_result = esp_netif_dhcps_start(g_apNetif);
     if ((stop_dhcp_result != ESP_OK && stop_dhcp_result != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) ||
         set_ip_result != ESP_OK ||
         (start_dhcp_result != ESP_OK && start_dhcp_result != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED)) {
         LOG_E(TAG, "Failed to set up the access point network");
-        destroy_access_point_netif(ctx);
         return ERROR_RESOURCE;
     }
 
     // Acquires the shared radio, which merges into WIFI_MODE_APSTA when the station owns the radio already
     if (!esp32_wifi_radio_acquire(WIFI_MODE_AP)) {
         LOG_E(TAG, "Failed to acquire the radio for the access point");
-        destroy_access_point_netif(ctx);
         return ERROR_RESOURCE;
     }
 
@@ -777,7 +756,7 @@ error_t api_access_point_start(Device* device, const WifiAccessPointConfig* conf
     esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &wifi_config);
     if (err != ESP_OK) {
         LOG_E(TAG, "esp_wifi_set_config(AP) failed: %s", esp_err_to_name(err));
-        release_access_point(ctx);
+        release_access_point();
         return ERROR_RESOURCE;
     }
 
@@ -800,7 +779,7 @@ error_t api_access_point_stop(Device* device) {
     mutex_unlock(&ctx->mutex);
     if (!started) return ERROR_NONE;
 
-    release_access_point(ctx);
+    release_access_point();
     fire_access_point_event(ctx, WIFI_ACCESS_POINT_STATE_STOPPED);
     LOG_I(TAG, "Access point stopped");
     return ERROR_NONE;
@@ -1003,7 +982,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
     *was_started = !first_owner;
 
     // Before the radio starts, so that the netif handles the station's start event
-    bool created_netif = false;
     if (mode_bit == WIFI_MODE_STA && g_staNetif == nullptr) {
         g_staNetif = esp_netif_create_default_wifi_sta();
         if (g_staNetif == nullptr) {
@@ -1011,7 +989,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
             mutex_unlock(&g_radioMutex);
             return false;
         }
-        created_netif = true;
     }
 
     if (first_owner) {
@@ -1019,7 +996,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
         esp_err_t err = esp_wifi_init(&init_config);
         if (err != ESP_OK) {
             LOG_E(TAG, "esp32_wifi_radio_acquire: esp_wifi_init failed: %s", esp_err_to_name(err));
-            destroy_station_netif_if(created_netif);
             mutex_unlock(&g_radioMutex);
             return false;
         }
@@ -1033,7 +1009,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
         if (first_owner) {
             esp_wifi_deinit();
         }
-        destroy_station_netif_if(created_netif);
         mutex_unlock(&g_radioMutex);
         return false;
     }
@@ -1044,7 +1019,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
             LOG_E(TAG, "esp32_wifi_radio_acquire: esp_wifi_start failed: %s", esp_err_to_name(err));
             esp_wifi_set_mode(WIFI_MODE_NULL);
             esp_wifi_deinit();
-            destroy_station_netif_if(created_netif);
             mutex_unlock(&g_radioMutex);
             return false;
         }
@@ -1079,11 +1053,8 @@ void esp32_wifi_radio_release(wifi_mode_t mode_bit) {
     }
     g_radioOwnerCount--;
 
-    // Detach the station netif from the internal WiFi event handlers before stopping,
-    // otherwise esp_netif_destroy() can race with esp_wifi_stop()'s own netif teardown
-    const bool release_netif = mode_bit == WIFI_MODE_STA && g_staOwnerCount <= 0 && g_staNetif != nullptr;
-    if (release_netif) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(g_staNetif);
+    if (mode_bit == WIFI_MODE_STA && g_staOwnerCount <= 0) {
+        stop_netif(g_staNetif);
     }
 
     if (g_radioOwnerCount <= 0) {
@@ -1096,11 +1067,6 @@ void esp32_wifi_radio_release(wifi_mode_t mode_bit) {
         g_radioMode = WIFI_MODE_NULL;
     } else if (g_radioMode != previous_mode) {
         esp_wifi_set_mode(g_radioMode);
-    }
-
-    if (release_netif) {
-        esp_netif_destroy(g_staNetif);
-        g_staNetif = nullptr;
     }
 
     mutex_unlock(&g_radioMutex);

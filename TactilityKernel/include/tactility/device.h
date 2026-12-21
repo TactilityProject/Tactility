@@ -73,6 +73,8 @@ error_t device_construct(struct Device* device);
 /**
  * Deinitialize the properties of a device.
  * This fails when a device is busy or has children.
+ * Only free the memory of the device when this succeeds. While it fails with ERROR_RESOURCE_BUSY, a caller still uses
+ * the device: keep it and try again later.
  *
  * @param[in,out] device non-null device pointer
  * @retval ERROR_INVALID_STATE if the device is started, added, being removed, or has children
@@ -115,7 +117,7 @@ error_t device_remove(struct Device* device);
  *
  * @param[in,out] device non-null device pointer
  * @retval ERROR_INVALID_STATE if the device is not added or has no driver
- * @retval ERROR_RESOURCE_BUSY if the device is already being started
+ * @retval ERROR_RESOURCE_BUSY if the device is already being started, or its parent is being stopped
  * @retval ERROR_NOT_FOUND probe() reported the device isn't present
  * @retval ERROR_RESOURCE when driver binding fails
  * @retval ERROR_NONE on success, or if the device was already started
@@ -127,14 +129,71 @@ error_t device_start(struct Device* device);
  *
  * The driver's stop_device callback runs without the device's lock, so it can stop and remove child devices.
  * Calling device_stop() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
+ * It first waits up to a second for calls into the driver that are in progress. New calls fail with ERROR_INVALID_STATE.
+ * This covers the functions of the kernel's device types, except GPIO controllers and USB CDC devices.
+ *
+ * Child devices that the driver didn't create itself must be stopped first: the ones from the devicetree, and all
+ * children of I2C, I2S, I8080, SPI and UART controllers. A listener can do that on DEVICE_EVENT_STOPPING.
+ *
+ * When it fails with ERROR_RESOURCE_BUSY or ERROR_RESOURCE after DEVICE_EVENT_STOPPING, the listeners get
+ * DEVICE_EVENT_STOP_FAILED.
  *
  * @param[in,out] device non-null device pointer
  * @retval ERROR_INVALID_STATE if the device is not added
- * @retval ERROR_RESOURCE_BUSY if the device is already being stopped
+ * @retval ERROR_RESOURCE_BUSY if the device is already being stopped, a child device is still running, or a call into the driver didn't return in time
  * @retval ERROR_RESOURCE when driver unbinding fails
  * @retval ERROR_NONE on success, or if the device wasn't started
  */
 error_t device_stop(struct Device* device);
+
+/**
+ * Stop, remove and destruct a device.
+ * When it fails, call it again later: it continues with the steps that are left.
+ * Only free the memory of the device when this succeeds.
+ *
+ * @param[in,out] device non-null pointer to a constructed device
+ * @retval ERROR_RESOURCE_BUSY if the device can't stop yet, or has outstanding device_get() references
+ * @retval ERROR_NONE on success
+ * @return otherwise the error of device_stop(), device_remove() or device_destruct()
+ */
+error_t device_stop_remove_destruct(struct Device* device);
+
+/**
+ * Construct, add and start a device with a parent.
+ * When it fails, the steps that succeeded are undone. A caller that found the device meanwhile can still hold a
+ * reference to it: only free the memory of the device when device_is_constructed() returns false.
+ *
+ * @param[in,out] device non-null pointer to a device that isn't constructed, with all non-internal properties set
+ * @param[in] parent nullable parent device
+ * @param[in] driver non-null driver
+ * @param[in] driver_data nullable driver data, which is set before the device starts
+ * @retval ERROR_NONE on success
+ * @return otherwise the error of device_construct(), device_add() or device_start()
+ */
+error_t device_construct_add_start_child(struct Device* device, struct Device* parent, struct Driver* driver, void* driver_data);
+
+/**
+ * Allocate, construct, add and start a child device, e.g. from the start function of the parent's driver.
+ *
+ * @param[in] parent non-null parent device
+ * @param[in] name non-null name, which must stay valid until the child is destroyed
+ * @param[in] driver non-null driver
+ * @param[out] out_child receives the child on success, untouched on failure
+ * @retval ERROR_OUT_OF_MEMORY if the allocation failed
+ * @retval ERROR_NONE on success, then release the child with device_destroy_child()
+ * @return otherwise the error of device_construct_add_start_child()
+ */
+error_t device_create_child(struct Device* parent, const char* name, struct Driver* driver, struct Device** out_child);
+
+/**
+ * Stop, remove, destruct and free a device that was created with device_create_child().
+ * When it fails, the child is kept. Call it again later: it continues with the steps that are left.
+ *
+ * @param[in,out] child non-null pointer to the child. Set to NULL on success. Does nothing when it points to NULL.
+ * @retval ERROR_NONE on success
+ * @return otherwise the error of device_stop_remove_destruct()
+ */
+error_t device_destroy_child(struct Device** child);
 
 /**
  * Construct and add a device with the given compatible string.
@@ -276,8 +335,12 @@ bool device_is_constructed(const struct Device* device);
  * device_put(). Named after the Linux kernel's get_device()/put_device(). The reference doesn't depend
  * on the device's state: the device can be started, stopped and removed while it's held, and only
  * device_destruct() fails with ERROR_RESOURCE_BUSY while a reference is outstanding.
- * Hold it for a short sequence of operations (e.g. device_start() on a device found with a lookup),
- * not across unrelated later work.
+ *
+ * Callers are responsible for this: hold a reference for as long as you use a device or keep a pointer to it, unless
+ * you own the device. Without one, the memory of a device that is unplugged can be freed while you use it.
+ * Release a reference that you keep when the device stops, e.g. on DEVICE_EVENT_STOPPING or DEVICE_EVENT_STOPPED,
+ * because the device can't be destructed before that. Keep the name of the device instead when you only need to find
+ * it again.
  *
  * @param[in,out] device non-null device pointer, already known to be valid (e.g. a static
  *                devicetree pointer, or one captured earlier under a lock) - device_get() does
@@ -308,6 +371,8 @@ const struct DeviceType* device_get_type(struct Device* device);
 
 /**
  * Iterate through all the known devices
+ * The devices are only valid during the callback. Call device_get() in the callback to use a device afterwards.
+ * This also applies to the other device_for_each functions.
  *
  * @param[in] callback_context the parameter to pass to the callback. NULL is valid.
  * @param[in] on_device the function to call for each filtered device. return true to continue iterating or false to stop.
@@ -349,10 +414,8 @@ bool device_exists_of_type(const struct DeviceType* type) ;
 
 /**
  * Find a device by name and atomically take a reference on it.
- * immediately followed by a successful device_get(), but race-free: the lookup and the reference
- * are taken under the same lock, so a device that gets torn down concurrently either isn't found
- * or is safely referenced - there is no gap where a caller could be handed a pointer that's about
- * to become invalid).
+ * The lookup and the reference are taken under the same lock, so a device that gets torn down
+ * concurrently either isn't found or is safely referenced.
  *
  * @param[in] name non-null device name to look up
  * @param[out] out_device receives the found device on success; untouched on failure

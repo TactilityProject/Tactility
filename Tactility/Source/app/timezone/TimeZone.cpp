@@ -80,8 +80,9 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.saveTimeZone = argc > 0 && argv[0][0] == '1';
     // Picking a time zone, or detecting one, closes the app with it
     ctx.view = std::make_unique<TimeZoneView>([&ctx](const std::string& name, const std::string& code) {
-        if (ctx.saveTimeZone) {
-            settings::setTimeZone(name);
+        // The app is closing and saves the first pick
+        if (ctx.result == 0) {
+            return;
         }
         lastName = name;
         lastCode = code;
@@ -109,6 +110,11 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
         if (shouldClose) break;
+    }
+
+    // Saved here, as the time zone is picked on the LVGL thread, which can't write files
+    if (ctx.saveTimeZone && ctx.result == 0) {
+        settings::setTimeZone(lastName);
     }
 
     window_manager_remove(window);

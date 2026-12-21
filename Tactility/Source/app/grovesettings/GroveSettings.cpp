@@ -36,6 +36,11 @@ constexpr auto* TAG = "GroveSettings";
 // How long the app task waits before it saves modes again after a failed save
 constexpr TickType_t SAVE_RETRY_TICKS = pdMS_TO_TICKS(5000);
 
+struct ModeRequest {
+    ::Device* device;
+    GroveMode mode;
+};
+
 struct PendingMode {
     std::string deviceName;
     GroveMode mode;
@@ -46,12 +51,16 @@ struct Context {
     // Used by the widgets only
     std::vector<::Device*> devices;
     TaskEventGroup* eventGroup;
-    uint32_t saveBit;
-    // The modes selected and not saved yet. Guarded by the LVGL lock.
+    uint32_t requestBit;
+    // The modes selected and not applied yet, at most one per device. Guarded by the LVGL lock.
+    std::vector<ModeRequest> requests;
+    // The row of chips of every port, empty while the widgets don't exist. Guarded by the LVGL lock.
+    std::vector<lv_obj_t*> chipRows;
+    // The modes applied and not saved yet. Used by the app task only.
     std::vector<PendingMode> pendingModes;
 };
 
-/** Must be called with the LVGL lock held. Keeps the newest mode per device. */
+/** Keeps the newest mode per device. */
 void addPendingMode(Context* ctx, const char* deviceName, GroveMode mode) {
     for (auto& entry : ctx->pendingModes) {
         if (entry.deviceName == deviceName) {
@@ -61,7 +70,6 @@ void addPendingMode(Context* ctx, const char* deviceName, GroveMode mode) {
     }
     ctx->pendingModes.push_back({ deviceName, mode });
 }
-
 
 void collectDevices(Context* ctx) {
     ctx->devices.clear();
@@ -95,55 +103,75 @@ void updateChips(lv_obj_t* chipsRow, GroveMode mode) {
     }
 }
 
-/**
- * Sets the mode of the chip's port and queues it for saving. The app task saves it, as file operations
- * must not run on the LVGL thread.
- */
+/** Must be called with the LVGL lock held. */
+ModeRequest* findRequest(Context* ctx, const ::Device* device) {
+    for (auto& request : ctx->requests) {
+        if (request.device == device) {
+            return &request;
+        }
+    }
+    return nullptr;
+}
+
+/** The app task sets the mode: that starts and stops devices, whose listeners can block and use files. */
 void onModeChipPressed(lv_event_t* e) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(e));
     auto* chip = lv_event_get_target_obj(e);
     auto* chipsRow = lv_obj_get_parent(chip);
     auto* device = static_cast<::Device*>(lv_obj_get_user_data(chipsRow));
     const GroveMode mode = getChipMode(chip);
-    if (grove_set_mode(device, mode) == ERROR_NONE) {
-        updateChips(chipsRow, mode);
-        addPendingMode(ctx, device->name, mode);
-        task_event_group_signal(ctx->eventGroup, ctx->saveBit);
+    updateChips(chipsRow, mode);
+    if (auto* request = findRequest(ctx, device)) {
+        request->mode = mode;
+    } else {
+        ctx->requests.push_back({ device, mode });
     }
+    task_event_group_signal(ctx->eventGroup, ctx->requestBit);
+}
+
+/** Sets the selected modes and queues them for saving. The chips show the current mode when that fails. */
+void applyRequests(Context* ctx) {
+    lvgl_lock();
+    std::vector<ModeRequest> requests;
+    requests.swap(ctx->requests);
+    lvgl_unlock();
+    if (requests.empty()) {
+        return;
+    }
+
+    for (const auto& request : requests) {
+        const error_t error = grove_set_mode(request.device, request.mode);
+        if (error == ERROR_NONE) {
+            addPendingMode(ctx, request.device->name, request.mode);
+        } else {
+            LOG_E(TAG, "Failed to set the mode of %s: %s", request.device->name, error_to_string(error));
+        }
+    }
+
+    lvgl_lock();
+    for (auto* chipsRow : ctx->chipRows) {
+        auto* device = static_cast<::Device*>(lv_obj_get_user_data(chipsRow));
+        GroveMode current;
+        if (findRequest(ctx, device) == nullptr && grove_get_mode(device, &current) == ERROR_NONE) {
+            updateChips(chipsRow, current);
+        }
+    }
+    lvgl_unlock();
 }
 
 /**
- * Saves the selected modes. Saves that fail stay pending, unless a newer mode was selected meanwhile.
+ * Saves the applied modes. Saves that fail stay pending.
  * @return false when a save failed
  */
 bool savePendingModes(Context* ctx) {
-    lvgl_lock();
-    std::vector<PendingMode> pending;
-    pending.swap(ctx->pendingModes);
-    lvgl_unlock();
-
     std::vector<PendingMode> failed;
-    for (const auto& entry : pending) {
+    for (const auto& entry : ctx->pendingModes) {
         if (!settings::grove::saveMode(entry.deviceName.c_str(), entry.mode)) {
             failed.push_back(entry);
         }
     }
-    if (failed.empty()) {
-        return true;
-    }
-
-    lvgl_lock();
-    for (const auto& entry : failed) {
-        bool newer = false;
-        for (const auto& current : ctx->pendingModes) {
-            newer = newer || current.deviceName == entry.deviceName;
-        }
-        if (!newer) {
-            ctx->pendingModes.push_back(entry);
-        }
-    }
-    lvgl_unlock();
-    return false;
+    ctx->pendingModes.swap(failed);
+    return ctx->pendingModes.empty();
 }
 
 void onBackPressed(lv_event_t* event) {
@@ -155,6 +183,7 @@ void onBackPressed(lv_event_t* event) {
 void createWidgets(lv_obj_t* parent, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
     collectDevices(ctx);
+    ctx->chipRows.clear();
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
@@ -191,6 +220,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         lv_obj_set_style_pad_all(chips_row, 0, LV_STATE_DEFAULT);
         lv_obj_set_style_pad_column(chips_row, 0, LV_STATE_DEFAULT);
         lv_obj_set_user_data(chips_row, device);
+        ctx->chipRows.push_back(chips_row);
 
         for (const auto& option : MODE_OPTIONS) {
             auto* chip = lvgl_chip_create(chips_row);
@@ -202,11 +232,18 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
         GroveMode current = GROVE_MODE_DISABLED;
         grove_get_mode(device, &current);
+        if (const auto* request = findRequest(ctx, device)) {
+            current = request->mode;
+        }
         updateChips(chips_row, current);
     }
 }
 
-/** The app task: shows the window and saves the selected modes until the app closes. */
+void destroyWidgets(void* userData) {
+    static_cast<Context*>(userData)->chipRows.clear();
+}
+
+/** The app task: shows the window, and applies and saves the selected modes until the app closes. */
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -215,18 +252,19 @@ int32_t appMain(int argc, char* argv[]) {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
     ctx.eventGroup = &event_group;
-    check(task_event_group_claim_bit(&event_group, &ctx.saveBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.requestBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
+    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
 
     bool shouldClose = false;
     bool saveFailed = false;
     while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, saveFailed ? SAVE_RETRY_TICKS : portMAX_DELAY);
 
+        applyRequests(&ctx);
         saveFailed = !savePendingModes(&ctx);
 
         AppEvent event {};
@@ -243,11 +281,13 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     window_manager_remove(window);
+    ctx.chipRows.clear();
+    applyRequests(&ctx);
     if (!savePendingModes(&ctx)) {
         LOG_E(TAG, "Failed to save the Grove modes, they're lost at restart");
     }
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
-    task_event_group_release_bit(&event_group, ctx.saveBit);
+    task_event_group_release_bit(&event_group, ctx.requestBit);
     task_event_group_destruct(&event_group);
 
     return 0;

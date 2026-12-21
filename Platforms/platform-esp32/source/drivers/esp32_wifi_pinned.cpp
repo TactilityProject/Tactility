@@ -179,19 +179,27 @@ error_t start_child_work(Esp32WifiPinnedCtx* ctx) {
     return err;
 }
 
-void stop_child_work(Esp32WifiPinnedCtx* ctx) {
+/** Continues from the step where a previous attempt failed */
+error_t stop_child_work(Esp32WifiPinnedCtx* ctx) {
     if (ctx->child == nullptr) {
-        return;
+        return ERROR_NONE;
     }
-    if (device_is_ready(ctx->child)) {
-        device_stop(ctx->child);
-    }
+    error_t error = ERROR_NONE;
     if (device_is_added(ctx->child)) {
-        device_remove(ctx->child);
+        error = device_stop(ctx->child);
+        if (error == ERROR_NONE) {
+            error = device_remove(ctx->child);
+        }
     }
-    device_destruct(ctx->child);
+    if (error == ERROR_NONE) {
+        error = device_destruct(ctx->child);
+    }
+    if (error != ERROR_NONE) {
+        return error;
+    }
     delete ctx->child;
     ctx->child = nullptr;
+    return ERROR_NONE;
 }
 
 // ---- WifiApi: read-only calls forward straight to the child, no core affinity needed ----
@@ -414,9 +422,13 @@ error_t stop_device(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_NONE;
 
-    error_t err = run_on_pinned_thread(ctx, [ctx]() {
-        stop_child_work(ctx);
+    error_t result = ERROR_NONE;
+    error_t err = run_on_pinned_thread(ctx, [ctx, &result]() {
+        result = stop_child_work(ctx);
     });
+    if (err == ERROR_NONE) {
+        err = result;
+    }
     if (err != ERROR_NONE) {
         // The child is still there, so the context is kept for another attempt
         LOG_E(TAG, "%s: failed to stop child wifi device on pinned task: %s", device->name, error_to_string(err));

@@ -43,6 +43,7 @@ struct PropertyWidget {
 };
 
 struct DeviceEntry {
+    // Referenced until the widgets are destroyed
     ::Device* device = nullptr;
     lv_obj_t* enableSwitch = nullptr;
     lv_obj_t* quickChargeSwitch = nullptr;
@@ -58,7 +59,7 @@ struct Context {
 
 bool collectDevice(::Device* device, void* context) {
     auto* devices = static_cast<std::vector<::Device*>*>(context);
-    if (power_supply_powers_system(device)) {
+    if (power_supply_powers_system(device) && device_get(device) == ERROR_NONE) {
         devices->push_back(device);
     }
     return true;
@@ -175,7 +176,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_grow(wrapper, 1);
     lv_obj_set_flex_flow(wrapper, LV_FLEX_FLOW_COLUMN);
 
-    ctx->entries.clear();
     ctx->entries.reserve(devices.size());
 
     const bool power_off_supported = power_is_supported(POWER_ACTION_POWER_OFF);
@@ -270,6 +270,9 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
 void destroyWidgets(void* userData) {
     auto* ctx = static_cast<Context*>(userData);
+    for (const auto& entry : ctx->entries) {
+        device_put(entry.device);
+    }
     ctx->entries.clear();
 }
 

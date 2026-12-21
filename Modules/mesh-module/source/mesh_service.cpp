@@ -220,20 +220,22 @@ Device* findRadio() {
         if (!isMeshRadio(device)) {
             return true;
         }
-        if (search->name[0] != '\0' && strcmp(device->name, search->name) == 0) {
-            search->selected = device;
-            return false;
-        }
-        Device*& slot = usesLora(device) ? search->lora : search->other;
-        if (slot == nullptr) {
+        const bool selected = search->name[0] != '\0' && strcmp(device->name, search->name) == 0;
+        Device*& slot = selected ? search->selected : (usesLora(device) ? search->lora : search->other);
+        if (slot == nullptr && device_get(device) == ERROR_NONE) {
             slot = device;
+        }
+        if (selected) {
+            return false;
         }
         return true;
     });
 
     Device* radio = search.selected != nullptr ? search.selected : (search.lora != nullptr ? search.lora : search.other);
-    if (radio != nullptr && device_get(radio) != ERROR_NONE) {
-        return nullptr;
+    for (Device* found : { search.selected, search.lora, search.other }) {
+        if (found != nullptr && found != radio) {
+            device_put(found);
+        }
     }
     return radio;
 }
@@ -2267,7 +2269,7 @@ void mesh_host_get_own_telemetry(MeshHost*, uint32_t permissions, MeshTelemetry*
     if (permissions & MESH_TELEMETRY_PERMISSION_BASE) {
         Device* power = nullptr;
         device_for_each_of_type(&POWER_SUPPLY_TYPE, &power, [](Device* device, void* context) {
-            if (device_is_ready(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_VOLTAGE)) {
+            if (device_is_ready(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_VOLTAGE) && device_get(device) == ERROR_NONE) {
                 *static_cast<Device**>(context) = device;
                 return false;
             }
@@ -2282,6 +2284,9 @@ void mesh_host_get_own_telemetry(MeshHost*, uint32_t permissions, MeshTelemetry*
             power_supply_get_property(power, POWER_SUPPLY_PROP_CAPACITY, &value) == ERROR_NONE) {
             telemetry->battery_level = static_cast<uint8_t>(std::clamp(value.int_value, 0, 100));
             telemetry->fields |= MESH_TELEMETRY_BATTERY_LEVEL;
+        }
+        if (power != nullptr) {
+            device_put(power);
         }
     }
     Location location {};

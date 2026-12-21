@@ -237,7 +237,7 @@ error_t lvgl_keyboard_add(struct Device* device, lv_display_t* display, lv_indev
     if (wrapper == NULL) {
         return ERROR_OUT_OF_MEMORY;
     }
-    wrapper->device = device;
+    wrapper->bind(device);
 
     lv_indev_t* indev = lv_indev_create();
     if (indev == NULL) {

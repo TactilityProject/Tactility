@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <tactility/driver.h>
+#include <tactility/drivers/i2c_controller.h>
+#include <tactility/drivers/i2s_controller.h>
+#include <tactility/drivers/i8080_controller.h>
+#include <tactility/drivers/spi_controller.h>
+#include <tactility/drivers/uart_controller.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/device_listener_internal.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/check.h>
+#include <tactility/Memory.hpp>
 #include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/concurrent/timer.h>
+#include <tactility/delay.h>
+#include <tactility/time.h>
 
+#include <atomic>
 #include <ranges>
 #include <cassert>
 #include <cstring>
 #include <vector>
 
 #define TAG "device"
+
+/** Set in DeviceInternal::calls while no call into the driver can begin */
+constexpr uint32_t CALLS_BLOCKED = 1u << 31;
 
 struct DeviceInternal {
     /** Address of the API exposed by the device instance. */
@@ -62,6 +75,8 @@ struct DeviceInternal {
     // device_get()/device_put() bracket construct/destruct, not start/stop, so a ref can be held
     // across a device_stop(). device_destruct() refuses to run while this is > 0.
     int32_t ref_count = 0;
+    // The number of calls into the driver that are in progress (see device_call_begin()), and CALLS_BLOCKED
+    std::atomic<uint32_t> calls { CALLS_BLOCKED };
 };
 
 struct DeviceLedger {
@@ -225,6 +240,20 @@ failed_ledger_lookup:
     return ERROR_NOT_FOUND;
 }
 
+static bool is_bus(Device* device) {
+    const auto* type = device_get_type(device);
+    return type == &I2C_CONTROLLER_TYPE || type == &I2S_CONTROLLER_TYPE || type == &I8080_CONTROLLER_TYPE ||
+        type == &SPI_CONTROLLER_TYPE || type == &UART_CONTROLLER_TYPE;
+}
+
+/**
+ * Whether the parent's driver created the child, so that driver also stops it in its stop_device callback.
+ * Drivers of buses don't create child devices.
+ */
+static bool is_owned_by_parent(const Device* device, Device* parent) {
+    return (device->flags & DEVICE_FLAG_DTS) == 0 && !is_bus(parent);
+}
+
 error_t device_start(Device* device) {
     LOG_I(TAG, "start %s", device->name);
     auto* internal = device->internal;
@@ -249,6 +278,14 @@ error_t device_start(Device* device) {
     internal->state.starting = true;
     unlock_internal(internal);
 
+    // Checked after `starting` is set, so device_stop() of the parent either sees this device or is seen here
+    if (device->parent != nullptr && !is_owned_by_parent(device, device->parent) && device_is_stopping(device->parent)) {
+        lock_internal(internal);
+        internal->state.starting = false;
+        unlock_internal(internal);
+        return ERROR_RESOURCE_BUSY;
+    }
+
     // driver_bind() runs the driver's start_device callback, which may add/start child devices
     // (device_add() takes ledger_lock) - `mutex` must stay released across this call. See the
     // comment on `mutex` above.
@@ -260,6 +297,9 @@ error_t device_start(Device* device) {
     internal->state.starting = false;
     internal->state.started = (bind_error == ERROR_NONE);
     internal->state.start_result = bind_error;
+    if (bind_error == ERROR_NONE) {
+        internal->calls.fetch_and(~CALLS_BLOCKED);
+    }
     unlock_internal(internal);
 
     if (bind_error != ERROR_NONE) {
@@ -269,6 +309,63 @@ error_t device_start(Device* device) {
     device_listener_notify(device, DEVICE_EVENT_STARTED);
 
     return ERROR_NONE;
+}
+
+error_t device_call_begin(Device* device) {
+    auto& calls = device->internal->calls;
+    // Counted before the check, so device_stop() either sees this call or blocks it
+    if ((calls.fetch_add(1) & CALLS_BLOCKED) != 0) {
+        calls.fetch_sub(1);
+        return ERROR_INVALID_STATE;
+    }
+    return ERROR_NONE;
+}
+
+error_t device_call_begin_wait(Device* device) {
+    error_t error = device_call_begin(device);
+    // The device stays ready until the driver has stopped
+    while (error != ERROR_NONE && device_is_ready(device)) {
+        delay_millis(1);
+        error = device_call_begin(device);
+    }
+    return error;
+}
+
+void device_call_end(Device* device) {
+    device->internal->calls.fetch_sub(1);
+}
+
+/** Blocks new calls into the driver and waits for the ones in progress. Calls are allowed again when it fails. */
+static bool block_calls(DeviceInternal* internal) {
+    internal->calls.fetch_or(CALLS_BLOCKED);
+    const TickType_t start = get_ticks();
+    while (internal->calls.load() != CALLS_BLOCKED) {
+        if (get_ticks() - start >= pdMS_TO_TICKS(DEVICE_STOP_TIMEOUT_MS)) {
+            internal->calls.fetch_and(~CALLS_BLOCKED);
+            return false;
+        }
+        delay_millis(1);
+    }
+    return true;
+}
+
+/** Requires the lock of the device */
+static Device* find_running_child(Device* device) {
+    for (auto* child : device->internal->children) {
+        const auto& state = child->internal->state;
+        if ((state.started || state.starting) && !is_owned_by_parent(child, device)) {
+            return child;
+        }
+    }
+    return nullptr;
+}
+
+/** Ends a stop that failed. Another stop can't begin until the listeners know that the device still runs. */
+static void cancel_stop(Device* device) {
+    device_listener_notify(device, DEVICE_EVENT_STOP_FAILED);
+    lock_internal(device->internal);
+    device->internal->state.stopping = false;
+    unlock_internal(device->internal);
 }
 
 error_t device_stop(Device* device) {
@@ -296,16 +393,36 @@ error_t device_stop(Device* device) {
 
     device_listener_notify(device, DEVICE_EVENT_STOPPING);
 
+    // Checked after the notification, as listeners can stop the children that they created
+    lock_internal(internal);
+    const auto* child = find_running_child(device);
+    if (child != nullptr) {
+        LOG_W(TAG, "%s can't stop: %s is still running", device->name, child->name);
+    }
+    unlock_internal(internal);
+    if (child != nullptr) {
+        cancel_stop(device);
+        return ERROR_RESOURCE_BUSY;
+    }
+
+    if (!block_calls(internal)) {
+        LOG_E(TAG, "%s can't stop: a call into its driver didn't return", device->name);
+        cancel_stop(device);
+        return ERROR_RESOURCE_BUSY;
+    }
+
     recursive_mutex_lock(&internal->callback_mutex);
     error_t unbind_error = driver_unbind(internal->driver, device);
     recursive_mutex_unlock(&internal->callback_mutex);
 
-    lock_internal(internal);
-    internal->state.stopping = false;
     if (unbind_error != ERROR_NONE) {
-        unlock_internal(internal);
+        internal->calls.fetch_and(~CALLS_BLOCKED);
+        cancel_stop(device);
         return ERROR_RESOURCE;
     }
+
+    lock_internal(internal);
+    internal->state.stopping = false;
     internal->state.started = false;
     internal->state.start_result = 0;
     unlock_internal(internal);
@@ -313,6 +430,69 @@ error_t device_stop(Device* device) {
     device_listener_notify(device, DEVICE_EVENT_STOPPED);
 
     return ERROR_NONE;
+}
+
+error_t device_stop_remove_destruct(Device* device) {
+    if (device_is_added(device)) {
+        error_t error = device_stop(device);
+        if (error == ERROR_NONE) {
+            error = device_remove(device);
+        }
+        if (error != ERROR_NONE) {
+            return error;
+        }
+    }
+    return device_destruct(device);
+}
+
+error_t device_construct_add_start_child(Device* device, Device* parent, Driver* driver, void* driver_data) {
+    error_t error = device_construct(device);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    device_set_driver_data(device, driver_data);
+    device_set_parent(device, parent);
+    device_set_driver(device, driver);
+    error = device_add(device);
+    if (error == ERROR_NONE) {
+        error = device_start(device);
+        if (error != ERROR_NONE) {
+            device_remove(device);
+        }
+    }
+    if (error != ERROR_NONE) {
+        device_destruct(device);
+    }
+    return error;
+}
+
+error_t device_create_child(Device* parent, const char* name, Driver* driver, Device** out_child) {
+    auto* child = tt::newObject<Device>();
+    if (child == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    child->name = name;
+    const error_t error = device_construct_add_start_child(child, parent, driver, nullptr);
+    if (error == ERROR_NONE) {
+        *out_child = child;
+    } else if (device_is_constructed(child)) {
+        LOG_E(TAG, "%s is still referenced, so its memory isn't freed", name);
+    } else {
+        tt::deleteObject(child);
+    }
+    return error;
+}
+
+error_t device_destroy_child(Device** child) {
+    if (*child == nullptr) {
+        return ERROR_NONE;
+    }
+    const error_t error = device_stop_remove_destruct(*child);
+    if (error == ERROR_NONE) {
+        tt::deleteObject(*child);
+        *child = nullptr;
+    }
+    return error;
 }
 
 error_t device_construct_add(Device* device, const char* compatible) {

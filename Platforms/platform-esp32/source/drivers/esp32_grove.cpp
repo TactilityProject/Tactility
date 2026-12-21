@@ -31,19 +31,12 @@ static error_t stop_child(Device* device) {
 
     if (data->child_device) {
         if (data->child_device->internal) {
-            if (device_is_added(data->child_device)) {
-                if (device_is_ready(data->child_device)) {
-                    if (device_stop(data->child_device) != ERROR_NONE) {
-                        LOG_E(TAG, "%s: failed to stop child device", device->name);
-                        return ERROR_RESOURCE;
-                    }
-                }
-                if (device_remove(data->child_device) != ERROR_NONE) {
-                    LOG_E(TAG, "%s: failed to remove child device", device->name);
-                    return ERROR_RESOURCE;
-                }
+            // The child is kept when it's still in use, and the next call continues
+            const error_t error = device_stop_remove_destruct(data->child_device);
+            if (error != ERROR_NONE) {
+                LOG_E(TAG, "%s: failed to destroy child device: %s", device->name, error_to_string(error));
+                return error;
             }
-            check(device_destruct(data->child_device) == ERROR_NONE);
         }
         delete data->child_device;
         data->child_device = nullptr;
@@ -183,7 +176,8 @@ static error_t stop_device(Device* device) {
     auto* data = GET_DATA(device);
     if (!data) return ERROR_NONE;
 
-    stop_child(device);
+    const error_t error = stop_child(device);
+    if (error != ERROR_NONE) return error;
     delete data;
     device_set_driver_data(device, nullptr);
 
@@ -192,7 +186,9 @@ static error_t stop_device(Device* device) {
 
 static error_t esp32_grove_set_mode(Device* device, enum GroveMode mode) {
     auto* data = GET_DATA(device);
-    if (data->current_mode == mode) return ERROR_NONE;
+    // A child that isn't ready was in use when the mode was changed
+    const bool child_ready = data->child_device == nullptr || device_is_ready(data->child_device);
+    if (data->current_mode == mode && child_ready) return ERROR_NONE;
 
     error_t err = stop_child(device);
     if (err != ERROR_NONE) return err;

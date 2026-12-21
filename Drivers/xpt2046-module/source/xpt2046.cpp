@@ -18,7 +18,6 @@
 #include <esp_lcd_touch_xpt2046.h>
 
 #include <cstdlib>
-#include <new>
 
 #define TAG "XPT2046"
 #define GET_CONFIG(device) (static_cast<const Xpt2046Config*>((device)->config))
@@ -114,47 +113,6 @@ Driver xpt2046_power_supply_driver = {
     .internal = nullptr
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "xpt2046-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, &xpt2046_power_supply_driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-static void destroy_power_supply_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
-
 // endregion
 
 // region Driver lifecycle
@@ -225,7 +183,7 @@ static error_t start(Device* device) {
     device_set_driver_data(device, internal);
 
     if (config->power_supply) {
-        error_t error = create_power_supply_child(device, internal->power_supply_device);
+        error_t error = device_create_child(device, "xpt2046-power-supply", &xpt2046_power_supply_driver, &internal->power_supply_device);
         if (error != ERROR_NONE) {
             LOG_E(TAG, "Failed to create power-supply device");
             spi_controller_lock(internal->spi_controller);
@@ -243,9 +201,9 @@ static error_t start(Device* device) {
 static error_t stop(Device* device) {
     auto* internal = static_cast<Xpt2046Internal*>(device_get_driver_data(device));
 
-    if (internal->power_supply_device != nullptr) {
-        destroy_power_supply_child(internal->power_supply_device);
-        internal->power_supply_device = nullptr;
+    const error_t error = device_destroy_child(&internal->power_supply_device);
+    if (error != ERROR_NONE) {
+        return error;
     }
 
     // esp_lcd_touch_del() only releases the touch-side resources; the panel IO handle is owned

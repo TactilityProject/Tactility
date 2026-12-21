@@ -499,7 +499,7 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
         delete ctx;
         return ERROR_OUT_OF_MEMORY;
     }
-    wrapper->device = device;
+    wrapper->bind(device);
 
     ctx->byte_swap = config->swap_bytes;
     ctx->sw_rotate = config->sw_rotate;

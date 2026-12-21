@@ -103,10 +103,17 @@ extern "C" {
 
 static bool lvgl_device_list_collect(struct Device* device, void* context) {
     struct LvglDeviceList* list = (struct LvglDeviceList*)context;
-    if (list->count < list->limit) {
+    // Input devices that start later are bound by lvgl_device_listener()
+    if (list->count < list->limit && device_is_ready(device) && device_get(device) == ERROR_NONE) {
         list->devices[list->count++] = device;
     }
     return true;
+}
+
+static void lvgl_device_list_release(struct LvglDeviceList* list) {
+    for (size_t i = 0; i < list->count; i++) {
+        device_put(list->devices[i]);
+    }
 }
 
 // Only touched with the LVGL lock held. Stops a listener callback that was already in flight
@@ -158,6 +165,9 @@ static void lvgl_pointer_apply_display_timing(lv_display_t* display, lv_indev_t*
 }
 
 static void lvgl_bind_input_device(struct Device* device, lv_display_t* display) {
+    if (lvgl_find_indev_by_device(device) != nullptr) {
+        return;
+    }
     const struct DeviceType* type = device_get_type(device);
     if (type == &KEYBOARD_TYPE) {
         lv_indev_t* indev;
@@ -170,7 +180,7 @@ static void lvgl_bind_input_device(struct Device* device, lv_display_t* display)
             LOG_E(TAG, "Failed to bind %s to LVGL", device->name);
         }
     } else if (type == &POINTER_TYPE || type == &TOUCH_TYPE) {
-        if (device_get_driver(device)->api == NULL || lvgl_find_indev_by_device(device) != nullptr) {
+        if (device_get_driver(device)->api == NULL) {
             return;
         }
         lv_indev_t* indevs[LVGL_POINTER_MAX_SLOTS];
@@ -205,16 +215,16 @@ static void lvgl_device_listener(struct Device* device, enum DeviceEvent event, 
     if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &POINTER_TYPE && type != &TOUCH_TYPE) {
         return;
     }
-    if (event != DEVICE_EVENT_STARTED && event != DEVICE_EVENT_STOPPING) {
+    if (event != DEVICE_EVENT_STARTED && event != DEVICE_EVENT_STOPPING && event != DEVICE_EVENT_STOP_FAILED) {
         return;
     }
 
     lvgl_lock();
     if (devices_attached) {
-        if (event == DEVICE_EVENT_STARTED) {
-            lvgl_bind_input_device(device, lv_display_get_default());
-        } else {
+        if (event == DEVICE_EVENT_STOPPING) {
             lvgl_unbind_input_device(device);
+        } else {
+            lvgl_bind_input_device(device, lv_display_get_default());
         }
     }
     lvgl_unlock();
@@ -301,6 +311,10 @@ static uint16_t get_buffer_height(struct Device* display, uint16_t vres, bool pr
 
 void lvgl_devices_attach() {
     lvgl_lock();
+
+    // Added before the devices are collected, so a device that stops meanwhile is unbound once the lock is released
+    devices_attached = true;
+    device_listener_add(lvgl_device_listener, NULL);
 
     lv_disp_t* lvgl_display = NULL;
 
@@ -438,8 +452,10 @@ void lvgl_devices_attach() {
         }
     }
 
-    devices_attached = true;
-    device_listener_add(lvgl_device_listener, NULL);
+    lvgl_device_list_release(&display_devices);
+    lvgl_device_list_release(&pointer_devices);
+    lvgl_device_list_release(&keyboard_devices);
+    lvgl_device_list_release(&mouse_devices);
 
     lvgl_unlock();
 }

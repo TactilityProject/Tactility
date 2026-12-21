@@ -276,3 +276,90 @@ TEST_CASE("device_destruct should free the mutexes of the device") {
     }
     CHECK_GE(xPortGetFreeHeapSize(), free_before);
 }
+
+TEST_CASE("device_stop_remove_destruct should continue after it failed on a reference") {
+    Device device = { .name = "stop_remove_destruct", .config = nullptr, .parent = nullptr };
+
+    REQUIRE_EQ(driver_construct_add(&test_driver), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&device, "device_get_put_test"), ERROR_NONE);
+
+    REQUIRE_EQ(device_get(&device), ERROR_NONE);
+    CHECK_EQ(device_stop_remove_destruct(&device), ERROR_RESOURCE_BUSY);
+    CHECK_FALSE(device_is_added(&device));
+    CHECK(device_is_constructed(&device));
+    CHECK_EQ(device_stop_remove_destruct(&device), ERROR_RESOURCE_BUSY);
+    device_put(&device);
+
+    CHECK_EQ(device_stop_remove_destruct(&device), ERROR_NONE);
+    CHECK_FALSE(device_is_constructed(&device));
+    CHECK_EQ(driver_remove_destruct(&test_driver), ERROR_NONE);
+}
+
+namespace {
+
+void* data_at_start = nullptr;
+
+error_t start_with_data(Device* device) {
+    data_at_start = device_get_driver_data(device);
+    return data_at_start != nullptr ? ERROR_NONE : ERROR_RESOURCE;
+}
+
+Driver child_with_data_driver = {
+    .name = "child_with_data",
+    .compatible = (const char*[]) { "child_with_data", nullptr },
+    .start_device = start_with_data,
+    .stop_device = stop,
+    .api = nullptr,
+    .device_type = nullptr,
+    .internal = nullptr,
+};
+
+} // namespace
+
+TEST_CASE("device_construct_add_start_child should set the parent and driver data before the start, and undo a failed start") {
+    REQUIRE_EQ(driver_construct_add(&test_driver), ERROR_NONE);
+    REQUIRE_EQ(driver_construct_add(&child_with_data_driver), ERROR_NONE);
+    Device parent = { .name = "child_test_parent" };
+    Device child = { .name = "child_test_child" };
+    REQUIRE_EQ(device_construct_add_start(&parent, "device_get_put_test"), ERROR_NONE);
+
+    int data = 0;
+    CHECK_EQ(device_construct_add_start_child(&child, &parent, &child_with_data_driver, &data), ERROR_NONE);
+    CHECK_EQ(data_at_start, &data);
+    CHECK_EQ(device_get_parent(&child), &parent);
+    CHECK_EQ(device_stop_remove_destruct(&child), ERROR_NONE);
+
+    CHECK_NE(device_construct_add_start_child(&child, &parent, &child_with_data_driver, nullptr), ERROR_NONE);
+    CHECK_FALSE(device_is_constructed(&child));
+    CHECK_EQ(device_get_child_count(&parent), 0);
+
+    CHECK_EQ(device_stop_remove_destruct(&parent), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&child_with_data_driver), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&test_driver), ERROR_NONE);
+}
+
+TEST_CASE("device_destroy_child should keep a child that is in use") {
+    REQUIRE_EQ(driver_construct_add(&test_driver), ERROR_NONE);
+    REQUIRE_EQ(driver_construct_add(&child_with_data_driver), ERROR_NONE);
+    Device parent = { .name = "child_test_parent" };
+    REQUIRE_EQ(device_construct_add_start(&parent, "device_get_put_test"), ERROR_NONE);
+
+    Device* child = nullptr;
+    CHECK_EQ(device_destroy_child(&child), ERROR_NONE);
+    CHECK_NE(device_create_child(&parent, "child_test_child", &child_with_data_driver, &child), ERROR_NONE);
+    CHECK_EQ(child, nullptr);
+    REQUIRE_EQ(device_create_child(&parent, "child_test_child", &test_driver, &child), ERROR_NONE);
+    CHECK(device_is_ready(child));
+
+    Device* held = child;
+    REQUIRE_EQ(device_get(held), ERROR_NONE);
+    CHECK_EQ(device_destroy_child(&child), ERROR_RESOURCE_BUSY);
+    CHECK_EQ(child, held);
+    device_put(held);
+    CHECK_EQ(device_destroy_child(&child), ERROR_NONE);
+    CHECK_EQ(child, nullptr);
+
+    CHECK_EQ(device_stop_remove_destruct(&parent), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&child_with_data_driver), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&test_driver), ERROR_NONE);
+}

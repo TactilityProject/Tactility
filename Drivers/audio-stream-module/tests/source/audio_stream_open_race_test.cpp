@@ -184,13 +184,13 @@ static int32_t open_output_thread(void* context) {
 
 static void teardown_devices_and_drivers() {
     // Only tear down devices this test case actually started (each case starts a
-    // different subset; device_stop on a never-constructed device faults).
-    if (device_is_added(&codec_a)) {
+    // different subset; device_stop on a device that is not constructed faults).
+    if (device_is_constructed(&codec_a)) {
         device_stop(&codec_a);
         device_remove(&codec_a);
         device_destruct(&codec_a);
     }
-    if (device_is_added(&codec_b)) {
+    if (device_is_constructed(&codec_b)) {
         device_stop(&codec_b);
         device_remove(&codec_b);
         device_destruct(&codec_b);
@@ -271,6 +271,45 @@ TEST_CASE("open_stream reservations are released on codec re-bind and failed cod
     state_b.fail_open = false;
     REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &handle), ERROR_NONE);
     REQUIRE_EQ(audio_stream_close(handle), ERROR_NONE);
+
+    teardown_devices_and_drivers();
+}
+
+TEST_CASE("a codec can be destructed once it stopped, unless a caller holds it") {
+    reset_mock_state(state_a, AUDIO_CODEC_DIR_BOTH);
+    reset_mock_state(state_b, AUDIO_CODEC_DIR_OUTPUT);
+    REQUIRE_EQ(driver_construct_add(&audio_stream_driver), ERROR_NONE);
+    REQUIRE_EQ(driver_construct_add(&mock_codec_driver), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&audio_stream_device, "audio-stream"), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&codec_a, "audio-stream-test-codec"), ERROR_NONE);
+
+    // A handle of codec A that is detached by codec B, and an open handle of codec B
+    AudioStreamConfig config = { .sample_rate = 44100, .bits_per_sample = 16, .channels = 2 };
+    AudioStreamHandle detached = nullptr;
+    REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &detached), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&codec_b, "audio-stream-test-codec"), ERROR_NONE);
+    AudioStreamHandle open = nullptr;
+    REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &open), ERROR_NONE);
+    float volume = 0;
+    CHECK_EQ(audio_stream_set_volume(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, 50), ERROR_NONE);
+    CHECK_EQ(audio_stream_get_volume(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, &volume), ERROR_NONE);
+
+    Device* held = nullptr;
+    REQUIRE_EQ(audio_stream_get_codec(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, &held), ERROR_NONE);
+    CHECK_EQ(held, &codec_b);
+    CHECK_EQ(device_stop_remove_destruct(&codec_b), ERROR_RESOURCE_BUSY);
+    device_put(held);
+    CHECK_EQ(device_stop_remove_destruct(&codec_b), ERROR_NONE);
+    CHECK_EQ(device_stop_remove_destruct(&codec_a), ERROR_NONE);
+
+    CHECK_EQ(audio_stream_close(open), ERROR_NONE);
+    CHECK_EQ(audio_stream_close(detached), ERROR_NONE);
+
+    // A closed handle doesn't hold the codec either
+    REQUIRE_EQ(device_construct_add_start(&codec_a, "audio-stream-test-codec"), ERROR_NONE);
+    REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &open), ERROR_NONE);
+    CHECK_EQ(audio_stream_close(open), ERROR_NONE);
+    CHECK_EQ(device_stop_remove_destruct(&codec_a), ERROR_NONE);
 
     teardown_devices_and_drivers();
 }

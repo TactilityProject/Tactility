@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/wifi.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 
 #define WIFI_API(device) ((const struct WifiApi*)device_get_driver(device)->api)
@@ -8,58 +9,86 @@
 extern "C" {
 
 error_t wifi_set_radio_on(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->set_radio_on(device);
 }
 
 error_t wifi_set_radio_off(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->set_radio_off(device);
 }
 
 error_t wifi_get_radio_state(struct Device* device, enum WifiRadioState* state) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->get_radio_state(device, state);
 }
 
 error_t wifi_get_station_state(struct Device* device, enum WifiStationState* state) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->get_station_state(device, state);
 }
 
 error_t wifi_get_access_point_state(struct Device* device, enum WifiAccessPointState* state) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->get_access_point_state(device, state);
 }
 
 bool wifi_is_scanning(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return false;
     return WIFI_API(device)->is_scanning(device);
 }
 
 error_t wifi_scan(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->scan(device);
 }
 
 error_t wifi_get_scan_results(struct Device* device, struct WifiApRecord* results, size_t* num_results) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->get_scan_results(device, results, num_results);
 }
 
 error_t wifi_station_get_ipv4_address(struct Device* device, char* ipv4) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->station_get_ipv4_address(device, ipv4);
 }
 
 error_t wifi_station_get_target_ssid(struct Device* device, char* ssid) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->station_get_target_ssid(device, ssid);
 }
 
 error_t wifi_station_connect(struct Device* device, const char* ssid, const char* password, int32_t channel) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->station_connect(device, ssid, password, channel);
 }
 
 error_t wifi_station_disconnect(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->station_disconnect(device);
 }
 
 error_t wifi_station_get_rssi(struct Device* device, int32_t* rssi) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     return WIFI_API(device)->station_get_rssi(device, rssi);
 }
 
 error_t wifi_access_point_start(struct Device* device, const struct WifiAccessPointConfig* config) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     auto* api = WIFI_API(device);
     if (api->access_point_start == nullptr) {
         return ERROR_NOT_SUPPORTED;
@@ -68,6 +97,8 @@ error_t wifi_access_point_start(struct Device* device, const struct WifiAccessPo
 }
 
 error_t wifi_access_point_stop(struct Device* device) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     auto* api = WIFI_API(device);
     if (api->access_point_stop == nullptr) {
         return ERROR_NOT_SUPPORTED;
@@ -76,6 +107,8 @@ error_t wifi_access_point_stop(struct Device* device) {
 }
 
 error_t wifi_access_point_get_ipv4_address(struct Device* device, char* ipv4) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     auto* api = WIFI_API(device);
     if (api->access_point_get_ipv4_address == nullptr) {
         return ERROR_NOT_SUPPORTED;
@@ -90,7 +123,11 @@ error_t wifi_event_subscribe(struct Device* device, struct WifiEventSubscription
     sub->internal.closed = false;
     sub->internal.constructed = true;
 
-    error_t result = WIFI_API(device)->event_subscribe(device, sub, event_group);
+    const DeviceCall call(device);
+    error_t result = call.error;
+    if (result == ERROR_NONE) {
+        result = WIFI_API(device)->event_subscribe(device, sub, event_group);
+    }
     if (result != ERROR_NONE) {
         sub->internal.constructed = false;
         mutex_destruct(&sub->internal.ring_mutex);
@@ -99,7 +136,12 @@ error_t wifi_event_subscribe(struct Device* device, struct WifiEventSubscription
 }
 
 error_t wifi_event_unsubscribe(struct Device* device, struct WifiEventSubscription* sub) {
-    error_t result = WIFI_API(device)->event_unsubscribe(device, sub);
+    // Afterwards, a stopped driver has closed the subscription and doesn't use it anymore
+    error_t result = device_call_begin_wait(device);
+    if (result == ERROR_NONE) {
+        result = WIFI_API(device)->event_unsubscribe(device, sub);
+        device_call_end(device);
+    }
     // sub was never subscribed, or was already unsubscribed. ring_mutex was never constructed,
     // unsafe to lock or destruct.
     if (!sub->internal.constructed) {
@@ -133,6 +175,8 @@ error_t wifi_event_poll(struct WifiEventSubscription* sub, struct WifiEvent* out
 }
 
 error_t wifi_get_firmware_ops(struct Device* device, const struct FirmwareOps** ops, void** ctx) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     auto* api = WIFI_API(device);
     if (api->get_firmware_ops == nullptr) {
         return ERROR_NOT_SUPPORTED;

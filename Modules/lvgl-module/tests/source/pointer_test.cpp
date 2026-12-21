@@ -68,12 +68,13 @@ struct Fixture {
         lv_init();
         lv_display_t* display = lv_display_create(320, 240);
         REQUIRE_EQ(driver_construct_add(&fakeTouchDriver), ERROR_NONE);
-        REQUIRE_EQ(device_construct_add(&fakeTouchDevice, "pointer_test,fake_touch"), ERROR_NONE);
+        REQUIRE_EQ(device_construct_add_start(&fakeTouchDevice, "pointer_test,fake_touch"), ERROR_NONE);
         REQUIRE_EQ(lvgl_pointer_add(&fakeTouchDevice, display, LVGL_POINTER_MAX_SLOTS, indevs), ERROR_NONE);
     }
 
     ~Fixture() {
         lvgl_pointer_remove(indevs[0]);
+        device_stop(&fakeTouchDevice);
         device_remove(&fakeTouchDevice);
         device_destruct(&fakeTouchDevice);
         driver_remove_destruct(&fakeTouchDriver);

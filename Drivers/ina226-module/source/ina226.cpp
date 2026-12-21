@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <drivers/ina226.h>
-#include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/drivers/battery.h>
@@ -8,7 +7,6 @@
 #include <tactility/log.h>
 
 #include <cstdlib>
-#include <new>
 
 constexpr auto* TAG = "INA226";
 
@@ -104,47 +102,6 @@ Driver ina226_power_supply_driver = {
     .internal = nullptr
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "ina226-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, &ina226_power_supply_driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-static void destroy_power_supply_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
-
 // ---------------------------------------------------------------------------
 // Driver lifecycle
 // ---------------------------------------------------------------------------
@@ -200,7 +157,7 @@ static error_t start(Device* device) {
     device_set_driver_data(device, internal);
 
     if (GET_CONFIG(device)->power_supply) {
-        error_t error = create_power_supply_child(device, internal->power_supply_device);
+        error_t error = device_create_child(device, "ina226-power-supply", &ina226_power_supply_driver, &internal->power_supply_device);
         if (error != ERROR_NONE) {
             LOG_E(TAG, "Failed to create power-supply device");
             free(internal);
@@ -221,9 +178,9 @@ static error_t stop(Device* device) {
     }
 
     auto* internal = static_cast<Ina226Internal*>(device_get_driver_data(device));
-    if (internal->power_supply_device != nullptr) {
-        destroy_power_supply_child(internal->power_supply_device);
-        internal->power_supply_device = nullptr;
+    const error_t error = device_destroy_child(&internal->power_supply_device);
+    if (error != ERROR_NONE) {
+        return error;
     }
 
     auto addr = GET_CONFIG(device)->address;

@@ -71,7 +71,7 @@ struct Subscriber {
 
 /** A GPS device that is backed by a persisted configuration */
 struct GpsConfigurationRow {
-    Device* device;
+    ::std::string deviceName;
     size_t configurationIndex;
 };
 
@@ -203,24 +203,20 @@ void onAddGpsPressed(lv_event_t*) {
 
 void onDeleteGpsPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    auto* device = static_cast<Device*>(lv_obj_get_user_data(lv_event_get_target_obj(event)));
+    const auto rowIndex = reinterpret_cast<uintptr_t>(lv_obj_get_user_data(lv_event_get_target_obj(event)));
     if (ctx->hasPendingDelete) {
         return;
     }
-    for (const auto& row : ctx->gpsConfigurationRows) {
-        if (row.device == device) {
-            ctx->pendingDeleteIndex = row.configurationIndex;
-            ctx->hasPendingDelete = true;
-            const error_t error = dialog::alert(ctx->appInstanceId, tr("Confirmation"), i18n::format(tr("Do you want to delete {}?"), { device->name }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
-                auto* ctx = static_cast<Context*>(userData);
-                ctx->deleteResult = button;
-                task_event_group_signal(ctx->eventGroup, ctx->deleteBit);
-            }, ctx);
-            if (error != ERROR_NONE) {
-                ctx->hasPendingDelete = false;
-            }
-            return;
-        }
+    const auto& row = ctx->gpsConfigurationRows[rowIndex];
+    ctx->pendingDeleteIndex = row.configurationIndex;
+    ctx->hasPendingDelete = true;
+    const error_t error = dialog::alert(ctx->appInstanceId, tr("Confirmation"), i18n::format(tr("Do you want to delete {}?"), { row.deviceName }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
+        auto* ctx = static_cast<Context*>(userData);
+        ctx->deleteResult = button;
+        task_event_group_signal(ctx->eventGroup, ctx->deleteBit);
+    }, ctx);
+    if (error != ERROR_NONE) {
+        ctx->hasPendingDelete = false;
     }
 }
 
@@ -288,12 +284,12 @@ void createGpsDeviceRow(Context* ctx, Device* device) {
     size_t configurationIndex;
     if ((device->flags & DEVICE_FLAG_DYNAMIC) && findConfigurationIndex(device, configurationIndex)) {
         auto* deleteButton = lv_button_create(row);
-        lv_obj_set_user_data(deleteButton, device);
+        lv_obj_set_user_data(deleteButton, reinterpret_cast<void*>(ctx->gpsConfigurationRows.size()));
         lv_obj_add_event_cb(deleteButton, onDeleteGpsPressed, LV_EVENT_SHORT_CLICKED, ctx);
         auto* deleteLabel = lv_label_create(deleteButton);
         lv_obj_set_style_text_font(deleteLabel, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
         lv_label_set_text(deleteLabel, LVGL_ICON_SHARED_DELETE);
-        ctx->gpsConfigurationRows.push_back({ .device = device, .configurationIndex = configurationIndex });
+        ctx->gpsConfigurationRows.push_back({ .deviceName = device->name, .configurationIndex = configurationIndex });
     }
 }
 
@@ -304,19 +300,19 @@ void rebuildGpsDeviceList(Context* ctx) {
     }
     lv_obj_clean(ctx->gpsDeviceList);
 
-    bool hasDevices = false;
-    struct ForEachContext {
-        Context* ctx;
-        bool* hasDevices;
-    } forEachContext = { ctx, &hasDevices };
-    device_for_each_of_type(&GPS_TYPE, &forEachContext, [](Device* device, void* context) {
-        auto* forEach = static_cast<ForEachContext*>(context);
-        createGpsDeviceRow(forEach->ctx, device);
-        *forEach->hasDevices = true;
+    ::std::vector<Device*> devices;
+    device_for_each_of_type(&GPS_TYPE, &devices, [](Device* device, void* context) {
+        if (device_get(device) == ERROR_NONE) {
+            static_cast<::std::vector<Device*>*>(context)->push_back(device);
+        }
         return true;
     });
+    for (auto* device : devices) {
+        createGpsDeviceRow(ctx, device);
+        device_put(device);
+    }
 
-    if (!hasDevices) {
+    if (devices.empty()) {
         lv_label_set_text(lv_label_create(ctx->gpsDeviceList), tr("No devices"));
     }
 }

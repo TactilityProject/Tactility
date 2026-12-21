@@ -656,13 +656,17 @@ static void create_child_device(struct Device* parent, const char* name,
     device_start(out);
 }
 
-static void destroy_child_device(struct Device*& child) {
-    if (child == nullptr) return;
-    device_stop(child);
-    device_remove(child);
-    device_destruct(child);
+/** Continues from the step where a previous attempt failed */
+static error_t destroy_child_device(struct Device*& child) {
+    if (child == nullptr) return ERROR_NONE;
+    const error_t error = device_stop_remove_destruct(child);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to destroy %s: %s", child->name, error_to_string(error));
+        return error;
+    }
     delete child;
     child = nullptr;
+    return ERROR_NONE;
 }
 
 static error_t esp32_ble_stop_device(struct Device* device);
@@ -755,9 +759,10 @@ static error_t esp32_ble_stop_device(struct Device* device) {
     // Destroy child devices before stopping the radio and freeing the context.
     // device_stop() on each child will invoke stop_device (for serial/midi/hid)
     // which frees their driver data.
-    destroy_child_device(ctx->hid_device_child);
-    destroy_child_device(ctx->midi_child);
-    destroy_child_device(ctx->serial_child);
+    for (auto* child : { &ctx->hid_device_child, &ctx->midi_child, &ctx->serial_child }) {
+        const error_t error = destroy_child_device(*child);
+        if (error != ERROR_NONE) return error;
+    }
 
     if (ctx->radio_state.load() != BT_RADIO_STATE_OFF) {
         xSemaphoreTake(ctx->radio_mutex, portMAX_DELAY);

@@ -122,22 +122,7 @@ error_t ble_battery_add_start(Device* peer, BleBattery** out_battery) {
 
     snprintf(battery->name, sizeof(battery->name), "%s_battery", peer->name);
     battery->device.name = battery->name;
-    error = device_construct(&battery->device);
-    if (error == ERROR_NONE) {
-        device_set_driver_data(&battery->device, battery);
-        device_set_parent(&battery->device, peer);
-        device_set_driver(&battery->device, &ble_battery_power_supply_driver);
-        error = device_add(&battery->device);
-        if (error == ERROR_NONE) {
-            error = device_start(&battery->device);
-            if (error != ERROR_NONE) {
-                device_remove(&battery->device);
-            }
-        }
-        if (error != ERROR_NONE) {
-            device_destruct(&battery->device);
-        }
-    }
+    error = device_construct_add_start_child(&battery->device, peer, &ble_battery_power_supply_driver, battery);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to add %s: %s", battery->name, error_to_string(error));
         if (battery->subscribed) {

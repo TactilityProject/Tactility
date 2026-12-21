@@ -694,12 +694,12 @@ int32_t appMain(int argc, char* argv[]) {
                     // The order of the choices: precise, approximate, disabled
                     const int32_t choice = ctx.steps[ctx.stepIndex].choice;
                     locationEnabled = choice == 0 || choice == 1;
-                    if (locationEnabled) {
-                        location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
-                        location_set_enabled(true);
-                    } else {
-                        location_set_enabled(false);
-                    }
+                    runOnAppTask(&ctx, [choice, enabled = locationEnabled] {
+                        if (enabled) {
+                            location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
+                        }
+                        location_set_enabled(enabled);
+                    });
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::Choice,
@@ -716,7 +716,7 @@ int32_t appMain(int argc, char* argv[]) {
                 .title = tr("Time Zone"),
                 .description = "",
                 .run = [&ctx] {
-                    settings::setTimeZone(ctx.timeZoneName);
+                    runOnAppTask(&ctx, [name = ctx.timeZoneName] { settings::setTimeZone(name); });
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::TimeZones
@@ -730,7 +730,8 @@ int32_t appMain(int argc, char* argv[]) {
                 .description = tr("Set time from satellite at boot?"),
                 .run = [&ctx] {
                     // The order of the choices: enabled, disabled
-                    settings::setGpsTimeSyncAtBoot(ctx.steps[ctx.stepIndex].choice == 0);
+                    const bool enabled = ctx.steps[ctx.stepIndex].choice == 0;
+                    runOnAppTask(&ctx, [enabled] { settings::setGpsTimeSyncAtBoot(enabled); });
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::Choice,

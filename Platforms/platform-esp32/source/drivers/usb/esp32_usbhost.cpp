@@ -12,6 +12,7 @@
 #include <tactility/drivers/usb_host.h>
 #include <tactility/log.h>
 
+#include <atomic>
 #include <cstdlib>
 
 #include <freertos/FreeRTOS.h>
@@ -30,6 +31,7 @@
 constexpr auto USB_LIB_TASK_STACK        = 4096;
 constexpr auto USB_LIB_TASK_PRIORITY     = 10;
 constexpr auto USB_LIB_EVENT_TIMEOUT_MS  = 500;
+constexpr auto USB_LIB_DRAIN_TIMEOUT_MS  = 50;
 constexpr auto USB_HOST_STOP_TIMEOUT_MS  = 3000;
 constexpr auto USB_HOST_STOP_RETRY_MS    = 1000;
 constexpr auto USB_WORKER_TASK_STACK     = 4096;
@@ -55,6 +57,7 @@ struct UsbHostContext {
     SemaphoreHandle_t worker_mutex = nullptr;
     TaskHandle_t      lib_task     = nullptr;
     SemaphoreHandle_t lib_task_done = nullptr;
+    std::atomic<bool> lib_stopping { false };
     // Backend contexts indexed by UsbClass, nullptr when not running
     void* backends[USB_HOST_CLASS_COUNT] = {};
     Esp32UsbHostBus* bus = nullptr;
@@ -69,7 +72,8 @@ static void usbLibTask(void* arg) {
 
     while (true) {
         uint32_t flags = 0;
-        esp_err_t err = usb_host_lib_handle_events(pdMS_TO_TICKS(USB_LIB_EVENT_TIMEOUT_MS), &flags);
+        const bool stopping = ctx->lib_stopping;
+        esp_err_t err = usb_host_lib_handle_events(pdMS_TO_TICKS(stopping ? USB_LIB_DRAIN_TIMEOUT_MS : USB_LIB_EVENT_TIMEOUT_MS), &flags);
         if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
             LOG_W(TAG, "usb_host_lib_handle_events: %s", esp_err_to_name(err));
         }
@@ -82,7 +86,8 @@ static void usbLibTask(void* arg) {
             LOG_I(TAG, "all USB devices freed");
         }
 
-        if (ulTaskNotifyTake(pdFALSE, 0) > 0) {
+        // The library can only be uninstalled when every device is freed and no events are pending
+        if (stopping && err == ESP_ERR_TIMEOUT && usb_host_device_free_all() != ESP_ERR_NOT_FINISHED) {
             break;
         }
     }
@@ -257,25 +262,9 @@ static void device_create_on_worker(void* context) {
     *device = Device {};
     device->name = job->name;
 
-    job->result = device_construct(device);
+    job->result = device_construct_add_start_child(device, job->parent, job->driver, job->driver_data);
     if (job->result != ERROR_NONE) {
-        LOG_E(TAG, "failed to construct %s", job->name);
-        return;
-    }
-    device_set_driver_data(device, job->driver_data);
-    device_set_parent(device, job->parent);
-    device_set_driver(device, job->driver);
-    job->result = device_add(device);
-    if (job->result != ERROR_NONE) {
-        LOG_E(TAG, "failed to add %s", job->name);
-        device_destruct(device);
-        return;
-    }
-    job->result = device_start(device);
-    if (job->result != ERROR_NONE) {
-        LOG_E(TAG, "failed to start %s", job->name);
-        device_remove(device);
-        device_destruct(device);
+        LOG_E(TAG, "failed to start %s: %s", job->name, error_to_string(job->result));
     }
 }
 
@@ -288,26 +277,14 @@ static void device_destroy_on_worker(void* context) {
     auto* job = static_cast<DeviceDestroyJob*>(context);
     Device* device = job->device;
 
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            LOG_E(TAG, "failed to stop %s: %s", device->name, error_to_string(error));
-            job->result = error;
-            return;
-        }
-    }
-
     // Short-lived device_get() references block destruction
-    error_t error = device_destruct(device);
-    for (int i = 0; error == ERROR_RESOURCE_BUSY && i < DEVICE_DESTRUCT_RETRIES; i++) {
+    error_t error = device_stop_remove_destruct(device);
+    for (int i = 0; error == ERROR_RESOURCE_BUSY && !device_is_added(device) && i < DEVICE_DESTRUCT_RETRIES; i++) {
         vTaskDelay(pdMS_TO_TICKS(10));
-        error = device_destruct(device);
+        error = device_stop_remove_destruct(device);
     }
     if (error != ERROR_NONE) {
-        LOG_E(TAG, "failed to destruct %s: %s", device->name, error_to_string(error));
+        LOG_E(TAG, "failed to destroy %s: %s", device->name, error_to_string(error));
     }
     job->result = error;
 }
@@ -410,7 +387,7 @@ static error_t install_lib(UsbHostContext* ctx, const Esp32UsbHostConfig* cfg) {
 }
 
 static error_t uninstall_lib(UsbHostContext* ctx) {
-    xTaskNotifyGive(ctx->lib_task);
+    ctx->lib_stopping = true;
 
     bool exited = (xSemaphoreTake(ctx->lib_task_done, pdMS_TO_TICKS(USB_HOST_STOP_TIMEOUT_MS)) == pdTRUE);
     if (!exited) {

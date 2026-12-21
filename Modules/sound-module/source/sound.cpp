@@ -505,7 +505,13 @@ void sound_apply_device_settings(AudioCodecDirection direction) {
         audio_stream_set_volume(stream, direction, settings.volume);
         audio_stream_set_mute(stream, direction, settings.muted);
         Device* bound = nullptr;
-        if (audio_stream_get_codec(stream, direction, &bound) != ERROR_NONE || bound == codec) {
+        audio_stream_get_codec(stream, direction, &bound);
+        const bool changed = bound != nullptr && bound != codec;
+        if (bound != nullptr) {
+            device_put(bound);
+        }
+        device_put(codec);
+        if (!changed) {
             break;
         }
     }

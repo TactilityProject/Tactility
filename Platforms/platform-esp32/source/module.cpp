@@ -177,21 +177,8 @@ static void on_root_started(Device* device, DeviceEvent event, void* /*context*/
         return;
     }
     power_device = { .address = 0, .name = "power-esp32", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (device_construct(&power_device) != ERROR_NONE) {
-        LOG_E("platform-esp32", "Failed to construct the power controller");
-        return;
-    }
-    device_set_parent(&power_device, device);
-    device_set_driver(&power_device, driver_find_compatible("espressif,esp32-power"));
-    if (device_add(&power_device) != ERROR_NONE) {
-        LOG_E("platform-esp32", "Failed to add the power controller");
-        device_destruct(&power_device);
-        return;
-    }
-    if (device_start(&power_device) != ERROR_NONE) {
+    if (device_construct_add_start_child(&power_device, device, driver_find_compatible("espressif,esp32-power"), nullptr) != ERROR_NONE) {
         LOG_E("platform-esp32", "Failed to start the power controller");
-        device_remove(&power_device);
-        device_destruct(&power_device);
     }
 }
 

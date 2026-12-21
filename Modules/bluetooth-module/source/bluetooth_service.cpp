@@ -713,7 +713,7 @@ static void on_device_event(Device* device, DeviceEvent event, void* context) {
         return;
     }
     mutex_lock(&data->attach_mutex);
-    if (event == DEVICE_EVENT_STARTED && !data->stopped && data->device == nullptr && device_get(device) == ERROR_NONE) {
+    if ((event == DEVICE_EVENT_STARTED || event == DEVICE_EVENT_STOP_FAILED) && !data->stopped && data->device == nullptr && device_get(device) == ERROR_NONE) {
         LOG_I(TAG, "Bluetooth device %s started", device->name);
         attach_device(data, device);
     } else if (event == DEVICE_EVENT_STOPPING && data->device == device) {

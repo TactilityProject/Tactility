@@ -166,37 +166,12 @@ static void on_data(Device* device, uint8_t endpoint_address, const uint8_t* dat
 static error_t add_midi_device(UsbHostMidi& context, Device* parent) {
     snprintf(context.name, sizeof(context.name), "%s_midi", parent->name);
     context.midi.name = context.name;
-    error_t error = device_construct(&context.midi);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_parent(&context.midi, parent);
-    device_set_driver(&context.midi, &usb_host_midi_device_driver);
-    error = device_add(&context.midi);
-    if (error == ERROR_NONE) {
-        error = device_start(&context.midi);
-        if (error != ERROR_NONE) {
-            device_remove(&context.midi);
-        }
-    }
-    if (error != ERROR_NONE) {
-        device_destruct(&context.midi);
-    }
-    return error;
+    return device_construct_add_start_child(&context.midi, parent, &usb_host_midi_device_driver, nullptr);
 }
 
 /** @retval ERROR_RESOURCE_BUSY the device is removed, but a reference to it is held: call again after it was released */
 static error_t remove_midi_device(UsbHostMidi& context) {
-    if (device_is_added(&context.midi)) {
-        error_t error = device_stop(&context.midi);
-        if (error == ERROR_NONE) {
-            error = device_remove(&context.midi);
-        }
-        if (error != ERROR_NONE) {
-            return error;
-        }
-    }
-    return device_destruct(&context.midi);
+    return device_stop_remove_destruct(&context.midi);
 }
 
 static error_t start_device(Device* device) {

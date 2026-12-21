@@ -191,7 +191,7 @@ error_t lvgl_mouse_add(struct Device* device, lv_display_t* display, lv_indev_t*
         delete ctx;
         return ERROR_OUT_OF_MEMORY;
     }
-    wrapper->device = device;
+    wrapper->bind(device);
 
     lv_indev_t* indev = lv_indev_create();
     if (indev == nullptr) {
