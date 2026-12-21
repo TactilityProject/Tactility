@@ -253,6 +253,7 @@ void app_manager_set_package_modules_failed(const char* package_id) {
         iterator->second.modules_failed = true;
     }
     mutex_unlock(&ledger.mutex);
+    notify_package_listeners();
 }
 
 error_t app_manager_remove_package(const char* package_id) {
