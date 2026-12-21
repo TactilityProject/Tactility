@@ -388,6 +388,8 @@ bool device_is_added(const struct Device* device);
 
 /**
  * Lock the device for exclusive access.
+ * The lock isn't recursive, and the kernel takes it too: while holding it, don't call device functions on the same
+ * device (e.g. device_get(), device_put(), device_start() or device_stop()) and don't add or remove its children.
  *
  * @param[in,out] device non-null device pointer
  */

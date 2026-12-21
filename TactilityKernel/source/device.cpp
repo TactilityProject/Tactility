@@ -13,7 +13,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/check.h>
-#include <tactility/concurrent/recursive_mutex.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/timer.h>
 #include <tactility/delay.h>
 #include <tactility/time.h>
@@ -59,20 +59,12 @@ struct DeviceInternal {
     Driver* driver = nullptr;
     /** The driver data for this device (e.g. a mutex) */
     void* driver_data = nullptr;
-    // The mutex for device operations. Recursive: some drivers (e.g. battery_sense.cpp)
-    // legitimately call device_add()/device_start() on a CHILD device from within their own
-    // start_device - device_add_child() then locks the PARENT (this same device) again on the
-    // same thread. A plain Mutex would deadlock here.
-    // NOTE: device_start()/device_stop() do NOT hold this across the driver's
-    // start_device/stop_device callback (see DeviceState::Starting and DeviceState::Stopping) - that callback
-    // can add/remove child devices, which takes ledger_lock, and lookup helpers
-    // (device_get_by_name() etc.) take ledger_lock then this mutex via device_get(). Holding both
-    // at once in opposite orders would ABBA-deadlock against those lookups.
-    struct RecursiveMutex mutex {};
-    // Held across the driver's start_device, stop_device and probe callbacks, so a probe never
-    // sees driver data that is being created or torn down. Callbacks may start or stop child
-    // devices, which take the child's own callback_mutex.
-    struct RecursiveMutex callback_mutex {};
+    // Guards the fields of the device. Never held while driver code or listeners run.
+    // Lookups take the ledger lock first and then this mutex (device_get()).
+    struct Mutex mutex {};
+    // Set while probe() runs, so device_start() and device_stop() wait before they run the driver.
+    // The poller doesn't probe a device that is starting or stopping.
+    std::atomic<bool> probing { false };
     std::atomic<DeviceState> state { DeviceState::Constructed };
     /** Attached child devices */
     std::vector<Device*> children {};
@@ -121,8 +113,8 @@ extern "C" {
 #define ledger_lock() mutex_lock(&ledger.mutex)
 #define ledger_unlock() mutex_unlock(&ledger.mutex)
 
-#define lock_internal(internal) recursive_mutex_lock(&internal->mutex)
-#define unlock_internal(internal) recursive_mutex_unlock(&internal->mutex)
+#define lock_internal(internal) mutex_lock(&internal->mutex)
+#define unlock_internal(internal) mutex_unlock(&internal->mutex)
 
 error_t device_construct(Device* device) {
     device->internal = new(std::nothrow) DeviceInternal;
@@ -130,8 +122,7 @@ error_t device_construct(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
     LOG_D(TAG, "construct %s", device->name);
-    recursive_mutex_construct(&device->internal->mutex);
-    recursive_mutex_construct(&device->internal->callback_mutex);
+    mutex_construct(&device->internal->mutex);
     return ERROR_NONE;
 }
 
@@ -155,9 +146,8 @@ static error_t destruct(Device* device) {
     LOG_D(TAG, "destruct %s", device->name);
 
     device->internal = nullptr;
-    recursive_mutex_unlock(&internal->mutex);
-    recursive_mutex_destruct(&internal->mutex);
-    recursive_mutex_destruct(&internal->callback_mutex);
+    mutex_unlock(&internal->mutex);
+    mutex_destruct(&internal->mutex);
     delete internal;
 
     return ERROR_NONE;
@@ -356,6 +346,13 @@ static bool is_owned_by_parent(const Device* device, Device* parent) {
     return (device->flags & DEVICE_FLAG_DTS) == 0 && !is_bus(parent);
 }
 
+/** Waits for a probe() that started before the device became Starting or Stopping */
+static void wait_for_probe(DeviceInternal* internal) {
+    while (internal->probing) {
+        delay_millis(1);
+    }
+}
+
 error_t device_start(Device* device) {
     LOG_I(TAG, "start %s", device->name);
     auto* internal = device->internal;
@@ -388,12 +385,9 @@ error_t device_start(Device* device) {
         return ERROR_RESOURCE_BUSY;
     }
 
-    // driver_bind() runs the driver's start_device callback, which may add/start child devices
-    // (device_add() takes ledger_lock) - `mutex` must stay released across this call. See the
-    // comment on `mutex` above.
-    recursive_mutex_lock(&internal->callback_mutex);
+    wait_for_probe(internal);
+    // Runs without the mutex, as start_device can add and start child devices
     error_t bind_error = driver_bind(internal->driver, device);
-    recursive_mutex_unlock(&internal->callback_mutex);
 
     lock_internal(internal);
     internal->state = (bind_error == ERROR_NONE) ? DeviceState::Started : DeviceState::Added;
@@ -512,9 +506,8 @@ error_t device_stop(Device* device) {
         return ERROR_RESOURCE_BUSY;
     }
 
-    recursive_mutex_lock(&internal->callback_mutex);
+    wait_for_probe(internal);
     error_t unbind_error = driver_unbind(internal->driver, device);
-    recursive_mutex_unlock(&internal->callback_mutex);
 
     if (unbind_error != ERROR_NONE) {
         internal->calls.fetch_and(~CALLS_BLOCKED);
@@ -688,15 +681,15 @@ bool device_is_added(const Device* device) {
 }
 
 void device_lock(Device* device) {
-    recursive_mutex_lock(&device->internal->mutex);
+    mutex_lock(&device->internal->mutex);
 }
 
 bool device_try_lock(Device* device, TickType_t timeout) {
-    return recursive_mutex_try_lock(&device->internal->mutex, timeout);
+    return mutex_try_lock(&device->internal->mutex, timeout);
 }
 
 void device_unlock(Device* device) {
-    recursive_mutex_unlock(&device->internal->mutex);
+    mutex_unlock(&device->internal->mutex);
 }
 
 bool device_is_constructed(const Device* device) {
@@ -989,7 +982,13 @@ static error_t poll_hotplug_device(Device* device) {
 
     lock_internal(internal);
     auto* driver = internal->driver;
-    const bool started = is_started(internal->state);
+    const DeviceState state = internal->state;
+    const bool started = is_started(state);
+    // A device that is starting or stopping is probed in a later round
+    const bool probe = driver != nullptr && driver->probe != nullptr && state != DeviceState::Starting && state != DeviceState::Stopping;
+    if (probe) {
+        internal->probing = true;
+    }
     unlock_internal(internal);
 
     if (driver == nullptr) {
@@ -1000,10 +999,13 @@ static error_t poll_hotplug_device(Device* device) {
         return started ? ERROR_NONE : device_start(device);
     }
 
-    // Device state is read and written under its own mutex, released before calling probe(): never run caller code under a lock
-    recursive_mutex_lock(&internal->callback_mutex);
+    if (!probe) {
+        return ERROR_NONE;
+    }
+
+    // Runs without the mutex: never run driver code under a lock
     const bool present = driver->probe(device) == ERROR_NONE;
-    recursive_mutex_unlock(&internal->callback_mutex);
+    internal->probing = false;
 
     lock_internal(internal);
     bool act = false;
