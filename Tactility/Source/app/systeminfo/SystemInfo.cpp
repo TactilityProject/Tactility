@@ -35,6 +35,7 @@
 #include <lvgl/widgets/chip.h>
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/icon_button.h>
+#include <lvgl/widgets/spinner.h>
 #include <lvgl/widgets/tabs.h>
 
 #include <lvgl_window_manager/window_manager.h>
@@ -498,8 +499,12 @@ struct Context {
 
     UsageCardWidgets internalMemCard;
     UsageCardWidgets externalMemCard;
-    /** The mounted file systems and their capacity, read on the app's task before the window is created and never changed after that */
+    /** The mounted file systems and their capacity, read on the app's task when the storage tab is first shown */
     tt::std::vector<StorageVolume> storage;
+    bool storageLoaded = false;
+    TaskEventGroup* eventGroup = nullptr;
+    /** Asks the app's task to read the file systems */
+    uint32_t storageBit = 0;
     /** The mounted file systems with a capacity, which have a card each while the widgets exist */
     tt::std::vector<StorageVolume> volumes;
 
@@ -522,6 +527,8 @@ struct Context {
     lv_obj_t* psramContainer = nullptr;
     lv_obj_t* tabs = nullptr;
     lv_obj_t* panes[TAB_COUNT] = {};
+    /** Whether the content of each pane exists. A tab gets its content when it is first shown. */
+    bool built[TAB_COUNT] = {};
     /** Survives a rebuild of the widgets */
     uint32_t selectedTab = 0;
 
@@ -804,6 +811,149 @@ void onBackPressed(lv_event_t* event) {
     app_event_emit_close(ctx->appInstanceId);
 }
 
+void buildMemory(Context* ctx, lv_obj_t* memory_tab) {
+    auto internal_memory_label = ctx->hasExternalMem ? tr("Internal") : tr("RAM");
+    createUsageCard(memory_tab, internal_memory_label, ctx->internalMemCard);
+    if (ctx->hasExternalMem) {
+        createUsageCard(memory_tab, tr("External"), ctx->externalMemCard);
+    }
+}
+
+void buildStorage(Context* ctx, lv_obj_t* storage_tab) {
+    if (!ctx->storageLoaded) {
+        lvgl_spinner_create(storage_tab);
+        task_event_group_signal(ctx->eventGroup, ctx->storageBit);
+        return;
+    }
+    ctx->volumes = ctx->storage;
+    for (auto& volume : ctx->volumes) {
+        createUsageCard(storage_tab, volume.name.c_str(), volume.card);
+    }
+}
+
+#if configUSE_TRACE_FACILITY
+void buildTasks(Context* ctx, lv_obj_t* tasks_tab) {
+    // The filter, then the list that takes the rest of the tab and scrolls by itself
+    createTaskChips(tasks_tab, ctx);
+    auto* tasks_card = lvgl_card_create(tasks_tab);
+    lv_obj_set_size(tasks_card, LV_PCT(100), 0);
+    lv_obj_set_flex_grow(tasks_card, 1);
+    lv_obj_set_style_pad_all(tasks_card, 0, LV_STATE_DEFAULT);
+    lv_obj_set_scrollable(tasks_card, false);
+    // The card provides the background
+    ctx->tasksContainer = lvgl_list_create(tasks_card);
+    lv_obj_set_size(ctx->tasksContainer, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_pad_all(ctx->tasksContainer, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(ctx->tasksContainer, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(ctx->tasksContainer, 0, LV_STATE_DEFAULT);
+    lvgl_grid_navigation_add(ctx->tasksContainer);
+}
+#endif
+
+void buildAbout(Context* ctx, lv_obj_t* about_tab) {
+    // The name and version in the middle, then what the device and the software are
+    auto* about_header = lv_obj_create(about_tab);
+    lv_obj_remove_style_all(about_header);
+    lv_obj_set_size(about_header, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(about_header, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(about_header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_ver(about_header, LV_DPX(8), LV_STATE_DEFAULT);
+    lv_obj_set_clickable(about_header, false);
+    lv_obj_set_scrollable(about_header, false);
+    auto* about_name = lv_label_create(about_header);
+    lv_label_set_text(about_name, "Tactility");
+    lv_obj_set_style_text_font(about_name, lvgl_get_text_font(FONT_SIZE_LARGE), LV_STATE_DEFAULT);
+    auto* about_version = lv_label_create(about_header);
+    lv_label_set_text(about_version, i18n::format(tr("Version {}"), { TT_VERSION }).c_str());
+    lv_obj_set_style_text_opa(about_version, LV_OPA_70, LV_STATE_DEFAULT);
+
+    auto* device_card = createInfoCard(about_tab, tr("Device"));
+    addInfoRow(device_card, tr("Vendor"), CONFIG_TT_DEVICE_VENDOR);
+    addInfoRow(device_card, tr("Model"), CONFIG_TT_DEVICE_NAME_SIMPLE);
+#ifdef ESP_PLATFORM
+    addInfoRow(device_card, tr("Chip"), i18n::format(tr("{} · {} cores"), { getChipName().c_str(), ::std::to_string(SOC_CPU_CORES_NUM) }).c_str());
+    addInfoRow(device_card, tr("Flash"), CONFIG_ESPTOOLPY_FLASHSIZE);
+#endif
+    if (ctx->hasExternalMem) {
+        addInfoRow(device_card, tr("External"), formatSize(memory_external_total()).c_str());
+    }
+    Device* display = nullptr;
+    if (device_get_first_by_type(&DISPLAY_TYPE, &display) == ERROR_NONE) {
+        tt::std::string resolution = ::std::to_string(display_get_resolution_x(display)).c_str();
+        resolution += " × ";
+        resolution += ::std::to_string(display_get_resolution_y(display)).c_str();
+        addInfoRow(device_card, tr("Display"), resolution.c_str());
+        device_put(display);
+    }
+
+    auto* software_card = createInfoCard(about_tab, tr("Software"));
+#ifdef ESP_PLATFORM
+    tt::std::string idfVersion = ::std::to_string(ESP_IDF_VERSION_MAJOR).c_str();
+    idfVersion += ".";
+    idfVersion += ::std::to_string(ESP_IDF_VERSION_MINOR).c_str();
+    idfVersion += ".";
+    idfVersion += ::std::to_string(ESP_IDF_VERSION_PATCH).c_str();
+    addInfoRow(software_card, "ESP-IDF", idfVersion.c_str());
+#endif
+    if (tt_build_git_commit[0] != '\0') {
+        const ::std::string commit(tt_build_git_commit, strnlen(tt_build_git_commit, 7));
+        addInfoRow(software_card, tr("Build"), commit.c_str());
+    }
+    addInfoRow(software_card, tr("Source"), getBuildSource().c_str());
+    {
+        const time_t buildTime = static_cast<time_t>(tt_build_timestamp);
+        tm local {};
+        char text[24] = "";
+        if (localtime_r(&buildTime, &local) != nullptr && strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &local) > 0) {
+            addInfoRow(software_card, tr("Created"), text);
+        }
+    }
+    ctx->uptimeLabel = addInfoRow(software_card, tr("Uptime"), "");
+}
+
+/** Updates the content of the shown tab */
+void updateSelectedTab(Context* ctx) {
+    switch (static_cast<Tab>(ctx->selectedTab)) {
+        case Tab::Memory:
+            updateMemory(ctx);
+            break;
+        case Tab::Storage:
+            updateStorage(ctx);
+            break;
+        case Tab::Tasks:
+            updateTasks(ctx);
+            break;
+        case Tab::About:
+            updateAbout(ctx);
+            break;
+    }
+}
+
+/** Creates the content of the selected tab when it is first shown */
+void buildSelectedTab(Context* ctx) {
+    if (ctx->built[ctx->selectedTab]) {
+        return;
+    }
+    ctx->built[ctx->selectedTab] = true;
+    auto* pane = ctx->panes[ctx->selectedTab];
+    switch (static_cast<Tab>(ctx->selectedTab)) {
+        case Tab::Memory:
+            buildMemory(ctx, pane);
+            break;
+        case Tab::Storage:
+            buildStorage(ctx, pane);
+            break;
+        case Tab::Tasks:
+#if configUSE_TRACE_FACILITY
+            buildTasks(ctx, pane);
+#endif
+            break;
+        case Tab::About:
+            buildAbout(ctx, pane);
+            break;
+    }
+}
+
 /** Only the focusable content of the shown tab is in the focus group */
 void setFocusable(lv_group_t* group, lv_obj_t* container, bool shown) {
     if (container == nullptr) {
@@ -818,6 +968,8 @@ void setFocusable(lv_group_t* group, lv_obj_t* container, bool shown) {
 
 /** Shows the content of the selected tab. Only the shown tab's cards or task list can be focused. */
 void showSelectedTab(Context* ctx) {
+    buildSelectedTab(ctx);
+    updateSelectedTab(ctx);
     for (size_t i = 0; i < TAB_COUNT; i++) {
         lv_obj_set_hidden(ctx->panes[i], i != ctx->selectedTab);
     }
@@ -892,7 +1044,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
     auto* memory_tab = ctx->panes[static_cast<size_t>(Tab::Memory)];
     auto* storage_tab = ctx->panes[static_cast<size_t>(Tab::Storage)];
-    auto* tasks_tab = ctx->panes[static_cast<size_t>(Tab::Tasks)];
     auto* about_tab = ctx->panes[static_cast<size_t>(Tab::About)];
     // Space between the cards
     for (auto* pane : { memory_tab, storage_tab, about_tab }) {
@@ -900,107 +1051,11 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         lvgl_grid_navigation_add(pane);
     }
 
-    // Memory tab content
-    bool has_external_memory = memory_external_total() > 0;
-    auto internal_memory_label = has_external_memory ? tr("Internal") : tr("RAM");
-    createUsageCard(memory_tab, internal_memory_label, ctx->internalMemCard);
-
     ctx->hasExternalMem = memory_external_total() > 0;
-    if (ctx->hasExternalMem) {
-        createUsageCard(memory_tab, tr("External"), ctx->externalMemCard);
-    }
-
-    // Storage tab content
-    ctx->volumes.clear();
-    ctx->uptimeLabel = nullptr;
-    ctx->volumes = ctx->storage;
-    for (auto& volume : ctx->volumes) {
-        createUsageCard(storage_tab, volume.name.c_str(), volume.card);
-    }
-
 #if configUSE_TRACE_FACILITY
-    // Tasks tab: the filter, then the list that takes the rest of the tab and scrolls by itself
-    lv_obj_set_scrollable(tasks_tab, false);
-    createTaskChips(tasks_tab, ctx);
-    auto* tasks_card = lvgl_card_create(tasks_tab);
-    lv_obj_set_size(tasks_card, LV_PCT(100), 0);
-    lv_obj_set_flex_grow(tasks_card, 1);
-    lv_obj_set_style_pad_all(tasks_card, 0, LV_STATE_DEFAULT);
-    lv_obj_set_scrollable(tasks_card, false);
-    // The card provides the background
-    ctx->tasksContainer = lvgl_list_create(tasks_card);
-    lv_obj_set_size(ctx->tasksContainer, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_pad_all(ctx->tasksContainer, 0, LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(ctx->tasksContainer, LV_OPA_TRANSP, LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(ctx->tasksContainer, 0, LV_STATE_DEFAULT);
-    lvgl_grid_navigation_add(ctx->tasksContainer);
+    lv_obj_set_scrollable(ctx->panes[static_cast<size_t>(Tab::Tasks)], false);
 #endif
     showSelectedTab(ctx);
-
-    // About tab content: the name and version in the middle, then what the device and the software are
-    auto* about_header = lv_obj_create(about_tab);
-    lv_obj_remove_style_all(about_header);
-    lv_obj_set_size(about_header, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(about_header, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(about_header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_ver(about_header, LV_DPX(8), LV_STATE_DEFAULT);
-    lv_obj_set_clickable(about_header, false);
-    lv_obj_set_scrollable(about_header, false);
-    auto* about_name = lv_label_create(about_header);
-    lv_label_set_text(about_name, "Tactility");
-    lv_obj_set_style_text_font(about_name, lvgl_get_text_font(FONT_SIZE_LARGE), LV_STATE_DEFAULT);
-    auto* about_version = lv_label_create(about_header);
-    lv_label_set_text(about_version, i18n::format(tr("Version {}"), { TT_VERSION }).c_str());
-    lv_obj_set_style_text_opa(about_version, LV_OPA_70, LV_STATE_DEFAULT);
-
-    auto* device_card = createInfoCard(about_tab, tr("Device"));
-    addInfoRow(device_card, tr("Vendor"), CONFIG_TT_DEVICE_VENDOR);
-    addInfoRow(device_card, tr("Model"), CONFIG_TT_DEVICE_NAME_SIMPLE);
-#ifdef ESP_PLATFORM
-    addInfoRow(device_card, tr("Chip"), i18n::format(tr("{} · {} cores"), { getChipName().c_str(), ::std::to_string(SOC_CPU_CORES_NUM) }).c_str());
-    addInfoRow(device_card, tr("Flash"), CONFIG_ESPTOOLPY_FLASHSIZE);
-#endif
-    if (ctx->hasExternalMem) {
-        addInfoRow(device_card, tr("External"), formatSize(memory_external_total()).c_str());
-    }
-    Device* display = nullptr;
-    if (device_get_first_by_type(&DISPLAY_TYPE, &display) == ERROR_NONE) {
-        tt::std::string resolution = ::std::to_string(display_get_resolution_x(display)).c_str();
-        resolution += " × ";
-        resolution += ::std::to_string(display_get_resolution_y(display)).c_str();
-        addInfoRow(device_card, tr("Display"), resolution.c_str());
-        device_put(display);
-    }
-
-    auto* software_card = createInfoCard(about_tab, tr("Software"));
-#ifdef ESP_PLATFORM
-    tt::std::string idfVersion = ::std::to_string(ESP_IDF_VERSION_MAJOR).c_str();
-    idfVersion += ".";
-    idfVersion += ::std::to_string(ESP_IDF_VERSION_MINOR).c_str();
-    idfVersion += ".";
-    idfVersion += ::std::to_string(ESP_IDF_VERSION_PATCH).c_str();
-    addInfoRow(software_card, "ESP-IDF", idfVersion.c_str());
-#endif
-    if (tt_build_git_commit[0] != '\0') {
-        const ::std::string commit(tt_build_git_commit, strnlen(tt_build_git_commit, 7));
-        addInfoRow(software_card, tr("Build"), commit.c_str());
-    }
-    addInfoRow(software_card, tr("Source"), getBuildSource().c_str());
-    {
-        const time_t buildTime = static_cast<time_t>(tt_build_timestamp);
-        tm local {};
-        char text[24] = "";
-        if (localtime_r(&buildTime, &local) != nullptr && strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &local) > 0) {
-            addInfoRow(software_card, tr("Created"), text);
-        }
-    }
-    ctx->uptimeLabel = addInfoRow(software_card, tr("Uptime"), "");
-
-    // Initial updates
-    updateMemory(ctx);
-    updateStorage(ctx);  // Storage: from the snapshot of the app start
-    updateAbout(ctx);
-    updateTasks(ctx);
 }
 
 /** The widgets are deleted when the window is buried. The pointers to them are cleared, and the timers keep running without updating them. */
@@ -1026,6 +1081,9 @@ void destroyWidgets(void* userData) {
     for (auto*& pane : ctx->panes) {
         pane = nullptr;
     }
+    for (bool& built : ctx->built) {
+        built = false;
+    }
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -1039,16 +1097,16 @@ int32_t appMain(int argc, char* argv[]) {
     // While the widgets don't exist, the callbacks only check for that.
     ctx.memoryTimer = ::std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(10000), [&ctx] {
         lvgl_lock();
-        if (ctx.tabs != nullptr) {
-            updateMemory(&ctx);
-            updateAbout(&ctx);
+        const auto tab = static_cast<Tab>(ctx.selectedTab);
+        if (ctx.tabs != nullptr && (tab == Tab::Memory || tab == Tab::About)) {
+            updateSelectedTab(&ctx);
         }
         lvgl_unlock();
     });
 
     ctx.tasksTimer = ::std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(15000), [&ctx] {
         lvgl_lock();
-        if (ctx.tabs != nullptr) {
+        if (ctx.tabs != nullptr && static_cast<Tab>(ctx.selectedTab) == Tab::Tasks) {
             updateTasks(&ctx);
         }
         lvgl_unlock();
@@ -1057,11 +1115,11 @@ int32_t appMain(int argc, char* argv[]) {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
 
+    ctx.eventGroup = &event_group;
+    check(task_event_group_claim_bit(&event_group, &ctx.storageBit) == ERROR_NONE);
+
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
-
-    // Before the window exists, so the LVGL task never waits for the file systems
-    file_system_for_each_mounted(&ctx.storage, collectStorageVolume);
 
     WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
     ctx.memoryTimer->start();   // Memory: every 10s
@@ -1069,7 +1127,26 @@ int32_t appMain(int argc, char* argv[]) {
 
     bool shouldClose = false;
     while (!shouldClose) {
-        task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+        uint32_t flags = 0;
+        task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
+
+        // On the app's task, so the LVGL task never waits for the file systems
+        if ((flags & ctx.storageBit) != 0 && !ctx.storageLoaded) {
+            tt::std::vector<StorageVolume> storage;
+            file_system_for_each_mounted(&storage, collectStorageVolume);
+            lvgl_lock();
+            ctx.storage = ::std::move(storage);
+            ctx.storageLoaded = true;
+            const auto storage_index = static_cast<size_t>(Tab::Storage);
+            if (ctx.built[storage_index] && ctx.panes[storage_index] != nullptr) {
+                lv_obj_clean(ctx.panes[storage_index]);
+                ctx.built[storage_index] = false;
+                if (ctx.selectedTab == storage_index) {
+                    showSelectedTab(&ctx);
+                }
+            }
+            lvgl_unlock();
+        }
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -1088,6 +1165,7 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.tasksTimer->stop();
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
+    task_event_group_release_bit(&event_group, ctx.storageBit);
     task_event_group_destruct(&event_group);
 
     return 0;

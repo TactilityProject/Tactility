@@ -42,6 +42,9 @@ static error_t stop() {
     return service_manager_remove(location_service_manifest.id);
 }
 
+// location_subscribe() and location_for_each_subscriber() are exported for apps that were built before they were deprecated
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 static const ModuleSymbol location_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(location_set_enabled),
     DEFINE_MODULE_SYMBOL(location_is_enabled),
@@ -50,12 +53,16 @@ static const ModuleSymbol location_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(location_get_precision),
     DEFINE_MODULE_SYMBOL(location_get),
     DEFINE_MODULE_SYMBOL(location_subscribe),
+    DEFINE_MODULE_SYMBOL(location_subscribe_with_precision),
+    DEFINE_MODULE_SYMBOL(location_subscription_get),
     DEFINE_MODULE_SYMBOL(location_unsubscribe),
     DEFINE_MODULE_SYMBOL(location_for_each_subscriber),
+    DEFINE_MODULE_SYMBOL(location_for_each_subscriber_with_precision),
     DEFINE_MODULE_SYMBOL(location_is_in_use),
     DEFINE_MODULE_SYMBOL(location_lookup_time_zone),
     MODULE_SYMBOL_TERMINATOR
 };
+#pragma GCC diagnostic pop
 
 Module location_module = {
     .name = "location",

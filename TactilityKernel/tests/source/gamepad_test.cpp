@@ -321,6 +321,15 @@ TEST_CASE("generic HID driver maps the values of a field, not its whole usage ra
     CHECK_EQ(state.buttons, bit(GAMEPAD_BUTTON_SOUTH) | bit(GAMEPAD_BUTTON_DPAD_LEFT));
     CHECK_EQ(state.hats[0], GAMEPAD_HAT_UP);
 
+    // A truncated report has no Y value, which would otherwise read as 0 (full deflection)
+    const uint8_t truncated[] = { 0x80 };
+    hid_report_input(&hid, 0, truncated, sizeof(truncated));
+    GamepadState after = {};
+    REQUIRE_EQ(gamepad_get_state(gamepad, &after), ERROR_NONE);
+    CHECK_EQ(after.axes[GAMEPAD_AXIS_LEFT_X], state.axes[GAMEPAD_AXIS_LEFT_X]);
+    CHECK_EQ(after.axes[GAMEPAD_AXIS_LEFT_Y], state.axes[GAMEPAD_AXIS_LEFT_Y]);
+    CHECK_EQ(after.buttons, state.buttons);
+
     CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
 }
 

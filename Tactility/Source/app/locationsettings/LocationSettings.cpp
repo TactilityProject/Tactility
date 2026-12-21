@@ -11,7 +11,6 @@
 
 #include <gps/gps.h>
 #include <gps/gps_settings.h>
-#include <gps_uart/gps_uart.h>
 
 #include <location/location.h>
 
@@ -63,6 +62,13 @@ constexpr PrecisionOption PRECISION_OPTIONS[] = {
 
 constexpr uint32_t SUBSCRIBERS_REFRESH_MS = 1000;
 
+struct Subscriber {
+    ::std::string description;
+    LocationPrecision precision;
+
+    bool operator==(const Subscriber&) const = default;
+};
+
 /** A GPS device that is backed by a persisted configuration */
 struct GpsConfigurationRow {
     Device* device;
@@ -74,6 +80,7 @@ struct Context {
     // GPS devices are only configurable on hardware that can connect them
     bool showGpsDevices = false;
     TaskEventGroup* eventGroup = nullptr;
+    LocationSubscription locationEvents {};
     uint32_t enableBit = 0;
     uint32_t precisionBit = 0;
     /** Signaled by the delete confirmation, which stores the pressed button in deleteResult first */
@@ -90,8 +97,8 @@ struct Context {
     lv_obj_t* subscribersSection = nullptr;
     lv_obj_t* subscribersList = nullptr;
     // Filled by the app's task. The list shows shownSubscribers.
-    std::vector<std::string> subscribers;
-    std::vector<std::string> shownSubscribers;
+    ::std::vector<Subscriber> subscribers;
+    ::std::vector<Subscriber> shownSubscribers;
     // Set from a delete button until the app's task has read the confirmation, which belongs to pendingDeleteIndex.
     // Another delete button is ignored meanwhile, so it can't replace the target of the confirmation.
     ::std::atomic<bool> hasPendingDelete = false;
@@ -102,12 +109,12 @@ LocationPrecision getChipPrecision(lv_obj_t* chip) {
     return static_cast<LocationPrecision>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(chip)));
 }
 
-std::string getStatusText() {
+std::string getStatusText(const Context* ctx) {
     if (!location_is_enabled()) {
         return tr("Location services are off");
     }
     Location location;
-    if (location_get(&location) != ERROR_NONE) {
+    if (location_subscription_get(&ctx->locationEvents, &location) != ERROR_NONE) {
         return tr("Waiting for location...");
     }
     std::string text = tt::string::format("%.5f, %.5f", location.latitude, location.longitude).c_str();
@@ -120,8 +127,8 @@ std::string getStatusText() {
 
 void readSubscribers(Context* ctx) {
     ctx->subscribers.clear();
-    location_for_each_subscriber(&ctx->subscribers, [](const char* description, void* context) {
-        static_cast<std::vector<std::string>*>(context)->push_back(description);
+    location_for_each_subscriber_with_precision(&ctx->subscribers, [](const char* description, LocationPrecision precision, void* context) {
+        static_cast<::std::vector<Subscriber>*>(context)->push_back({ description, precision });
     });
 }
 
@@ -132,7 +139,12 @@ void updateSubscribers(Context* ctx) {
     ctx->shownSubscribers = ctx->subscribers;
     lv_obj_clean(ctx->subscribersList);
     for (const auto& subscriber : ctx->shownSubscribers) {
-        lvgl_list_add_button(ctx->subscribersList, nullptr, subscriber.c_str());
+        if (subscriber.precision == LOCATION_PRECISION_APPROXIMATE) {
+            const auto text = i18n::format(tr("{} (approximate)"), { subscriber.description.c_str() });
+            lvgl_list_add_button(ctx->subscribersList, nullptr, text.c_str());
+        } else {
+            lvgl_list_add_button(ctx->subscribersList, nullptr, subscriber.description.c_str());
+        }
     }
     lvgl_list_hide_last_divider(ctx->subscribersList);
     lv_obj_set_hidden(ctx->subscribersSection, ctx->shownSubscribers.empty());
@@ -151,7 +163,7 @@ void updateWidgets(Context* ctx) {
         lv_obj_set_state(chip, LV_STATE_CHECKED, getChipPrecision(chip) == precision);
     }
 
-    lv_label_set_text(ctx->statusLabel, getStatusText().c_str());
+    lv_label_set_text(ctx->statusLabel, getStatusText(ctx).c_str());
     updateSubscribers(ctx);
 }
 
@@ -447,8 +459,7 @@ int32_t appMain(int argc, char* argv[]) {
 
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
-    LocationSubscription locationEvents {};
-    check(location_subscribe(&locationEvents, &eventGroup, "Location settings") == ERROR_NONE);
+    check(location_subscribe_with_precision(&ctx.locationEvents, &eventGroup, "Location settings", LOCATION_PRECISION_APPROXIMATE) == ERROR_NONE);
 
     readSubscribers(&ctx);
     WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
@@ -492,7 +503,7 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     window_manager_remove(window);
-    check(location_unsubscribe(&locationEvents) == ERROR_NONE);
+    check(location_unsubscribe(&ctx.locationEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);
     return 0;

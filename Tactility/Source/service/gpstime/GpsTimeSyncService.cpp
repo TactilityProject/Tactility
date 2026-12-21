@@ -49,7 +49,7 @@ void GpsTimeSyncService::onTimer() {
         return;
     }
     // Fixes only come in while something is subscribed to the location, which needs location services to be enabled
-    if (!subscribed && location_is_enabled() && location_subscribe(&subscription, &eventGroup, "Time sync") == ERROR_NONE) {
+    if (!subscribed && location_is_enabled() && location_subscribe_with_precision(&subscription, &eventGroup, "Time sync", LOCATION_PRECISION_APPROXIMATE) == ERROR_NONE) {
         subscribed = true;
     }
 }

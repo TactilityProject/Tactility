@@ -506,6 +506,14 @@ error_t location_get(Location* location) {
     return best != nullptr ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
+error_t location_subscription_get(const LocationSubscription* sub, Location* location) {
+    const error_t result = location_get(location);
+    if (result == ERROR_NONE && sub->internal.precision == LOCATION_PRECISION_APPROXIMATE) {
+        location_make_approximate(location);
+    }
+    return result;
+}
+
 namespace {
 
 /** Copies at most LOCATION_SUBSCRIBER_DESCRIPTION_MAX_LENGTH bytes, without cutting a UTF-8 character in half */
@@ -525,6 +533,10 @@ void copyDescription(char* out, const char* description) {
 }
 
 error_t location_subscribe(LocationSubscription* sub, TaskEventGroup* event_group, const char* description) {
+    return location_subscribe_with_precision(sub, event_group, description, LOCATION_PRECISION_PRECISE);
+}
+
+error_t location_subscribe_with_precision(LocationSubscription* sub, TaskEventGroup* event_group, const char* description, LocationPrecision precision) {
     uint32_t bit;
     const error_t claimed = task_event_group_claim_bit(event_group, &bit);
     if (claimed != ERROR_NONE) {
@@ -541,6 +553,7 @@ error_t location_subscribe(LocationSubscription* sub, TaskEventGroup* event_grou
     }
     sub->bit = bit;
     copyDescription(sub->internal.description, description != nullptr ? description : "");
+    sub->internal.precision = static_cast<uint8_t>(precision);
     sub->internal.event_group = event_group;
     sub->internal.next = subscriptions;
     subscriptions = sub;
@@ -566,6 +579,14 @@ error_t location_unsubscribe(LocationSubscription* sub) {
         task_event_group_release_bit(sub->internal.event_group, sub->bit);
     }
     return result;
+}
+
+void location_for_each_subscriber_with_precision(void* context, void (*callback)(const char* description, LocationPrecision precision, void* context)) {
+    mutex_lock(&mutex.handle);
+    for (auto* sub = subscriptions; sub != nullptr; sub = sub->internal.next) {
+        callback(sub->internal.description, static_cast<LocationPrecision>(sub->internal.precision), context);
+    }
+    mutex_unlock(&mutex.handle);
 }
 
 void location_for_each_subscriber(void* context, void (*callback)(const char* description, void* context)) {
