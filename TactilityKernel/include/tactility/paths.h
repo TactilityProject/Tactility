@@ -34,14 +34,6 @@ void paths_set_root_path_override(const char* path);
  */
 bool paths_is_root_mounted();
 
-/** @deprecated Use paths_get_root_path() */
-__attribute__((deprecated("Use paths_get_root_path()")))
-error_t paths_get_data_root_path(char* out_path, size_t out_path_size);
-
-/** @deprecated Use paths_is_root_mounted() */
-__attribute__((deprecated("Use paths_is_root_mounted()")))
-bool paths_is_data_root_mounted();
-
 /**
  * @brief Get the root path for user data. Survives OS upgrades.
  * @param[out] out_path buffer to store the path (no trailing "/")

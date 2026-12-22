@@ -29,6 +29,8 @@ typedef int error_t;
 #define ERROR_ALREADY_EXISTS 15
 #define ERROR_NOT_EMPTY 16
 #define ERROR_PROBE_DEFER 17 // A device needs another device that hasn't started yet. Its start is tried again later.
+#define ERROR_IO 18 // The communication with hardware or storage failed
+#define ERROR_CANCELLED 19 // The operation was stopped on request before it finished
 
 /** Convert an error_t to a human-readable text. Useful for logging. */
 const char* error_to_string(error_t error);

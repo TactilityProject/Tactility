@@ -129,7 +129,7 @@ static constexpr HidMapping KEY_MATRIX_HID_SYM[70] = {
 //
 // Ctrl chords on ordinary keys are NOT folded into the returned value - the C0 control codes a
 // terminal wants (Ctrl+C = 0x03, Ctrl+K = 0x0B, ...) would collide with a codepoint-based scheme,
-// so Ctrl is reported out-of-band via KeyboardKeyData::ctrl instead and consumers that want
+// so Ctrl is reported out-of-band via KeyboardKeyData::modifiers instead and consumers that want
 // control codes derive them themselves.
 // ---------------------------------------------------------------------------
 static uint32_t tab5_translate_key(uint8_t keycode, uint8_t modifier, bool ctrl) {
@@ -195,8 +195,6 @@ static uint32_t now_ms() {
 struct Tab5KeyEvent {
     uint32_t key;
     bool pressed;
-    bool ctrl;
-    bool alt;
     uint8_t hid_keycode;
     uint8_t hid_modifier;
 };
@@ -402,8 +400,7 @@ static void drain_events(Device* device, Tab5KeyboardInternal* internal) {
                     // no business reaching into, so ESC is now just queued as a normal key
                     // like everything else (LVGL/app code already handles ESC via focus/group
                     // navigation the same way a dedicated ESC key on any other keyboard would).
-                    const Tab5KeyEvent event = { lv_key, true, internal->ctrl_held, internal->alt_held,
-                                                 m.keycode, modifier };
+                    const Tab5KeyEvent event = { lv_key, true, m.keycode, modifier };
                     xQueueSend(internal->queue, &event, 0);
                     // Remember this key's press event by position so its release (whenever it
                     // comes, regardless of what else is pressed in between) reports the same value.
@@ -440,7 +437,7 @@ static void drain_events(Device* device, Tab5KeyboardInternal* internal) {
                         event = internal->held_event[idx];
                         internal->held[idx] = false;
                     } else {
-                        event = { lv_key, false, internal->ctrl_held, internal->alt_held, m.keycode, modifier };
+                        event = { lv_key, false, m.keycode, modifier };
                     }
                     event.pressed = false;
                     xQueueSend(internal->queue, &event, 0);
@@ -636,8 +633,6 @@ static error_t tab5_keyboard_read_key(Device* device, KeyboardKeyData* data) {
         data->key = event.key;
         data->pressed = event.pressed;
         data->continue_reading = uxQueueMessagesWaiting(internal->queue) > 0;
-        data->ctrl = event.ctrl;
-        data->alt = event.alt;
         data->modifiers = keyboard_modifiers_from_hid(event.hid_modifier);
         data->hid_keycode = event.hid_keycode;
         data->hid_modifier = event.hid_modifier;
@@ -645,8 +640,6 @@ static error_t tab5_keyboard_read_key(Device* device, KeyboardKeyData* data) {
         data->key = 0;
         data->pressed = false;
         data->continue_reading = false;
-        data->ctrl = false;
-        data->alt = false;
         data->hid_keycode = 0;
         data->hid_modifier = 0;
     }

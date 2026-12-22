@@ -52,8 +52,6 @@ static error_t set_allowed_to_charge(Device*, bool allowed) {
 static bool supports_quick_charge(Device*) { return false; }
 static bool is_quick_charge_enabled(Device*) { return false; }
 static error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool supports_power_off(Device*) { return false; }
-static error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 // endregion
 
@@ -66,8 +64,6 @@ static const PowerSupplyApi mock_power_supply_api = {
     .supports_quick_charge = supports_quick_charge,
     .is_quick_charge_enabled = is_quick_charge_enabled,
     .set_quick_charge_enabled = set_quick_charge_enabled,
-    .supports_power_off = supports_power_off,
-    .power_off = power_off,
 };
 
 extern "C" {

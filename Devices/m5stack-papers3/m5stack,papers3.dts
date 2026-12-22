@@ -13,6 +13,7 @@
 #include <bindings/bm8563.h>
 #include <bindings/gt911.h>
 #include <tactility/bindings/esp32_sdspi.h>
+#include <tactility/bindings/esp32_usbhost.h>
 #include <bindings/papers3_power.h>
 #include <bindings/papers3_display.h>
 
@@ -97,5 +98,10 @@
 	display {
 		compatible = "m5stack,papers3-display";
 		rotation = <270>;
+	};
+
+	usbhost0 {
+		compatible = "espressif,esp32-usbhost";
+		status = "disabled";
 	};
 };

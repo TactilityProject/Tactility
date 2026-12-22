@@ -8,6 +8,7 @@
 
 #include <tactility/error.h>
 #include <tactility/module.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 #include <tactility/safe_mode.h>
@@ -21,15 +22,9 @@ constexpr auto* TAG = "mesh";
 // Kept across module restarts, as the boot event is only emitted once
 static std::atomic<bool> boot_completed = false;
 
-struct LifecycleMutex {
-    Mutex handle {};
-    LifecycleMutex() { mutex_construct(&handle); }
-    ~LifecycleMutex() { mutex_destruct(&handle); }
-};
-
 // Serializes the boot callback with starting and stopping the module. A callback that was already
 // dispatched can still run after the subscription was removed, so it checks module_active under the lock.
-static LifecycleMutex lifecycle_mutex;
+static tt::OwnedMutex lifecycle_mutex;
 static bool module_active = false;
 
 extern "C" {

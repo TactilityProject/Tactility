@@ -4,6 +4,7 @@
 #include <Tactility/file/File.h>
 #include <Tactility/file/PropertiesFile.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/log.h>
@@ -18,14 +19,8 @@ namespace tt::settings::grove {
 
 constexpr auto* TAG = "GroveSettings";
 
-struct FileMutex {
-    Mutex mutex {};
-    FileMutex() { mutex_construct(&mutex); }
-    ~FileMutex() { mutex_destruct(&mutex); }
-};
-
 // Saves read, change and write the whole file, so concurrent saves could overwrite each other's modes
-static FileMutex file_mutex;
+static tt::OwnedMutex file_mutex;
 
 /** Gets the path of grove.properties in the user data folder. @return false when the data path is unknown */
 static bool getSettingsFilePath(std::string& outPath) {
@@ -71,9 +66,9 @@ static bool loadMap(std::map<std::string, std::string>& map) {
 
 bool loadMode(const char* deviceName, GroveMode& mode) {
     std::map<std::string, std::string> map;
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     const bool loaded = loadMap(map);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     if (!loaded) {
         return false;
     }
@@ -87,12 +82,12 @@ bool saveMode(const char* deviceName, GroveMode mode) {
         return false;
     }
 
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     std::map<std::string, std::string> map;
     loadMap(map);
     map[deviceName] = toString(mode);
     const bool saved = file::findOrCreateParentDirectory(path, 0755) && file::savePropertiesFile(path, map);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     if (!saved) {
         LOG_E(TAG, "Failed to save the mode of %s", deviceName);
     }
@@ -102,9 +97,9 @@ bool saveMode(const char* deviceName, GroveMode mode) {
 // Modes are set after the iteration, because changing a mode adds and removes child devices
 void restoreAll() {
     std::map<std::string, std::string> map;
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     const bool loaded = loadMap(map);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     if (!loaded) {
         return;
     }

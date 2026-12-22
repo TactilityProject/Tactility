@@ -2,6 +2,7 @@
 #include <tactility/firmware/firmware.h>
 
 #include <tactility/Memory.hpp>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/std/vector.hpp>
 
@@ -17,13 +18,7 @@ struct FirmwareEntry {
 
 using FirmwareList = tt::std::vector<FirmwareEntry>;
 
-struct RegistryMutex {
-    Mutex handle {};
-    RegistryMutex() { mutex_construct(&handle); }
-    ~RegistryMutex() { mutex_destruct(&handle); }
-};
-
-RegistryMutex registryMutex;
+tt::OwnedMutex registryMutex;
 
 /** Allocated on first registration and never freed. Guarded by registryMutex. */
 FirmwareList* entries = nullptr;

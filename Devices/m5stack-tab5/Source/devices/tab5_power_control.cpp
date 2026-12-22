@@ -99,14 +99,6 @@ static error_t ps_set_quick_charge_enabled(Device* device, bool enabled) {
     return ERROR_NONE;
 }
 
-static bool ps_supports_power_off(Device*) {
-    return false;
-}
-
-static error_t ps_power_off(Device*) {
-    return ERROR_NOT_SUPPORTED;
-}
-
 static constexpr PowerSupplyApi TAB5_POWER_CONTROL_API = {
     .supports_property = ps_supports_property,
     .get_property = ps_get_property,
@@ -116,8 +108,6 @@ static constexpr PowerSupplyApi TAB5_POWER_CONTROL_API = {
     .supports_quick_charge = ps_supports_quick_charge,
     .is_quick_charge_enabled = ps_is_quick_charge_enabled,
     .set_quick_charge_enabled = ps_set_quick_charge_enabled,
-    .supports_power_off = ps_supports_power_off,
-    .power_off = ps_power_off,
 };
 
 // endregion

@@ -4,6 +4,7 @@
 #include <gps_uart/private/receiver.h>
 
 #include <gps/gps.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
@@ -96,15 +97,9 @@ struct Runtime final : SerialPort {
     }
 };
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
 // Guards the DeviceData and the subscriptions of all devices.
 // A subscription outlives its device's runtime, and the DeviceData is freed when its device is removed.
-GlobalMutex data_mutex;
+tt::OwnedMutex data_mutex;
 
 DeviceData* get_data(Device* device) {
     return static_cast<DeviceData*>(device_get_driver_data(device));

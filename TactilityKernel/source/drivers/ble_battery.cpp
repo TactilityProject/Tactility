@@ -77,7 +77,6 @@ error_t get_property(Device* device, PowerSupplyProperty property, PowerSupplyPr
 
 bool supports_false(Device*) { return false; }
 error_t set_not_supported(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 const PowerSupplyApi POWER_SUPPLY_API = {
     .supports_property = supports_property,
@@ -88,8 +87,6 @@ const PowerSupplyApi POWER_SUPPLY_API = {
     .supports_quick_charge = supports_false,
     .is_quick_charge_enabled = supports_false,
     .set_quick_charge_enabled = set_not_supported,
-    .supports_power_off = supports_false,
-    .power_off = power_off,
 };
 
 // endregion

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <development/trust.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
@@ -18,14 +19,8 @@ constexpr auto* TRUST_FILE_TEMPORARY = "trusted_clients.txt.tmp";
 // File format: one "<fingerprint> <client name>" line per client
 constexpr size_t LINE_MAX_LENGTH = DEVELOPMENT_SERVER_FINGERPRINT_LENGTH + 1 + DEVELOPMENT_SERVER_CLIENT_NAME_LENGTH;
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
 // Sessions and the UI read and change the file concurrently
-GlobalMutex fileMutex;
+tt::OwnedMutex fileMutex;
 
 bool getPath(const char* directory, const char* file, char* outPath, size_t outSize) {
     const int written = snprintf(outPath, outSize, "%s/%s", directory, file);

@@ -10,7 +10,7 @@ A driver generally consists of:
 
 Drivers are part of a kernel module.
 
-`start_device()`, `stop_device()` and `probe()` can run on a task with its stack in external RAM, such as the kernel worker (`<tactility/kernel_worker.h>`). Such a task must not access the internal flash: NVS, preferences, and partitions or file systems on it.
+`start_device()`, `stop_device()` and `probe()` can run on a task with its stack in external RAM, such as the kernel worker (`<tactility/kernel_worker.h>`). Such a task must not access the internal flash: NVS, preferences, and partitions or file systems on it (ADR 0040).
 Run that work with `file_ops_run()` (`<tactility/file_ops.h>`), as `esp32_flash_fatfs` does for its mount. SD cards, USB storage and SPI NAND aren't the internal flash.
 
 A driver whose device sits on a shared SPI controller (parent device type `SPI_CONTROLLER_TYPE`)
@@ -26,7 +26,6 @@ Check `power_is_supported_with_wake_time()` before a sleep with a wake time: `po
 `power_get_wake_cause()` tells what ended the last sleep, also after a deep sleep booted the system. Don't call `esp_sleep_get_wakeup_cause()`.
 Every ESP32 board has a `sleep0` node (`espressif,esp32-sleep`) from its MCU `.dtsi` that sleeps on a timer. Boards add wake pins with `&sleep0 { wakeup-gpios = <...>; };`.
 Hardware that can perform one provides a `POWER_CONTROLLER_TYPE` device, e.g. a child device of a PMIC next to its power supply, and drivers prepare for an action with `KERNEL_EVENT_POWER_PREPARE`.
-Don't use the deprecated `system_restart()`, `sleep_controller_deep_sleep()`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE` or the power off functions of `PowerSupplyApi` (ADR 0027).
 
 Displays that show only black and white report `DISPLAY_COLOR_FORMAT_MONOCHROME` (1 = white, MSB = leftmost pixel), not `GRAYSCALE8`, and their devices set `font.bitsPerPixel=1`.
 Their `draw_bitmap()` accepts partial areas aligned to 8 pixels in both directions, or the driver reports `DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME` (ADR 0029).

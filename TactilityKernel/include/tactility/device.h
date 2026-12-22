@@ -194,8 +194,8 @@ error_t device_remove(struct Device* device);
  * @retval ERROR_INVALID_STATE if the device is not added or has no driver
  * @retval ERROR_RESOURCE_BUSY if the device is already being started, or its parent is being stopped
  * @retval ERROR_NOT_FOUND probe() reported the device isn't present
- * @retval ERROR_RESOURCE when driver binding fails
  * @retval ERROR_NONE on success, or if the device was already started
+ * @return otherwise the error of the driver's start_device callback, which can also be one of the errors above
  */
 error_t device_start(struct Device* device);
 
@@ -211,14 +211,13 @@ error_t device_start(struct Device* device);
  * Child devices that the driver didn't create itself must be stopped first: the ones from the devicetree, and all
  * children of I2C, I2S, I8080, SPI and UART controllers. A listener can do that on DEVICE_EVENT_STOPPING.
  *
- * When it fails with ERROR_RESOURCE_BUSY or ERROR_RESOURCE after DEVICE_EVENT_STOPPING, the listeners get
- * DEVICE_EVENT_STOP_FAILED.
+ * When it fails after DEVICE_EVENT_STOPPING, the listeners get DEVICE_EVENT_STOP_FAILED.
  *
  * @param[in,out] device non-null device pointer
  * @retval ERROR_INVALID_STATE if the device is not added
  * @retval ERROR_RESOURCE_BUSY if the device is already being stopped, a child device is still running, or a call into the driver didn't return in time
- * @retval ERROR_RESOURCE when driver unbinding fails
  * @retval ERROR_NONE on success, or if the device wasn't started
+ * @return otherwise the error of the driver's stop_device callback, which can also be one of the errors above
  */
 error_t device_stop(struct Device* device);
 

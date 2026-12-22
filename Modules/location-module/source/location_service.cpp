@@ -7,6 +7,7 @@
 #include <service/manager.h>
 #include <service/manifest.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
@@ -57,14 +58,8 @@ constexpr uint32_t STOP_WAIT_MS = 100;
 constexpr uint32_t UNREGISTER_POLL_MS = 10;
 constexpr size_t WORKER_STACK_SIZE = 4096;
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
 // Not held while calling provider functions
-GlobalMutex mutex;
+tt::OwnedMutex mutex;
 
 struct HostStorage {
     LocationHost hosts[LOCATION_PROVIDER_MAX_COUNT] {};
@@ -88,7 +83,7 @@ bool isPlausibleTime(int64_t timeMs) {
     return timeMs >= MIN_PLAUSIBLE_TIME_MS && timeMs < MAX_PLAUSIBLE_TIME_MS;
 }
 
-GlobalMutex settingsMutex;
+tt::OwnedMutex settingsMutex;
 LocationSettings settings {};
 bool settingsLoaded = false;
 

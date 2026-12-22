@@ -70,20 +70,6 @@ error_t power_supply_set_quick_charge_enabled(Device* device, bool enabled) {
     return POWER_SUPPLY_DRIVER_API(driver)->set_quick_charge_enabled(device, enabled);
 }
 
-bool power_supply_supports_power_off(Device* device) {
-    const DeviceCall call(device);
-    if (call.error != ERROR_NONE) return false;
-    const auto* driver = device_get_driver(device);
-    return POWER_SUPPLY_DRIVER_API(driver)->supports_power_off(device);
-}
-
-error_t power_supply_power_off(Device* device) {
-    const DeviceCall call(device);
-    if (call.error != ERROR_NONE) return call.error;
-    const auto* driver = device_get_driver(device);
-    return POWER_SUPPLY_DRIVER_API(driver)->power_off(device);
-}
-
 const DeviceType POWER_SUPPLY_TYPE {
     .name = "power_supply"
 };

@@ -2,6 +2,7 @@
 
 import glob
 import os
+import re
 import shutil
 import sys
 
@@ -65,6 +66,14 @@ def read_device_properties(device_id):
     if not os.path.isfile(device_file_path):
         exit_with_error(f"Device file not found: {device_file_path}")
     return read_properties_file(device_file_path)
+
+def has_devicetree_node(device_id: str, compatible: str):
+    """Checks the .dts files of the device, not the .dtsi files that they include"""
+    # Strings are matched too, so that comment markers inside them are kept
+    comment = re.compile(r'("[^"]*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
+    pattern = re.compile(rf'(?<![\w#,-])compatible\s*=\s*"{re.escape(compatible)}"')
+    paths = glob.glob(os.path.join(DEVICES_DIRECTORY, device_id, "*.dts"))
+    return any(pattern.search(comment.sub(lambda match: match[1] or " ", read_file(path))) for path in paths)
 
 def has_group(properties: dict, group: str):
     prefix = f"{group}."
@@ -513,11 +522,13 @@ def write_bluetooth_variables(output_file, device_properties: dict):
         # Bonds are shared by the peripherals of the central role and the hosts of the active identity.
         output_file.write("CONFIG_BT_NIMBLE_MAX_BONDS=8\n")
 
-def write_usbhost_variables(output_file, device_properties: dict):
-    idf_target = get_property_or_exit(device_properties, "hardware.target").lower()
-    has_usbhost = get_boolean_property_or_false(device_properties, "hardware.usbHostEnabled") or idf_target == "esp32s3"
+def write_usbhost_variables(output_file, device_properties: dict, device_id: str):
+    if "hardware.usbHostEnabled" in device_properties:
+        exit_with_error("hardware.usbHostEnabled was replaced by the espressif,esp32-usbhost node in the .dts file")
+    has_usbhost = has_devicetree_node(device_id, "espressif,esp32-usbhost")
+    output_file.write("# USB Host\n")
+    output_file.write(f"CONFIG_TT_USB_HOST={'y' if has_usbhost else 'n'}\n")
     if has_usbhost:
-        output_file.write("# USB Host\n")
         output_file.write("CONFIG_FATFS_VOLUME_COUNT=6\n")
         output_file.write("CONFIG_VFS_MAX_COUNT=10\n")
         output_file.write("CONFIG_USB_HOST_HUBS_SUPPORTED=y\n")
@@ -547,7 +558,7 @@ def write_properties(output_file, device_properties: dict, device_id: str, debug
     write_performance_improvements(output_file, device_properties)
     write_usb_variables(output_file, device_properties)
     write_bluetooth_variables(output_file, device_properties)
-    write_usbhost_variables(output_file, device_properties)
+    write_usbhost_variables(output_file, device_properties, device_id)
     write_custom_sdkconfig(output_file, device_properties)
     write_lvgl_variables(output_file, device_properties)
     write_touch_calibration_variables(output_file, device_properties)

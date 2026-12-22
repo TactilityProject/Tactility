@@ -2,6 +2,7 @@
 #include <app/event.h>
 #include <app/scheduler.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/time.h>
 
@@ -12,13 +13,7 @@
  */
 static AppEventSubscription* subscriptions = nullptr;
 
-struct AppEventMutex {
-    Mutex handle {};
-    AppEventMutex() { mutex_construct(&handle); }
-    ~AppEventMutex() { mutex_destruct(&handle); }
-};
-
-static AppEventMutex subscriptions_mutex;
+static tt::OwnedMutex subscriptions_mutex;
 
 extern "C" {
 

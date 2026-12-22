@@ -12,6 +12,7 @@
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sdmmc.h>
 #include <tactility/bindings/esp32_uart.h>
+#include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/pwm_backlight.h>
 
 #include <bindings/es8389.h>
@@ -163,5 +164,10 @@
 		pin-data14 = <&gpio0 1 GPIO_FLAG_NONE>; // R6
 		pin-data15 = <&gpio0 6 GPIO_FLAG_NONE>; // R7
 		backlight = <&display_backlight>;
+	};
+
+	usbhost0 {
+		compatible = "espressif,esp32-usbhost";
+		status = "disabled";
 	};
 };

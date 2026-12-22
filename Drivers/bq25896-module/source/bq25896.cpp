@@ -41,8 +41,6 @@ static bool supports_quick_charge(Device*) { return false; }
 static bool is_quick_charge_enabled(Device*) { return false; }
 static error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 
-static bool supports_power_off(Device*) { return false; }
-static error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi BQ25896_POWER_SUPPLY_API = {
     .supports_property = supports_property,
@@ -53,8 +51,6 @@ static constexpr PowerSupplyApi BQ25896_POWER_SUPPLY_API = {
     .supports_quick_charge = supports_quick_charge,
     .is_quick_charge_enabled = is_quick_charge_enabled,
     .set_quick_charge_enabled = set_quick_charge_enabled,
-    .supports_power_off = supports_power_off,
-    .power_off = power_off,
 };
 
 // Registered (driver_construct_add() in module.cpp) so driver_bind() has a valid ->internal, but

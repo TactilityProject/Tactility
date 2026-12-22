@@ -6,6 +6,7 @@
 #include <tactility/error.h>
 #include <tactility/legacy_event_subscription.hpp>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/std/vector.hpp>
 
@@ -65,13 +66,7 @@ static const uint8_t hid_keycode_to_ascii[57][2] = {
 
 static EventChannel event_channel = { .name = "keyboard", .max_size = sizeof(KeyboardKeyData), .internal = nullptr };
 
-struct HeldKeysMutex {
-    Mutex handle {};
-    HeldKeysMutex() { mutex_construct(&handle); }
-    ~HeldKeysMutex() { mutex_destruct(&handle); }
-};
-
-static HeldKeysMutex held_keys_mutex;
+static tt::OwnedMutex held_keys_mutex;
 
 // The key that each keyboard reports as held, so subscribers get its press once. Guarded by held_keys_mutex.
 static tt::std::vector<::std::pair<Device*, uint32_t>> held_keys;
@@ -152,8 +147,8 @@ uint32_t keyboard_key_from_hid_usage(uint8_t hid_modifier, uint8_t hid_keycode,
     }
 
     // Ctrl and Alt do not suppress the key: the modifiers are reported alongside it in
-    // KeyboardKeyData (ctrl/alt), so the plain character still comes through and a consumer
-    // that wants a control code derives it. See KeyboardKeyData::ctrl's doc comment.
+    // KeyboardKeyData (modifiers), so the plain character still comes through and a consumer
+    // that wants a control code derives it. See KeyboardKeyData::modifiers' doc comment.
     if (hid_keycode < (sizeof(hid_keycode_to_ascii) / sizeof(hid_keycode_to_ascii[0]))) {
         bool is_letter = (hid_keycode >= 0x04 && hid_keycode <= 0x1D);
         bool effective_shift = is_letter ? (shift ^ caps_lock) : shift;
@@ -184,8 +179,6 @@ error_t keyboard_read_key(Device* device, KeyboardKeyData* data) {
     }
 
     // Defaulted here, not per-driver: only drivers whose hardware reports them set them.
-    data->ctrl = false;
-    data->alt = false;
     data->modifiers = 0;
     data->hid_keycode = 0;
     data->hid_modifier = 0;

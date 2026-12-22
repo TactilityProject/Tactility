@@ -162,8 +162,8 @@ TEST_CASE("device_stop should tell the listeners that it failed because of a run
 TEST_CASE("device_stop should tell the listeners that the driver failed to stop") {
     Fixture fixture(&plain_driver, 0);
     Listener listener(&fixture.parent);
-    stop_result = ERROR_RESOURCE;
-    CHECK_EQ(device_stop(&fixture.parent), ERROR_RESOURCE);
+    stop_result = ERROR_IO;
+    CHECK_EQ(device_stop(&fixture.parent), ERROR_IO);
     stop_result = ERROR_NONE;
     CHECK_EQ(listener.events, std::vector { DEVICE_EVENT_STOPPING, DEVICE_EVENT_STOP_FAILED });
     CHECK(listener.ready_after_failure);

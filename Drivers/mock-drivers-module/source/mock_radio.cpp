@@ -6,6 +6,7 @@
 
 #include <mock/mock_radio.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/timer.h>
 #include <tactility/device.h>
@@ -44,14 +45,8 @@ struct MockRadioCtx {
     size_t waitingLength = 0;
 };
 
-struct EtherMutex {
-    Mutex handle {};
-    EtherMutex() { mutex_construct(&handle); }
-    ~EtherMutex() { mutex_destruct(&handle); }
-};
-
 // Guards the ether list and the state of every mock radio on it
-EtherMutex etherMutex;
+tt::OwnedMutex etherMutex;
 MockRadioCtx* ether = nullptr;
 
 #define GET_CTX(device) (static_cast<MockRadioCtx*>(device_get_driver_data(device)))

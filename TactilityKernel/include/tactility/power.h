@@ -55,9 +55,7 @@ bool power_is_supported_with_wake_time(enum PowerAction action);
 /**
  * Performs a power action with the first power controller that supports it and succeeds.
  * For a sleep, only controllers with a timer are used when wake_after_ms isn't 0, and only controllers with another wake source when it is 0.
- * When they all fail, the deprecated mechanisms are tried: power supplies for POWER_OFF, sleep controllers for DEEP_SLEEP
- * without a wake time, and the function of system_restart_set_function() for RESTART.
- * Emits KERNEL_EVENT_POWER_PREPARE synchronously before the action, and KERNEL_EVENT_DEEP_SLEEP_PREPARE too for DEEP_SLEEP.
+ * Emits KERNEL_EVENT_POWER_PREPARE synchronously before the action.
  * Emits KERNEL_EVENT_POWER_RESUMED when SUSPEND or LIGHT_SLEEP returns, and when the action failed.
  * Emits nothing when the action is not supported.
  * @param[in] action the action

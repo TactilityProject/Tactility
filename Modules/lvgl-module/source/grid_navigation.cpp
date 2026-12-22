@@ -3,7 +3,6 @@
 #include <lvgl.h>
 #include <lvgl/grid_navigation.h>
 
-#include <tactility/drivers/pointer.h>
 #include <tactility/drivers/touch.h>
 
 static void remove_from_group(lv_obj_t* child) {
@@ -217,12 +216,7 @@ void lvgl_grid_navigation_remove(lv_obj_t* container) {
 }
 
 void lvgl_grid_navigation_focus_without_touch(lv_obj_t* container, lv_obj_t* child) {
-    // Pointer devices of older drivers are touch input too
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-    const bool has_touch = device_has_active_by_type(&POINTER_TYPE) || device_has_active_by_type(&TOUCH_TYPE);
-#pragma GCC diagnostic pop
-    if (has_touch) {
+    if (device_has_active_by_type(&TOUCH_TYPE)) {
         return;
     }
     lv_obj_update_layout(container);

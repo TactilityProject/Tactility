@@ -380,7 +380,9 @@ static void wait_for_probe(DeviceInternal* internal) {
 // Successful starts since boot, so deferred devices are only tried again after another device started
 static std::atomic<uint32_t> device_start_count { 0 };
 
-error_t device_start(Device* device) {
+/** @param[out] driver_failed whether the start got to the driver and failed, as drivers return the same errors as this function */
+static error_t start(Device* device, bool& driver_failed) {
+    driver_failed = false;
     LOG_I(TAG, "start %s", device->name);
     auto* internal = device->internal;
     lock_internal(internal);
@@ -425,16 +427,19 @@ error_t device_start(Device* device) {
     unlock_internal(internal);
 
     if (bind_error != ERROR_NONE) {
-        if (bind_error == ERROR_NOT_FOUND || bind_error == ERROR_PROBE_DEFER) {
-            return bind_error;
-        }
-        return ERROR_RESOURCE;
+        driver_failed = true;
+        return bind_error;
     }
     device_start_count++;
 
     emit_event(device, DEVICE_EVENT_STARTED);
 
     return ERROR_NONE;
+}
+
+error_t device_start(Device* device) {
+    bool driver_failed;
+    return start(device, driver_failed);
 }
 
 error_t device_call_begin(Device* device) {
@@ -534,7 +539,7 @@ error_t device_stop(Device* device) {
     if (unbind_error != ERROR_NONE) {
         internal->calls.fetch_and(~CALLS_BLOCKED);
         cancel_stop(device);
-        return ERROR_RESOURCE;
+        return unbind_error;
     }
 
     lock_internal(internal);
@@ -1086,12 +1091,13 @@ static error_t poll_hotplug_device(Device* device) {
             (internal->start_error == ERROR_PROBE_DEFER && internal->hotplug.deferred_at == start_count)) {
             return ERROR_NONE;
         }
-        const error_t error = device_start(device);
+        bool driver_failed;
+        const error_t error = start(device, driver_failed);
         if (error == ERROR_PROBE_DEFER) {
             internal->hotplug.deferred_at = start_count;
             LOG_D(TAG, "%s waits for another device", device->name);
-        } else if (error != ERROR_NONE && error != ERROR_RESOURCE_BUSY && error != ERROR_INVALID_STATE) {
-            // Busy or invalid means another task starts it, or it can't start yet
+        } else if (driver_failed) {
+            // Other errors mean that another task starts it, or that it can't start yet
             internal->hotplug.start_failed = true;
             LOG_E(TAG, "%s failed to start: %s", device->name, error_to_string(error));
         }

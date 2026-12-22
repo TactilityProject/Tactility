@@ -48,7 +48,7 @@ replace the hog with a board power driver that uses LEDC soft-start.
 GPIO57 is the board shutdown signal: an open-drain request line to the SAM8108 power
 controller, externally pulled up and active-low. It is driven by
 `Drivers/gpio-poweroff-module` (compatible `gpio-power-off`), which keeps the pin
-high-impedance while idle. When something calls `power_supply_power_off()`
+high-impedance while idle. When something calls `power_request(POWER_ACTION_POWER_OFF, 0)`
 (Power app → "Power off"), the driver asserts the pin's logical active level; the DTS
 pin flag `GPIO_FLAG_ACTIVE_LOW` turns that into a physical low, so the same driver also
 works with active-high power controllers. The line stays asserted for
