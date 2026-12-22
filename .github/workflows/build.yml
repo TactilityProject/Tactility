@@ -54,7 +54,8 @@ jobs:
         target: [
           { runner: ubuntu-24.04, cross_platform: '', simulator: true, os_name: linux, architecture: x86_64 },
           { runner: ubuntu-latest, cross_platform: linux-aarch64, simulator: false },
-          { runner: macos-latest, cross_platform: '', simulator: true, os_name: macos, architecture: arm64 },
+          # macOS is paused, as there are too few runners. Uncomment to build and publish its SDK and simulator.
+          # { runner: macos-latest, cross_platform: '', simulator: true, os_name: macos, architecture: arm64 },
         ]
     runs-on: ${{ matrix.target.runner }}
     steps:
