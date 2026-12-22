@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Appearance"
+msgstr "Görünüm"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Camera"
+msgstr "Kamera"
+
+msgid "Development"
+msgstr "Geliştirme"
+
+msgid "Display"
+msgstr "Ekran"
+
+msgid "Files"
+msgstr "Dosyalar"
+
+msgid "Grove"
+msgstr "Grove"
+
+msgid "I2C Scanner"
+msgstr "I2C Tarayıcı"
+
+msgid "Kernel"
+msgstr "Çekirdek"
+
+msgid "Keyboard"
+msgstr "Klavye"
+
+msgid "Language"
+msgstr "Dil"
+
+msgid "LED Strip"
+msgstr "LED Şerit"
+
+msgid "Location"
+msgstr "Konum"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Notes"
+msgstr "Notlar"
+
+msgid "Notifications"
+msgstr "Bildirimler"
+
+msgid "Power"
+msgstr "Güç"
+
+msgid "Software"
+msgstr "Yazılım"
+
+msgid "Sound"
+msgstr "Ses"
+
+msgid "Standby"
+msgstr "Bekleme"
+
+msgid "System Info"
+msgstr "Sistem Bilgisi"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Time & Date"
+msgstr "Tarih ve Saat"
+
+msgid "Touch Calibration"
+msgstr "Dokunmatik Kalibrasyonu"
+
+msgid "Trackball"
+msgstr "Trackball"
+
+msgid "USB"
+msgstr "USB"
+
+msgid "Vibration"
+msgstr "Titreşim"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
