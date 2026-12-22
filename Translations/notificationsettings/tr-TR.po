@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Notifications"
+msgstr "Bildirimler"
+
+msgid "No app has sent a notification yet."
+msgstr "Henüz hiçbir uygulama bildirim göndermedi."
+
+msgid "Turning an app off also removes its notifications."
+msgstr "Bir uygulamayı kapatmak bildirimlerini de kaldırır."
+
+msgid "app"
+msgstr "uygulama"
+
+msgid "service"
+msgstr "servis"
