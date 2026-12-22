@@ -51,7 +51,7 @@ Since 0.11.0 the old APIs are removed: `system_restart.h`, `sleep_controller.h`,
 
 - Apps and services use one API for every power action, and can check support per action.
 - Drivers get the prepare event for every action and filter on the ones they care about. A driver that changes state on `KERNEL_EVENT_POWER_PREPARE` restores it on `KERNEL_EVENT_POWER_RESUMED`.
-- Out-of-tree drivers and apps that use the old APIs must be ported, see `MIGRATION.md`.
+- Out-of-tree drivers and apps that use the old APIs must be ported, see the [migration guide](https://docs.tactilityproject.org/migration/0.11.0/).
 - Apps that sleep on a timer check `power_is_supported_with_wake_time()`. Without wake pins, a board offers no sleep in the power menu, as it requests a sleep without a wake time.
 - `PowerControllerApi` got `get_wake_sources` and `get_wake_cause` after it shipped in 0.9.0-beta.1, within the same SDK version. A controller built against the 0.9.0-beta.1 headers must be rebuilt. No such controllers exist outside this repository.
 - Follow-up: a timeout for standby.

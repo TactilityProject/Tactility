@@ -10,7 +10,7 @@ A driver generally consists of:
 
 Drivers are part of a kernel module.
 
-`start_device()`, `stop_device()` and `probe()` can run on a task with its stack in external RAM, such as the kernel worker (`<tactility/kernel_worker.h>`). Such a task must not access the internal flash: NVS, preferences, and partitions or file systems on it.
+`start_device()`, `stop_device()` and `probe()` can run on a task with its stack in external RAM, such as the kernel worker (`<tactility/kernel_worker.h>`). Such a task must not access the internal flash: NVS, preferences, and partitions or file systems on it (ADR 0040).
 Run that work with `file_ops_run()` (`<tactility/file_ops.h>`), as `esp32_flash_fatfs` does for its mount. SD cards, USB storage and SPI NAND aren't the internal flash.
 
 A driver whose device sits on a shared SPI controller (parent device type `SPI_CONTROLLER_TYPE`)
