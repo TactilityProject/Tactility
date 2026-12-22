@@ -90,6 +90,14 @@ LANGUAGES = {
         "large_font": False,
         "min_font_size": 14,
     },
+    "tr-TR": {
+        "name": "Türkçe",
+        "font": "NotoSansTR.ttf",
+        "source": "NotoSansTR-Regular.ttf",
+        "ranges": [],
+        "large_font": False,
+        "min_font_size": 14,
+    },
 }
 
 
