@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Duration (ms)"
+msgstr "Süre (ms)"
+
+msgid "No vibration motor available"
+msgstr "Titreşim motoru bulunamadı"
+
+msgid "Strength"
+msgstr "Güç"
+
+msgid "Test"
+msgstr "Test et"
+
+msgid "Vibration"
+msgstr "Titreşim"
