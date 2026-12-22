@@ -8,6 +8,7 @@
 #include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/concurrent/timer.h>
 #include <tactility/log.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 
@@ -171,7 +172,7 @@ lv_obj_class_t lvgl_statusbar_class = {
 };
 }
 
-static void onTimeChanged(struct SystemEvent* /*event*/, void* /*context*/) {
+static void onTimeChanged(const void*, const void*, size_t, void*) {
     recursive_mutex_lock(&statusbar_data().mutex);
     timer_reset_with_interval(statusbar_data().time_update_timer, 5);
     recursive_mutex_unlock(&statusbar_data().mutex);
@@ -193,7 +194,9 @@ static void statusbar_constructor(const lv_obj_class_t* class_p, lv_obj_t* obj) 
         statusbar_data().time_update_timer = timer_alloc(TIMER_TYPE_ONCE, 200 / portTICK_PERIOD_MS, on_update_time, nullptr);
         check(statusbar_data().time_update_timer != nullptr);
         timer_start(statusbar_data().time_update_timer);
-        system_event_callback_add(KERNEL_EVENT_TIME_CHANGED, onTimeChanged, nullptr);
+        // Never removed, like the timer
+        static EventSubscription* subscription = nullptr;
+        event_subscribe_callback(system_event_channel(KERNEL_EVENT_TIME_CHANGED), nullptr, onTimeChanged, nullptr, &subscription);
     }
     recursive_mutex_unlock(&statusbar_data().mutex);
 }

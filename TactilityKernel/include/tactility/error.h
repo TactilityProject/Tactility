@@ -28,6 +28,7 @@ typedef int error_t;
 #define ERROR_RESOURCE_BUSY 14 // Rejected: device/driver has outstanding references and cannot be stopped/destructed yet
 #define ERROR_ALREADY_EXISTS 15
 #define ERROR_NOT_EMPTY 16
+#define ERROR_PROBE_DEFER 17 // A device needs another device that hasn't started yet. Its start is tried again later.
 
 /** Convert an error_t to a human-readable text. Useful for logging. */
 const char* error_to_string(error_t error);

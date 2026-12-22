@@ -81,8 +81,8 @@ static error_t run_and_wait(
 ) {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
-    WifiEventSubscription subscription {};
-    error_t error = wifi_event_subscribe(device, &subscription, &event_group);
+    EventSubscription* subscription = nullptr;
+    error_t error = event_subscribe_queue(wifi_event_channel(), device, &event_group, WIFI_EVENT_QUEUE_CAPACITY, &subscription);
     if (error != ERROR_NONE) {
         task_event_group_destruct(&event_group);
         return error;
@@ -96,7 +96,7 @@ static error_t run_and_wait(
         while (error == ERROR_TIMEOUT && elapsed < timeout) {
             task_event_group_wait_any(&event_group, nullptr, timeout - elapsed);
             WifiEvent event {};
-            while (wifi_event_poll(&subscription, &event) == ERROR_NONE) {
+            while (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
                 if (matches(event)) {
                     *out_event = event;
                     error = ERROR_NONE;
@@ -107,7 +107,7 @@ static error_t run_and_wait(
         }
     }
 
-    wifi_event_unsubscribe(device, &subscription);
+    event_unsubscribe(subscription);
     task_event_group_destruct(&event_group);
     return error;
 }

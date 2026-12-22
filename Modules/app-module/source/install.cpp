@@ -481,6 +481,22 @@ static error_t install_package(const char* source_path) {
         return ERROR_NOT_SUPPORTED;
     }
 
+    std::vector<std::string> module_binaries;
+    error_t module_result = app_package_manifest_parse_module_binaries(manifest_path.c_str(), module_binaries);
+    if (module_result != ERROR_NONE) {
+        LOG_E(TAG, "Install failed: invalid module entries");
+        delete_recursively(staging_path);
+        release_staging_lock(staging_path);
+        return module_result;
+    }
+
+    if (!module_binaries.empty() && !app_package_manifest_can_load_modules(&package)) {
+        LOG_E(TAG, "Install failed: the modules of %s are built for SDK \"%s\", this firmware is %s", package.id, package.target_sdk, TT_VERSION);
+        delete_recursively(staging_path);
+        release_staging_lock(staging_path);
+        return ERROR_NOT_SUPPORTED;
+    }
+
     auto& registry = install_registry();
     mutex_lock(&registry.mutex);
 
@@ -531,11 +547,7 @@ static error_t install_package(const char* source_path) {
     // app_bindings.size(), not package.app_manifest_count - the safe bound to index by.
     error_t add_result = register_installed_package_locked(package, final_path, app_bindings.data(), app_bindings.size());
     if (add_result == ERROR_NONE && app_package_manifest_is_runnable(&package)) {
-        std::vector<std::string> module_binaries;
-        error_t module_result = app_package_manifest_parse_module_binaries((final_path + "/manifest.properties").c_str(), module_binaries);
-        if (module_result == ERROR_NONE) {
-            module_result = app_module_loader_load_package(package.id, final_path, module_binaries);
-        }
+        module_result = app_module_loader_load_package(package.id, final_path, module_binaries);
         if (module_result != ERROR_NONE) {
             LOG_E(TAG, "Install failed: modules of %s did not load", package.id);
             uninstall_locked(package.id);

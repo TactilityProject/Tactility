@@ -8,8 +8,7 @@
 extern "C" {
 
 static error_t start() {
-    cl32_v4_display_detect_start();
-    return ERROR_NONE;
+    return cl32_v4_display_detect_start();
 }
 
 static error_t stop() {

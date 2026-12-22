@@ -194,14 +194,19 @@ int bioSend(void* context, const unsigned char* data, size_t length) {
 }
 
 int bioReceive(void* context, unsigned char* data, size_t length) {
-    const ssize_t received = recv(*static_cast<int*>(context), data, length, 0);
+    const ssize_t received = recv(*static_cast<int*>(context), data, length, MSG_DONTWAIT);
     if (received > 0) {
         return static_cast<int>(received);
     }
     if (received == 0) {
         return MBEDTLS_ERR_NET_CONN_RESET;
     }
-    return (errno == EAGAIN || errno == EINTR) ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
+    if (errno == EAGAIN || errno == EINTR) {
+        // Waiting in recv() blocks outside the scheduler, which keeps the server from running
+        delay_millis(1);
+        return MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    return MBEDTLS_ERR_NET_RECV_FAILED;
 }
 
 class TestClient {
@@ -264,8 +269,6 @@ public:
             result = ::connect(socketFd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
         } while (result != 0 && errno == EINTR);
         REQUIRE_EQ(result, 0);
-        timeval timeout { .tv_sec = 0, .tv_usec = 100000 };
-        setsockopt(socketFd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         mbedtls_ssl_set_bio(&ssl, &socketFd, bioSend, bioReceive, nullptr);
 
         const TickType_t start = xTaskGetTickCount();
@@ -644,6 +647,18 @@ std::string beU16(uint16_t value) {
     return std::string({ static_cast<char>(value >> 8), static_cast<char>(value & 0xFF) });
 }
 
+/** The session uses the display until its app ends */
+bool waitForRemoteSessionEnd() {
+    const TickType_t start = xTaskGetTickCount();
+    while (app_manager_is_running(development_remote_session_app_manifest.id)) {
+        if (isExpired(start, TIMEOUT_MS)) {
+            return false;
+        }
+        delay_millis(10);
+    }
+    return true;
+}
+
 bool waitForDevice(const char* name, bool present) {
     const TickType_t start = xTaskGetTickCount();
     while (!isExpired(start, TIMEOUT_MS)) {
@@ -724,7 +739,7 @@ TEST_CASE("a remote session reports the orientation of the UI") {
     device_put(touch);
 
     client.reset();
-    delay_millis(300);
+    REQUIRE(waitForRemoteSessionEnd());
     development_remote_set_ui_handlers(nullptr);
     REQUIRE_EQ(device_stop(&remoteDisplayDevice), ERROR_NONE);
     REQUIRE_EQ(device_remove(&remoteDisplayDevice), ERROR_NONE);
@@ -771,7 +786,7 @@ TEST_CASE("a remote session runs next to a sync and an app session") {
     remote.reset();
     sync.reset();
     app.reset();
-    delay_millis(300);
+    REQUIRE(waitForRemoteSessionEnd());
     REQUIRE_EQ(device_stop(&remoteDisplayDevice), ERROR_NONE);
     REQUIRE_EQ(device_remove(&remoteDisplayDevice), ERROR_NONE);
     REQUIRE_EQ(destructWhenUnused(&remoteDisplayDevice), ERROR_NONE);
@@ -919,7 +934,7 @@ TEST_CASE("a remote session unpacks the pixels of a monochrome display into gray
     CHECK_EQ(payload.substr(9), std::string("\xFF\x00\xFF\x00\xFF\x00", 6));
 
     client.reset();
-    delay_millis(200);
+    REQUIRE(waitForRemoteSessionEnd());
     REQUIRE_EQ(device_stop(&remoteMonochromeDisplayDevice), ERROR_NONE);
     REQUIRE_EQ(device_remove(&remoteMonochromeDisplayDevice), ERROR_NONE);
     REQUIRE_EQ(destructWhenUnused(&remoteMonochromeDisplayDevice), ERROR_NONE);

@@ -12,6 +12,7 @@
 #include <tactility/Memory.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -48,20 +49,26 @@ struct Report {
 
 struct HidOverGatt {
     Device* peer = nullptr;
-    Device hid {};
+    // Created by this driver, which holds a reference until it stops. Its release frees the context.
+    Device* hid = nullptr;
+    // Set when the driver stopped, so holders of the HID device can't write to the peer anymore
+    std::atomic<bool> stopped { false };
     HidDeviceConfig config {};
     char name[NAME_SIZE] {};
     Report reports[MAX_REPORTS] {};
     size_t report_count = 0;
     uint8_t report_map[MAX_REPORT_MAP_SIZE] {};
     size_t report_map_length = 0;
-    bool hid_added = false;
     // The power supply of the Battery service, when the peer has it
     BleBattery* battery = nullptr;
 };
 
 HidOverGatt* get_context(Device* device) {
     return static_cast<HidOverGatt*>(device_get_driver_data(device));
+}
+
+void release_context(void* context) {
+    tt::deleteObject(static_cast<HidOverGatt*>(context));
 }
 
 const BleGattCharacteristic* find_characteristic(Device* peer, uint16_t service_uuid, uint16_t characteristic_uuid) {
@@ -155,6 +162,9 @@ void unsubscribe_input_reports(HidOverGatt& context) {
 
 error_t send_report(void* transport_context, HidReportType type, uint8_t report_id, const uint8_t* data, size_t length) {
     auto* context = static_cast<HidOverGatt*>(transport_context);
+    if (context->stopped) {
+        return ERROR_INVALID_STATE;
+    }
     for (size_t i = 0; i < context->report_count; i++) {
         const Report& report = context->reports[i];
         if (report.type != type || report.id != report_id) {
@@ -182,7 +192,7 @@ static void on_notify(Device* device, uint16_t handle, const uint8_t* data, size
     }
     for (size_t i = 0; i < context->report_count; i++) {
         if (context->reports[i].handle == handle) {
-            hid_report_input(&context->hid, context->reports[i].id, data, length);
+            hid_report_input(context->hid, context->reports[i].id, data, length);
             return;
         }
     }
@@ -223,18 +233,23 @@ static error_t start_device(Device* device) {
     context->config.report_descriptor_length = context->report_map_length;
     context->config.transport = &HID_TRANSPORT_API;
     context->config.transport_context = context;
-    context->hid.name = context->name;
-    context->hid.config = &context->config;
-
-    device_set_driver_data(device, context);
-    const error_t error = hid_device_add_start(&context->hid, device);
+    error_t error = device_create(device, context->name, &context->config, sizeof(context->config), &context->hid);
     if (error != ERROR_NONE) {
-        device_set_driver_data(device, nullptr);
         unsubscribe_input_reports(*context);
         tt::deleteObject(context);
         return error;
     }
-    context->hid_added = true;
+    device_set_release(context->hid, release_context, context);
+
+    device_set_driver_data(device, context);
+    error = hid_device_add_start(context->hid);
+    if (error != ERROR_NONE) {
+        device_set_driver_data(device, nullptr);
+        unsubscribe_input_reports(*context);
+        context->stopped = true;
+        device_destroy(context->hid);
+        return error;
+    }
     // The HID device works without it
     const error_t battery_error = ble_battery_add_start(device, &context->battery);
     if (battery_error != ERROR_NONE && battery_error != ERROR_NOT_SUPPORTED) {
@@ -245,13 +260,9 @@ static error_t start_device(Device* device) {
 
 static error_t stop_device(Device* device) {
     auto* context = get_context(device);
-    // The HID device lives in the context, so it stays while a reference to it remains
-    if (context->hid_added) {
-        const error_t error = hid_device_stop_remove(&context->hid);
-        if (error != ERROR_NONE) {
-            return error;
-        }
-        context->hid_added = false;
+    const error_t hid_error = device_stop_remove(context->hid);
+    if (hid_error != ERROR_NONE) {
+        return hid_error;
     }
     if (context->battery != nullptr) {
         const error_t error = ble_battery_stop_remove(context->battery);
@@ -262,7 +273,8 @@ static error_t stop_device(Device* device) {
     }
     unsubscribe_input_reports(*context);
     device_set_driver_data(device, nullptr);
-    tt::deleteObject(context);
+    context->stopped = true;
+    device_put(context->hid);
     return ERROR_NONE;
 }
 

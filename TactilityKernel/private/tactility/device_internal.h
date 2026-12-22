@@ -20,13 +20,7 @@ struct Device;
  */
 error_t device_call_begin(struct Device* device);
 
-/**
- * Like device_call_begin(), but when the device is being stopped, it waits until that succeeded or failed.
- * @warning don't call it from the driver's stop_device callback
- */
-error_t device_call_begin_wait(struct Device* device);
-
-/** Marks the end of a call for which device_call_begin() or device_call_begin_wait() succeeded */
+/** Marks the end of a call for which device_call_begin() succeeded */
 void device_call_end(struct Device* device);
 
 #ifdef __cplusplus

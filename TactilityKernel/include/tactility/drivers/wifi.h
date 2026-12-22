@@ -4,9 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/firmware/firmware.h>
 
 #ifdef __cplusplus
@@ -104,48 +104,8 @@ struct WifiEvent {
     };
 };
 
-/** Number of events a WifiEventSubscription can hold before wifi_event_emit() starts dropping
- * the newest event for it (still delivered to any other matching subscription). Generous: a
- * device fires these serially, one at a time, not in genuinely concurrent bursts. */
+/** A queue depth that suits most subscribers of wifi_event_channel() */
 #define WIFI_EVENT_QUEUE_CAPACITY 4
-
-/**
- * Caller-owned subscription node, registered with wifi_event_subscribe() and polled with
- * wifi_event_poll(). Like app_event, this queues events by value (FIFO) rather than
- * coalescing to the latest one: a burst of distinct WifiEventTypes (e.g.
- * WIFI_EVENT_TYPE_STATION_STATE_CHANGED immediately followed by
- * WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT) must each be delivered, not just "something
- * changed."
- * @warning Fields other than `bit` are for internal use only; do not read or write them
- * directly.
- */
-struct WifiEventSubscription {
-    /** Set by wifi_event_subscribe(). Read-only for the caller: OR it into a
-     * task_event_group_wait() mask (alongside other subscriptions sharing the same
-     * `event_group`) to block on this subscription and other event sources with one call. */
-    uint32_t bit;
-
-    struct {
-        /** Caller-owned, borrowed; set by wifi_event_subscribe(). */
-        struct TaskEventGroup* event_group;
-        /** Guards `queue`/`head`/`count`/`closed` between wifi_event_emit() (driver thread) and
-         * wifi_event_poll() (caller's thread) - the two live in different translation units with
-         * no other shared lock. */
-        struct Mutex ring_mutex;
-        struct WifiEvent queue[WIFI_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-        /** Set under `ring_mutex` when the device is torn down while still subscribed (see
-         * esp32_wifi's stop_device()). `ring_mutex` stays constructed - only the subscription's
-         * own wifi_event_unsubscribe() destructs it, since that can't race its own polling. */
-        bool closed;
-        /** True while `ring_mutex` is constructed. Read without locking `ring_mutex`: it's what
-         * decides whether locking it is safe. */
-        bool constructed;
-
-        struct WifiEventSubscription* next;
-    } internal;
-};
 
 struct WifiApi {
     /**
@@ -253,32 +213,6 @@ struct WifiApi {
     error_t (*station_get_rssi)(struct Device* device, int32_t* rssi);
 
     /**
-     * Register a subscription for this device's WifiEvents.
-     * @warning Does not work in ISR context.
-     * @param[in] device the wifi device
-     * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
-     * stationary) until unsubscribed
-     * @param[in] event_group caller-owned group to wait on; must outlive @a sub (i.e. be
-     * destructed only after event_unsubscribe()). To block for an event, call
-     * task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit into the
-     * mask, or use _wait_any() to include every subscription sharing it), then drain with
-     * wifi_event_poll().
-     * @retval ERROR_NONE on success
-     * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
-     * @retval ERROR_INVALID_STATE @a sub is already registered
-     */
-    error_t (*event_subscribe)(struct Device* device, struct WifiEventSubscription* sub, struct TaskEventGroup* event_group);
-
-    /**
-     * Remove a previously registered subscription.
-     * @warning Does not work in ISR context.
-     * @param[in] device the wifi device
-     * @param[in] sub subscription to remove, as passed to event_subscribe()
-     * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
-     */
-    error_t (*event_unsubscribe)(struct Device* device, struct WifiEventSubscription* sub);
-
-    /**
      * Get this device's co-processor firmware update interface, if it has one.
      * @param[in] device the wifi device
      * @param[out] ops filled in with the FirmwareOps vtable and its ctx, if supported
@@ -358,36 +292,39 @@ error_t wifi_access_point_stop(struct Device* device);
 error_t wifi_access_point_get_ipv4_address(struct Device* device, char* ipv4);
 
 /**
- * Register a subscription for @a device's WifiEvents.
- * @warning Does not work in ISR context.
- * @param[in] device the wifi device
- * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
- * stationary) until unsubscribed
- * @param[in] event_group caller-owned group to wait on; must outlive @a sub. To block for an
- * event, call task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit
- * into the mask, or use _wait_any() to include every subscription sharing it), then drain with
- * wifi_event_poll().
- * @retval ERROR_NONE on success
- * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
- * @retval ERROR_INVALID_STATE @a sub is already registered
+ * The channel of the events of all Wi-Fi devices, with the device as source and a WifiEvent as data.
+ * A subscription stays while the device or its radio stops and starts.
+ * Callbacks run on the task of the driver, so they must not block or call the device.
  */
+struct EventChannel* wifi_event_channel(void);
+
+/**
+ * For drivers: emits an event.
+ * @param[in] device the wifi device
+ * @param[in] event the event
+ */
+error_t wifi_event_emit(struct Device* device, const struct WifiEvent* event);
+
+/** @deprecated Use event_subscribe_queue() with wifi_event_channel(). Fields other than `bit` are for internal use only. */
+struct WifiEventSubscription {
+    /** The bit of the event group that an event signals */
+    uint32_t bit;
+
+    struct {
+        struct EventSubscription* subscription;
+    } internal;
+};
+
+/** @deprecated Use event_subscribe_queue() with wifi_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with wifi_event_channel()")))
 error_t wifi_event_subscribe(struct Device* device, struct WifiEventSubscription* sub, struct TaskEventGroup* event_group);
 
-/**
- * Remove a previously registered subscription.
- * @warning Does not work in ISR context.
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
- */
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t wifi_event_unsubscribe(struct Device* device, struct WifiEventSubscription* sub);
 
-/**
- * Non-blocking: pop the next event for @a sub if one is already queued.
- * @warning Never blocks. To wait for an event, block in task_event_group_wait()/
- * task_event_group_wait_any() on @a sub's event group first (see wifi_event_subscribe()), then
- * drain with this in a loop.
- * @retval ERROR_NONE @a out_event was filled
- * @retval ERROR_TIMEOUT nothing queued right now
- */
+/** @deprecated Use event_poll() */
+__attribute__((deprecated("Use event_poll()")))
 error_t wifi_event_poll(struct WifiEventSubscription* sub, struct WifiEvent* out_event);
 
 error_t wifi_get_firmware_ops(struct Device* device, const struct FirmwareOps** ops, void** ctx);

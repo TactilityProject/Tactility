@@ -146,7 +146,26 @@ struct HidPeer {
     BleGattCharacteristic disCharacteristics[1] {};
     BleGattService services[2] {};
     BlePeerConfig config {};
-    Device device {};
+    Device* device = nullptr;
+
+    /** Creates the peer device and adds and starts it */
+    error_t addStart() {
+        REQUIRE_EQ(device_create(nullptr, "hog_test_peer", &config, sizeof(config), &device), ERROR_NONE);
+        const error_t error = ble_peer_add_start(device);
+        if (error != ERROR_NONE) {
+            device_destroy(device);
+            device = nullptr;
+        }
+        return error;
+    }
+
+    error_t destroy() {
+        const error_t error = device_destroy(device);
+        if (error == ERROR_NONE) {
+            device = nullptr;
+        }
+        return error;
+    }
 
     HidPeer() {
         ble_uuid_from_16(0x2908, &inputDescriptors[0].uuid);
@@ -188,8 +207,12 @@ struct HidPeer {
         config.service_count = 2;
         config.transport = &FAKE_TRANSPORT_API;
         config.transport_context = &gatt;
-        device.name = "hog_test_peer";
-        device.config = &config;
+    }
+
+    ~HidPeer() {
+        if (device != nullptr) {
+            device_destroy(device);
+        }
     }
 };
 
@@ -199,16 +222,6 @@ struct VendorDriverGuard {
     ~VendorDriverGuard() { driver_remove_destruct(&vendorDriver); }
 };
 
-/** Stops a started peer before its storage goes out of scope */
-struct PeerGuard {
-    Device* device;
-    bool started = false;
-    ~PeerGuard() {
-        if (started) {
-            ble_peer_stop_remove(device);
-        }
-    }
-};
 
 } // namespace
 
@@ -216,14 +229,12 @@ TEST_CASE("hid_over_gatt adds a HID device with the report map and the ids of th
     vendorLog = {};
     VendorDriverGuard driverGuard;
     HidPeer peer;
-    PeerGuard peerGuard { &peer.device };
-    REQUIRE_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_NONE);
-    peerGuard.started = true;
-    CHECK_EQ(std::string(device_get_driver(&peer.device)->name), "hid_over_gatt");
+    REQUIRE_EQ(peer.addStart(), ERROR_NONE);
+    CHECK_EQ(std::string(device_get_driver(peer.device)->name), "hid_over_gatt");
 
     REQUIRE(vendorLog.device != nullptr);
     CHECK_EQ(std::string(vendorLog.device->name), "hog_test_peer_hid");
-    CHECK_EQ(device_get_parent(vendorLog.device), &peer.device);
+    CHECK_EQ(device_get_parent(vendorLog.device), peer.device);
     CHECK_EQ(vendorLog.info.bus, HID_BUS_BLUETOOTH);
     CHECK_EQ(vendorLog.info.vendor_id, 0x045E);
     CHECK_EQ(vendorLog.info.product_id, 0x02FD);
@@ -233,7 +244,7 @@ TEST_CASE("hid_over_gatt adds a HID device with the report map and the ids of th
 
     SUBCASE("input reports go to the HID driver with their id") {
         const uint8_t report[] = { 0x10, 0x20 };
-        ble_peer_notify(&peer.device, INPUT_REPORT_HANDLE, report, sizeof(report));
+        ble_peer_notify(peer.device, INPUT_REPORT_HANDLE, report, sizeof(report));
         CHECK_EQ(vendorLog.reportId, 1);
         CHECK_EQ(vendorLog.report, std::vector<uint8_t>({ 0x10, 0x20 }));
     }
@@ -248,8 +259,7 @@ TEST_CASE("hid_over_gatt adds a HID device with the report map and the ids of th
         CHECK_EQ(hid_send_report(vendorLog.device, HID_REPORT_FEATURE, 1, leds, sizeof(leds)), ERROR_NOT_FOUND);
     }
 
-    peerGuard.started = false;
-    REQUIRE_EQ(ble_peer_stop_remove(&peer.device), ERROR_NONE);
+    REQUIRE_EQ(peer.destroy(), ERROR_NONE);
     Device* hid = nullptr;
     CHECK_NE(device_get_by_name("hog_test_peer_hid", &hid), ERROR_NONE);
     // The link stays up, so the notifications are disabled
@@ -261,7 +271,7 @@ TEST_CASE("hid_over_gatt refuses a peer when no input report can be subscribed t
     VendorDriverGuard driverGuard;
     HidPeer peer;
     peer.gatt.notifyFails = true;
-    CHECK_EQ(ble_peer_add_start(&peer.device, nullptr), ERROR_RESOURCE);
+    CHECK_EQ(peer.addStart(), ERROR_RESOURCE);
     CHECK(vendorLog.device == nullptr);
     Device* hid = nullptr;
     CHECK_NE(device_get_by_name("hog_test_peer_hid", &hid), ERROR_NONE);

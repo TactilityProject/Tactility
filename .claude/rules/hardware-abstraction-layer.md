@@ -10,6 +10,9 @@ A driver generally consists of:
 
 Drivers are part of a kernel module.
 
+`start_device()`, `stop_device()` and `probe()` can run on a task with its stack in external RAM, such as the kernel worker (`<tactility/kernel_worker.h>`). Such a task must not access the internal flash: NVS, preferences, and partitions or file systems on it.
+Run that work with `file_ops_run()` (`<tactility/file_ops.h>`), as `esp32_flash_fatfs` does for its mount. SD cards, USB storage and SPI NAND aren't the internal flash.
+
 A driver whose device sits on a shared SPI controller (parent device type `SPI_CONTROLLER_TYPE`)
 must bracket its own bus access with `spi_controller_lock()`/`spi_controller_unlock()`
 (`spi_controller_lock_bus_of()`/`spi_controller_unlock_bus_of()` for the common case of a direct
@@ -36,7 +39,7 @@ A driver that is added while its device is connected is bound to it automaticall
 Class backends of `esp32_usbhost` call `esp32_usbhost_owns_interface()` or `esp32_usbhost_owns_class()` before they open a device or claim an interface, and skip it when the bus has a driver for it (ADR 0037).
 
 Game controllers are `GAMEPAD_TYPE` devices (`<tactility/drivers/gamepad.h>`) with a standard layout: buttons by position (`GAMEPAD_BUTTON_SOUTH` is A on Xbox), the main D-pad as buttons, sticks -32768 to 32767 and triggers 0 to 32767, scaled by the driver. Other controls are extra buttons, extra axes and hats.
-Drivers call `gamepad_publish()` with the previous and the new state after every change, and publish a released state before they remove the device. Apps read `gamepad_get_state()` or subscribe with `gamepad_subscribe()`.
+Drivers call `gamepad_publish()` with the previous and the new state after every change, and publish a released state before they remove the device. Apps read `gamepad_get_state()` or subscribe to `gamepad_event_channel()` (buttons and hats) and `gamepad_axes_event_channel()`.
 A driver for a HID controller binds by `hid,vvvv:pppp` and creates its own gamepad device. The generic HID driver maps standard HID gamepads (ADR 0038).
 
 Modules with drivers can be stored in:

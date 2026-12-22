@@ -39,7 +39,6 @@ constexpr auto USB_WORKER_TASK_PRIORITY  = 5;
 constexpr auto USB_WORKER_QUEUE_SIZE     = 4;
 constexpr auto USB_WORKER_IDLE_TIMEOUT_MS = 1000;
 constexpr auto USB_HOST_CLASS_COUNT           = USB_HOST_CLASS_AUDIO + 1;
-constexpr auto DEVICE_DESTRUCT_RETRIES   = 100;
 
 struct UsbHostWorkerJob {
     // nullptr stops the worker
@@ -248,7 +247,7 @@ error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(v
 // region Devices
 
 struct DeviceCreateJob {
-    Device* device;
+    Device** out_device;
     Device* parent;
     const char* name;
     Driver* driver;
@@ -258,11 +257,21 @@ struct DeviceCreateJob {
 
 static void device_create_on_worker(void* context) {
     auto* job = static_cast<DeviceCreateJob*>(context);
-    Device* device = job->device;
-    *device = Device {};
-    device->name = job->name;
-
-    job->result = device_construct_add_start_child(device, job->parent, job->driver, job->driver_data);
+    Device* device = nullptr;
+    job->result = device_create(job->parent, job->name, nullptr, 0, &device);
+    if (job->result == ERROR_NONE) {
+        device_set_driver(device, job->driver);
+        device_set_driver_data(device, job->driver_data);
+        job->result = device_add(device);
+        if (job->result == ERROR_NONE) {
+            job->result = device_start(device);
+        }
+        if (job->result != ERROR_NONE) {
+            device_destroy(device);
+        } else {
+            *job->out_device = device;
+        }
+    }
     if (job->result != ERROR_NONE) {
         LOG_E(TAG, "failed to start %s: %s", job->name, error_to_string(job->result));
     }
@@ -275,22 +284,15 @@ struct DeviceDestroyJob {
 
 static void device_destroy_on_worker(void* context) {
     auto* job = static_cast<DeviceDestroyJob*>(context);
-    Device* device = job->device;
-
-    // Short-lived device_get() references block destruction
-    error_t error = device_stop_remove_destruct(device);
-    for (int i = 0; error == ERROR_RESOURCE_BUSY && !device_is_added(device) && i < DEVICE_DESTRUCT_RETRIES; i++) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        error = device_stop_remove_destruct(device);
+    const char* name = job->device->name;
+    job->result = device_destroy(job->device);
+    if (job->result != ERROR_NONE) {
+        LOG_E(TAG, "failed to destroy %s: %s", name, error_to_string(job->result));
     }
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "failed to destroy %s: %s", device->name, error_to_string(error));
-    }
-    job->result = error;
 }
 
-error_t esp32_usbhost_device_create(Device* host, Device* device, Device* parent, const char* name, Driver* driver, void* driver_data) {
-    DeviceCreateJob job = { device, parent, name, driver, driver_data, ERROR_NONE };
+error_t esp32_usbhost_device_create(Device* host, Device** out_device, Device* parent, const char* name, Driver* driver, void* driver_data) {
+    DeviceCreateJob job = { out_device, parent, name, driver, driver_data, ERROR_NONE };
     error_t error = esp32_usbhost_run_on_worker(host, device_create_on_worker, &job);
     return error != ERROR_NONE ? error : job.result;
 }

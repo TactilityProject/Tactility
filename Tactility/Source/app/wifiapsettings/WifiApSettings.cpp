@@ -51,7 +51,7 @@ struct Context {
     std::atomic<bool> forgetConfirmed = false;
     // Set once in appMain() before subscribing, left null if this device has no WiFi driver
     Device* wifiDevice = nullptr;
-    WifiEventSubscription wifiEventSub {};
+    EventSubscription* wifiSubscription = nullptr;
 
     // Written by the app task under the LVGL lock, read by the widgets
     WifiApSettings settings {};
@@ -351,8 +351,8 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
     Device* wifi_device = nullptr;
-    if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
-        if (wifi_event_subscribe(wifi_device, &ctx.wifiEventSub, &event_group) == ERROR_NONE) {
+    if (device_get_first_active_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
+        if (event_subscribe_queue(wifi_event_channel(), wifi_device, &event_group, WIFI_EVENT_QUEUE_CAPACITY, &ctx.wifiSubscription) == ERROR_NONE) {
             ctx.wifiDevice = wifi_device;
         } else {
             LOG_W(TAG, "Failed to subscribe to WiFi events");
@@ -373,8 +373,8 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (ctx.wifiDevice == nullptr) {
             Device* retry_device = nullptr;
-            if (device_get_first_by_type(&WIFI_TYPE, &retry_device) == ERROR_NONE) {
-                if (wifi_event_subscribe(retry_device, &ctx.wifiEventSub, &event_group) == ERROR_NONE) {
+            if (device_get_first_active_by_type(&WIFI_TYPE, &retry_device) == ERROR_NONE) {
+                if (event_subscribe_queue(wifi_event_channel(), retry_device, &event_group, WIFI_EVENT_QUEUE_CAPACITY, &ctx.wifiSubscription) == ERROR_NONE) {
                     ctx.wifiDevice = retry_device;
                 } else {
                     device_put(retry_device);
@@ -407,7 +407,7 @@ int32_t appMain(int argc, char* argv[]) {
         if (ctx.wifiDevice != nullptr) {
             WifiEvent wifi_event {};
             bool wifi_event_received = false;
-            while (wifi_event_poll(&ctx.wifiEventSub, &wifi_event) == ERROR_NONE) {
+            while (event_poll(ctx.wifiSubscription, nullptr, &wifi_event, sizeof(wifi_event), nullptr) == ERROR_NONE) {
                 wifi_event_received = true;
             }
             if (wifi_event_received) {
@@ -417,7 +417,7 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     if (ctx.wifiDevice != nullptr) {
-        wifi_event_unsubscribe(ctx.wifiDevice, &ctx.wifiEventSub);
+        event_unsubscribe(ctx.wifiSubscription);
         device_put(ctx.wifiDevice);
     }
     window_manager_remove(window);

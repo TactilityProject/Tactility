@@ -3,6 +3,7 @@
 #include <tactility/drivers/esp32_flash_fatfs.h>
 
 #include <tactility/error_esp32.h>
+#include <tactility/file_ops.h>
 
 #include <tactility/filesystem/file_system.h>
 #include <tactility/log.h>
@@ -48,7 +49,7 @@ struct Esp32FlashFatfsData {
     FileSystem* file_system = nullptr;
 };
 
-static error_t fs_mount(void* data) {
+static error_t mount_now(void* data) {
     auto* fs_data = static_cast<Esp32FlashFatfsData*>(data);
     if (fs_data->mounted) {
         return ERROR_NONE;
@@ -74,7 +75,7 @@ static error_t fs_mount(void* data) {
     return ERROR_NONE;
 }
 
-static error_t fs_unmount(void* data) {
+static error_t unmount_now(void* data) {
     auto* fs_data = static_cast<Esp32FlashFatfsData*>(data);
     if (!fs_data->mounted) {
         return ERROR_NONE;
@@ -90,6 +91,30 @@ static error_t fs_unmount(void* data) {
     fs_data->wl_handle = WL_INVALID_HANDLE;
     mounted_wl_handle = WL_INVALID_HANDLE;
     return ERROR_NONE;
+}
+
+struct MountJob {
+    error_t (*function)(void* data);
+    void* data;
+    error_t result;
+};
+
+/** Mounting and unmounting access the internal flash, which the caller's task can't do when its stack is in external RAM */
+static error_t run_on_file_task(error_t (*function)(void* data), void* data) {
+    MountJob job { function, data, ERROR_NONE };
+    const error_t error = file_ops_run([](void* context) {
+        auto* job = static_cast<MountJob*>(context);
+        job->result = job->function(job->data);
+    }, &job);
+    return error != ERROR_NONE ? error : job.result;
+}
+
+static error_t fs_mount(void* data) {
+    return run_on_file_task(mount_now, data);
+}
+
+static error_t fs_unmount(void* data) {
+    return run_on_file_task(unmount_now, data);
 }
 
 static bool fs_is_mounted(void* data) {

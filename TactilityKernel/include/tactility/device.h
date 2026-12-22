@@ -61,6 +61,35 @@ struct Device {
     struct DeviceInternal* internal;
 };
 
+/*
+ * Device lifecycle
+ *
+ * A constructed device is in one of these states:
+ *
+ *   Constructed --device_add()--> Added --device_start()--> Starting --> Started
+ *   Started --device_stop()--> Stopping --> Added
+ *   Added --device_remove()--> Removing --> Constructed
+ *   Constructed --device_destruct()--> not constructed
+ *
+ * Starting, Stopping and Removing are transient: the call that entered them runs the driver or the listeners without
+ * the device's lock. When it fails, the device goes back to the state before it (Added, Started or Added).
+ * device_is_added() is true in Added, Starting, Started and Stopping. device_is_ready() is true in Started and Stopping.
+ *
+ * What each call returns in each state:
+ *
+ *   State         device_add()   device_start()  device_stop()   device_remove()   device_destruct()
+ *   Constructed   ERROR_NONE     INVALID_STATE   INVALID_STATE   INVALID_STATE     ERROR_NONE (1)
+ *   Added         INVALID_STATE  ERROR_NONE (2)  ERROR_NONE      ERROR_NONE        INVALID_STATE
+ *   Starting      INVALID_STATE  RESOURCE_BUSY   ERROR_NONE      INVALID_STATE     INVALID_STATE
+ *   Started       INVALID_STATE  ERROR_NONE      ERROR_NONE (3)  INVALID_STATE     INVALID_STATE
+ *   Stopping      INVALID_STATE  ERROR_NONE      RESOURCE_BUSY   INVALID_STATE     INVALID_STATE
+ *   Removing      INVALID_STATE  INVALID_STATE   INVALID_STATE   INVALID_STATE     INVALID_STATE
+ *
+ * (1) ERROR_RESOURCE_BUSY with device_get() references, ERROR_INVALID_STATE with children.
+ * (2) ERROR_INVALID_STATE without a driver, ERROR_RESOURCE_BUSY while the parent stops, and the errors of a failed start.
+ * (3) The errors of a failed stop, see device_stop().
+ */
+
 /**
  * Initialize the properties of a device.
  *
@@ -77,11 +106,56 @@ error_t device_construct(struct Device* device);
  * the device: keep it and try again later.
  *
  * @param[in,out] device non-null device pointer
- * @retval ERROR_INVALID_STATE if the device is started, added, being removed, or has children
+ * @retval ERROR_INVALID_STATE if the device is started, added, being removed, has children, or was made by device_create()
  * @retval ERROR_RESOURCE_BUSY if the device has outstanding device_get() references
  * @retval ERROR_NONE on success
  */
 error_t device_destruct(struct Device* device);
+
+/**
+ * Allocates and constructs a device, for devices that appear while the system runs, such as those of USB and
+ * Bluetooth. The device has a copy of @a name and @a config, so the caller can free them, and DEVICE_FLAG_DYNAMIC.
+ * It holds a reference to @a parent until it is freed.
+ * The caller gets the first reference to the device. Set the driver and other properties, then add and start it.
+ * device_destroy() stops and removes it and releases that reference. The last device_put() frees it.
+ *
+ * @param[in] parent nullable parent device
+ * @param[in] name non-null name of the device
+ * @param[in] config nullable configuration of the driver, copied when @a config_size isn't 0
+ * @param[in] config_size the size of @a config in bytes, or 0 to keep the pointer
+ * @param[out] out_device the device
+ * @retval ERROR_OUT_OF_MEMORY the device couldn't be allocated
+ * @retval ERROR_INVALID_STATE @a parent isn't constructed
+ * @retval ERROR_NONE on success
+ */
+error_t device_create(struct Device* parent, const char* name, const void* config, size_t config_size, struct Device** out_device);
+
+/** Frees what a device from device_create() uses, see device_set_release() */
+typedef void (*DeviceReleaseFunction)(void* context);
+
+/**
+ * Set a function that runs when the last device_put() frees a device from device_create(), after it was removed.
+ * A transport whose memory the configuration of the device points to frees that memory there, so the memory stays
+ * valid while references to the device are held. The transport keeps its own reference while it uses the memory,
+ * and releases it last.
+ * The function runs on the task of the last device_put(): it must not block or do file operations.
+ *
+ * @param[in] device non-null device from device_create()
+ * @param[in] release nullable function
+ * @param[in] context passed to @a release
+ */
+void device_set_release(struct Device* device, DeviceReleaseFunction release, void* context);
+
+/**
+ * Stop and remove a device from device_create(), and release the reference that device_create() returned.
+ * When it fails, call it again later: it continues with the steps that are left. After it succeeded, the device can
+ * be freed at any time, so don't use it anymore.
+ *
+ * @param[in,out] device non-null device from device_create()
+ * @retval ERROR_NONE on success
+ * @return otherwise the error of device_stop() or device_remove()
+ */
+error_t device_destroy(struct Device* device);
 
 /**
  * Register a device to all relevant systems:
@@ -112,6 +186,7 @@ error_t device_remove(struct Device* device);
  * Attach the driver.
  *
  * @warning must call device_construct() and device_add() first
+ * Runs on the caller's task, also on the kernel worker (<tactility/kernel_worker.h>).
  * The driver's start_device callback runs without the device's lock, so it can add and start child devices.
  * Calling device_start() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
  *
@@ -127,6 +202,7 @@ error_t device_start(struct Device* device);
 /**
  * Detach the driver.
  *
+ * Runs on the caller's task, also on the kernel worker (<tactility/kernel_worker.h>).
  * The driver's stop_device callback runs without the device's lock, so it can stop and remove child devices.
  * Calling device_stop() on this same device from that callback fails with ERROR_RESOURCE_BUSY.
  * It first waits up to a second for calls into the driver that are in progress. New calls fail with ERROR_INVALID_STATE.
@@ -145,6 +221,18 @@ error_t device_start(struct Device* device);
  * @retval ERROR_NONE on success, or if the device wasn't started
  */
 error_t device_stop(struct Device* device);
+
+/**
+ * Stop and remove a device when it's added, and keep it constructed.
+ * A transport uses it for a device from device_create() that it still needs after the removal, and releases its
+ * reference with device_put() when it's done.
+ * When it fails, call it again later: it continues with the steps that are left.
+ *
+ * @param[in] device non-null device
+ * @retval ERROR_NONE on success, also when the device wasn't added
+ * @return otherwise the error of device_stop() or device_remove()
+ */
+error_t device_stop_remove(struct Device* device);
 
 /**
  * Stop, remove and destruct a device.
@@ -173,25 +261,25 @@ error_t device_stop_remove_destruct(struct Device* device);
 error_t device_construct_add_start_child(struct Device* device, struct Device* parent, struct Driver* driver, void* driver_data);
 
 /**
- * Allocate, construct, add and start a child device, e.g. from the start function of the parent's driver.
+ * Create, add and start a child device with device_create(), e.g. from the start function of the parent's driver.
  *
  * @param[in] parent non-null parent device
- * @param[in] name non-null name, which must stay valid until the child is destroyed
+ * @param[in] name non-null name, which is copied
  * @param[in] driver non-null driver
  * @param[out] out_child receives the child on success, untouched on failure
  * @retval ERROR_OUT_OF_MEMORY if the allocation failed
  * @retval ERROR_NONE on success, then release the child with device_destroy_child()
- * @return otherwise the error of device_construct_add_start_child()
+ * @return otherwise the error of device_add() or device_start()
  */
 error_t device_create_child(struct Device* parent, const char* name, struct Driver* driver, struct Device** out_child);
 
 /**
- * Stop, remove, destruct and free a device that was created with device_create_child().
+ * device_destroy() for a device that was created with device_create_child(). The last device_put() frees it.
  * When it fails, the child is kept. Call it again later: it continues with the steps that are left.
  *
  * @param[in,out] child non-null pointer to the child. Set to NULL on success. Does nothing when it points to NULL.
  * @retval ERROR_NONE on success
- * @return otherwise the error of device_stop_remove_destruct()
+ * @return otherwise the error of device_destroy()
  */
 error_t device_destroy_child(struct Device** child);
 
@@ -258,6 +346,16 @@ struct Device* device_get_parent(struct Device* device);
 bool device_is_ready(const struct Device* device);
 
 /**
+ * The result of the last start of the device's driver.
+ * @param[in] device non-null device pointer
+ * @retval ERROR_NONE the last start succeeded, or the device was never started
+ * @retval ERROR_PROBE_DEFER the device waits for another device to start
+ * @retval ERROR_NOT_FOUND probe() reported that the hardware is absent, also when that was after the last start
+ * @return otherwise the error of start_device
+ */
+error_t device_get_start_error(const struct Device* device);
+
+/**
  * Indicates whether device_stop() is running for the device. It's set before the DEVICE_EVENT_STOPPING
  * listeners are notified, and cleared after the driver stopped.
  *
@@ -300,6 +398,8 @@ bool device_is_added(const struct Device* device);
 
 /**
  * Lock the device for exclusive access.
+ * The lock isn't recursive, and the kernel takes it too: while holding it, don't call device functions on the same
+ * device (e.g. device_get(), device_put(), device_start() or device_stop()) and don't add or remove its children.
  *
  * @param[in,out] device non-null device pointer
  */
@@ -357,6 +457,8 @@ error_t device_get(struct Device* device);
  * device_get_by_name()/device_get_first_by_type()/device_get_first_active_by_type()/
  * device_get_first_by_compatible()).
  *
+ * Frees a device from device_create() when it releases the last reference after the device was removed.
+ *
  * @param[in,out] device non-null device pointer previously passed to a successful device_get() call
  */
 void device_put(struct Device* device);
@@ -371,6 +473,8 @@ const struct DeviceType* device_get_type(struct Device* device);
 
 /**
  * Iterate through all the known devices
+ * The iteration goes over a snapshot that holds a reference to each device, and the callbacks run without locks:
+ * they can add, remove, look up and start or stop devices. A device that was removed after the snapshot is skipped.
  * The devices are only valid during the callback. Call device_get() in the callback to use a device afterwards.
  * This also applies to the other device_for_each functions.
  *
@@ -468,7 +572,8 @@ error_t device_get_first_by_compatible(const char* compatible, struct Device** o
 
 /**
  * Registers @a device with the hotplug poller (see device_hotplug_poll_once()): started once
- * probe() (or immediately if NULL) reports present, stopped when it reports absent. Sets
+ * probe() (or immediately if NULL) reports present, stopped when it reports absent. A device without probe() that
+ * fails to start is logged, stays not ready and isn't tried again until it is registered again. Sets
  * DEVICE_FLAG_HOTPLUG on @a device if its driver has a `probe`. A device never registered here
  * is never touched by the poller. No-op if already registered. Safe to call concurrently with
  * device_hotplug_poll_once() and with device_hotplug_unregister().
@@ -484,15 +589,26 @@ void device_hotplug_register(struct Device* device);
 void device_hotplug_unregister(struct Device* device);
 
 /**
+ * Requests a probe of @a device on the kernel worker, for a driver that watches its devices (Driver::watch). The
+ * result takes effect without debouncing. Requests that arrive before the probe ran are combined.
+ * Call it from a task, not from an interrupt handler. Doesn't block.
+ * @param[in] device a device that the driver watches
+ */
+void device_hotplug_notify(struct Device* device);
+
+/**
  * Starts/stops every device_hotplug_register()'d device per its driver's probe() (or
  * unconditionally, once, if probe is NULL), debounced across DEVICE_HOTPLUG_DEBOUNCE_COUNT
  * calls. Never removes/destructs a device.
  * @retval ERROR_NONE on success
- * @retval (other) a mandatory (probe == NULL) device failed to start
+ * @retval (other) the error of the first device without probe() that failed to start
  */
 error_t device_hotplug_poll_once(void);
 
-/** Starts a timer that calls device_hotplug_poll_once() every 100 ms for the first 2 seconds, then every second. */
+/**
+ * Starts a timer that runs device_hotplug_poll_once() on the kernel worker every 100 ms for the first 2 seconds, then
+ * every second. A tick is skipped while the previous poll is still queued or runs.
+ */
 void device_hotplug_start_polling(void);
 
 #ifdef __cplusplus

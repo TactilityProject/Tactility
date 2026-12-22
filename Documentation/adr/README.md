@@ -51,3 +51,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0036](0036-displays-report-area-alignment-as-capabilities.md) | Displays report area alignment as capabilities | Proposed |
 | [0037](0037-usb-host-bus-with-drivers-by-compatible-string.md) | USB host bus with drivers by compatible string | Proposed |
 | [0038](0038-gamepad-device-type-with-a-standard-layout.md) | Gamepad device type with a standard layout | Proposed |
+| [0039](0039-one-event-mechanism-with-channels.md) | One event mechanism with channels | Proposed |

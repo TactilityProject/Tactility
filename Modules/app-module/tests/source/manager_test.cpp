@@ -4,6 +4,7 @@
 #include <app/loader.h>
 #include <app/paths.h>
 #include <app/manager.h>
+#include <app/private/manager_internal.h>
 #include <app/start.h>
 #include <app/scheduler.h>
 
@@ -588,12 +589,15 @@ TEST_CASE("package listeners are called when a package is added or removed") {
     // A failed add doesn't notify
     CHECK_EQ(app_manager_add_package(&package, app_ids, 1), ERROR_INVALID_ARGUMENT);
     CHECK_EQ(calls, 1);
-    REQUIRE_EQ(app_manager_remove_package("test.listener.package"), ERROR_NONE);
+    // The Launcher shows the apps of the package differently
+    app_manager_set_package_modules_failed("test.listener.package");
     CHECK_EQ(calls, 2);
+    REQUIRE_EQ(app_manager_remove_package("test.listener.package"), ERROR_NONE);
+    CHECK_EQ(calls, 3);
 
     app_manager_remove_package_listener(listener, &calls);
     REQUIRE_EQ(app_manager_add_package(&package, app_ids, 1), ERROR_NONE);
-    CHECK_EQ(calls, 2);
+    CHECK_EQ(calls, 3);
     app_manager_remove_package("test.listener.package");
 }
 

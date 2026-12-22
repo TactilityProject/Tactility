@@ -182,7 +182,10 @@ TEST_CASE("app_hub operations report their outcome and the worker stops when idl
     CHECK_EQ(event.operation_id, installId);
     CHECK_EQ(event.result, ERROR_NOT_FOUND);
 
-    delay_millis(6000);
+    // The worker stops after the timeout in short_worker_idle_timeout.cpp
+    for (int i = 0; i < 300 && app_hub_is_worker_running(); i++) {
+        delay_millis(10);
+    }
     CHECK_FALSE(app_hub_is_worker_running());
 
     // A new operation starts the worker again

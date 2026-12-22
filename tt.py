@@ -29,7 +29,7 @@ import time
 import urllib.request
 import zipfile
 
-TT_VERSION = "1.5.1"
+TT_VERSION = "1.5.2"
 CDN_URL = os.environ.get("TT_CDN", "https://cdn.tactilityproject.org")
 HOME_DIRECTORY = os.path.join(os.path.expanduser("~"), ".tactility")
 INDEX_VALIDITY_SECONDS = 3600
@@ -189,7 +189,7 @@ def print_device_info(info):
 
 
 def resolve_device_target():
-    """Returns the SDK version of the stored device, or None"""
+    """Returns the SDK version of the stored device, or None. Snapshot builds have no SDK of their own and use the -dev SDK."""
     host = read_device_host()
     if host is None:
         return None
@@ -197,7 +197,7 @@ def resolve_device_target():
     if info is None:
         return None
     print_device_info(info)
-    return info["version"]
+    return re.sub("-snapshot$", "-dev", info["version"])
 
 
 def host_command(arguments):

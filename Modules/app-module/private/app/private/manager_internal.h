@@ -32,6 +32,12 @@ bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* p
  */
 bool app_package_manifest_is_runnable(const struct PackageManifest* manifest);
 
+/**
+ * Modules use the structs of the kernel and other modules, so they only load when they were built for this SDK version (ADR 0023).
+ * @return true when the target_sdk of the package is set and compatible with this firmware
+ */
+bool app_package_manifest_can_load_modules(const struct PackageManifest* manifest);
+
 /** Keeps the apps of a registered package from starting, because its modules failed to load. */
 void app_manager_set_package_modules_failed(const char* package_id);
 

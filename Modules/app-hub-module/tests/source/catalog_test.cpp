@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <app_hub/app_hub_catalog.h>
+#include <app_hub/module.h>
 
 #include <cstdio>
 #include <string>
@@ -225,26 +226,32 @@ TEST_CASE("app hub: urls are built from the base url of a repository") {
     CHECK_NE(app_hub_catalog_get_page_url("https://example.com/apps", 2).find("-2.json"), std::string::npos);
 }
 
-TEST_CASE("app hub: releases read the stable catalog of their major version") {
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("2.1.0"), "stable/2");
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("10.0.3"), "stable/10");
+TEST_CASE("app hub: the catalog folder has the major version") {
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("stable", "2.1.0"), "stable/2");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("stable", "10.0.3"), "stable/10");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("beta", "2.1.0-beta.3"), "beta/2");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("develop", "2.1.0-dev"), "develop/2");
 }
 
-TEST_CASE("app hub: beta, develop and snapshot builds read the beta catalog") {
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("2.1.0-beta.3"), "beta/2");
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("2.1.0-dev"), "beta/2");
+TEST_CASE("app hub: a snapshot reads the catalog of its target branch") {
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("develop", "2.1.0-snapshot"), "develop/2");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("beta", "2.1.0-snapshot"), "beta/2");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("stable", "2.1.0-snapshot"), "stable/2");
 }
 
 TEST_CASE("app hub: versions before 1.0.0 read the catalog of their minor version") {
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("0.8.0"), "stable/0.8");
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("0.8.1"), "stable/0.8");
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("0.8.0-dev"), "beta/0.8");
-    CHECK_EQ(app_hub_catalog_get_catalog_folder("0.10.0-beta.1"), "beta/0.10");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("stable", "0.8.0"), "stable/0.8");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("stable", "0.8.1"), "stable/0.8");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("develop", "0.8.0-dev"), "develop/0.8");
+    CHECK_EQ(app_hub_catalog_get_catalog_folder("beta", "0.10.0-beta.1"), "beta/0.10");
 }
 
-TEST_CASE("app hub: urls contain the catalog folder of the firmware") {
-    const auto folder = app_hub_catalog_get_catalog_folder(TT_VERSION);
-    CHECK_EQ(app_hub_catalog_get_download_url("https://example.com/apps", "a-1.app"), "https://example.com/apps/" + folder + "/a-1.app");
+TEST_CASE("app hub: urls contain the configured catalog and the version of the firmware") {
+    for (const char* channel : { "beta", "stable", "develop" }) {
+        app_hub_configure_catalog(channel);
+        const auto folder = app_hub_catalog_get_catalog_folder(channel, TT_VERSION);
+        CHECK_EQ(app_hub_catalog_get_download_url("https://example.com/apps", "a-1.app"), "https://example.com/apps/" + folder + "/a-1.app");
+    }
 }
 
 TEST_CASE("app hub: the locales of the translated lists are read") {

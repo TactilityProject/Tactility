@@ -4,6 +4,7 @@
 #include <tactility/device.h>
 #include <tactility/device_internal.h>
 #include <tactility/driver.h>
+#include <tactility/legacy_event_subscription.hpp>
 #include <tactility/time.h>
 
 #include <algorithm>
@@ -12,24 +13,15 @@
 
 #define RADIO_API(device) ((const struct RadioApi*)device_get_driver(device)->api)
 
-struct RadioEventMutex {
+struct RadioStatesMutex {
     Mutex handle {};
-    RadioEventMutex() { mutex_construct(&handle); }
-    ~RadioEventMutex() { mutex_destruct(&handle); }
+    RadioStatesMutex() { mutex_construct(&handle); }
+    ~RadioStatesMutex() { mutex_destruct(&handle); }
 };
 
-// Each event kind gets its own intrusive singly-linked subscription list, keyed by device, and
-// its own coarse-grained mutex. Notifying a subscriber never invokes caller code (just a struct
-// copy and a task_event_group_signal), so there is no reentrancy concern requiring a
-// snapshot-then-unlock dance.
-static RadioStateEventSubscription* radio_state_event_subscriptions = nullptr;
-static RadioEventMutex radio_state_event_subscriptions_mutex;
-
-static RadioRxEventSubscription* radio_rx_event_subscriptions = nullptr;
-static RadioEventMutex radio_rx_event_subscriptions_mutex;
-
-static RadioTxEventSubscription* radio_tx_event_subscriptions = nullptr;
-static RadioEventMutex radio_tx_event_subscriptions_mutex;
+static EventChannel state_event_channel = { .name = "radio_state", .max_size = sizeof(RadioStateEvent), .internal = nullptr };
+static EventChannel rx_event_channel = { .name = "radio_rx", .max_size = sizeof(RadioRxEvent), .internal = nullptr };
+static EventChannel tx_event_channel = { .name = "radio_tx", .max_size = sizeof(RadioTxEvent), .internal = nullptr };
 
 // Kernel-side per-device state that drivers don't need to know about
 struct RadioDeviceState {
@@ -39,7 +31,7 @@ struct RadioDeviceState {
 };
 
 static std::vector<RadioDeviceState> radio_device_states;
-static RadioEventMutex radio_device_states_mutex;
+static RadioStatesMutex radio_device_states_mutex;
 
 static RadioDeviceState* find_device_state(Device* device) {
     for (auto& state : radio_device_states) {
@@ -156,295 +148,90 @@ static error_t check_configuration_in_region(Device* device, enum RadioRegion re
 
 extern "C" {
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 // region State events
 
-error_t radio_state_event_subscribe(RadioStateEventSubscription* sub, TaskEventGroup* event_group, Device* device) {
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&radio_state_event_subscriptions_mutex.handle);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (RadioStateEventSubscription* existing = radio_state_event_subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&radio_state_event_subscriptions_mutex.handle);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->bit = bit;
-    sub->internal.device = device;
-    sub->internal.event_group = event_group;
-    sub->internal.head = 0;
-    sub->internal.count = 0;
-    sub->internal.next = radio_state_event_subscriptions;
-    radio_state_event_subscriptions = sub;
-    mutex_unlock(&radio_state_event_subscriptions_mutex.handle);
-
-    return ERROR_NONE;
-}
-
-error_t radio_state_event_unsubscribe(RadioStateEventSubscription* sub) {
-    error_t result = ERROR_NOT_FOUND;
-
-    mutex_lock(&radio_state_event_subscriptions_mutex.handle);
-    for (RadioStateEventSubscription** link = &radio_state_event_subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&radio_state_event_subscriptions_mutex.handle);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-
-    return result;
+EventChannel* radio_state_event_channel(void) {
+    return &state_event_channel;
 }
 
 error_t radio_state_event_emit(Device* device, enum RadioState state) {
-    RadioStateEvent stamped_event { .timestamp = get_micros_since_boot(), .state = state };
+    const RadioStateEvent event { .timestamp = get_micros_since_boot(), .state = state };
+    return event_emit(&state_event_channel, device, &event, sizeof(event));
+}
 
-    error_t result = ERROR_NOT_FOUND;
+error_t radio_state_event_subscribe(RadioStateEventSubscription* sub, TaskEventGroup* event_group, Device* device) {
+    return legacy_event_subscribe(sub, &state_event_channel, device, event_group, RADIO_STATE_EVENT_QUEUE_CAPACITY);
+}
 
-    mutex_lock(&radio_state_event_subscriptions_mutex.handle);
-    for (RadioStateEventSubscription* sub = radio_state_event_subscriptions; sub != nullptr; sub = sub->internal.next) {
-        if (sub->internal.device != device) {
-            continue;
-        }
-
-        if (sub->internal.count >= RADIO_STATE_EVENT_QUEUE_CAPACITY) {
-            result = ERROR_RESOURCE;
-            continue;
-        }
-
-        uint8_t tail = (sub->internal.head + sub->internal.count) % RADIO_STATE_EVENT_QUEUE_CAPACITY;
-        sub->internal.queue[tail] = stamped_event;
-        sub->internal.count++;
-        if (result != ERROR_RESOURCE) {
-            result = ERROR_NONE;
-        }
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
-    mutex_unlock(&radio_state_event_subscriptions_mutex.handle);
-
-    return result;
+error_t radio_state_event_unsubscribe(RadioStateEventSubscription* sub) {
+    return legacy_event_unsubscribe(sub, &state_event_channel);
 }
 
 error_t radio_state_event_poll(RadioStateEventSubscription* sub, RadioStateEvent* out_event) {
-    mutex_lock(&radio_state_event_subscriptions_mutex.handle);
-    bool has_event = sub->internal.count > 0;
-    if (has_event) {
-        *out_event = sub->internal.queue[sub->internal.head];
-        sub->internal.head = (sub->internal.head + 1) % RADIO_STATE_EVENT_QUEUE_CAPACITY;
-        sub->internal.count--;
-    }
-    mutex_unlock(&radio_state_event_subscriptions_mutex.handle);
-    return has_event ? ERROR_NONE : ERROR_TIMEOUT;
+    return legacy_event_poll(sub, out_event);
 }
 
 // endregion
 
 // region RX events
 
-error_t radio_rx_event_subscribe(RadioRxEventSubscription* sub, TaskEventGroup* event_group, Device* device) {
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&radio_rx_event_subscriptions_mutex.handle);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (RadioRxEventSubscription* existing = radio_rx_event_subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&radio_rx_event_subscriptions_mutex.handle);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->bit = bit;
-    sub->internal.device = device;
-    sub->internal.event_group = event_group;
-    sub->internal.head = 0;
-    sub->internal.count = 0;
-    sub->internal.next = radio_rx_event_subscriptions;
-    radio_rx_event_subscriptions = sub;
-    mutex_unlock(&radio_rx_event_subscriptions_mutex.handle);
-
-    return ERROR_NONE;
-}
-
-error_t radio_rx_event_unsubscribe(RadioRxEventSubscription* sub) {
-    error_t result = ERROR_NOT_FOUND;
-
-    mutex_lock(&radio_rx_event_subscriptions_mutex.handle);
-    for (RadioRxEventSubscription** link = &radio_rx_event_subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&radio_rx_event_subscriptions_mutex.handle);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-
-    return result;
+EventChannel* radio_rx_event_channel(void) {
+    return &rx_event_channel;
 }
 
 error_t radio_rx_event_emit(Device* device, const uint8_t* data, size_t length, float rssi, float snr) {
-    RadioRxEvent stamped_event {};
-    stamped_event.timestamp = get_micros_since_boot();
-    stamped_event.length = std::min(length, sizeof(stamped_event.data));
-    std::memcpy(stamped_event.data, data, stamped_event.length);
-    stamped_event.rssi = rssi;
-    stamped_event.snr = snr;
+    RadioRxEvent event {};
+    event.timestamp = get_micros_since_boot();
+    event.length = std::min(length, sizeof(event.data));
+    std::memcpy(event.data, data, event.length);
+    event.rssi = rssi;
+    event.snr = snr;
+    return event_emit(&rx_event_channel, device, &event, sizeof(event));
+}
 
-    error_t result = ERROR_NOT_FOUND;
+error_t radio_rx_event_subscribe(RadioRxEventSubscription* sub, TaskEventGroup* event_group, Device* device) {
+    return legacy_event_subscribe(sub, &rx_event_channel, device, event_group, RADIO_RX_EVENT_QUEUE_CAPACITY);
+}
 
-    mutex_lock(&radio_rx_event_subscriptions_mutex.handle);
-    for (RadioRxEventSubscription* sub = radio_rx_event_subscriptions; sub != nullptr; sub = sub->internal.next) {
-        if (sub->internal.device != device) {
-            continue;
-        }
-
-        if (sub->internal.count >= RADIO_RX_EVENT_QUEUE_CAPACITY) {
-            result = ERROR_RESOURCE;
-            continue;
-        }
-
-        uint8_t tail = (sub->internal.head + sub->internal.count) % RADIO_RX_EVENT_QUEUE_CAPACITY;
-        sub->internal.queue[tail] = stamped_event;
-        sub->internal.count++;
-        if (result != ERROR_RESOURCE) {
-            result = ERROR_NONE;
-        }
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
-    mutex_unlock(&radio_rx_event_subscriptions_mutex.handle);
-
-    return result;
+error_t radio_rx_event_unsubscribe(RadioRxEventSubscription* sub) {
+    return legacy_event_unsubscribe(sub, &rx_event_channel);
 }
 
 error_t radio_rx_event_poll(RadioRxEventSubscription* sub, RadioRxEvent* out_event) {
-    mutex_lock(&radio_rx_event_subscriptions_mutex.handle);
-    bool has_event = sub->internal.count > 0;
-    if (has_event) {
-        *out_event = sub->internal.queue[sub->internal.head];
-        sub->internal.head = (sub->internal.head + 1) % RADIO_RX_EVENT_QUEUE_CAPACITY;
-        sub->internal.count--;
-    }
-    mutex_unlock(&radio_rx_event_subscriptions_mutex.handle);
-    return has_event ? ERROR_NONE : ERROR_TIMEOUT;
+    return legacy_event_poll(sub, out_event);
 }
 
 // endregion
 
 // region TX events
 
-error_t radio_tx_event_subscribe(RadioTxEventSubscription* sub, TaskEventGroup* event_group, Device* device) {
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&radio_tx_event_subscriptions_mutex.handle);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (RadioTxEventSubscription* existing = radio_tx_event_subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&radio_tx_event_subscriptions_mutex.handle);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->bit = bit;
-    sub->internal.device = device;
-    sub->internal.event_group = event_group;
-    sub->internal.head = 0;
-    sub->internal.count = 0;
-    sub->internal.next = radio_tx_event_subscriptions;
-    radio_tx_event_subscriptions = sub;
-    mutex_unlock(&radio_tx_event_subscriptions_mutex.handle);
-
-    return ERROR_NONE;
-}
-
-error_t radio_tx_event_unsubscribe(RadioTxEventSubscription* sub) {
-    error_t result = ERROR_NOT_FOUND;
-
-    mutex_lock(&radio_tx_event_subscriptions_mutex.handle);
-    for (RadioTxEventSubscription** link = &radio_tx_event_subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&radio_tx_event_subscriptions_mutex.handle);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-
-    return result;
+EventChannel* radio_tx_event_channel(void) {
+    return &tx_event_channel;
 }
 
 error_t radio_tx_event_emit(Device* device, RadioTxId id, enum RadioTransmissionState state) {
-    RadioTxEvent stamped_event { .timestamp = get_micros_since_boot(), .id = id, .state = state };
+    const RadioTxEvent event { .timestamp = get_micros_since_boot(), .id = id, .state = state };
+    return event_emit(&tx_event_channel, device, &event, sizeof(event));
+}
 
-    error_t result = ERROR_NOT_FOUND;
+error_t radio_tx_event_subscribe(RadioTxEventSubscription* sub, TaskEventGroup* event_group, Device* device) {
+    return legacy_event_subscribe(sub, &tx_event_channel, device, event_group, RADIO_TX_EVENT_QUEUE_CAPACITY);
+}
 
-    mutex_lock(&radio_tx_event_subscriptions_mutex.handle);
-    for (RadioTxEventSubscription* sub = radio_tx_event_subscriptions; sub != nullptr; sub = sub->internal.next) {
-        if (sub->internal.device != device) {
-            continue;
-        }
-
-        if (sub->internal.count >= RADIO_TX_EVENT_QUEUE_CAPACITY) {
-            result = ERROR_RESOURCE;
-            continue;
-        }
-
-        uint8_t tail = (sub->internal.head + sub->internal.count) % RADIO_TX_EVENT_QUEUE_CAPACITY;
-        sub->internal.queue[tail] = stamped_event;
-        sub->internal.count++;
-        if (result != ERROR_RESOURCE) {
-            result = ERROR_NONE;
-        }
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
-    mutex_unlock(&radio_tx_event_subscriptions_mutex.handle);
-
-    return result;
+error_t radio_tx_event_unsubscribe(RadioTxEventSubscription* sub) {
+    return legacy_event_unsubscribe(sub, &tx_event_channel);
 }
 
 error_t radio_tx_event_poll(RadioTxEventSubscription* sub, RadioTxEvent* out_event) {
-    mutex_lock(&radio_tx_event_subscriptions_mutex.handle);
-    bool has_event = sub->internal.count > 0;
-    if (has_event) {
-        *out_event = sub->internal.queue[sub->internal.head];
-        sub->internal.head = (sub->internal.head + 1) % RADIO_TX_EVENT_QUEUE_CAPACITY;
-        sub->internal.count--;
-    }
-    mutex_unlock(&radio_tx_event_subscriptions_mutex.handle);
-    return has_event ? ERROR_NONE : ERROR_TIMEOUT;
+    return legacy_event_poll(sub, out_event);
 }
 
 // endregion
+
+#pragma GCC diagnostic pop
 
 error_t radio_get_state(struct Device* device, enum RadioState* state) {
     const DeviceCall call(device);

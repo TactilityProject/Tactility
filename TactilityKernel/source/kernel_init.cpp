@@ -116,11 +116,14 @@ error_t kernel_init(Module* const dts_modules[], const DtsDevice dts_devices[]) 
         dts_device++;
     }
 
-    // A mandatory (probe == NULL) device's start failure aborts boot, as before.
-    if (device_hotplug_poll_once() != ERROR_NONE) {
-        LOG_E(TAG, "kernel_init failed to start a mandatory device");
-        return ERROR_RESOURCE;
-    }
+    // A device that fails to start is logged and isn't ready: the code that uses it checks device_is_ready()
+    device_hotplug_poll_once();
+    device_for_each(nullptr, [](Device* device, void*) {
+        if (!device_is_ready(device) && device_get_start_error(device) == ERROR_PROBE_DEFER) {
+            LOG_W(TAG, "%s is still waiting for another device", device->name);
+        }
+        return true;
+    });
     device_hotplug_start_polling();
 
     LOG_I(TAG, "init done");

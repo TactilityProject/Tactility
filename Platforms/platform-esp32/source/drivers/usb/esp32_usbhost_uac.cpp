@@ -73,7 +73,7 @@ struct UsbUacData {
     // The USB host device, parent of codec_device.
     Device* host = nullptr;
     // Dynamic AUDIO_CODEC_TYPE child device, constructed while a UAC output is connected.
-    Device codec_device {};
+    Device* codec_device = nullptr;
     bool codec_device_active = false;
 };
 
@@ -562,8 +562,9 @@ error_t codec_device_destruct(UsbUacData* data) {
     if (!data->codec_device_active) {
         return ERROR_NONE;
     }
-    error_t error = esp32_usbhost_device_destroy(data->host, &data->codec_device);
+    error_t error = esp32_usbhost_device_destroy(data->host, data->codec_device);
     if (error == ERROR_NONE) {
+        data->codec_device = nullptr;
         data->codec_device_active = false;
     }
     return error;

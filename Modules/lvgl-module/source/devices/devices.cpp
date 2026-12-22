@@ -6,7 +6,7 @@
 #include <lvgl/lvgl.h>
 #include <tactility/check.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/mouse.h>
@@ -103,7 +103,7 @@ extern "C" {
 
 static bool lvgl_device_list_collect(struct Device* device, void* context) {
     struct LvglDeviceList* list = (struct LvglDeviceList*)context;
-    // Input devices that start later are bound by lvgl_device_listener()
+    // Input devices that start later are bound by lvgl_on_device_event()
     if (list->count < list->limit && device_is_ready(device) && device_get(device) == ERROR_NONE) {
         list->devices[list->count++] = device;
     }
@@ -116,9 +116,10 @@ static void lvgl_device_list_release(struct LvglDeviceList* list) {
     }
 }
 
-// Only touched with the LVGL lock held. Stops a listener callback that was already in flight
-// when lvgl_devices_detach() ran from binding a device after the indevs were torn down.
+// Only touched with the LVGL lock held. Keeps a callback that waits for the lock during
+// lvgl_devices_detach() from binding a device after the indevs were torn down.
 static bool devices_attached = false;
+static EventSubscription* device_subscription = nullptr;
 /** Set by lvgl_pause_rendering_at_start(), until lvgl_resume_rendering() */
 static bool rendering_paused = false;
 
@@ -209,8 +210,8 @@ static void lvgl_unbind_input_device(struct Device* device) {
 
 // Binds input devices that start while LVGL runs (e.g. a Bluetooth or USB keyboard or mouse).
 // Detaches on STOPPING because the device's resources are gone once STOPPED fires.
-static void lvgl_device_listener(struct Device* device, enum DeviceEvent event, void* context) {
-    (void)context;
+static void lvgl_on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     const struct DeviceType* type = device_get_type(device);
     if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &POINTER_TYPE && type != &TOUCH_TYPE) {
         return;
@@ -312,9 +313,11 @@ static uint16_t get_buffer_height(struct Device* display, uint16_t vres, bool pr
 void lvgl_devices_attach() {
     lvgl_lock();
 
-    // Added before the devices are collected, so a device that stops meanwhile is unbound once the lock is released
+    // Subscribed before the devices are collected, so a device that stops meanwhile is unbound once the lock is released
     devices_attached = true;
-    device_listener_add(lvgl_device_listener, NULL);
+    if (event_subscribe_callback(device_event_channel(), nullptr, lvgl_on_device_event, nullptr, &device_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to device events");
+    }
 
     lv_disp_t* lvgl_display = NULL;
 
@@ -464,7 +467,6 @@ void lvgl_devices_detach() {
     lvgl_lock();
 
     devices_attached = false;
-    device_listener_remove(lvgl_device_listener, NULL);
 
     lv_indev_t* indev = lv_indev_get_next(NULL);
     while (indev != NULL) {
@@ -518,6 +520,12 @@ void lvgl_devices_detach() {
     lvgl_theme_deinit();
 
     lvgl_unlock();
+
+    // Without the lock, as this waits for a callback that can be waiting for it
+    if (device_subscription != nullptr) {
+        event_unsubscribe(device_subscription);
+        device_subscription = nullptr;
+    }
 }
 
 } // extern C

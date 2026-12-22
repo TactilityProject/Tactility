@@ -1,5 +1,7 @@
 #pragma once
 
+#include <tactility/error.h>
+
 struct Device;
 
 enum class Tab5Variant {
@@ -9,17 +11,17 @@ enum class Tab5Variant {
     V3,  // Newest variant: ST7121 display + in-cell touch (see devices_v3.cpp)
 };
 
-// Populated once the device_listener callback in display_detect.cpp has detected which
+// Populated once the device event callback in display_detect.cpp has detected which
 // panel/touch variant is present (gated on i2c0 + io_expander0 both reaching
 // DEVICE_EVENT_STARTED). Safe to call from Configuration.cpp's createDevices()/createTouch():
-// kernel_init() (which runs the listener to completion) always finishes before hal::init()
+// kernel_init() (which runs the callback to completion) always finishes before hal::init()
 // invokes createDevices().
 [[nodiscard]] Tab5Variant tab5_get_variant();
 
-// Registers/unregisters the device_listener (display_detect.cpp) that detects the display/touch
+// Subscribes to and unsubscribes from the device events. The callback (display_detect.cpp) detects the display/touch
 // variant, keyboard and power control devices and dynamically constructs them. Called from
 // module.cpp's start()/stop().
-void tab5_detect_start();
+error_t tab5_detect_start();
 void tab5_detect_stop();
 
 // --- detect.cpp internals, exposed only for display_detect.cpp's on_display_detect_event() ---

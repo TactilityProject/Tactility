@@ -38,3 +38,4 @@ __pycache__
 .ccache-stats.txt
 build-version.txt
 build-source.txt
+build-catalog.txt

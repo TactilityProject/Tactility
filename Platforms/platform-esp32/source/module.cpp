@@ -33,7 +33,7 @@ extern "C" long long __fixsfdi(float value);
 #include <tactility/firmware/esp32_system_firmware.h>
 #include <tactility/log.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/module.h>
 #include <tactility/system_time.h>
@@ -172,7 +172,8 @@ static error_t setSystemTime(int64_t unixTimeMs) {
 static Device power_device {};
 
 /** Adds the power controller that restarts the chip, which every device has */
-static void on_root_started(Device* device, DeviceEvent event, void* /*context*/) {
+static void on_root_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED || strcmp(device->name, "/") != 0 || device_is_constructed(&power_device)) {
         return;
     }
@@ -182,9 +183,14 @@ static void on_root_started(Device* device, DeviceEvent event, void* /*context*/
     }
 }
 
+static EventSubscription* device_subscription = nullptr;
+
 static error_t platform_esp32_start() {
     ESP_ERROR_CHECK(initNvsFlashSafely());
-    device_listener_add(on_root_started, nullptr);
+    const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_root_started, nullptr, &device_subscription);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     system_time_set_function(setSystemTime);
     // Partition tables without OTA app partitions have no updatable system firmware
     const error_t firmware_error = esp32_system_firmware_register();

@@ -37,8 +37,7 @@ struct State {
     bool threadActive = false;
     std::atomic<bool> running { false };
     TaskEventGroup eventGroup {};
-    BtEventSubscription eventSub {};
-    bool subscribed = false;
+    EventSubscription* subscription = nullptr;
     uint32_t stopBit = 0;
     uint32_t answerBit = 0;
     // Only used by the service thread
@@ -247,7 +246,7 @@ static bool isRadioOff(State* state) {
 static void handleEvents(State* state) {
     sendAnswer(state);
     BtEvent event {};
-    while (bluetooth_event_poll(&state->eventSub, &event) == ERROR_NONE) {
+    while (event_poll(state->subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
         switch (event.type) {
             case BT_EVENT_RADIO_STATE_CHANGED:
                 syncAgent(state);
@@ -323,9 +322,9 @@ static void onRadioRequest(Device* device, bool enabled, void* context) {
 }
 
 static void releaseResources(State* state) {
-    if (state->subscribed) {
-        bluetooth_event_unsubscribe(state->device, &state->eventSub);
-        state->subscribed = false;
+    if (state->subscription != nullptr) {
+        event_unsubscribe(state->subscription);
+        state->subscription = nullptr;
     }
     if (state->stopBit != 0) {
         task_event_group_release_bit(&state->eventGroup, state->stopBit);
@@ -376,11 +375,10 @@ static error_t onStart(::ServiceInstance* /*instance*/, void* data) {
         releaseResources(state);
         return ERROR_RESOURCE;
     }
-    if (bluetooth_event_subscribe(state->device, &state->eventSub, &state->eventGroup) != ERROR_NONE) {
+    if (event_subscribe_queue(bluetooth_event_channel(), state->device, &state->eventGroup, BT_EVENT_QUEUE_CAPACITY, &state->subscription) != ERROR_NONE) {
         releaseResources(state);
         return ERROR_RESOURCE;
     }
-    state->subscribed = true;
     state->running.store(true);
     setRegisteredState(state);
     if (bluetooth_radio_request_callback_add(onRadioRequest, state) != ERROR_NONE) {

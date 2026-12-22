@@ -1,42 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <tactility/concurrent/mutex.h>
-#include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
 #include <tactility/device_internal.h>
 #include <tactility/drivers/gamepad.h>
 #include <tactility/error.h>
+#include <tactility/legacy_event_subscription.hpp>
 
 #include <cstring>
 
 #define GAMEPAD_DRIVER_API(driver) ((struct GamepadApi*)driver->api)
 
-namespace {
-
-struct SubscriptionsMutex {
-    Mutex handle {};
-    SubscriptionsMutex() { mutex_construct(&handle); }
-    ~SubscriptionsMutex() { mutex_destruct(&handle); }
-};
-
-// Guards the list and the queues of the subscriptions
-SubscriptionsMutex subscriptions_mutex;
-GamepadEventSubscription* subscriptions = nullptr;
-
-// Caller must hold subscriptions_mutex
-void queue_event(GamepadEventSubscription* sub, const GamepadEvent& event) {
-    auto& internal = sub->internal;
-    if (internal.overflow) {
-        return;
-    }
-    if (internal.count == GAMEPAD_EVENT_QUEUE_CAPACITY) {
-        internal.overflow = true;
-        return;
-    }
-    internal.queue[(internal.head + internal.count) % GAMEPAD_EVENT_QUEUE_CAPACITY] = event;
-    internal.count++;
-}
-
-} // namespace
+static EventChannel event_channel = { .name = "gamepad", .max_size = sizeof(GamepadEvent), .internal = nullptr };
+static EventChannel axes_event_channel = { .name = "gamepad_axes", .max_size = sizeof(GamepadAxesEvent), .internal = nullptr };
 
 extern "C" {
 
@@ -64,98 +38,81 @@ error_t gamepad_set_rumble(Device* device, uint16_t low_frequency, uint16_t high
     return GAMEPAD_DRIVER_API(driver)->set_rumble(device, low_frequency, high_frequency, duration_ms);
 }
 
-error_t gamepad_subscribe(Device* device, GamepadEventSubscription* sub, TaskEventGroup* event_group) {
-    mutex_lock(&subscriptions_mutex.handle);
-    for (auto* current = subscriptions; current != nullptr; current = current->internal.next) {
-        if (current == sub) {
-            mutex_unlock(&subscriptions_mutex.handle);
-            return ERROR_INVALID_STATE;
-        }
-    }
-    uint32_t bit = 0;
-    const error_t error = task_event_group_claim_bit(event_group, &bit);
-    if (error != ERROR_NONE) {
-        mutex_unlock(&subscriptions_mutex.handle);
-        return error;
-    }
-    sub->bit = bit;
-    sub->internal = {};
-    sub->internal.device = device;
-    sub->internal.event_group = event_group;
-    sub->internal.next = subscriptions;
-    subscriptions = sub;
-    mutex_unlock(&subscriptions_mutex.handle);
-    return ERROR_NONE;
+EventChannel* gamepad_event_channel(void) {
+    return &event_channel;
 }
 
-error_t gamepad_unsubscribe(Device* /*device*/, GamepadEventSubscription* sub) {
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&subscriptions_mutex.handle);
-    for (GamepadEventSubscription** link = &subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            task_event_group_release_bit(sub->internal.event_group, sub->bit);
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&subscriptions_mutex.handle);
-    return result;
-}
-
-error_t gamepad_poll(GamepadEventSubscription* sub, GamepadEvent* out_event) {
-    auto& internal = sub->internal;
-    error_t result = ERROR_NONE;
-    mutex_lock(&subscriptions_mutex.handle);
-    if (internal.count > 0) {
-        *out_event = internal.queue[internal.head];
-        internal.head = (internal.head + 1) % GAMEPAD_EVENT_QUEUE_CAPACITY;
-        internal.count--;
-    } else if (internal.overflow) {
-        *out_event = { .type = GAMEPAD_EVENT_OVERFLOW, .index = 0, .pressed = false, .direction = 0 };
-        internal.overflow = false;
-    } else if (internal.axes_pending) {
-        *out_event = { .type = GAMEPAD_EVENT_AXES, .index = 0, .pressed = false, .direction = 0 };
-        internal.axes_pending = false;
-    } else {
-        result = ERROR_TIMEOUT;
-    }
-    mutex_unlock(&subscriptions_mutex.handle);
-    return result;
+EventChannel* gamepad_axes_event_channel(void) {
+    return &axes_event_channel;
 }
 
 void gamepad_publish(Device* device, const GamepadState* previous, const GamepadState* current) {
     const uint32_t changed_buttons = previous->buttons ^ current->buttons;
-    const bool axes_changed = memcmp(previous->axes, current->axes, sizeof(current->axes)) != 0;
-    bool hats_changed = false;
-    for (size_t h = 0; h < GAMEPAD_HAT_MAX; h++) {
-        hats_changed |= previous->hats[h] != current->hats[h];
-    }
-    if (changed_buttons == 0 && !axes_changed && !hats_changed) {
-        return;
-    }
-
-    mutex_lock(&subscriptions_mutex.handle);
-    for (auto* sub = subscriptions; sub != nullptr; sub = sub->internal.next) {
-        if (sub->internal.device != device) {
-            continue;
+    for (uint8_t button = 0; button < GAMEPAD_BUTTON_MAX; button++) {
+        if ((changed_buttons & (1UL << button)) != 0) {
+            const bool pressed = (current->buttons & (1UL << button)) != 0;
+            const GamepadEvent event { .type = GAMEPAD_EVENT_BUTTON, .index = button, .pressed = pressed, .direction = 0 };
+            event_emit(&event_channel, device, &event, sizeof(event));
         }
-        for (uint8_t button = 0; button < GAMEPAD_BUTTON_MAX; button++) {
-            if ((changed_buttons & (1UL << button)) != 0) {
-                const bool pressed = (current->buttons & (1UL << button)) != 0;
-                queue_event(sub, { .type = GAMEPAD_EVENT_BUTTON, .index = button, .pressed = pressed, .direction = 0 });
-            }
-        }
-        for (uint8_t hat = 0; hat < GAMEPAD_HAT_MAX; hat++) {
-            if (previous->hats[hat] != current->hats[hat]) {
-                queue_event(sub, { .type = GAMEPAD_EVENT_HAT, .index = hat, .pressed = false, .direction = current->hats[hat] });
-            }
-        }
-        sub->internal.axes_pending |= axes_changed;
-        task_event_group_signal(sub->internal.event_group, sub->bit);
     }
-    mutex_unlock(&subscriptions_mutex.handle);
+    for (uint8_t hat = 0; hat < GAMEPAD_HAT_MAX; hat++) {
+        if (previous->hats[hat] != current->hats[hat]) {
+            const GamepadEvent event { .type = GAMEPAD_EVENT_HAT, .index = hat, .pressed = false, .direction = current->hats[hat] };
+            event_emit(&event_channel, device, &event, sizeof(event));
+        }
+    }
+    if (memcmp(previous->axes, current->axes, sizeof(current->axes)) != 0) {
+        GamepadAxesEvent event;
+        memcpy(event.axes, current->axes, sizeof(event.axes));
+        event_emit(&axes_event_channel, device, &event, sizeof(event));
+    }
 }
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+error_t gamepad_subscribe(Device* device, GamepadEventSubscription* sub, TaskEventGroup* event_group) {
+    error_t error = legacy_event_subscribe(sub, &event_channel, device, event_group, GAMEPAD_EVENT_QUEUE_CAPACITY);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    error = event_subscribe_queue(&axes_event_channel, device, event_group, 1, &sub->internal.axes_subscription);
+    if (error != ERROR_NONE) {
+        legacy_event_unsubscribe(sub, &event_channel);
+        return error;
+    }
+    sub->bit |= event_subscription_get_bit(sub->internal.axes_subscription);
+    return ERROR_NONE;
+}
+
+error_t gamepad_unsubscribe(Device* /*device*/, GamepadEventSubscription* sub) {
+    const error_t error = legacy_event_unsubscribe(sub, &event_channel);
+    if (error == ERROR_NONE) {
+        event_unsubscribe(sub->internal.axes_subscription);
+    }
+    return error;
+}
+
+error_t gamepad_poll(GamepadEventSubscription* sub, GamepadEvent* out_event) {
+    if (sub->internal.subscription == nullptr) {
+        return ERROR_TIMEOUT;
+    }
+    if (legacy_event_poll(sub, out_event) == ERROR_NONE) {
+        return ERROR_NONE;
+    }
+    if (event_take_lost(sub->internal.subscription)) {
+        *out_event = { .type = GAMEPAD_EVENT_OVERFLOW, .index = 0, .pressed = false, .direction = 0 };
+        return ERROR_NONE;
+    }
+    GamepadAxesEvent axes;
+    if (event_poll(sub->internal.axes_subscription, nullptr, &axes, sizeof(axes), nullptr) == ERROR_NONE) {
+        *out_event = { .type = GAMEPAD_EVENT_AXES, .index = 0, .pressed = false, .direction = 0 };
+        return ERROR_NONE;
+    }
+    return ERROR_TIMEOUT;
+}
+
+#pragma GCC diagnostic pop
 
 const DeviceType GAMEPAD_TYPE {
     .name = "gamepad"

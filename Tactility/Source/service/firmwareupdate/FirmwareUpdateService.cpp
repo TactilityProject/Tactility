@@ -19,6 +19,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/preferences.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/system_time.h>
 
@@ -821,7 +822,9 @@ error_t ensureWorkerRunning() {
     return ERROR_NONE;
 }
 
-void onNetworkConnected(SystemEvent* /*event*/, void* /*context*/) {
+EventSubscription* networkConnectedSubscription = nullptr;
+
+void onNetworkConnected(const void*, const void*, size_t, void*) {
     requestCheck(false);
 }
 
@@ -870,11 +873,14 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     state->channelRenamed = channelRenamed;
     state->renamedChannel = renamedChannel;
     unlock();
-    return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
+    return event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &networkConnectedSubscription);
 }
 
 void onStop(::ServiceInstance* /*instance*/, void* /*data*/) {
-    system_event_callback_remove(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected);
+    if (networkConnectedSubscription != nullptr) {
+        event_unsubscribe(networkConnectedSubscription);
+        networkConnectedSubscription = nullptr;
+    }
     lock();
     state->stopping = true;
     if (state->client != nullptr) {

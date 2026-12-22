@@ -170,7 +170,27 @@ const UsbHostTransportApi fakeTransportApi = {
 struct UsbDevice {
     FakeTransport transport;
     UsbHostDeviceConfig config {};
-    Device device {};
+    Device* device = nullptr;
+
+    /** Creates the USB device and adds and starts it. The device stays when this fails. */
+    error_t addStart() {
+        REQUIRE_EQ(device_create(nullptr, "usbhid", &config, sizeof(config), &device), ERROR_NONE);
+        return usb_host_device_add_start(device);
+    }
+
+    error_t destroy() {
+        const error_t error = device_destroy(device);
+        if (error == ERROR_NONE) {
+            device = nullptr;
+        }
+        return error;
+    }
+
+    ~UsbDevice() {
+        if (device != nullptr) {
+            device_destroy(device);
+        }
+    }
 
     UsbDevice(uint16_t vendorId, const uint8_t* configuration, size_t length) {
         config.info = {
@@ -187,8 +207,6 @@ struct UsbDevice {
         config.configuration_descriptor_length = length;
         config.transport = &fakeTransportApi;
         config.transport_context = &transport;
-        device.name = "usbhid";
-        device.config = &config;
     }
 
     void setReportDescriptor(uint16_t interfaceNumber, const uint8_t* descriptor, size_t length) {
@@ -252,7 +270,7 @@ Device* findDevice(const char* name) {
 TEST_CASE("A USB keyboard becomes a HID device with its report descriptor") {
     UsbDevice usb(GENERIC_VENDOR_ID, KEYBOARD_CONFIGURATION, sizeof(KEYBOARD_CONFIGURATION));
     usb.setReportDescriptor(0, KEYBOARD_REPORT_DESCRIPTOR, sizeof(KEYBOARD_REPORT_DESCRIPTOR));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
 
     REQUIRE_EQ(usb.transport.claimed.size(), 1);
     CHECK_EQ(usb.transport.claimed[0], 0);
@@ -289,7 +307,7 @@ TEST_CASE("A USB keyboard becomes a HID device with its report descriptor") {
     // The generic HID driver adds the keyboard
     CHECK_NE(findDevice("usbhid.0_hid_keyboard"), nullptr);
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
     CHECK_FALSE(usb.transport.isListening(EP_KEYBOARD_IN));
     REQUIRE_EQ(usb.transport.released.size(), 1);
     CHECK_EQ(usb.transport.released[0], 0);
@@ -303,7 +321,7 @@ TEST_CASE("Each HID interface of a USB device gets a HID device, and reports go 
     UsbDevice usb(CAPTURE_VENDOR_ID, COMPOSITE_KEYBOARD_CONFIGURATION, sizeof(COMPOSITE_KEYBOARD_CONFIGURATION));
     usb.setReportDescriptor(0, KEYBOARD_REPORT_DESCRIPTOR, sizeof(KEYBOARD_REPORT_DESCRIPTOR));
     usb.setReportDescriptor(1, MEDIA_REPORT_DESCRIPTOR, sizeof(MEDIA_REPORT_DESCRIPTOR));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
 
     Device* keyboard = findDevice("usbhid.0_hid");
     Device* media = findDevice("usbhid.1_hid");
@@ -322,7 +340,7 @@ TEST_CASE("Each HID interface of a USB device gets a HID device, and reports go 
 
     SUBCASE("a report of a device without report ids is passed on as it is") {
         const uint8_t report[] = { 0x02, 0, 0x04, 0, 0, 0, 0, 0 };
-        usb_host_device_receive(&usb.device, EP_KEYBOARD_IN, report, sizeof(report));
+        usb_host_device_receive(usb.device, EP_KEYBOARD_IN, report, sizeof(report));
         REQUIRE_EQ(inputReports.size(), 1);
         CHECK_EQ(inputReports[0].device, keyboard);
         CHECK_EQ(inputReports[0].reportId, 0);
@@ -331,7 +349,7 @@ TEST_CASE("Each HID interface of a USB device gets a HID device, and reports go 
 
     SUBCASE("the report id is taken off a report of a device with report ids") {
         const uint8_t report[] = { 0x03, 0xE9, 0x00 };
-        usb_host_device_receive(&usb.device, EP_MEDIA_IN, report, sizeof(report));
+        usb_host_device_receive(usb.device, EP_MEDIA_IN, report, sizeof(report));
         REQUIRE_EQ(inputReports.size(), 1);
         CHECK_EQ(inputReports[0].device, media);
         CHECK_EQ(inputReports[0].reportId, 3);
@@ -371,14 +389,14 @@ TEST_CASE("Each HID interface of a USB device gets a HID device, and reports go 
         CHECK(usb.transport.controlTransfers.empty());
     }
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
     CHECK(usb.transport.listening.empty());
     CHECK_EQ(usb.transport.released.size(), 2);
 }
 
 TEST_CASE("A boot mouse without a report descriptor uses the boot protocol") {
     UsbDevice usb(GENERIC_VENDOR_ID, BOOT_MOUSE_CONFIGURATION, sizeof(BOOT_MOUSE_CONFIGURATION));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
 
     CHECK_EQ(usb.transport.findRequest(REQUEST_GET_DESCRIPTOR, 0), nullptr);
     const ControlTransfer* set_protocol = usb.transport.findRequest(REQUEST_SET_PROTOCOL, 0);
@@ -393,12 +411,12 @@ TEST_CASE("A boot mouse without a report descriptor uses the boot protocol") {
     CHECK_GT(descriptor_length, 0);
     CHECK_NE(findDevice("usbhid.0_hid_mouse"), nullptr);
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("A keyboard whose report descriptor can't be read uses the boot protocol") {
     UsbDevice usb(GENERIC_VENDOR_ID, KEYBOARD_CONFIGURATION, sizeof(KEYBOARD_CONFIGURATION));
-    REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
 
     CHECK_NE(usb.transport.findRequest(REQUEST_GET_DESCRIPTOR, 0), nullptr);
     const ControlTransfer* set_protocol = usb.transport.findRequest(REQUEST_SET_PROTOCOL, 0);
@@ -410,24 +428,24 @@ TEST_CASE("A keyboard whose report descriptor can't be read uses the boot protoc
     size_t descriptor_length = 0;
     CHECK_EQ(hid_get_report_descriptor(hid, &descriptor, &descriptor_length), ERROR_NOT_SUPPORTED);
 
-    REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
 }
 
 TEST_CASE("A HID interface that can't be used gets no HID device") {
     SUBCASE("without an interrupt IN endpoint") {
         UsbDevice usb(GENERIC_VENDOR_ID, OUTPUT_ONLY_CONFIGURATION, sizeof(OUTPUT_ONLY_CONFIGURATION));
-        REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+        REQUIRE_EQ(usb.addStart(), ERROR_NONE);
         CHECK_EQ(findDevice("usbhid.0"), nullptr);
         CHECK(usb.transport.claimed.empty());
-        REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+        REQUIRE_EQ(usb.destroy(), ERROR_NONE);
     }
 
     SUBCASE("when the interface is claimed already") {
         UsbDevice usb(GENERIC_VENDOR_ID, KEYBOARD_CONFIGURATION, sizeof(KEYBOARD_CONFIGURATION));
         usb.transport.claimFails = true;
-        REQUIRE_EQ(usb_host_device_add_start(&usb.device, nullptr), ERROR_NONE);
+        REQUIRE_EQ(usb.addStart(), ERROR_NONE);
         CHECK_EQ(findDevice("usbhid.0"), nullptr);
         CHECK(usb.transport.controlTransfers.empty());
-        REQUIRE_EQ(usb_host_device_stop_remove(&usb.device), ERROR_NONE);
+        REQUIRE_EQ(usb.destroy(), ERROR_NONE);
     }
 }

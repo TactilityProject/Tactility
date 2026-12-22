@@ -17,6 +17,8 @@ void start(const ::std::string& appId);
 struct InstalledPackage {
     ::std::string id;
     ::std::vector<::std::string> appIds;
+    /** The modules of the package weren't loaded, so its apps can't start */
+    bool modulesFailed = false;
 };
 
 /**

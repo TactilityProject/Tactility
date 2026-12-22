@@ -4,7 +4,7 @@
 #include <gps/private/gps_ledger.h>
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/uart_controller.h>
 #include <tactility/error.h>
 #include <tactility/module.h>
@@ -12,7 +12,8 @@
 extern "C" {
 
 // UARTs can appear and disappear at runtime, so their GPS devices follow them
-static void on_device_event(Device* device, DeviceEvent event, void*) {
+static void on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (device_get_type(device) != &UART_CONTROLLER_TYPE) {
         return;
     }
@@ -23,15 +24,21 @@ static void on_device_event(Device* device, DeviceEvent event, void*) {
     }
 }
 
+static EventSubscription* device_subscription = nullptr;
+
 static error_t start() {
     // Materializes devices for configurations persisted in previous sessions.
     gps_ledger_sync();
-    device_listener_add(on_device_event, nullptr);
-    return ERROR_NONE;
+    const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_device_event, nullptr, &device_subscription);
+    if (error != ERROR_NONE) {
+        gps_ledger_clear();
+    }
+    return error;
 }
 
 static error_t stop() {
-    device_listener_remove(on_device_event, nullptr);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
     gps_ledger_clear();
     return ERROR_NONE;
 }

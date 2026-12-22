@@ -52,8 +52,8 @@ struct RadioStates {
 struct Awake {
     Device* device;
     WakeInput input;
-    /** Set for keyboards, which can push their events without implementing read_key. It stays at one address while it is subscribed. */
-    KeyboardEventSubscription* subscription = nullptr;
+    /** Set for keyboards, which can push their events without implementing read_key */
+    EventSubscription* subscription = nullptr;
 };
 
 std::atomic<bool> standbyActive { false };
@@ -105,7 +105,7 @@ bool isKeyPressed(const Awake& keyboard) {
     constexpr int maxReads = 16;
     bool pressed = false;
     KeyboardKeyData data;
-    for (int i = 0; i < maxReads && keyboard_poll(keyboard.device, keyboard.subscription, &data) == ERROR_NONE; i++) {
+    for (int i = 0; i < maxReads && keyboard_poll_event(keyboard.device, keyboard.subscription, &data) == ERROR_NONE; i++) {
         pressed |= data.pressed;
     }
     return pressed;
@@ -321,29 +321,20 @@ bool enter(const settings::standby::StandbySettings& settings) {
             awakes.push_back({ device, source.input });
         }
     }
-    // A subscription stays at the same address while it is subscribed. It is allocated in external RAM, as it lives as long as the standby.
     size_t usable_count = 0;
     for (auto& awake : awakes) {
         if (awake.input != WakeInput::Keyboard) {
             usable_count++;
             continue;
         }
-        auto* subscription = newObject<KeyboardEventSubscription>();
-        if (subscription == nullptr) {
-            continue;
-        }
-        if (keyboard_subscribe(awake.device, subscription) == ERROR_NONE) {
-            awake.subscription = subscription;
+        if (event_subscribe_queue(keyboard_event_channel(), awake.device, nullptr, KEYBOARD_EVENT_QUEUE_CAPACITY, &awake.subscription) == ERROR_NONE) {
             usable_count++;
-        } else {
-            deleteObject(subscription);
         }
     }
     auto release_awakes = [&] {
         for (const auto& awake : awakes) {
             if (awake.subscription != nullptr) {
-                keyboard_unsubscribe(awake.device, awake.subscription);
-                deleteObject(awake.subscription);
+                event_unsubscribe(awake.subscription);
             }
             device_put(awake.device);
         }

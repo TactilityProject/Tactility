@@ -137,7 +137,7 @@ struct Context {
 
     // Guarded by the LVGL lock
     Device* wifiDevice = nullptr;
-    WifiEventSubscription wifiEventSub {};
+    EventSubscription* wifiSubscription = nullptr;
     wifimanage::State wifiState;
     /** The network that was picked last */
     tt::std::string wifiTarget;

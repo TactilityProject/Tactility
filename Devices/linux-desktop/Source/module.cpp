@@ -10,11 +10,12 @@
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <cstring>
@@ -129,7 +130,8 @@ static void update_input_devices(linux_desktop::EvdevDevices devices) {
 }
 
 // Root is started after all dts_modules, so the devices are created when it reports DEVICE_EVENT_STARTED
-static void on_root_started(Device* device, DeviceEvent event, void* context) {
+static void on_root_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED || strcmp(device->name, "/") != 0) {
         return;
     }
@@ -160,8 +162,11 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     construct_add_start(&power_device, device, "power-controller0", nullptr, "tactility,linux-power");
 }
 
+static EventSubscription* device_subscription = nullptr;
+static EventSubscription* boot_completed_subscription = nullptr;
+
 /** The computer manages its own network, so the services that wait for a connection start once the system booted */
-static void on_boot_completed(SystemEvent* /*event*/, void* /*context*/) {
+static void on_boot_completed(const void*, const void*, size_t, void*) {
     NetworkConnectedEvent connected {};
     system_event_emit(KERNEL_EVENT_NETWORK_CONNECTED, &connected, sizeof(connected));
 }
@@ -169,22 +174,30 @@ static void on_boot_completed(SystemEvent* /*event*/, void* /*context*/) {
 extern "C" {
 
 static error_t start() {
+    // First, because the desktop has no display without it
+    const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_root_started, nullptr, &device_subscription);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     mutex_construct(&input_mutex);
     const error_t firmware_error = linux_desktop::systemFirmwareRegister();
     if (firmware_error != ERROR_NONE && firmware_error != ERROR_NOT_SUPPORTED) {
         LOG_W(TAG, "Failed to register the system firmware: %s", error_to_string(firmware_error));
     }
-    system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed, nullptr);
+    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed, nullptr, &boot_completed_subscription);
     lvgl_theme_set_default_density(100, 100);
     lvgl_display_set_default_dpi(linux_desktop::getDpi());
     lvgl_theme_set_default_font_size(linux_desktop::getFontSize());
-    device_listener_add(on_root_started, nullptr);
     return ERROR_NONE;
 }
 
 static error_t stop() {
-    device_listener_remove(on_root_started, nullptr);
-    system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
+    if (boot_completed_subscription != nullptr) {
+        event_unsubscribe(boot_completed_subscription);
+        boot_completed_subscription = nullptr;
+    }
     linux_desktop::systemFirmwareUnregister();
     return ERROR_NONE;
 }

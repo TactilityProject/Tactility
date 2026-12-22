@@ -416,10 +416,8 @@ struct MeshHost {
     TaskEventGroup group {};
     uint32_t stopBit = 0;
     uint32_t callBit = 0;
-    RadioRxEventSubscription rxSub {};
-    RadioTxEventSubscription txSub {};
-    bool rxSubscribed = false;
-    bool txSubscribed = false;
+    EventSubscription* rxSubscription = nullptr;
+    EventSubscription* txSubscription = nullptr;
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
     const MeshBackendApi* api = nullptr;
@@ -728,19 +726,21 @@ error_t callOnServiceThread(const std::function<void(MeshHost*)>& work) {
 /** Subscribes to the events of @a radio, which is a referenced device. */
 void attachRadio(MeshHost* host, Device* radio) {
     host->radio = radio;
-    host->rxSubscribed = radio_rx_event_subscribe(&host->rxSub, &host->group, host->radio) == ERROR_NONE;
-    host->txSubscribed = radio_tx_event_subscribe(&host->txSub, &host->group, host->radio) == ERROR_NONE;
+    if (event_subscribe_queue(radio_rx_event_channel(), radio, &host->group, RADIO_RX_EVENT_QUEUE_CAPACITY, &host->rxSubscription) != ERROR_NONE ||
+        event_subscribe_queue(radio_tx_event_channel(), radio, &host->group, RADIO_TX_EVENT_QUEUE_CAPACITY, &host->txSubscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to the radio");
+    }
 }
 
 /** Unsubscribes from the radio, releases it and drops the reference */
 void detachRadio(MeshHost* host) {
-    if (host->rxSubscribed) {
-        radio_rx_event_unsubscribe(&host->rxSub);
-        host->rxSubscribed = false;
+    if (host->rxSubscription != nullptr) {
+        event_unsubscribe(host->rxSubscription);
+        host->rxSubscription = nullptr;
     }
-    if (host->txSubscribed) {
-        radio_tx_event_unsubscribe(&host->txSub);
-        host->txSubscribed = false;
+    if (host->txSubscription != nullptr) {
+        event_unsubscribe(host->txSubscription);
+        host->txSubscription = nullptr;
     }
     if (host->radio != nullptr) {
         if (host->radioAcquired) {
@@ -1177,10 +1177,10 @@ void reselectRadio(MeshHost* host) {
 }
 
 void drainRadioEvents(MeshHost* host) {
-    if (host->rxSubscribed) {
+    if (host->rxSubscription != nullptr) {
         // A host member: RadioRxEvent is large and only used on this thread
         auto& rxEvent = host->rxEvent;
-        while (radio_rx_event_poll(&host->rxSub, &rxEvent) == ERROR_NONE) {
+        while (event_poll(host->rxSubscription, nullptr, &rxEvent, sizeof(rxEvent), nullptr) == ERROR_NONE) {
             host->framesReceived++;
             if (host->api != nullptr) {
                 if (!host->api->on_receive(host->backend, rxEvent.data, rxEvent.length, rxEvent.rssi, rxEvent.snr)) {
@@ -1192,9 +1192,9 @@ void drainRadioEvents(MeshHost* host) {
             }
         }
     }
-    if (host->txSubscribed) {
+    if (host->txSubscription != nullptr) {
         RadioTxEvent txEvent;
-        while (radio_tx_event_poll(&host->txSub, &txEvent) == ERROR_NONE) {
+        while (event_poll(host->txSubscription, nullptr, &txEvent, sizeof(txEvent), nullptr) == ERROR_NONE) {
             onTxEvent(host, txEvent);
         }
     }

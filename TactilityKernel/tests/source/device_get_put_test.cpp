@@ -338,7 +338,7 @@ TEST_CASE("device_construct_add_start_child should set the parent and driver dat
     CHECK_EQ(driver_remove_destruct(&test_driver), ERROR_NONE);
 }
 
-TEST_CASE("device_destroy_child should keep a child that is in use") {
+TEST_CASE("device_destroy_child should remove a child that is in use, and the last reference frees it") {
     REQUIRE_EQ(driver_construct_add(&test_driver), ERROR_NONE);
     REQUIRE_EQ(driver_construct_add(&child_with_data_driver), ERROR_NONE);
     Device parent = { .name = "child_test_parent" };
@@ -353,11 +353,13 @@ TEST_CASE("device_destroy_child should keep a child that is in use") {
 
     Device* held = child;
     REQUIRE_EQ(device_get(held), ERROR_NONE);
-    CHECK_EQ(device_destroy_child(&child), ERROR_RESOURCE_BUSY);
-    CHECK_EQ(child, held);
-    device_put(held);
     CHECK_EQ(device_destroy_child(&child), ERROR_NONE);
     CHECK_EQ(child, nullptr);
+    CHECK_FALSE(device_is_added(held));
+    CHECK_EQ(device_get_child_count(&parent), 0);
+    // The child holds a reference to the parent until it is freed
+    CHECK_EQ(device_stop_remove_destruct(&parent), ERROR_RESOURCE_BUSY);
+    device_put(held);
 
     CHECK_EQ(device_stop_remove_destruct(&parent), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&child_with_data_driver), ERROR_NONE);

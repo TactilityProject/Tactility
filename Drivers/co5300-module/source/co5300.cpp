@@ -10,6 +10,7 @@
 #include <tactility/drivers/gpio_controller.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/log.h>
 #include <tactility/system_event.h>
 
@@ -48,6 +49,8 @@ constexpr uint32_t TE_STABLE_FRAMES = 120;
 
 struct Co5300Internal {
     Device* spi_controller;
+    EventSubscription* power_prepare_subscription;
+    EventSubscription* power_resumed_subscription;
     esp_lcd_panel_io_handle_t io_handle;
     esp_lcd_panel_handle_t panel_handle;
     SemaphoreHandle_t draw_done_semaphore;
@@ -176,8 +179,8 @@ static error_t present(Co5300Internal* internal, int32_t x_start, int32_t y_star
 
 // The panel keeps scanning the last frame after the CPU enters deep sleep, which looks like a
 // frozen screen (and drains the battery), so blank it and put it into sleep-in first.
-static void on_power_prepare(SystemEvent* event, void* context) {
-    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+static void on_power_prepare(const void*, const void* data, size_t, void* context) {
+    if (static_cast<const PowerEvent*>(data)->action != POWER_ACTION_DEEP_SLEEP) {
         return;
     }
     auto* device = static_cast<Device*>(context);
@@ -196,8 +199,8 @@ static error_t send_brightness(Co5300Internal* internal, uint8_t brightness);
 
 // Deep sleep failed, so the panel shows the frame again. Waking can replay the init sequence of the panel,
 // which turns the TE output off and sets the brightness of the sequence.
-static void on_power_resumed(SystemEvent* event, void* context) {
-    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+static void on_power_resumed(const void*, const void* data, size_t, void* context) {
+    if (static_cast<const PowerEvent*>(data)->action != POWER_ACTION_DEEP_SLEEP) {
         return;
     }
     auto* device = static_cast<Device*>(context);
@@ -440,10 +443,10 @@ static error_t start(Device* device) {
 
     device_set_driver_data(device, internal);
 
-    if (system_event_callback_add(KERNEL_EVENT_POWER_PREPARE, on_power_prepare, device) != ERROR_NONE) {
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_POWER_PREPARE), nullptr, on_power_prepare, device, &internal->power_prepare_subscription) != ERROR_NONE) {
         LOG_W(TAG, "Failed to subscribe to deep sleep event");
     }
-    if (system_event_callback_add(KERNEL_EVENT_POWER_RESUMED, on_power_resumed, device) != ERROR_NONE) {
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_POWER_RESUMED), nullptr, on_power_resumed, device, &internal->power_resumed_subscription) != ERROR_NONE) {
         LOG_W(TAG, "Failed to subscribe to power resumed event");
     }
 
@@ -476,8 +479,12 @@ static error_t start(Device* device) {
 static error_t stop(Device* device) {
     auto* internal = static_cast<Co5300Internal*>(device_get_driver_data(device));
 
-    system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
-    system_event_callback_remove(KERNEL_EVENT_POWER_RESUMED, on_power_resumed);
+    if (internal->power_prepare_subscription != nullptr) {
+        event_unsubscribe(internal->power_prepare_subscription);
+    }
+    if (internal->power_resumed_subscription != nullptr) {
+        event_unsubscribe(internal->power_resumed_subscription);
+    }
 
     spi_controller_lock(internal->spi_controller);
     if (internal->panel_handle != nullptr) {

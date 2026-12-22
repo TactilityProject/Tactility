@@ -23,21 +23,25 @@
 constexpr auto* TAG = "app_hub_catalog";
 constexpr auto* BASE_URL = "https://cdn.tactilityproject.org/apps";
 
-std::string app_hub_catalog_get_catalog_folder(const std::string& version) {
-    const auto suffix_index = version.find('-');
-    const auto number = version.substr(0, suffix_index);
-    const char* channel = (suffix_index == std::string::npos) ? "stable" : "beta";
+std::string app_hub_catalog_get_catalog_folder(const std::string& channel, const std::string& version) {
+    const auto number = version.substr(0, version.find('-'));
     const auto major_end = number.find('.');
     const auto major = number.substr(0, major_end);
     if (major == "0" && major_end != std::string::npos) {
         const auto minor_end = number.find('.', major_end + 1);
-        return tt::string::format("%s/%s", channel, number.substr(0, minor_end).c_str());
+        return tt::string::format("%s/%s", channel.c_str(), number.substr(0, minor_end).c_str());
     }
-    return tt::string::format("%s/%s", channel, major.c_str());
+    return tt::string::format("%s/%s", channel.c_str(), major.c_str());
+}
+
+static const char* catalog_channel = "develop";
+
+void app_hub_configure_catalog(const char* channel) {
+    catalog_channel = channel;
 }
 
 static std::string get_catalog_folder() {
-    return app_hub_catalog_get_catalog_folder(TT_VERSION);
+    return app_hub_catalog_get_catalog_folder(catalog_channel, TT_VERSION);
 }
 
 static const char* certificate_pem = "";

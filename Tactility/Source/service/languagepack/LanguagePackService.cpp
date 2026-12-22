@@ -26,6 +26,7 @@
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
 #include <tactility/safe_mode.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <cstdio>
@@ -363,7 +364,9 @@ void onNotificationAction(uint32_t /*id*/, void* /*data*/) {
     }
 }
 
-void onNetworkConnected(SystemEvent* /*event*/, void* /*context*/) {
+EventSubscription* networkConnectedSubscription = nullptr;
+
+void onNetworkConnected(const void*, const void*, size_t, void*) {
     requestDownload();
 }
 
@@ -417,6 +420,14 @@ error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
         tt::deleteObject(created);
         return ERROR_OUT_OF_MEMORY;
     }
+    // Does nothing until the state is set
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &networkConnectedSubscription);
+    if (error != ERROR_NONE) {
+        localisation_domain_close(created->domain);
+        task_event_group_destruct(&created->events);
+        tt::deleteObject(created);
+        return error;
+    }
     i18n::loadLanguageSetupCatalogs(locale);
     i18n::addLanguageSetupCatalogs(created->domain, SETUP_DOMAIN);
     LOG_I(TAG, "The %s language pack is %s", locale, created->hadUsablePack ? "outdated" : "missing");
@@ -426,7 +437,6 @@ error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
     updateNotificationLocked();
     unlock();
     i18n::setLanguagePackInstalledListener(onPackInstalled);
-    system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
     if (isNetworkConnected()) {
         requestDownload();
     }
@@ -440,7 +450,10 @@ void onStop(::ServiceInstance* /*instance*/, void* /*data*/) {
     if (current == nullptr) {
         return;
     }
-    system_event_callback_remove(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected);
+    if (networkConnectedSubscription != nullptr) {
+        event_unsubscribe(networkConnectedSubscription);
+        networkConnectedSubscription = nullptr;
+    }
     i18n::setLanguagePackInstalledListener(nullptr);
     // A notification action can still request a download, which must not start a worker that outlives the state
     lock();

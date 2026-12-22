@@ -11,6 +11,7 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 #include <tactility/safe_mode.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <atomic>
@@ -40,9 +41,9 @@ static void start_service_if_enabled() {
     }
 }
 
-static void on_boot_completed(SystemEvent* event, void* context) {
-    (void)event;
-    (void)context;
+static EventSubscription* boot_completed_subscription = nullptr;
+
+static void on_boot_completed(const void*, const void*, size_t, void*) {
     boot_completed = true;
     mutex_lock(&lifecycle_mutex.handle);
     if (module_active) {
@@ -64,7 +65,7 @@ static error_t start() {
         mutex_unlock(&lifecycle_mutex.handle);
         return error;
     }
-    error = system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed, nullptr);
+    error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed, nullptr, &boot_completed_subscription);
     if (error != ERROR_NONE) {
         service_manager_remove(mesh_service_manifest.id);
         app_manager_remove(mesh_command_manifest.id);
@@ -102,7 +103,7 @@ static error_t stop() {
     }
     mutex_unlock(&lifecycle_mutex.handle);
 
-    system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
+    event_unsubscribe(boot_completed_subscription);
     return ERROR_NONE;
 }
 

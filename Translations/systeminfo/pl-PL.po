@@ -131,3 +131,9 @@ msgstr "Kompilacja lokalna"
 
 msgid "Branch {}"
 msgstr "Gałąź {}"
+
+msgid "Failed devices"
+msgstr "Urządzenia z błędami"
+
+msgid "Waiting for another device"
+msgstr "Czeka na inne urządzenie"

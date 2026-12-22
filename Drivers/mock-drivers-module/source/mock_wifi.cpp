@@ -49,26 +49,12 @@ struct MockWifiCtx {
     WifiAccessPointState accessPointState = WIFI_ACCESS_POINT_STATE_STOPPED;
     bool scanning = false;
     char targetSsid[33] = {};
-
-    Mutex subscriptionsMutex {};
-    WifiEventSubscription* subscriptions = nullptr;
 };
 
 #define GET_CTX(device) (static_cast<MockWifiCtx*>(device_get_driver_data(device)))
 
-void fireEvent(MockWifiCtx* ctx, WifiEvent event) {
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        mutex_lock(&sub->internal.ring_mutex);
-        if (sub->internal.count < WIFI_EVENT_QUEUE_CAPACITY) {
-            uint8_t tail = (sub->internal.head + sub->internal.count) % WIFI_EVENT_QUEUE_CAPACITY;
-            sub->internal.queue[tail] = event;
-            sub->internal.count++;
-        }
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
+void fireEvent(MockWifiCtx* ctx, const WifiEvent& event) {
+    wifi_event_emit(ctx->device, &event);
 }
 
 // ---- WifiApi ----
@@ -352,56 +338,6 @@ error_t apiSetRadioOff(Device* device) {
     return ERROR_NONE;
 }
 
-error_t apiEventSubscribe(Device* device, WifiEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptionsMutex);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (WifiEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptionsMutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    return ERROR_NONE;
-}
-
-error_t apiEventUnsubscribe(Device* device, WifiEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (WifiEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 const WifiApi mock_wifi_api = {
     .set_radio_on = apiSetRadioOn,
     .set_radio_off = apiSetRadioOff,
@@ -416,8 +352,6 @@ const WifiApi mock_wifi_api = {
     .station_connect = apiStationConnect,
     .station_disconnect = apiStationDisconnect,
     .station_get_rssi = apiStationGetRssi,
-    .event_subscribe = apiEventSubscribe,
-    .event_unsubscribe = apiEventUnsubscribe,
     .get_firmware_ops = nullptr,
     .access_point_start = apiAccessPointStart,
     .access_point_stop = apiAccessPointStop,
@@ -425,9 +359,8 @@ const WifiApi mock_wifi_api = {
 };
 
 // ---- Driver lifecycle ----
-// startDevice()/stopDevice() only allocate/free this driver's bookkeeping (subscriber list
-// included), so event subscribers can stay subscribed across radio on/off toggles - the radio
-// itself is only touched by apiSetRadioOn()/apiSetRadioOff().
+// startDevice()/stopDevice() only allocate/free this driver's bookkeeping. The radio itself is only
+// touched by apiSetRadioOn()/apiSetRadioOff().
 
 error_t startDevice(Device* device) {
     auto* ctx = new(std::nothrow) MockWifiCtx();
@@ -435,7 +368,6 @@ error_t startDevice(Device* device) {
 
     ctx->device = device;
     mutex_construct(&ctx->mutex);
-    mutex_construct(&ctx->subscriptionsMutex);
 
     device_set_driver_data(device, ctx);
     return ERROR_NONE;
@@ -452,25 +384,7 @@ error_t stopDevice(Device* device) {
         apiSetRadioOff(device);
     }
 
-    // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still
-    // using this device, so a later wifi_event_unsubscribe() would find no ctx and skip releasing
-    // the bit.
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        WifiEventSubscription* next = sub->internal.next;
-        // Force-close, don't destruct: a concurrent wifi_event_poll() may hold/await this same
-        // lock (see WifiEventSubscription::internal::closed).
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptionsMutex);
-
     device_set_driver_data(device, nullptr);
-    mutex_destruct(&ctx->subscriptionsMutex);
     mutex_destruct(&ctx->mutex);
     delete ctx;
 

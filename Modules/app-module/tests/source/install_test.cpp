@@ -117,3 +117,26 @@ TEST_CASE("app_install refuses a package with an empty directory for this platfo
     CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
     CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
 }
+
+TEST_CASE("app_install refuses a package with modules for another SDK version and keeps the installed one") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    const std::string installed_path = root.path + "/tactility/app/test.platform";
+    // Without modules, an app for another SDK version installs
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST } }));
+    REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+
+    std::string manifest_with_empty_sdk = MANIFEST;
+    manifest_with_empty_sdk.replace(manifest_with_empty_sdk.find("target.sdk=0.8.0"), strlen("target.sdk=0.8.0"), "target.sdk=");
+    for (const std::string& manifest : { std::string(MANIFEST), manifest_with_empty_sdk }) {
+        write_package(package_path, make_tar({
+            { "manifest.properties", manifest + "module.0.binary=driver\n" },
+            { "bin/" TACTILITY_POSIX_PLATFORM "/driver.so", "binary" },
+        }));
+        CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
+        CHECK(std::filesystem::exists(installed_path + "/manifest.properties"));
+        CHECK_FALSE(std::filesystem::exists(installed_path + "/bin"));
+    }
+
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+}

@@ -282,7 +282,11 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     # EmbedTLS
     set(ENABLE_TESTING OFF)
     set(ENABLE_PROGRAMS OFF)
+    # Always optimized, as a TLS handshake takes about 100 ms without it
+    set(TACTILITY_C_FLAGS "${CMAKE_C_FLAGS}")
+    string(APPEND CMAKE_C_FLAGS " -O2")
     add_subdirectory(Libraries/mbedtls)
+    set(CMAKE_C_FLAGS "${TACTILITY_C_FLAGS}")
 
     # SDL
     set(SDL_STATIC ON CACHE BOOL "" FORCE)

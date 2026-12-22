@@ -11,6 +11,7 @@
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
 #include <tactility/safe_mode.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 #include <tactility/wifi_auto_scan.h>
@@ -40,11 +41,10 @@ struct WifiAutoConnect {
     Thread* thread = nullptr;
     std::atomic<bool> running {false};
     TaskEventGroup event_group {};
-    WifiEventSubscription wifi_event_sub {};
-    bool wifi_event_subscribed = false;
+    EventSubscription* wifi_subscription = nullptr;
     uint32_t stop_bit = 0;
     uint32_t boot_completed_bit = 0;
-    bool boot_event_subscribed = false;
+    EventSubscription* boot_completed_subscription = nullptr;
     bool has_scanned = false;
     TickType_t last_scan_time = 0;
 };
@@ -195,7 +195,7 @@ static int32_t thread_main(void* context) {
         }
 
         WifiEvent event {};
-        while (wifi_event_poll(&data->wifi_event_sub, &event) == ERROR_NONE) {
+        while (data->wifi_subscription != nullptr && event_poll(data->wifi_subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             on_wifi_event(data, event);
         }
 
@@ -204,7 +204,7 @@ static int32_t thread_main(void* context) {
     return 0;
 }
 
-static void on_boot_completed_event(SystemEvent* /*event*/, void* context) {
+static void on_boot_completed_event(const void*, const void*, size_t, void* context) {
     auto* data = static_cast<WifiAutoConnect*>(context);
     task_event_group_signal(&data->event_group, data->boot_completed_bit);
 }
@@ -223,13 +223,13 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* data) {
 }
 
 static void release_resources(WifiAutoConnect* data) {
-    if (data->boot_event_subscribed) {
-        system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed_event);
-        data->boot_event_subscribed = false;
+    if (data->boot_completed_subscription != nullptr) {
+        event_unsubscribe(data->boot_completed_subscription);
+        data->boot_completed_subscription = nullptr;
     }
-    if (data->wifi_event_subscribed) {
-        wifi_event_unsubscribe(data->device, &data->wifi_event_sub);
-        data->wifi_event_subscribed = false;
+    if (data->wifi_subscription != nullptr) {
+        event_unsubscribe(data->wifi_subscription);
+        data->wifi_subscription = nullptr;
     }
     task_event_group_destruct(&data->event_group);
     device_stop(data->device);
@@ -261,14 +261,14 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
         return ERROR_RESOURCE;
     }
 
-    if (wifi_event_subscribe(device, &data->wifi_event_sub, &data->event_group) == ERROR_NONE) {
-        data->wifi_event_subscribed = true;
-    } else {
+    if (event_subscribe_queue(wifi_event_channel(), device, &data->event_group, WIFI_EVENT_QUEUE_CAPACITY, &data->wifi_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to WiFi events");
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed_event, data) == ERROR_NONE) {
-        data->boot_event_subscribed = true;
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed_event, data, &data->boot_completed_subscription);
+    if (error != ERROR_NONE) {
+        release_resources(data);
+        return error;
     }
 
     data->running = true;

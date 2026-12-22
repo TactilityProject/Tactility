@@ -10,6 +10,7 @@
 #include <tactility/drivers/esp32_usbhost_worker.h>
 #include <tactility/drivers/usb_host_device.h>
 #include <tactility/log.h>
+#include <tactility/std/vector.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -79,7 +80,7 @@ enum class DeviceState {
     Bound,
     // The kernel device doesn't exist
     Unbound,
-    // The kernel device failed to start and a reference to it remains
+    // The kernel device failed to start and couldn't be removed
     Unstarted,
 };
 
@@ -88,12 +89,19 @@ struct BusDevice {
     usb_device_handle_t handle = nullptr;
     uint8_t address = 0;
     uint8_t max_packet_size_0 = 0;
-    Device device {};
+    // From device_create() while it's bound. The bus holds a reference until it removed it.
+    Device* kernel = nullptr;
+    // The bus while the device is listed, and each kernel device until it's released. The last one frees it.
+    std::atomic<int> owners { 1 };
     UsbHostDeviceConfig config {};
+    // A copy, as holders of a kernel device can read it after the handle was closed
+    tt::std::vector<uint8_t> configuration_descriptor;
     char name[12] {};
     // Transfers that were submitted and whose callback didn't run yet
     std::atomic<int> inflight { 0 };
     std::atomic<bool> gone { false };
+    // Set before the handle is closed, so the transport functions refuse to use it
+    std::atomic<bool> closing { false };
     // The alternate setting that the device uses per interface
     std::atomic<uint8_t> alternate_settings[INTERFACE_COUNT_MAX] {};
     // Guarded by Esp32UsbHostBus::delivery_mutex
@@ -349,7 +357,7 @@ void listener_callback(usb_transfer_t* transfer) {
     if (completed && listener->enabled && transfer->actual_num_bytes > 0) {
         mutex_lock(&bus->delivery_mutex);
         if (device->deliver) {
-            usb_host_device_receive(&device->device, listener->endpoint, transfer->data_buffer, static_cast<size_t>(transfer->actual_num_bytes));
+            usb_host_device_receive(device->kernel, listener->endpoint, transfer->data_buffer, static_cast<size_t>(transfer->actual_num_bytes));
         }
         mutex_unlock(&bus->delivery_mutex);
     }
@@ -684,14 +692,65 @@ error_t clear_halt(void* context, uint8_t endpoint) {
     return error != ERROR_NONE ? error : to_error(clear_result);
 }
 
-const UsbHostTransportApi TRANSPORT_API = {
-    .control_transfer = control_transfer,
-    .claim_interface = claim_interface,
-    .release_interface = release_interface,
-    .transfer = transfer,
-    .endpoint_listen = endpoint_listen,
-    .clear_halt = clear_halt,
+// The functions of the transport are counted in inflight, so remove_device() closes the handle after they returned
+struct OpenUse {
+    BusDevice* device;
+    bool open;
+    explicit OpenUse(BusDevice* device) : device(device) {
+        device->inflight++;
+        open = !device->closing;
+    }
+    ~OpenUse() { device->inflight--; }
 };
+
+error_t open_control_transfer(void* context, const UsbSetupPacket* setup, uint8_t* data, size_t* out_length, TickType_t timeout) {
+    const OpenUse use(static_cast<BusDevice*>(context));
+    return use.open ? control_transfer(context, setup, data, out_length, timeout) : ERROR_INVALID_STATE;
+}
+
+error_t open_claim_interface(void* context, uint8_t interface_number, uint8_t alt_setting) {
+    const OpenUse use(static_cast<BusDevice*>(context));
+    return use.open ? claim_interface(context, interface_number, alt_setting) : ERROR_INVALID_STATE;
+}
+
+error_t open_release_interface(void* context, uint8_t interface_number) {
+    const OpenUse use(static_cast<BusDevice*>(context));
+    return use.open ? release_interface(context, interface_number) : ERROR_INVALID_STATE;
+}
+
+error_t open_transfer(void* context, uint8_t endpoint, uint8_t* data, size_t length, size_t* out_length, TickType_t timeout) {
+    const OpenUse use(static_cast<BusDevice*>(context));
+    return use.open ? transfer(context, endpoint, data, length, out_length, timeout) : ERROR_INVALID_STATE;
+}
+
+error_t open_endpoint_listen(void* context, uint8_t endpoint, bool enabled) {
+    const OpenUse use(static_cast<BusDevice*>(context));
+    return use.open ? endpoint_listen(context, endpoint, enabled) : ERROR_INVALID_STATE;
+}
+
+error_t open_clear_halt(void* context, uint8_t endpoint) {
+    const OpenUse use(static_cast<BusDevice*>(context));
+    return use.open ? clear_halt(context, endpoint) : ERROR_INVALID_STATE;
+}
+
+const UsbHostTransportApi TRANSPORT_API = {
+    .control_transfer = open_control_transfer,
+    .claim_interface = open_claim_interface,
+    .release_interface = open_release_interface,
+    .transfer = open_transfer,
+    .endpoint_listen = open_endpoint_listen,
+    .clear_halt = open_clear_halt,
+};
+
+void put_bus_device(BusDevice* device) {
+    if (device->owners.fetch_sub(1) == 1) {
+        tt::deleteObject(device);
+    }
+}
+
+void release_kernel_device(void* context) {
+    put_bus_device(static_cast<BusDevice*>(context));
+}
 
 // endregion
 
@@ -716,7 +775,7 @@ void update_owned_interfaces(BusDevice* device, DeviceState state) {
     uint32_t owned = 0;
     if (state == DeviceState::Bound) {
         for (uint8_t i = 0; i < INTERFACE_COUNT_MAX; i++) {
-            if (usb_host_device_is_interface_bound(&device->device, i)) {
+            if (usb_host_device_is_interface_bound(device->kernel, i)) {
                 owned |= 1U << i;
             }
         }
@@ -728,29 +787,37 @@ void update_owned_interfaces(BusDevice* device, DeviceState state) {
 }
 
 void bind_device(BusDevice* device) {
-    device->device = Device {};
-    device->device.name = device->name;
-    device->device.config = &device->config;
+    if (device_create(device->bus->host, device->name, &device->config, sizeof(device->config), &device->kernel) != ERROR_NONE) {
+        LOG_E(TAG, "Out of memory for %s", device->name);
+        update_owned_interfaces(device, DeviceState::Unbound);
+        return;
+    }
+    device->owners++;
+    device_set_release(device->kernel, release_kernel_device, device);
     set_deliver(device, true);
     DeviceState state = DeviceState::Bound;
-    if (usb_host_device_add_start(&device->device, device->bus->host) != ERROR_NONE) {
+    if (usb_host_device_add_start(device->kernel) != ERROR_NONE) {
         set_deliver(device, false);
         release_endpoints(device);
-        // A task that got the kernel device while it started may still use it
-        state = usb_host_device_stop_remove(&device->device) == ERROR_NONE ? DeviceState::Unbound : DeviceState::Unstarted;
+        if (device_destroy(device->kernel) == ERROR_NONE) {
+            device->kernel = nullptr;
+            state = DeviceState::Unbound;
+        } else {
+            state = DeviceState::Unstarted;
+        }
     }
     update_owned_interfaces(device, state);
 }
 
-/** @return false when the kernel device is still in use */
+/** @return false when a driver of the kernel device can't stop yet */
 bool unbind_device(BusDevice* device) {
     set_deliver(device, false);
     // A device that failed before is tried once, so the other devices don't wait for it
     const int retries = device->failed_before ? 0 : REMOVE_RETRIES;
-    error_t error = usb_host_device_stop_remove(&device->device);
+    error_t error = device_destroy(device->kernel);
     for (int i = 0; error != ERROR_NONE && i < retries; i++) {
         vTaskDelay(pdMS_TO_TICKS(REMOVE_RETRY_MS));
-        error = usb_host_device_stop_remove(&device->device);
+        error = device_destroy(device->kernel);
     }
     if (error != ERROR_NONE) {
         if (!device->failed_before) {
@@ -758,6 +825,7 @@ bool unbind_device(BusDevice* device) {
         }
         return false;
     }
+    device->kernel = nullptr;
     release_endpoints(device);
     update_owned_interfaces(device, DeviceState::Unbound);
     mutex_lock(&device->bus->mutex);
@@ -782,6 +850,7 @@ void remove_device(BusDevice* device) {
         set_failed(device, false);
         return;
     }
+    device->closing = true;
     // The stack doesn't close a device with control transfers, and their callbacks use the device
     const int idle_timeout = device->failed_before ? 0 : IDLE_TIMEOUT_MS;
     for (int waited = 0; device->inflight > 0 && waited < idle_timeout; waited += POLL_MS) {
@@ -812,7 +881,7 @@ void remove_device(BusDevice* device) {
     *link = device->next;
     mutex_unlock(&bus->mutex);
     LOG_I(TAG, "%s removed", device->name);
-    tt::deleteObject(device);
+    put_bus_device(device);
 }
 
 void rebind_device(BusDevice* device) {
@@ -825,7 +894,7 @@ void rebind_device(BusDevice* device) {
 
 void rescan_device(BusDevice* device) {
     // True when a driver for the whole device was added
-    if (usb_host_device_rescan(&device->device)) {
+    if (usb_host_device_rescan(device->kernel)) {
         rebind_device(device);
     } else {
         update_owned_interfaces(device, DeviceState::Bound);
@@ -926,12 +995,14 @@ void add_device(Esp32UsbHostBus* bus, uint8_t address) {
             .speed = to_speed(info.speed),
             .address = address,
         },
-        // Stays valid while the device is open
-        .configuration_descriptor = reinterpret_cast<const uint8_t*>(config_descriptor),
+        .configuration_descriptor = nullptr,
         .configuration_descriptor_length = config_descriptor->wTotalLength,
         .transport = &TRANSPORT_API,
         .transport_context = device,
     };
+    const auto* descriptor_bytes = reinterpret_cast<const uint8_t*>(config_descriptor);
+    device->configuration_descriptor.assign(descriptor_bytes, descriptor_bytes + config_descriptor->wTotalLength);
+    device->config.configuration_descriptor = device->configuration_descriptor.data();
     snprintf(device->name, sizeof(device->name), "usb%u", address);
     LOG_I(TAG, "%s connected (%04x:%04x)", device->name, device->config.info.vendor_id, device->config.info.product_id);
 

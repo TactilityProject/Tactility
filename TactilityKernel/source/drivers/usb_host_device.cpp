@@ -28,17 +28,15 @@ constexpr size_t CHILD_NAME_SIZE = 32;
 // region Composite driver state
 
 struct Child {
-    Device device {};
+    // From device_create(), with a copy of function as config
+    Device* device = nullptr;
     UsbHostInterface function {};
-    char name[CHILD_NAME_SIZE] {};
     Child* next = nullptr;
 };
 
 struct Composite {
     // Read by usb_host_device_receive() on the task of the transport while children are added
     std::atomic<Child*> children { nullptr };
-    // Children that failed to start while a reference to their device was held
-    Child* retired = nullptr;
 };
 
 // endregion
@@ -82,22 +80,21 @@ Driver* find_function_driver(const UsbHostInterface& function) {
     return find_driver(compatible, &USB_HOST_INTERFACE_TYPE);
 }
 
-error_t add_start(Device* device, Device* parent, Driver* driver) {
-    const error_t error = device_construct_add_start_child(device, parent, driver, nullptr);
+error_t add_start(Device* device, Driver* driver) {
+    device_set_driver(device, driver);
+    error_t error = device_add(device);
+    if (error == ERROR_NONE) {
+        error = device_start(device);
+        if (error != ERROR_NONE) {
+            device_remove(device);
+        }
+    }
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
     return ERROR_NONE;
-}
-
-error_t stop_remove(Device* device) {
-    // A device that failed to start is destructed already, unless a reference to it was held
-    if (device->internal == nullptr) {
-        return ERROR_NONE;
-    }
-    return device_stop_remove_destruct(device);
 }
 
 void deliver(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
@@ -144,17 +141,16 @@ bool bind_function(Device* device, Composite& composite, const UsbHostInterface&
         return false;
     }
     child->function = function;
-    snprintf(child->name, sizeof(child->name), "%s.%u", device->name, function.interface_number);
-    child->device.name = child->name;
-    child->device.config = &child->function;
-    if (add_start(&child->device, device, driver) != ERROR_NONE) {
-        if (child->device.internal == nullptr) {
-            tt::deleteObject(child);
-        } else {
-            // A task that got the device while it started still uses it
-            child->next = composite.retired;
-            composite.retired = child;
-        }
+    char name[CHILD_NAME_SIZE];
+    snprintf(name, sizeof(name), "%s.%u", device->name, function.interface_number);
+    if (device_create(device, name, &child->function, sizeof(child->function), &child->device) != ERROR_NONE) {
+        LOG_E(TAG, "Out of memory for interface %u of %s", function.interface_number, device->name);
+        tt::deleteObject(child);
+        return false;
+    }
+    if (add_start(child->device, driver) != ERROR_NONE) {
+        device_destroy(child->device);
+        tt::deleteObject(child);
         return false;
     }
     child->next = composite.children.load();
@@ -215,7 +211,7 @@ void composite_receive(Device* device, uint8_t endpoint_address, const uint8_t* 
         return;
     }
     if (Child* child = find_child(*composite, static_cast<uint8_t>(interface_number))) {
-        deliver(&child->device, endpoint_address, data, length);
+        deliver(child->device, endpoint_address, data, length);
     }
 }
 
@@ -231,21 +227,13 @@ error_t composite_start(Device* device) {
 
 error_t composite_stop(Device* device) {
     auto* composite = static_cast<Composite*>(device_get_driver_data(device));
-    // A child stays in the list while a reference to its device remains, so a retry continues with it
+    // A child stays in the list while its driver can't stop, so a retry continues with it
     while (Child* child = composite->children.load()) {
-        const error_t error = stop_remove(&child->device);
+        const error_t error = device_destroy(child->device);
         if (error != ERROR_NONE) {
             return error;
         }
         composite->children.store(child->next);
-        tt::deleteObject(child);
-    }
-    while (Child* child = composite->retired) {
-        const error_t error = stop_remove(&child->device);
-        if (error != ERROR_NONE) {
-            return error;
-        }
-        composite->retired = child->next;
         tt::deleteObject(child);
     }
     device_set_driver_data(device, nullptr);
@@ -312,17 +300,13 @@ const uint8_t* usb_descriptor_next(const uint8_t* descriptors, size_t length, co
 
 // region Transport functions
 
-error_t usb_host_device_add_start(Device* device, Device* parent) {
+error_t usb_host_device_add_start(Device* device) {
     const auto* config = static_cast<const UsbHostDeviceConfig*>(device->config);
     Driver* driver = find_device_driver(config->info);
     if (driver == nullptr) {
         driver = &usb_host_composite_driver;
     }
-    return add_start(device, parent, driver);
-}
-
-error_t usb_host_device_stop_remove(Device* device) {
-    return stop_remove(device);
+    return add_start(device, driver);
 }
 
 void usb_host_device_receive(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {

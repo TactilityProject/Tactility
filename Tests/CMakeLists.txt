@@ -27,6 +27,7 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/Modules/mesh-meshcore-module/tests ${CMAKE_
 add_subdirectory(${CMAKE_SOURCE_DIR}/Modules/mesh-meshtastic-module/tests ${CMAKE_CURRENT_BINARY_DIR}/mesh-meshtastic-module)
 add_subdirectory(${CMAKE_SOURCE_DIR}/Modules/notification-module/tests ${CMAKE_CURRENT_BINARY_DIR}/notification-module)
 add_subdirectory(${CMAKE_SOURCE_DIR}/Platforms/platform-esp32/tests ${CMAKE_CURRENT_BINARY_DIR}/platform-esp32)
+add_subdirectory(${CMAKE_SOURCE_DIR}/Platforms/platform-posix/tests ${CMAKE_CURRENT_BINARY_DIR}/platform-posix)
 add_subdirectory(${CMAKE_SOURCE_DIR}/Drivers/mock-drivers-module/tests ${CMAKE_CURRENT_BINARY_DIR}/mock-drivers-module)
 
 add_custom_target(build-tests)
@@ -54,4 +55,5 @@ add_dependencies(build-tests MeshMeshCoreModuleTests)
 add_dependencies(build-tests MeshMeshtasticModuleTests)
 add_dependencies(build-tests NotificationModuleTests)
 add_dependencies(build-tests PlatformEsp32Tests)
+add_dependencies(build-tests PlatformPosixTests)
 add_dependencies(build-tests MockDriversModuleTests)

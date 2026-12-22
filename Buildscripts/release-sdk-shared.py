@@ -9,7 +9,7 @@ import shutil
 import glob
 import sys
 
-from build_version import read_build_version
+from build_version import read_sdk_version
 
 def map_copy(mappings, target_base):
     """
@@ -134,9 +134,9 @@ def get_common_mappings():
     ]
 
 def write_version_file(target_path):
-    """The SDK's version.txt holds the version of the build, see Buildscripts/build_version.py"""
+    """The SDK's version.txt holds the version of the SDK, see Buildscripts/build_version.py"""
     with open(os.path.join(target_path, "version.txt"), "w") as f:
-        f.write(read_build_version())
+        f.write(read_sdk_version())
 
 def write_module_cmakelists(path, content):
     with open(path, 'w') as f:

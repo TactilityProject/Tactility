@@ -46,8 +46,14 @@ error_t downloadVerified(const ::std::string& cdnPath, const ::std::string& targ
 error_t copyVerified(const ::std::string& sourcePath, const ::std::string& targetPath, size_t size, uint32_t crc32);
 
 /**
+ * @return the folder on the CDN with the files that this firmware downloads: "firmware-data/<TT_VERSION>/".
+ * Nothing is uploaded for local builds. They use the files of the develop channel: "firmware-data/<version>-dev/".
+ */
+::std::string getFirmwareDataPath();
+
+/**
  * @return the path of a remote asset on the CDN: "<folder>/<stem><extension>" of Data/system_resources
- * is at "firmware-data/<TT_VERSION>/<folder>/<stem>-<crc32><extension>"
+ * is at "<folder>/<stem>-<crc32><extension>" in getFirmwareDataPath()
  */
 ::std::string getRemoteAssetPath(const RemoteAsset& asset);
 

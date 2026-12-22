@@ -7,6 +7,9 @@
 
 #include <cstdio>
 
+// The deprecated functions are tested too
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 // The layout of the Xbox controllers over Bluetooth LE: sticks X, Y, Z and Rz, Brake and Accelerator triggers,
 // a hat switch with a null state, and 15 buttons
 static const uint8_t XBOX_DESCRIPTOR[] = {
@@ -37,6 +40,19 @@ static const HidTransportApi GAMEPAD_TEST_TRANSPORT_API = {
     .send_report = gamepad_test_send_report,
 };
 
+/** A HID device from device_create() that was added and started, or nullptr */
+static Device* add_hid(const char* name, const HidDeviceConfig& config) {
+    Device* device = nullptr;
+    if (device_create(nullptr, name, &config, sizeof(config), &device) != ERROR_NONE) {
+        return nullptr;
+    }
+    if (hid_device_add_start(device) != ERROR_NONE) {
+        device_destroy(device);
+        return nullptr;
+    }
+    return device;
+}
+
 static Device* find_device(const char* name) {
     Device* device = nullptr;
     if (device_get_by_name(name, &device) != ERROR_NONE) {
@@ -58,8 +74,8 @@ TEST_CASE("generic HID driver maps an Xbox controller to the standard layout") {
         .transport = &GAMEPAD_TEST_TRANSPORT_API,
         .transport_context = nullptr,
     };
-    Device hid = { .name = "gamepad_test_xbox", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* hid = add_hid("gamepad_test_xbox", config);
+    REQUIRE(hid != nullptr);
     CHECK(find_device("gamepad_test_xbox_mouse") == nullptr);
     CHECK(find_device("gamepad_test_xbox_keyboard") == nullptr);
     Device* gamepad = find_device("gamepad_test_xbox_gamepad");
@@ -85,7 +101,7 @@ TEST_CASE("generic HID driver maps an Xbox controller to the standard layout") {
         0x03,
         0x11, 0x10,
     };
-    hid_report_input(&hid, 1, report, sizeof(report));
+    hid_report_input(hid, 1, report, sizeof(report));
     GamepadState state = {};
     REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
     CHECK_EQ(state.axes[GAMEPAD_AXIS_LEFT_X], 32767);
@@ -100,13 +116,13 @@ TEST_CASE("generic HID driver maps an Xbox controller to the standard layout") {
 
     // The null state of the hat centres the D-pad
     const uint8_t released[15] = {};
-    hid_report_input(&hid, 1, released, sizeof(released));
+    hid_report_input(hid, 1, released, sizeof(released));
     REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
     CHECK_EQ(state.buttons, 0);
     CHECK_EQ(state.axes[GAMEPAD_AXIS_LEFT_TRIGGER], 0);
 
     CHECK_EQ(gamepad_set_rumble(gamepad, 0xFFFF, 0xFFFF, 100), ERROR_NOT_SUPPORTED);
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
     CHECK(find_device("gamepad_test_xbox_gamepad") == nullptr);
 }
 
@@ -118,8 +134,8 @@ TEST_CASE("generic HID driver maps a second hat and digital triggers of a joysti
         .transport = &GAMEPAD_TEST_TRANSPORT_API,
         .transport_context = nullptr,
     };
-    Device hid = { .name = "gamepad_test_joystick", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* hid = add_hid("gamepad_test_joystick", config);
+    REQUIRE(hid != nullptr);
     Device* gamepad = find_device("gamepad_test_joystick_gamepad");
     REQUIRE(gamepad != nullptr);
 
@@ -135,7 +151,7 @@ TEST_CASE("generic HID driver maps a second hat and digital triggers of a joysti
 
     // Main hat left, second hat up and right, buttons 2 (B) and 9 (left trigger)
     const uint8_t report[] = { 0x7F, 0x81, 0x80, 0xFF, 0x16, 0x02, 0x01 };
-    hid_report_input(&hid, 0, report, sizeof(report));
+    hid_report_input(hid, 0, report, sizeof(report));
     GamepadState state = {};
     REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
     CHECK_EQ(state.axes[GAMEPAD_AXIS_LEFT_X], 32767);
@@ -147,10 +163,10 @@ TEST_CASE("generic HID driver maps a second hat and digital triggers of a joysti
     CHECK_EQ(state.buttons, bit(GAMEPAD_BUTTON_EAST) | bit(GAMEPAD_BUTTON_DPAD_LEFT));
     CHECK_EQ(state.hats[0], GAMEPAD_HAT_UP | GAMEPAD_HAT_RIGHT);
 
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
 }
 
-static Device* add_xbox(Device& hid, HidDeviceConfig& config, const char* name) {
+static Device* add_xbox(Device*& hid, HidDeviceConfig& config, const char* name) {
     config = {
         .info = { HID_BUS_BLUETOOTH, 0, 0, 0 },
         .report_descriptor = XBOX_DESCRIPTOR,
@@ -158,8 +174,8 @@ static Device* add_xbox(Device& hid, HidDeviceConfig& config, const char* name) 
         .transport = &GAMEPAD_TEST_TRANSPORT_API,
         .transport_context = nullptr,
     };
-    hid = { .name = name, .config = &config };
-    if (hid_device_add_start(&hid, nullptr) != ERROR_NONE) {
+    hid = add_hid(name, config);
+    if (hid == nullptr) {
         return nullptr;
     }
     char child_name[64];
@@ -168,7 +184,7 @@ static Device* add_xbox(Device& hid, HidDeviceConfig& config, const char* name) 
 }
 
 /** An Xbox report with the left stick at @a left_x and the buttons of @a buttons (bit 0 is button 1) */
-static void send_xbox_report(Device& hid, uint16_t left_x, uint16_t buttons, uint8_t hat = 0) {
+static void send_xbox_report(Device* hid, uint16_t left_x, uint16_t buttons, uint8_t hat = 0) {
     uint8_t report[15] = {};
     report[0] = left_x & 0xFF;
     report[1] = left_x >> 8;
@@ -181,12 +197,12 @@ static void send_xbox_report(Device& hid, uint16_t left_x, uint16_t buttons, uin
     report[12] = hat;
     report[13] = buttons & 0xFF;
     report[14] = buttons >> 8;
-    hid_report_input(&hid, 1, report, sizeof(report));
+    hid_report_input(hid, 1, report, sizeof(report));
 }
 
 TEST_CASE("gamepad subscriptions get the presses, releases and axis changes in order") {
     HidDeviceConfig config;
-    Device hid;
+    Device* hid = nullptr;
     Device* gamepad = add_xbox(hid, config, "gamepad_test_events");
     REQUIRE(gamepad != nullptr);
     // The sticks start centred
@@ -244,12 +260,12 @@ TEST_CASE("gamepad subscriptions get the presses, releases and axis changes in o
     CHECK_EQ(gamepad_poll(&sub, &event), ERROR_TIMEOUT);
 
     task_event_group_destruct(&group);
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
 }
 
 TEST_CASE("a full gamepad subscription reports the lost events once") {
     HidDeviceConfig config;
-    Device hid;
+    Device* hid = nullptr;
     Device* gamepad = add_xbox(hid, config, "gamepad_test_overflow");
     REQUIRE(gamepad != nullptr);
 
@@ -261,15 +277,17 @@ TEST_CASE("a full gamepad subscription reports the lost events once") {
     for (int i = 0; i < GAMEPAD_EVENT_QUEUE_CAPACITY; i++) {
         send_xbox_report(hid, 0x8000, (i % 2) == 0 ? 0x0001 : 0x0000);
     }
-    // Lost: the queue is full
+    // The queue is full, so the oldest event is lost
     send_xbox_report(hid, 0x8000, 0x0002);
 
     GamepadEvent event {};
-    for (int i = 0; i < GAMEPAD_EVENT_QUEUE_CAPACITY; i++) {
+    for (int i = 0; i < GAMEPAD_EVENT_QUEUE_CAPACITY - 1; i++) {
         REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
         CHECK_EQ(event.type, GAMEPAD_EVENT_BUTTON);
         CHECK_EQ(event.index, GAMEPAD_BUTTON_SOUTH);
     }
+    REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
+    CHECK_EQ(event.index, GAMEPAD_BUTTON_EAST);
     REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
     CHECK_EQ(event.type, GAMEPAD_EVENT_OVERFLOW);
     CHECK_EQ(gamepad_poll(&sub, &event), ERROR_TIMEOUT);
@@ -281,7 +299,47 @@ TEST_CASE("a full gamepad subscription reports the lost events once") {
 
     CHECK_EQ(gamepad_unsubscribe(gamepad, &sub), ERROR_NONE);
     task_event_group_destruct(&group);
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
+}
+
+TEST_CASE("gamepad channels keep the button events when axes change often") {
+    HidDeviceConfig config;
+    Device* hid = nullptr;
+    Device* gamepad = add_xbox(hid, config, "gamepad_test_channels");
+    REQUIRE(gamepad != nullptr);
+
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    EventSubscription* buttons = nullptr;
+    EventSubscription* axes = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(gamepad_event_channel(), gamepad, &group, GAMEPAD_EVENT_QUEUE_CAPACITY, &buttons), ERROR_NONE);
+    REQUIRE_EQ(event_subscribe_queue(gamepad_axes_event_channel(), gamepad, &group, 1, &axes), ERROR_NONE);
+
+    send_xbox_report(hid, 0x8000, 0x0001);
+    for (int i = 0; i < 2 * GAMEPAD_EVENT_QUEUE_CAPACITY; i++) {
+        send_xbox_report(hid, static_cast<uint16_t>(i * 0x100), 0x0001);
+    }
+
+    GamepadEvent event {};
+    REQUIRE_EQ(event_poll(buttons, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.type, GAMEPAD_EVENT_BUTTON);
+    CHECK_EQ(event.index, GAMEPAD_BUTTON_SOUTH);
+    CHECK(event.pressed);
+    CHECK_EQ(event_poll(buttons, nullptr, &event, sizeof(event), nullptr), ERROR_TIMEOUT);
+    CHECK_FALSE(event_take_lost(buttons));
+
+    // Only the latest axes
+    GamepadAxesEvent latest {};
+    REQUIRE_EQ(event_poll(axes, nullptr, &latest, sizeof(latest), nullptr), ERROR_NONE);
+    GamepadState state {};
+    REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
+    CHECK_EQ(latest.axes[GAMEPAD_AXIS_LEFT_X], state.axes[GAMEPAD_AXIS_LEFT_X]);
+    CHECK_EQ(event_poll(axes, nullptr, &latest, sizeof(latest), nullptr), ERROR_TIMEOUT);
+
+    event_unsubscribe(axes);
+    event_unsubscribe(buttons);
+    task_event_group_destruct(&group);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
 }
 
 // A gamepad whose fields hold several controls: a usage range of X to Rz with only 2 values (X and Y),
@@ -302,8 +360,8 @@ TEST_CASE("generic HID driver maps the values of a field, not its whole usage ra
         .transport = &GAMEPAD_TEST_TRANSPORT_API,
         .transport_context = nullptr,
     };
-    Device hid = { .name = "gamepad_test_packed", .config = &config };
-    REQUIRE_EQ(hid_device_add_start(&hid, nullptr), ERROR_NONE);
+    Device* hid = add_hid("gamepad_test_packed", config);
+    REQUIRE(hid != nullptr);
     Device* gamepad = find_device("gamepad_test_packed_gamepad");
     REQUIRE(gamepad != nullptr);
 
@@ -314,7 +372,7 @@ TEST_CASE("generic HID driver maps the values of a field, not its whole usage ra
 
     // The first hat (the D-pad) left, the second one up, and A
     const uint8_t report[] = { 0xFF, 0x80, 0x06, 0x01 };
-    hid_report_input(&hid, 0, report, sizeof(report));
+    hid_report_input(hid, 0, report, sizeof(report));
     GamepadState state = {};
     REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
     CHECK_EQ(state.axes[GAMEPAD_AXIS_LEFT_X], 32767);
@@ -323,19 +381,19 @@ TEST_CASE("generic HID driver maps the values of a field, not its whole usage ra
 
     // A truncated report has no Y value, which would otherwise read as 0 (full deflection)
     const uint8_t truncated[] = { 0x80 };
-    hid_report_input(&hid, 0, truncated, sizeof(truncated));
+    hid_report_input(hid, 0, truncated, sizeof(truncated));
     GamepadState after = {};
     REQUIRE_EQ(gamepad_get_state(gamepad, &after), ERROR_NONE);
     CHECK_EQ(after.axes[GAMEPAD_AXIS_LEFT_X], state.axes[GAMEPAD_AXIS_LEFT_X]);
     CHECK_EQ(after.axes[GAMEPAD_AXIS_LEFT_Y], state.axes[GAMEPAD_AXIS_LEFT_Y]);
     CHECK_EQ(after.buttons, state.buttons);
 
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
 }
 
 TEST_CASE("generic HID driver releases the controls of a gamepad that is removed") {
     HidDeviceConfig config;
-    Device hid;
+    Device* hid = nullptr;
     Device* gamepad = add_xbox(hid, config, "gamepad_test_removed");
     REQUIRE(gamepad != nullptr);
     send_xbox_report(hid, 0x8000, 0x0001);
@@ -345,7 +403,7 @@ TEST_CASE("generic HID driver releases the controls of a gamepad that is removed
     GamepadEventSubscription sub {};
     REQUIRE_EQ(gamepad_subscribe(gamepad, &sub, &group), ERROR_NONE);
 
-    CHECK_EQ(hid_device_stop_remove(&hid), ERROR_NONE);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
     GamepadEvent event {};
     REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
     CHECK_EQ(event.type, GAMEPAD_EVENT_BUTTON);

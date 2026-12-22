@@ -11,6 +11,7 @@
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
+#include <tactility/Memory.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -130,17 +131,23 @@ constexpr const char* MOCK_DEFAULT_NAME = "Tactility";
 
 struct MockBluetoothCtx;
 
+/** The transport context of a peer device. It lives until the last reference to the device is released. */
+struct MockPeerConnection {
+    MockBluetoothCtx* owner;
+    size_t index;
+    /** Set when the device was removed. The owner can be gone from then on. */
+    std::atomic<bool> removed { false };
+};
+
 struct MockPeerState {
     bool paired = false;
     /** Bit per BtProfileId */
     uint8_t connectedProfiles = 0;
     // The peer device while connected as central
-    MockBluetoothCtx* owner = nullptr;
-    size_t index = 0;
     std::atomic<bool> deviceAdded { false };
-    char deviceName[24] = {};
-    BlePeerConfig config = {};
-    Device peerDevice = {};
+    // From device_create(). Its release function frees the connection.
+    Device* peerDevice = nullptr;
+    MockPeerConnection* connection = nullptr;
 };
 
 struct MockBluetoothCtx {
@@ -153,19 +160,12 @@ struct MockBluetoothCtx {
     /** Empty means "use deviceName". */
     char identity[BLE_IDENTITY_MAX + 1] = {};
     MockPeerState peers[MOCK_PEER_COUNT];
-
-    Mutex subscriptionsMutex {};
-    BtEventSubscription* subscriptions = nullptr;
 };
 
 #define GET_CTX(device) (static_cast<MockBluetoothCtx*>(device_get_driver_data(device)))
 
 void fireEvent(MockBluetoothCtx* ctx, const BtEvent& event) {
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
+    bluetooth_event_emit(ctx->device, &event);
 }
 
 // Returns the index of the peer, or MOCK_PEER_COUNT when the address isn't a mock peer
@@ -228,8 +228,8 @@ bool isCentralConnected(MockBluetoothCtx* ctx, size_t index) {
 }
 
 error_t transportRead(void* context, uint16_t handle, uint8_t* data, size_t capacity, size_t* out_length, TickType_t) {
-    const auto* state = static_cast<MockPeerState*>(context);
-    const MockGatt& gatt = MOCK_PEERS[state->index].gatt;
+    const auto* connection = static_cast<MockPeerConnection*>(context);
+    const MockGatt& gatt = MOCK_PEERS[connection->index].gatt;
     for (size_t i = 0; i < gatt.attributeCount; i++) {
         if (gatt.attributes[i].handle == handle) {
             *out_length = gatt.attributes[i].length;
@@ -253,17 +253,20 @@ uint16_t transportGetMtu(void*) {
 }
 
 error_t transportDisconnect(void* context) {
-    auto* state = static_cast<MockPeerState*>(context);
-    return apiHostDisconnect(state->owner->device, MOCK_PEERS[state->index].addr);
+    auto* connection = static_cast<MockPeerConnection*>(context);
+    if (connection->removed) {
+        return ERROR_INVALID_STATE;
+    }
+    return apiHostDisconnect(connection->owner->device, MOCK_PEERS[connection->index].addr);
 }
 
 bool transportIsConnected(void* context) {
-    auto* state = static_cast<MockPeerState*>(context);
-    return isCentralConnected(state->owner, state->index);
+    auto* connection = static_cast<MockPeerConnection*>(context);
+    return !connection->removed && isCentralConnected(connection->owner, connection->index);
 }
 
 error_t transportGetRssi(void* context, int8_t* out_rssi) {
-    *out_rssi = MOCK_PEERS[static_cast<MockPeerState*>(context)->index].rssi;
+    *out_rssi = MOCK_PEERS[static_cast<MockPeerConnection*>(context)->index].rssi;
     return ERROR_NONE;
 }
 
@@ -294,7 +297,11 @@ const BlePeerTransportApi MOCK_TRANSPORT = {
 
 void removePeerDevice(MockBluetoothCtx* ctx, size_t index) {
     MockPeerState& state = ctx->peers[index];
-    if (state.deviceAdded && ble_peer_stop_remove(&state.peerDevice) == ERROR_NONE) {
+    if (state.peerDevice != nullptr && device_stop_remove(state.peerDevice) == ERROR_NONE) {
+        state.connection->removed = true;
+        state.connection = nullptr;
+        device_put(state.peerDevice);
+        state.peerDevice = nullptr;
         state.deviceAdded = false;
     }
 }
@@ -304,25 +311,36 @@ error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
     MockPeerState& state = ctx->peers[index];
     // Still in use after a previous connection
     removePeerDevice(ctx, index);
-    if (state.deviceAdded) {
+    if (state.peerDevice != nullptr) {
         return ERROR_RESOURCE_BUSY;
     }
-    state.owner = ctx;
-    state.index = index;
-    snprintf(state.deviceName, sizeof(state.deviceName), "mock_ble_peer%u", static_cast<unsigned>(index));
-    state.config = {};
-    memcpy(state.config.addr, MOCK_PEERS[index].addr, BT_ADDR_LEN);
-    state.config.name = MOCK_PEERS[index].name;
-    state.config.services = MOCK_PEERS[index].gatt.services;
-    state.config.service_count = MOCK_PEERS[index].gatt.serviceCount;
-    state.config.transport = &MOCK_TRANSPORT;
-    state.config.transport_context = &state;
-    state.peerDevice = {};
-    state.peerDevice.name = state.deviceName;
-    state.peerDevice.config = &state.config;
-    const error_t error = ble_peer_add_start(&state.peerDevice, ctx->device);
-    state.deviceAdded = error == ERROR_NONE;
-    return error;
+    auto* connection = tt::newObject<MockPeerConnection>(ctx, index);
+    if (connection == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    char name[24];
+    snprintf(name, sizeof(name), "mock_ble_peer%u", static_cast<unsigned>(index));
+    BlePeerConfig config = {};
+    memcpy(config.addr, MOCK_PEERS[index].addr, BT_ADDR_LEN);
+    config.name = MOCK_PEERS[index].name;
+    config.services = MOCK_PEERS[index].gatt.services;
+    config.service_count = MOCK_PEERS[index].gatt.serviceCount;
+    config.transport = &MOCK_TRANSPORT;
+    config.transport_context = connection;
+    error_t error = device_create(ctx->device, name, &config, sizeof(config), &state.peerDevice);
+    if (error != ERROR_NONE) {
+        tt::deleteObject(connection);
+        return error;
+    }
+    device_set_release(state.peerDevice, [](void* context) { tt::deleteObject(static_cast<MockPeerConnection*>(context)); }, connection);
+    state.connection = connection;
+    error = ble_peer_add_start(state.peerDevice);
+    if (error != ERROR_NONE) {
+        removePeerDevice(ctx, index);
+        return error;
+    }
+    state.deviceAdded = true;
+    return ERROR_NONE;
 }
 
 // endregion
@@ -589,56 +607,6 @@ error_t apiGetConnectedPeers(Device* device, BtAddr* out, size_t* count) {
     return ERROR_NONE;
 }
 
-error_t apiEventSubscribe(Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptionsMutex);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (BtEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptionsMutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    return ERROR_NONE;
-}
-
-error_t apiEventUnsubscribe(Device* device, BtEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 error_t apiSetDeviceName(Device* device, const char* name) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || name == nullptr || strlen(name) > BLE_DEVICE_NAME_MAX) return ERROR_INVALID_ARGUMENT;
@@ -697,8 +665,6 @@ const BluetoothApi mock_bluetooth_api = {
     .get_paired_peers = apiGetPairedPeers,
     .host_connect = apiHostConnect,
     .host_disconnect = apiHostDisconnect,
-    .event_subscribe = apiEventSubscribe,
-    .event_unsubscribe = apiEventUnsubscribe,
     .set_device_name = apiSetDeviceName,
     .get_device_name = apiGetDeviceName,
     .set_identity = apiSetIdentity,
@@ -710,8 +676,7 @@ const BluetoothApi mock_bluetooth_api = {
 };
 
 // ---- Driver lifecycle ----
-// startDevice()/stopDevice() only allocate/free this driver's bookkeeping (subscriber list
-// included), so event subscribers can stay subscribed across radio on/off toggles.
+// startDevice()/stopDevice() only allocate/free this driver's bookkeeping.
 
 error_t startDevice(Device* device) {
     auto* ctx = new(std::nothrow) MockBluetoothCtx();
@@ -720,7 +685,6 @@ error_t startDevice(Device* device) {
     ctx->device = device;
     strncpy(ctx->deviceName, MOCK_DEFAULT_NAME, BLE_DEVICE_NAME_MAX);
     mutex_construct(&ctx->mutex);
-    mutex_construct(&ctx->subscriptionsMutex);
 
     device_set_driver_data(device, ctx);
     return ERROR_NONE;
@@ -734,25 +698,7 @@ error_t stopDevice(Device* device) {
         apiSetRadioEnabled(device, false);
     }
 
-    // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still
-    // using this device, so a later bluetooth_event_unsubscribe() would find no ctx and skip
-    // releasing the bit.
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        BtEventSubscription* next = sub->internal.next;
-        // Force-close, don't destruct: a concurrent bluetooth_event_poll() may hold/await this
-        // same lock (see BtEventSubscription::internal::closed).
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptionsMutex);
-
     device_set_driver_data(device, nullptr);
-    mutex_destruct(&ctx->subscriptionsMutex);
     mutex_destruct(&ctx->mutex);
     delete ctx;
 

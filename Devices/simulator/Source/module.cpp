@@ -7,7 +7,7 @@
 #include <lvgl/theme.h>
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
@@ -55,7 +55,8 @@ static bool construct_add_start(Device* device, Device* parent, const char* name
 // Root is only constructed/added/started after all dts_modules (including this one) have already
 // started (see kernel_init()), so it can't be looked up by name from this module's own start() -
 // wait for its DEVICE_EVENT_STARTED instead, same as e.g. m5stack-tab5's display/keyboard detection.
-static void on_root_started(Device* device, DeviceEvent event, void* context) {
+static void on_root_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED || strcmp(device->name, "/") != 0) {
         return;
     }
@@ -85,6 +86,8 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     construct_add_start(&sdl_gamepads_device, device, "gamepads0", nullptr, "tactility,sdl-gamepads");
 }
 
+static EventSubscription* device_subscription = nullptr;
+
 extern "C" {
 
 static error_t start() {
@@ -102,12 +105,16 @@ static error_t start() {
     if (error != ERROR_NONE) {
         return error;
     }
-    device_listener_add(on_root_started, nullptr);
-    return ERROR_NONE;
+    error = event_subscribe_callback(device_event_channel(), nullptr, on_root_started, nullptr, &device_subscription);
+    if (error != ERROR_NONE) {
+        app_manager_remove(simulator::profileAppManifest.id);
+    }
+    return error;
 }
 
 static error_t stop() {
-    device_listener_remove(on_root_started, nullptr);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
     app_manager_remove(simulator::profileAppManifest.id);
     return ERROR_NONE;
 }

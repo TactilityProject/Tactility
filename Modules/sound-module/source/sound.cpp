@@ -9,7 +9,7 @@
 #include <tactility/concurrent/recursive_mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/audio_stream.h>
 #include <tactility/file_ops.h>
 #include <tactility/filesystem/directory.h>
@@ -519,7 +519,8 @@ void sound_apply_device_settings(AudioCodecDirection direction) {
 }
 
 /** A device that is connected becomes the default device of the directions that it supports */
-void sound_on_device_event(Device* device, DeviceEvent event, void*) {
+void sound_on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED || device_get_type(device) != &AUDIO_CODEC_TYPE || !sound_get_switch_to_new_devices()) {
         return;
     }

@@ -546,7 +546,7 @@ bool getLanguagePackInfo(const char* locale, LanguagePackInfo& info) {
 static std::string getCdnPath(const char* locale, uint32_t packId, const char* extension) {
     char name[32];
     snprintf(name, sizeof(name), "%s-%08lx%s", locale, static_cast<unsigned long>(packId), extension);
-    return std::string("firmware-data/") + TT_VERSION + "/" + CDN_FOLDER + name;
+    return cdn::getFirmwareDataPath() + CDN_FOLDER + name;
 }
 
 error_t fetchLanguagePackDownload(const char* locale, TaskEventGroup* events, uint32_t stopBits) {

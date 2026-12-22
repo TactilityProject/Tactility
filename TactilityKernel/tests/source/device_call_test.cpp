@@ -149,37 +149,3 @@ TEST_CASE("device_stop should fail when a call into the driver doesn't return, a
     release_call = true;
     CHECK_EQ(fixture.join_reader(), ERROR_NONE);
 }
-
-TEST_CASE("device_call_begin_wait should wait until the device stopped") {
-    Fixture fixture;
-    CHECK_EQ(device_call_begin_wait(&fixture.device), ERROR_INVALID_STATE);
-    REQUIRE_EQ(device_start(&fixture.device), ERROR_NONE);
-    CHECK_EQ(device_call_begin_wait(&fixture.device), ERROR_NONE);
-    device_call_end(&fixture.device);
-    fixture.start_reader();
-
-    Thread* stopper = thread_alloc_full("stopper", 4096, [](void* context) -> int32_t {
-        return device_stop(static_cast<Device*>(context));
-    }, &fixture.device, tskNO_AFFINITY);
-    REQUIRE_EQ(thread_start(stopper), ERROR_NONE);
-    delay_millis(50);
-
-    Thread* waiter = thread_alloc_full("waiter", 4096, [](void* context) -> int32_t {
-        const error_t error = device_call_begin_wait(static_cast<Device*>(context));
-        // The driver must have stopped by now
-        return driver_running ? ERROR_UNDEFINED : error;
-    }, &fixture.device, tskNO_AFFINITY);
-    REQUIRE_EQ(thread_start(waiter), ERROR_NONE);
-    delay_millis(50);
-    CHECK_NE(thread_get_state(waiter), THREAD_STATE_STOPPED);
-
-    release_call = true;
-    CHECK_EQ(fixture.join_reader(), ERROR_NONE);
-    for (Thread* thread : { stopper, waiter }) {
-        CHECK_EQ(thread_join(thread, pdMS_TO_TICKS(2000), 1), ERROR_NONE);
-    }
-    CHECK_EQ(thread_get_return_code(stopper), ERROR_NONE);
-    CHECK_EQ(thread_get_return_code(waiter), ERROR_INVALID_STATE);
-    thread_free(stopper);
-    thread_free(waiter);
-}

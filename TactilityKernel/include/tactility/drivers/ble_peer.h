@@ -121,7 +121,7 @@ struct BlePeerTransportApi {
     error_t (*set_data_length)(void* context, uint16_t tx_octets);
 };
 
-/** The config of a peer device. It doesn't change while the device exists. */
+/** The config of a peer device. It doesn't change while the device exists, and the memory it points to stays valid until the device is released. */
 struct BlePeerConfig {
     BtAddr addr;
     /** The name of the peer, empty when it's unknown */
@@ -151,23 +151,22 @@ extern const struct DeviceType BLE_PEER_TYPE;
 // region Transport functions
 
 /**
- * Constructs, adds and starts a peer device with the driver for its services.
+ * Adds and starts a peer device with the driver for its services.
  * The driver is the one of the first service in this order: the 128-bit services, then the
  * 16-bit ones, then services that peers have next to their main one (Battery), each in the
  * order of their handles.
- * The device must have a name and a BlePeerConfig as config, which must stay valid until ble_peer_stop_remove().
+ * The device comes from device_create() with a BlePeerConfig as config. The transport frees the memory that the
+ * config points to in the release function of the device (device_set_release()), and removes the device with
+ * device_destroy(), also when this fails.
  * @retval ERROR_NOT_FOUND when no driver supports the peer
  */
-error_t ble_peer_add_start(struct Device* device, struct Device* parent);
+error_t ble_peer_add_start(struct Device* device);
 
 /**
  * @return true when a driver supports one of these services, e.g. the ones a peer advertises.
  * A peer can have more services than it advertises.
  */
 bool ble_peer_is_supported(const struct BleUuid* services, size_t count);
-
-/** Stops, removes and destructs a device that was added with ble_peer_add_start() */
-error_t ble_peer_stop_remove(struct Device* device);
 
 /** Passes a notification or indication to the driver of a ready device */
 void ble_peer_notify(struct Device* device, uint16_t handle, const uint8_t* data, size_t length);

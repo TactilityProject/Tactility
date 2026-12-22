@@ -114,6 +114,31 @@ std::vector<Device*> getReadyKeyboards() {
     return keyboards;
 }
 
+struct WatchedKeyboard {
+    Device* device;
+    EventSubscription* subscription;
+};
+
+/** Subscribes to the ready keyboards that aren't in @a keyboards yet */
+void watchNewKeyboards(std::vector<WatchedKeyboard>& keyboards) {
+    for (auto* keyboard : getReadyKeyboards()) {
+        const bool known = std::ranges::any_of(keyboards, [keyboard](const auto& watched) { return watched.device == keyboard; });
+        EventSubscription* subscription = nullptr;
+        if (known || event_subscribe_queue(keyboard_event_channel(), keyboard, nullptr, KEYBOARD_EVENT_QUEUE_CAPACITY, &subscription) != ERROR_NONE) {
+            device_put(keyboard);
+            continue;
+        }
+        keyboards.push_back({ keyboard, subscription });
+    }
+}
+
+void releaseKeyboards(const std::vector<WatchedKeyboard>& keyboards) {
+    for (const auto& watched : keyboards) {
+        event_unsubscribe(watched.subscription);
+        device_put(watched.device);
+    }
+}
+
 } // namespace
 
 BootLogo decodePngLogo(const uint8_t* data, size_t size) {
@@ -668,12 +693,8 @@ std::string getInputPrompt(const char* keyPrompt, const char* touchPrompt) {
 }
 
 void waitForInput() {
-    auto keyboards = getReadyKeyboards();
-    // Subscriptions must stay at the same address while subscribed
-    auto subscriptions = std::make_unique<KeyboardEventSubscription[]>(keyboards.size());
-    for (size_t i = 0; i < keyboards.size(); i++) {
-        keyboard_subscribe(keyboards[i], &subscriptions[i]);
-    }
+    std::vector<WatchedKeyboard> keyboards;
+    watchNewKeyboards(keyboards);
 
     Device* pointer = nullptr;
     if (device_get_first_active_by_type(&TOUCH_TYPE, &pointer) != ERROR_NONE) {
@@ -687,9 +708,9 @@ void waitForInput() {
         for (size_t i = 0; i < keyboards.size() && !done; i++) {
             // Drivers that implement read_key only deliver events to subscribers when polled
             KeyboardKeyData data;
-            while (keyboard_read_key(keyboards[i], &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
+            while (keyboard_read_key(keyboards[i].device, &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
 
-            while (keyboard_poll(keyboards[i], &subscriptions[i], &data) == ERROR_NONE) {
+            while (keyboard_poll_event(keyboards[i].device, keyboards[i].subscription, &data) == ERROR_NONE) {
                 if (data.pressed) {
                     done = true;
                 }
@@ -721,10 +742,7 @@ void waitForInput() {
         }
     }
 
-    for (size_t i = 0; i < keyboards.size(); i++) {
-        keyboard_unsubscribe(keyboards[i], &subscriptions[i]);
-        device_put(keyboards[i]);
-    }
+    releaseKeyboards(keyboards);
     if (pointer != nullptr) {
         device_put(pointer);
     }
@@ -741,12 +759,8 @@ std::string getOptionLine(const char* label, bool selected) {
 }
 
 size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector<std::string>& lines, const std::vector<const char*>& options, size_t initial) {
-    auto keyboards = getReadyKeyboards();
-    // Subscriptions must stay at the same address while subscribed
-    auto subscriptions = std::make_unique<KeyboardEventSubscription[]>(keyboards.size());
-    for (size_t i = 0; i < keyboards.size(); i++) {
-        keyboard_subscribe(keyboards[i], &subscriptions[i]);
-    }
+    std::vector<WatchedKeyboard> keyboards;
+    watchNewKeyboards(keyboards);
 
     Device* pointer = nullptr;
     if (device_get_first_active_by_type(&TOUCH_TYPE, &pointer) != ERROR_NONE) {
@@ -786,9 +800,9 @@ size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector
         for (size_t i = 0; i < keyboards.size() && !confirmed; i++) {
             // Drivers that implement read_key only deliver events to subscribers when polled
             KeyboardKeyData data;
-            while (keyboard_read_key(keyboards[i], &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
+            while (keyboard_read_key(keyboards[i].device, &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
 
-            while (!confirmed && keyboard_poll(keyboards[i], &subscriptions[i], &data) == ERROR_NONE) {
+            while (!confirmed && keyboard_poll_event(keyboards[i].device, keyboards[i].subscription, &data) == ERROR_NONE) {
                 if (!data.pressed) {
                     continue;
                 }
@@ -844,10 +858,7 @@ size_t waitForChoice(BootScreen& screen, const BootLogo& logo, const std::vector
         }
     }
 
-    for (size_t i = 0; i < keyboards.size(); i++) {
-        keyboard_unsubscribe(keyboards[i], &subscriptions[i]);
-        device_put(keyboards[i]);
-    }
+    releaseKeyboards(keyboards);
     if (pointer != nullptr) {
         device_put(pointer);
     }
@@ -858,30 +869,14 @@ BootChoice waitForBootChoice(BootScreen& screen, const BootLogo& logo, const std
     return waitForChoice(screen, logo, lines, { bootTr(tr_noop("Reboot")), bootTr(tr_noop("Power off")) }, 0) == 0 ? BootChoice::Reboot : BootChoice::PowerOff;
 }
 
-struct WatchedKeyboard {
-    Device* device = nullptr;
-    /** Must stay at the same address while subscribed */
-    KeyboardEventSubscription subscription {};
-};
-
 struct BootInputWatch::Subscriptions {
-    std::vector<std::unique_ptr<WatchedKeyboard>> keyboards;
+    std::vector<WatchedKeyboard> keyboards;
     Device* pointer = nullptr;
 };
 
 /** Devices can start while the boot runs (e.g. a keyboard on a bus that the hotplug poller checks), so this runs on every poll */
-static void watchNewDevices(std::vector<std::unique_ptr<WatchedKeyboard>>& keyboards, Device*& pointer) {
-    for (auto* keyboard : getReadyKeyboards()) {
-        const bool known = std::ranges::any_of(keyboards, [keyboard](const auto& watched) { return watched->device == keyboard; });
-        auto watched = known ? nullptr : std::make_unique<WatchedKeyboard>();
-        if (watched == nullptr) {
-            device_put(keyboard);
-            continue;
-        }
-        watched->device = keyboard;
-        keyboard_subscribe(keyboard, &watched->subscription);
-        keyboards.push_back(std::move(watched));
-    }
+static void watchNewDevices(std::vector<WatchedKeyboard>& keyboards, Device*& pointer) {
+    watchNewKeyboards(keyboards);
     if (pointer == nullptr && device_get_first_active_by_type(&TOUCH_TYPE, &pointer) != ERROR_NONE) {
         pointer = nullptr;
     }
@@ -907,8 +902,8 @@ bool BootInputWatch::stop(size_t minimumMs) {
         for (size_t i = 0; i < keyboards.size() && !seen; i++) {
             // Drivers that implement read_key only deliver events to subscribers when polled
             KeyboardKeyData data;
-            while (keyboard_read_key(keyboards[i]->device, &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
-            while (keyboard_poll(keyboards[i]->device, &keyboards[i]->subscription, &data) == ERROR_NONE) {
+            while (keyboard_read_key(keyboards[i].device, &data) == ERROR_NONE && data.key != 0 && data.continue_reading) {}
+            while (keyboard_poll_event(keyboards[i].device, keyboards[i].subscription, &data) == ERROR_NONE) {
                 seen = seen || data.pressed;
             }
         }
@@ -926,10 +921,7 @@ bool BootInputWatch::stop(size_t minimumMs) {
         static_cast<unsigned>(get_millis() - startTime), static_cast<unsigned>(keyboards.size()),
         subscriptions->pointer != nullptr ? "a touch screen" : "no touch screen");
 
-    for (auto& watched : keyboards) {
-        keyboard_unsubscribe(watched->device, &watched->subscription);
-        device_put(watched->device);
-    }
+    releaseKeyboards(keyboards);
     if (subscriptions->pointer != nullptr) {
         device_put(subscriptions->pointer);
     }

@@ -7,6 +7,7 @@
 
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -274,93 +275,55 @@ struct RadioApi {
 // region State events
 
 struct RadioStateEvent {
-    /** Stamped by radio_state_event_emit(); any value passed in by the caller is ignored. */
+    /** Microseconds since boot, set when the event is emitted */
     uint64_t timestamp;
     enum RadioState state;
 };
 
-/**
- * Number of events that can be queued per subscription before radio_state_event_emit() starts
- * returning ERROR_RESOURCE (dropping the newest event, preserving FIFO order of what's
- * already queued).
- */
+/** A queue depth that suits most subscribers of radio_state_event_channel() */
 #define RADIO_STATE_EVENT_QUEUE_CAPACITY 4
 
 /**
- * Caller-owned subscription node, registered with radio_state_event_subscribe() and drained with
- * radio_state_event_poll(). Events queue by value (FIFO).
- * @warning Fields other than `bit` are for internal use only; do not read or write them directly.
+ * The channel of the state changes of all radios, with the radio device as source and a RadioStateEvent as data.
+ * Callbacks run on the task of the driver, so they must not block or call the radio.
  */
+struct EventChannel* radio_state_event_channel(void);
+
+/**
+ * For drivers: emits a state change.
+ * @param[in] device the radio device
+ * @param[in] state the new radio state
+ */
+error_t radio_state_event_emit(struct Device* device, enum RadioState state);
+
+/** @deprecated Use event_subscribe_queue() with radio_state_event_channel(). Fields other than `bit` are for internal use only. */
 struct RadioStateEventSubscription {
-    /** Set by radio_state_event_subscribe(). Read-only for the caller: OR it into a
-     * task_event_group_wait() mask (alongside other subscriptions sharing the same
-     * `event_group`) to block on this subscription and other event sources with one call. */
+    /** The bit of the event group that an event signals */
     uint32_t bit;
 
     struct {
-        /** The radio device this subscription receives events for; set by radio_state_event_subscribe(). */
-        struct Device* device;
-
-        /** Caller-owned, borrowed; set by radio_state_event_subscribe(). */
-        struct TaskEventGroup* event_group;
-
-        struct RadioStateEvent queue[RADIO_STATE_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-
-        struct RadioStateEventSubscription* next;
+        struct EventSubscription* subscription;
     } internal;
 };
 
-/**
- * Register a subscription for radio state changes emitted by @a device.
- * @warning Does not work in ISR context.
- * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
- * stationary) until unsubscribed
- * @param[in] event_group caller-owned group to wait on; must outlive @a sub (i.e. be
- * destructed only after radio_state_event_unsubscribe()). To block for an event, call
- * task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit into the mask,
- * or use _wait_any() to include every subscription sharing it), then drain with
- * radio_state_event_poll().
- * @param[in] device the radio device this subscription receives events for
- * @retval ERROR_NONE on success
- * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
- * @retval ERROR_INVALID_STATE @a sub is already registered
- */
+/** @deprecated Use event_subscribe_queue() with radio_state_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with radio_state_event_channel()")))
 error_t radio_state_event_subscribe(struct RadioStateEventSubscription* sub, struct TaskEventGroup* event_group, struct Device* device);
 
-/**
- * Remove a previously registered subscription.
- * @warning Does not work in ISR context.
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
- */
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t radio_state_event_unsubscribe(struct RadioStateEventSubscription* sub);
 
-/**
- * Non-blocking: pop the next event for @a sub if one is already queued.
- * @warning Never blocks. To wait for an event, block in task_event_group_wait()/
- * task_event_group_wait_any() on @a sub's event group first (see radio_state_event_subscribe()),
- * then drain with this in a loop.
- * @retval ERROR_NONE @a out_event was filled
- * @retval ERROR_TIMEOUT nothing queued right now
- */
+/** @deprecated Use event_poll() */
+__attribute__((deprecated("Use event_poll()")))
 error_t radio_state_event_poll(struct RadioStateEventSubscription* sub, struct RadioStateEvent* out_event);
-
-/**
- * Emit a radio state event to every subscriber of @a device. Called by RadioApi driver
- * implementations; not intended for consumers of the API.
- * @param[in] device the radio device the event originates from
- * @param[in] state the new radio state
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if @a device has no subscribers
- */
-error_t radio_state_event_emit(struct Device* device, enum RadioState state);
 
 // endregion
 
 // region RX events
 
 struct RadioRxEvent {
-    /** Stamped by radio_rx_event_emit(); any value passed in by the caller is ignored. */
+    /** Microseconds since boot, set when the event is emitted */
     uint64_t timestamp;
     uint8_t data[RADIO_RX_MAX_PACKET_LENGTH];
     size_t length;
@@ -370,174 +333,96 @@ struct RadioRxEvent {
     float snr;
 };
 
-/**
- * Number of events that can be queued per subscription before radio_rx_event_emit() starts
- * returning ERROR_RESOURCE (dropping the newest event, preserving FIFO order of what's
- * already queued).
- */
+/** A queue depth that suits most subscribers of radio_rx_event_channel() */
 #define RADIO_RX_EVENT_QUEUE_CAPACITY 8
 
 /**
- * Caller-owned subscription node, registered with radio_rx_event_subscribe() and drained with
- * radio_rx_event_poll(). Events queue by value (FIFO): a subscription that falls behind keeps
- * every queued packet; once the queue is full, newly received packets are dropped instead.
-
- * @warning Fields other than `bit` are for internal use only; do not read or write them directly.
+ * The channel of the received packets of all radios, with the radio device as source and a RadioRxEvent as data.
+ * Callbacks run on the task of the driver, so they must not block or call the radio.
  */
-struct RadioRxEventSubscription {
-    /** Set by radio_rx_event_subscribe(). Read-only for the caller: OR it into a
-     * task_event_group_wait() mask (alongside other subscriptions sharing the same
-     * `event_group`) to block on this subscription and other event sources with one call. */
-    uint32_t bit;
-
-    struct {
-        /** The radio device this subscription receives events for; set by radio_rx_event_subscribe(). */
-        struct Device* device;
-
-        /** Caller-owned, borrowed; set by radio_rx_event_subscribe(). */
-        struct TaskEventGroup* event_group;
-
-        struct RadioRxEvent queue[RADIO_RX_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-
-        struct RadioRxEventSubscription* next;
-    } internal;
-};
+struct EventChannel* radio_rx_event_channel(void);
 
 /**
- * Register a subscription for received packets emitted by @a device.
- * @warning Does not work in ISR context.
- * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
- * stationary) until unsubscribed
- * @param[in] event_group caller-owned group to wait on; must outlive @a sub (i.e. be
- * destructed only after radio_rx_event_unsubscribe()). To block for an event, call
- * task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit into the mask,
- * or use _wait_any() to include every subscription sharing it), then drain with
- * radio_rx_event_poll().
- * @param[in] device the radio device this subscription receives events for
- * @retval ERROR_NONE on success
- * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
- * @retval ERROR_INVALID_STATE @a sub is already registered
- */
-error_t radio_rx_event_subscribe(struct RadioRxEventSubscription* sub, struct TaskEventGroup* event_group, struct Device* device);
-
-/**
- * Remove a previously registered subscription.
- * @warning Does not work in ISR context.
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
- */
-error_t radio_rx_event_unsubscribe(struct RadioRxEventSubscription* sub);
-
-/**
- * Non-blocking: pop the next event for @a sub if one is already queued.
- * @warning Never blocks. To wait for an event, block in task_event_group_wait()/
- * task_event_group_wait_any() on @a sub's event group first (see radio_rx_event_subscribe()),
- * then drain with this in a loop.
- * @retval ERROR_NONE @a out_event was filled
- * @retval ERROR_TIMEOUT nothing queued right now
- */
-error_t radio_rx_event_poll(struct RadioRxEventSubscription* sub, struct RadioRxEvent* out_event);
-
-/**
- * Emit a received-packet event to every subscriber of @a device. Called by RadioApi driver
- * implementations; not intended for consumers of the API.
- * @param[in] device the radio device the event originates from
- * @param[in] data the packet payload; copied, truncated to RADIO_RX_MAX_PACKET_LENGTH
+ * For drivers: emits a received packet.
+ * @param[in] device the radio device
+ * @param[in] data the packet payload, copied and truncated to RADIO_RX_MAX_PACKET_LENGTH
  * @param[in] length the payload length in bytes
  * @param[in] rssi received signal strength in dBm
  * @param[in] snr signal-to-noise ratio in dB, or NAN when the modem doesn't report it
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if @a device has no subscribers
  */
 error_t radio_rx_event_emit(struct Device* device, const uint8_t* data, size_t length, float rssi, float snr);
+
+/** @deprecated Use event_subscribe_queue() with radio_rx_event_channel(). Fields other than `bit` are for internal use only. */
+struct RadioRxEventSubscription {
+    /** The bit of the event group that an event signals */
+    uint32_t bit;
+
+    struct {
+        struct EventSubscription* subscription;
+    } internal;
+};
+
+/** @deprecated Use event_subscribe_queue() with radio_rx_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with radio_rx_event_channel()")))
+error_t radio_rx_event_subscribe(struct RadioRxEventSubscription* sub, struct TaskEventGroup* event_group, struct Device* device);
+
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
+error_t radio_rx_event_unsubscribe(struct RadioRxEventSubscription* sub);
+
+/** @deprecated Use event_poll() */
+__attribute__((deprecated("Use event_poll()")))
+error_t radio_rx_event_poll(struct RadioRxEventSubscription* sub, struct RadioRxEvent* out_event);
 
 // endregion
 
 // region TX events
 
 struct RadioTxEvent {
-    /** Stamped by radio_tx_event_emit(); any value passed in by the caller is ignored. */
+    /** Microseconds since boot, set when the event is emitted */
     uint64_t timestamp;
     RadioTxId id;
     enum RadioTransmissionState state;
 };
 
-/**
- * Number of events that can be queued per subscription before radio_tx_event_emit() starts
- * returning ERROR_RESOURCE (dropping the newest event, preserving FIFO order of what's
- * already queued).
- */
+/** A queue depth that suits most subscribers of radio_tx_event_channel() */
 #define RADIO_TX_EVENT_QUEUE_CAPACITY 4
 
 /**
- * Caller-owned subscription node, registered with radio_tx_event_subscribe() and drained with
- * radio_tx_event_poll(). Events queue by value (FIFO).
- * @warning Fields other than `bit` are for internal use only; do not read or write them directly.
+ * The channel of the progress of transmissions of all radios, with the radio device as source and a RadioTxEvent as data.
+ * Callbacks run on the task of the driver, so they must not block or call the radio.
  */
+struct EventChannel* radio_tx_event_channel(void);
+
+/**
+ * For drivers: emits the progress of a transmission.
+ * @param[in] device the radio device
+ * @param[in] id the transmission
+ * @param[in] state the new state of the transmission
+ */
+error_t radio_tx_event_emit(struct Device* device, RadioTxId id, enum RadioTransmissionState state);
+
+/** @deprecated Use event_subscribe_queue() with radio_tx_event_channel(). Fields other than `bit` are for internal use only. */
 struct RadioTxEventSubscription {
-    /** Set by radio_tx_event_subscribe(). Read-only for the caller: OR it into a
-     * task_event_group_wait() mask (alongside other subscriptions sharing the same
-     * `event_group`) to block on this subscription and other event sources with one call. */
+    /** The bit of the event group that an event signals */
     uint32_t bit;
 
     struct {
-        /** The radio device this subscription receives events for; set by radio_tx_event_subscribe(). */
-        struct Device* device;
-
-        /** Caller-owned, borrowed; set by radio_tx_event_subscribe(). */
-        struct TaskEventGroup* event_group;
-
-        struct RadioTxEvent queue[RADIO_TX_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-
-        struct RadioTxEventSubscription* next;
+        struct EventSubscription* subscription;
     } internal;
 };
 
-/**
- * Register a subscription for transmission progress emitted by @a device.
- * @warning Does not work in ISR context.
- * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
- * stationary) until unsubscribed
- * @param[in] event_group caller-owned group to wait on; must outlive @a sub (i.e. be
- * destructed only after radio_tx_event_unsubscribe()). To block for an event, call
- * task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit into the mask,
- * or use _wait_any() to include every subscription sharing it), then drain with
- * radio_tx_event_poll().
- * @param[in] device the radio device this subscription receives events for
- * @retval ERROR_NONE on success
- * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
- * @retval ERROR_INVALID_STATE @a sub is already registered
- */
+/** @deprecated Use event_subscribe_queue() with radio_tx_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with radio_tx_event_channel()")))
 error_t radio_tx_event_subscribe(struct RadioTxEventSubscription* sub, struct TaskEventGroup* event_group, struct Device* device);
 
-/**
- * Remove a previously registered subscription.
- * @warning Does not work in ISR context.
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
- */
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t radio_tx_event_unsubscribe(struct RadioTxEventSubscription* sub);
 
-/**
- * Non-blocking: pop the next event for @a sub if one is already queued.
- * @warning Never blocks. To wait for an event, block in task_event_group_wait()/
- * task_event_group_wait_any() on @a sub's event group first (see radio_tx_event_subscribe()),
- * then drain with this in a loop.
- * @retval ERROR_NONE @a out_event was filled
- * @retval ERROR_TIMEOUT nothing queued right now
- */
+/** @deprecated Use event_poll() */
+__attribute__((deprecated("Use event_poll()")))
 error_t radio_tx_event_poll(struct RadioTxEventSubscription* sub, struct RadioTxEvent* out_event);
-
-/**
- * Emit a transmission-progress event to every subscriber of @a device. Called by RadioApi driver
- * implementations; not intended for consumers of the API.
- * @param[in] device the radio device the event originates from
- * @param[in] id the transmission this event reports progress for
- * @param[in] state the transmission's new state
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if @a device has no subscribers
- */
-error_t radio_tx_event_emit(struct Device* device, RadioTxId id, enum RadioTransmissionState state);
 
 // endregion
 

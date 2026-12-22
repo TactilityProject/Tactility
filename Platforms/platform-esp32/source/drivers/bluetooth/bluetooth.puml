@@ -10,8 +10,8 @@ box "Any thread that calls the driver API\n(apps, bluetooth service)" #LightCyan
     participant "bluetooth_set_radio_enabled\nscan / connect / pair\n(radio_mutex, gap_mutex)" as Api
 end box
 
-box "Event queue\n(caller-owned storage, no task)" #Lavender
-    participant "ble_publish_event()\nper-subscription ring buffer\n+ TaskEventGroup bit" as Queue
+box "Event channels\n(kernel, no task)" #Lavender
+    participant "ble_publish_event()\nqueue per subscription\n+ TaskEventGroup bit" as Queue
 end box
 
 box "bluetooth service thread\n(bluetooth-module)" #LightGreen
@@ -41,8 +41,8 @@ end box
 GAP -> Queue : ble_publish_event(BtEvent)
 HID -> Queue : ble_publish_event(ProfileStateChanged,\nScanFinished)
 Api -> Queue : ble_publish_event(RadioStateChanged)
-Queue -> Service : task_event_group_signal()\nbluetooth_event_poll()
-Queue -> Apps : task_event_group_signal()\nbluetooth_event_poll()
+Queue -> Service : task_event_group_signal()\nevent_poll()
+Queue -> Apps : task_event_group_signal()\nevent_poll()
 Service -> Service : bluetooth_paired_device_save/load/remove
 GATT -> GAP : GATT access within\nnimble_host task
 HID -> Worker : dispatcher_dispatch()\n(peer device setup/release)
@@ -61,9 +61,9 @@ note over GAP, HID
 end note
 
 note over Queue, Apps
-  Events are copied into each subscriber's ring buffer.
-  When it is full, scan results are dropped first. Subscribers drain their
-  ring on their own thread after the group bit wakes them.
+  Events are copied into the queue of each subscription. Scan results have
+  their own channel, so they can't push out other events. Subscribers drain
+  their queues on their own thread after the group bit wakes them.
 end note
 
 @enduml

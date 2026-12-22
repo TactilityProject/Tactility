@@ -183,12 +183,12 @@ void collectManifest(const ::AppManifest* manifest, void* context) {
 struct IncompatibleAppIds {
     // Apps this device can't run (wrong device, too little RAM)
     std::vector<std::string> hidden;
-    // Apps built for another SDK version, which an update can fix (ADR 0023)
+    // Apps built for another SDK version, which an update can fix (ADR 0023), and apps whose modules weren't loaded
     std::vector<std::string> outdated;
 };
 
 void collectIncompatibleAppIds(const AppPackage* package, void* context) {
-    if (package->compatible) {
+    if (package->compatible && !package->modules_failed) {
         return;
     }
     auto* ids = static_cast<IncompatibleAppIds*>(context);
@@ -429,7 +429,7 @@ struct PackageApps {
 
 void collectPackageApps(const AppPackage* package, void* context) {
     auto* packages = static_cast<std::vector<PackageApps>*>(context);
-    PackageApps entry { package->package.id, {}, !package->sdk_compatible };
+    PackageApps entry { package->package.id, {}, !package->sdk_compatible || package->modules_failed };
     for (size_t i = 0; i < package->app_id_count; i++) {
         entry.appIds.emplace_back(package->app_ids[i]);
     }

@@ -46,7 +46,6 @@ constexpr auto* ICONS_DIRECTORY_NAME = "icons";
 // Guards against a list with an absurd page count
 constexpr int CATALOG_MAX_PAGES = 100;
 constexpr size_t WORKER_STACK_SIZE = 8192;
-constexpr TickType_t WORKER_IDLE_TIMEOUT = pdMS_TO_TICKS(5000);
 
 struct Operation {
     uint32_t id;
@@ -805,7 +804,7 @@ int32_t workerMain(void* /*context*/) {
         if (state->queue.empty()) {
             unlock();
             uint32_t flags = 0;
-            const error_t waited = task_event_group_wait(&state->workerEvents, state->queueBit | state->stopBit, false, &flags, WORKER_IDLE_TIMEOUT);
+            const error_t waited = task_event_group_wait(&state->workerEvents, state->queueBit | state->stopBit, false, &flags, pdMS_TO_TICKS(app_hub_get_worker_idle_timeout_ms()));
             if (waited == ERROR_TIMEOUT) {
                 // An operation can be queued between the wait and taking the lock
                 lock();

@@ -11,7 +11,7 @@
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/bluetooth_hid_device.h>
@@ -54,16 +54,15 @@ struct BluetoothService {
     // Guards attaching and detaching the device, which happen on the service thread and on device events
     Mutex attach_mutex {};
     bool thread_active = false;
-    // Set while the service is stopped, so late device events don't attach a device. Guarded by attach_mutex.
-    bool stopped = false;
+    EventSubscription* device_subscription = nullptr;
     // Makes the thread handle the radio state it found already on. Set before the thread starts.
     bool sync_radio_state = false;
     std::atomic<bool> running {false};
     // Set when the radio was turned on through the service. Other apps can use the radio without the service interfering.
     std::atomic<bool> managed {false};
     TaskEventGroup event_group {};
-    BtEventSubscription event_sub {};
-    bool event_subscribed = false;
+    EventSubscription* event_subscription = nullptr;
+    EventSubscription* peer_subscription = nullptr;
     uint32_t stop_bit = 0;
 
     // Guards the fields below
@@ -133,6 +132,14 @@ static void cache_peer(BluetoothService* data, const BtPeerRecord& record) {
     peer.appearance = record.appearance;
     data->scan_results.push_back(peer);
     mutex_unlock(&data->mutex);
+}
+
+/** Caches the peers that scans found since the last call */
+static void read_found_peers(BluetoothService* data) {
+    BtPeerRecord record;
+    while (data->peer_subscription != nullptr && event_poll(data->peer_subscription, nullptr, &record, sizeof(record), nullptr) == ERROR_NONE) {
+        cache_peer(data, record);
+    }
 }
 
 static void clear_scan_results(BluetoothService* data) {
@@ -431,14 +438,12 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
             break;
 
         case BT_EVENT_SCAN_FINISHED:
+            // Auto-connect uses the peers of this scan
+            read_found_peers(data);
             schedule_auto_scan(data, AUTO_SCAN_INTERVAL);
             if (data->managed) {
                 auto_connect_central(data);
             }
-            break;
-
-        case BT_EVENT_PEER_FOUND:
-            cache_peer(data, event.peer);
             break;
 
         case BT_EVENT_PAIR_RESULT:
@@ -451,6 +456,22 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
 
         default:
             break;
+    }
+}
+
+/** Learns about the peers that connected before the service subscribed, e.g. when the host OS manages the radio */
+static void load_connected_peers(BluetoothService* data) {
+    BtAddr peers[RESYNC_PEER_CAPACITY];
+    size_t count = RESYNC_PEER_CAPACITY;
+    if (bluetooth_get_connected_peers(data->device, peers, &count) != ERROR_NONE) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        BtProfileStateData state {};
+        memcpy(state.addr, peers[i], BT_ADDR_LEN);
+        state.profile = BT_PROFILE_CENTRAL;
+        state.state = BT_PROFILE_STATE_CONNECTED;
+        on_profile_state_changed(data, state);
     }
 }
 
@@ -513,6 +534,7 @@ static void resync_connected_peers(BluetoothService* data) {
 
 static int32_t thread_main(void* context) {
     auto* data = static_cast<BluetoothService*>(context);
+    load_connected_peers(data);
     if (data->sync_radio_state) {
         data->sync_radio_state = false;
         BtEvent on_event {};
@@ -527,9 +549,11 @@ static int32_t thread_main(void* context) {
         }
 
         BtEvent event {};
-        while (data->event_subscribed && bluetooth_event_poll(&data->event_sub, &event) == ERROR_NONE) {
+        while (data->event_subscription != nullptr && event_poll(data->event_subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             on_bluetooth_event(data, event);
         }
+        // After the events, as the start of a scan clears the results
+        read_found_peers(data);
 
         if (data->auto_connect_changed.exchange(false) && data->connect_any_pending) {
             connect_saved_central_peers(data);
@@ -632,9 +656,11 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* context) 
 }
 
 static void release_resources(BluetoothService* data) {
-    if (data->event_subscribed) {
-        bluetooth_event_unsubscribe(data->device, &data->event_sub);
-        data->event_subscribed = false;
+    for (auto** subscription : { &data->event_subscription, &data->peer_subscription }) {
+        if (*subscription != nullptr) {
+            event_unsubscribe(*subscription);
+            *subscription = nullptr;
+        }
     }
     task_event_group_destruct(&data->event_group);
     device_put(data->device);
@@ -661,9 +687,8 @@ static error_t attach_device(BluetoothService* data, Device* device) {
         return ERROR_RESOURCE;
     }
 
-    if (bluetooth_event_subscribe(device, &data->event_sub, &data->event_group) == ERROR_NONE) {
-        data->event_subscribed = true;
-    } else {
+    if (event_subscribe_queue(bluetooth_event_channel(), device, &data->event_group, BT_EVENT_QUEUE_CAPACITY, &data->event_subscription) != ERROR_NONE ||
+        event_subscribe_queue(bluetooth_peer_found_event_channel(), device, &data->event_group, BT_EVENT_QUEUE_CAPACITY, &data->peer_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to Bluetooth events");
     }
 
@@ -707,13 +732,14 @@ static void detach_device(BluetoothService* data) {
 }
 
 // A device that is probed starts after the service, and can stop and start again
-static void on_device_event(Device* device, DeviceEvent event, void* context) {
+static void on_device_event(const void*, const void* event_data, size_t, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(event_data);
     if (device_get_type(device) != &BLUETOOTH_TYPE) {
         return;
     }
     mutex_lock(&data->attach_mutex);
-    if ((event == DEVICE_EVENT_STARTED || event == DEVICE_EVENT_STOP_FAILED) && !data->stopped && data->device == nullptr && device_get(device) == ERROR_NONE) {
+    if ((event == DEVICE_EVENT_STARTED || event == DEVICE_EVENT_STOP_FAILED) && data->device == nullptr && device_get(device) == ERROR_NONE) {
         LOG_I(TAG, "Bluetooth device %s started", device->name);
         attach_device(data, device);
     } else if (event == DEVICE_EVENT_STOPPING && data->device == device) {
@@ -724,11 +750,12 @@ static void on_device_event(Device* device, DeviceEvent event, void* context) {
 
 static error_t on_start(ServiceInstance* /*instance*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
-    device_listener_add(on_device_event, data);
+    error_t result = event_subscribe_callback(device_event_channel(), nullptr, on_device_event, data, &data->device_subscription);
+    if (result != ERROR_NONE) {
+        return result;
+    }
 
-    error_t result = ERROR_NONE;
     mutex_lock(&data->attach_mutex);
-    data->stopped = false;
     // The device can have attached through its event already
     Device* device = nullptr;
     if (data->device == nullptr) {
@@ -742,9 +769,10 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
 
     // The service manager doesn't call on_stop() for a failed start
     if (result != ERROR_NONE) {
-        device_listener_remove(on_device_event, data);
+        event_unsubscribe(data->device_subscription);
+        // An event can have attached a device after the failure
         mutex_lock(&data->attach_mutex);
-        data->stopped = true;
+        detach_device(data);
         mutex_unlock(&data->attach_mutex);
     }
     return result;
@@ -752,9 +780,8 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
 
 static void on_stop(ServiceInstance* /*instance*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
-    device_listener_remove(on_device_event, data);
+    event_unsubscribe(data->device_subscription);
     mutex_lock(&data->attach_mutex);
-    data->stopped = true;
     detach_device(data);
     mutex_unlock(&data->attach_mutex);
 }

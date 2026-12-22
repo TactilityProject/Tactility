@@ -131,3 +131,9 @@ msgstr "로컬 빌드"
 
 msgid "Branch {}"
 msgstr "브랜치 {}"
+
+msgid "Failed devices"
+msgstr "실패한 기기"
+
+msgid "Waiting for another device"
+msgstr "다른 기기를 기다리는 중"
