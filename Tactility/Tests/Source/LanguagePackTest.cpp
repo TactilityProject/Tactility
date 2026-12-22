@@ -41,6 +41,13 @@ TEST_CASE("isLanguagePackFor checks the locale and the pack id") {
     CHECK_FALSE(i18n::isLanguagePackFor("locale=nl-NL\n", "nl-NL", 0));
 }
 
+TEST_CASE("The Turkish pack has its configured font") {
+    i18n::LanguagePackInfo info;
+    REQUIRE(i18n::getLanguagePackInfo("tr-TR", info));
+    CHECK_EQ(info.font, "NotoSansTR-Regular.ttf");
+    CHECK_NE(info.packId, 0u);
+}
+
 #ifdef TT_LANGUAGE_PACKS
 TEST_CASE("The firmware knows the font of a pack and its Setup fonts") {
     i18n::LanguagePackInfo info;
@@ -157,6 +164,16 @@ TEST_CASE("Japanese and Korean tags resolve, also without a region") {
     CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::ko_KR));
     CHECK_EQ(settings::toString(settings::Language::ja_JP), "ja-JP");
     CHECK_EQ(settings::toString(settings::Language::ko_KR), "ko-KR");
+}
+
+TEST_CASE("Turkish tags resolve, also without a region") {
+    settings::Language language = settings::Language::en_US;
+    CHECK(settings::fromString("tr-TR", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::tr_TR));
+    language = settings::Language::en_US;
+    CHECK(settings::fromString("tr", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::tr_TR));
+    CHECK_EQ(settings::toString(settings::Language::tr_TR), "tr-TR");
 }
 
 TEST_CASE("Chinese tags resolve to their script") {
