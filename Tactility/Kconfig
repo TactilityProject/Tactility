@@ -21,6 +21,13 @@ menu "Tactility App"
         help
             The name of the directory in Devices/
             See https://docs.tactilityproject.org for formatting guidance.
+    config TT_USB_HOST
+        bool "USB host drivers"
+        depends on SOC_USB_OTG_SUPPORTED
+        default y
+        help
+            Include the USB host drivers. device.py enables it for devices with an espressif,esp32-usbhost
+            node in their devicetree, also when the node is disabled.
     config TT_FONT_DEFAULT_SIZE
         int "Default font size"
         default 14

@@ -9,6 +9,7 @@
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sleep.h>
 #include <tactility/bindings/esp32_spi.h>
+#include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/gpio_hog.h>
 
 #include <bindings/bmi270.h>
@@ -264,6 +265,11 @@
 	sleep0 {
 		compatible = "espressif,esp32-sleep";
 		wakeup-gpios = <&gpio0 7 9>;
+	};
+
+	usbhost0 {
+		compatible = "espressif,esp32-usbhost";
+		status = "disabled";
 	};
 };
 
