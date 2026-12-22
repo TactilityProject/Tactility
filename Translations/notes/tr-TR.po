@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Notes"
+msgstr "Notlar"
+
+msgid "Notes..."
+msgstr "Notlar..."
+
+msgid "Untitled"
+msgstr "Adsız"
+
+msgid "New"
+msgstr "Yeni"
+
+msgid "Save"
+msgstr "Kaydet"
+
+msgid "Save as"
+msgstr "Farklı kaydet"
+
+msgid "Open"
+msgstr "Aç"
