@@ -164,7 +164,6 @@ static void report_raw_mode_change(TdeckKeyboardInternal* internal, KeyboardKeyD
             pressed_key = key;
             data->key = key;
             data->pressed = true;
-            data->alt = alt;
             data->modifiers = (alt ? KEYBOARD_MODIFIER_ALT : 0) | (shift ? KEYBOARD_MODIFIER_SHIFT : 0);
         }
     }

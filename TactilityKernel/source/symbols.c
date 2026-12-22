@@ -33,7 +33,6 @@
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/led_strip.h>
 #include <tactility/drivers/radio.h>
-#include <tactility/drivers/pointer.h>
 #include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/pwm.h>
@@ -41,7 +40,6 @@
 #include <tactility/drivers/root.h>
 #include <tactility/drivers/rtc.h>
 #include <tactility/drivers/sdcard.h>
-#include <tactility/drivers/sleep_controller.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/drivers/vibration.h>
 #include <tactility/drivers/gamepad.h>
@@ -79,7 +77,6 @@
 #include <tactility/driver_event.h>
 #include <tactility/system_event.h>
 #include <tactility/power.h>
-#include <tactility/system_restart.h>
 #include <tactility/system_time.h>
 #include <tactility/utf8.h>
 #include <tactility/wifi_auto_scan.h>
@@ -416,21 +413,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(led_strip_get_length),
     DEFINE_MODULE_SYMBOL(LED_STRIP_TYPE),
     // drivers/paths
-    DEFINE_MODULE_SYMBOL(paths_get_data_root_path),
+    DEFINE_MODULE_SYMBOL(paths_get_root_path),
+    DEFINE_MODULE_SYMBOL(paths_is_root_mounted),
     DEFINE_MODULE_SYMBOL(paths_get_data_path),
     DEFINE_MODULE_SYMBOL(paths_get_temp_path),
-    // drivers/pointer
-    DEFINE_MODULE_SYMBOL(pointer_enter_sleep),
-    DEFINE_MODULE_SYMBOL(pointer_exit_sleep),
-    DEFINE_MODULE_SYMBOL(pointer_read_data),
-    DEFINE_MODULE_SYMBOL(pointer_get_touched_points),
-    DEFINE_MODULE_SYMBOL(pointer_set_swap_xy),
-    DEFINE_MODULE_SYMBOL(pointer_get_swap_xy),
-    DEFINE_MODULE_SYMBOL(pointer_set_mirror_x),
-    DEFINE_MODULE_SYMBOL(pointer_get_mirror_x),
-    DEFINE_MODULE_SYMBOL(pointer_set_mirror_y),
-    DEFINE_MODULE_SYMBOL(pointer_get_mirror_y),
-    DEFINE_MODULE_SYMBOL(POINTER_TYPE),
     // drivers/power_controller
     DEFINE_MODULE_SYMBOL(power_controller_supports),
     DEFINE_MODULE_SYMBOL(power_controller_get_wake_sources),
@@ -447,8 +433,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(power_supply_supports_quick_charge),
     DEFINE_MODULE_SYMBOL(power_supply_is_quick_charge_enabled),
     DEFINE_MODULE_SYMBOL(power_supply_set_quick_charge_enabled),
-    DEFINE_MODULE_SYMBOL(power_supply_supports_power_off),
-    DEFINE_MODULE_SYMBOL(power_supply_power_off),
     DEFINE_MODULE_SYMBOL(POWER_SUPPLY_TYPE),
     // drivers/pwm
     DEFINE_MODULE_SYMBOL(pwm_set_period),
@@ -476,9 +460,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(RTC_TYPE),
     // drivers/sdcard
     DEFINE_MODULE_SYMBOL(SDCARD_TYPE),
-    // drivers/sleep_controller
-    DEFINE_MODULE_SYMBOL(sleep_controller_deep_sleep),
-    DEFINE_MODULE_SYMBOL(SLEEP_CONTROLLER_TYPE),
     // drivers/gamepad
     DEFINE_MODULE_SYMBOL(gamepad_get_info),
     DEFINE_MODULE_SYMBOL(gamepad_get_state),
@@ -571,7 +552,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLUETOOTH_TYPE),
     // drivers/bluetooth_serial
     DEFINE_MODULE_SYMBOL(bluetooth_serial_get),
-    DEFINE_MODULE_SYMBOL_ALIAS("bluetooth_serial_get_device", bluetooth_serial_get), // TODO remove in 2027
     DEFINE_MODULE_SYMBOL(bluetooth_serial_start),
     DEFINE_MODULE_SYMBOL(bluetooth_serial_stop),
     DEFINE_MODULE_SYMBOL(bluetooth_serial_write),
@@ -580,7 +560,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLUETOOTH_SERIAL_TYPE),
     // drivers/bluetooth_midi
     DEFINE_MODULE_SYMBOL(bluetooth_midi_get),
-    DEFINE_MODULE_SYMBOL_ALIAS("bluetooth_midi_get_device", bluetooth_midi_get), // TODO remove in 2027
     DEFINE_MODULE_SYMBOL(bluetooth_midi_start),
     DEFINE_MODULE_SYMBOL(bluetooth_midi_stop),
     DEFINE_MODULE_SYMBOL(bluetooth_midi_send),
@@ -588,7 +567,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLUETOOTH_MIDI_TYPE),
     // drivers/bluetooth_hid_device
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_get),
-    DEFINE_MODULE_SYMBOL_ALIAS("bluetooth_hid_device_get_device", bluetooth_hid_device_get), // TODO remove in 2027
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_start),
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_stop),
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_send_key),
@@ -646,10 +624,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(power_is_supported_with_wake_time),
     DEFINE_MODULE_SYMBOL(power_request),
     DEFINE_MODULE_SYMBOL(power_get_wake_cause),
-    // system_restart
-    DEFINE_MODULE_SYMBOL(system_restart_set_function),
-    DEFINE_MODULE_SYMBOL(system_restart_is_supported),
-    DEFINE_MODULE_SYMBOL(system_restart),
     // system_event
     DEFINE_MODULE_SYMBOL(system_event_callback_add),
     DEFINE_MODULE_SYMBOL(system_event_callback_remove),

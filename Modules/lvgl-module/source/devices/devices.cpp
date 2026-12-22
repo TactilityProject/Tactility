@@ -10,7 +10,6 @@
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/mouse.h>
-#include <tactility/drivers/pointer.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
@@ -36,8 +35,6 @@ constexpr uint16_t DRAW_BUFFER_LINES = UINT16_MAX;
 #else
 constexpr uint16_t DRAW_BUFFER_LINES = 0;
 #endif
-
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 constexpr auto* TAG = "lvgl";
 
@@ -180,7 +177,7 @@ static void lvgl_bind_input_device(struct Device* device, lv_display_t* display)
         if (lvgl_mouse_add(device, display, &indev) != ERROR_NONE) {
             LOG_E(TAG, "Failed to bind %s to LVGL", device->name);
         }
-    } else if (type == &POINTER_TYPE || type == &TOUCH_TYPE) {
+    } else if (type == &TOUCH_TYPE) {
         if (device_get_driver(device)->api == NULL) {
             return;
         }
@@ -203,7 +200,7 @@ static void lvgl_unbind_input_device(struct Device* device) {
         lvgl_keyboard_remove(indev);
     } else if (type == &MOUSE_TYPE) {
         lvgl_mouse_remove(indev);
-    } else if (type == &POINTER_TYPE || type == &TOUCH_TYPE) {
+    } else if (type == &TOUCH_TYPE) {
         lvgl_pointer_remove(indev);
     }
 }
@@ -213,7 +210,7 @@ static void lvgl_unbind_input_device(struct Device* device) {
 static void lvgl_on_device_event(const void*, const void* data, size_t, void*) {
     const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     const struct DeviceType* type = device_get_type(device);
-    if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &POINTER_TYPE && type != &TOUCH_TYPE) {
+    if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &TOUCH_TYPE) {
         return;
     }
     if (event != DEVICE_EVENT_STARTED && event != DEVICE_EVENT_STOPPING && event != DEVICE_EVENT_STOP_FAILED) {
@@ -408,7 +405,6 @@ void lvgl_devices_attach() {
     }
 
     struct LvglDeviceList pointer_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_COMBINED_INPUT };
-    device_for_each_of_type(&POINTER_TYPE, &pointer_devices, lvgl_device_list_collect);
     device_for_each_of_type(&TOUCH_TYPE, &pointer_devices, lvgl_device_list_collect);
     for (size_t i = 0; i < pointer_devices.count; i++) {
         struct Device* kernel_pointer_device = pointer_devices.devices[i];
@@ -478,7 +474,7 @@ void lvgl_devices_detach() {
                 LvglDeviceContext* context = static_cast<LvglDeviceContext*>(driver_data);
                 if (context->device != nullptr) {
                     const DeviceType* device_type = device_get_type(context->device);
-                    if (device_type == &POINTER_TYPE || device_type == &TOUCH_TYPE) {
+                    if (device_type == &TOUCH_TYPE) {
                         lvgl_pointer_remove(indev);
                         handled = true;
                     } else if (device_type == &MOUSE_TYPE) {

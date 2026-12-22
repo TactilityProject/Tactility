@@ -309,8 +309,6 @@ void handle_event(EvdevState& evdev, InputDevice& device, const input_event& eve
             KeyboardKeyData data = {};
             data.pressed = pressed;
             data.modifiers = evdev.modifiers;
-            data.ctrl = (evdev.modifiers & KEYBOARD_MODIFIER_CTRL) != 0;
-            data.alt = (evdev.modifiers & KEYBOARD_MODIFIER_ALT) != 0;
             if (pressed) {
                 data.key = to_key(event.code, (evdev.modifiers & KEYBOARD_MODIFIER_SHIFT) != 0);
                 device.pressed_keys[event.code] = data.key;

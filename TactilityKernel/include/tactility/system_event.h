@@ -27,8 +27,6 @@ enum SystemEventType {
     KERNEL_EVENT_SERVICE_STARTED, // ServiceStartedEvent
     KERNEL_EVENT_SERVICE_STOPPED, // ServiceStoppedEvent
     KERNEL_EVENT_TIME_CHANGED, // No data - fired whenever system time is set (NTP sync, RTC restore, manual change)
-    /** @deprecated Use KERNEL_EVENT_POWER_PREPARE with POWER_ACTION_DEEP_SLEEP */
-    KERNEL_EVENT_DEEP_SLEEP_PREPARE __attribute__((deprecated("Use KERNEL_EVENT_POWER_PREPARE"))), // No data - fired synchronously right before the system enters deep sleep
     KERNEL_EVENT_LOCATION_TIME, // struct LocationTimeEvent
     KERNEL_EVENT_POWER_PREPARE, // struct PowerEvent - fired synchronously right before a power action
     KERNEL_EVENT_POWER_RESUMED, // struct PowerEvent - fired after the system woke up from SUSPEND or LIGHT_SLEEP, and after a power action failed

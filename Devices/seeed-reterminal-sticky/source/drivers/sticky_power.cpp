@@ -163,8 +163,6 @@ error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 bool ps_supports_quick_charge(Device*) { return false; }
 bool ps_is_quick_charge_enabled(Device*) { return false; }
 error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-bool ps_supports_power_off(Device*) { return false; }
-error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 constexpr PowerSupplyApi STICKY_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -175,8 +173,6 @@ constexpr PowerSupplyApi STICKY_POWER_SUPPLY_API = {
     .supports_quick_charge = ps_supports_quick_charge,
     .is_quick_charge_enabled = ps_is_quick_charge_enabled,
     .set_quick_charge_enabled = ps_set_quick_charge_enabled,
-    .supports_power_off = ps_supports_power_off,
-    .power_off = ps_power_off,
 };
 
 // endregion

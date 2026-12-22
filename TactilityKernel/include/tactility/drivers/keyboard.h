@@ -54,7 +54,7 @@ struct KeyboardKeyData {
      * For a key that produces a character, this is that character's codepoint (e.g. 'a', ' '). For
      * a key with no character representation, or one of the handful of C0 control keys every
      * driver needs, this is one of the CodePoint enum values above - never an LVGL LV_KEY_*
-     * constant directly. See ctrl's doc comment below for the CodePoint values that numerically
+     * constant directly. See the doc comment of `modifiers` below for the CodePoint values that numerically
      * collide with real C0 control codes.
      */
     uint32_t key;
@@ -65,16 +65,6 @@ struct KeyboardKeyData {
      * immediately to drain it. False if this was the last pending event.
      */
     bool continue_reading;
-    /**
-     * @brief True if Ctrl was held when this key was pressed.
-     * @deprecated Use `modifiers` with KEYBOARD_MODIFIER_CTRL.
-     */
-    bool ctrl;
-    /**
-     * @brief True if Alt was held when this key was pressed.
-     * @deprecated Use `modifiers` with KEYBOARD_MODIFIER_ALT.
-     */
-    bool alt;
     /**
      * @brief Bitset of KEYBOARD_MODIFIER_* values that were held when this key was pressed.
      *
@@ -238,7 +228,7 @@ static inline uint8_t keyboard_modifiers_from_hid(uint8_t hid_modifier) {
  * host) so they produce identical key events. A key that produces an ordinary character yields
  * that character's codepoint, shifted/caps-locked as appropriate; keys with no character of
  * their own yield their CodePoint enum value. Ctrl/Alt do not suppress the key - callers that
- * need the chord report the modifiers alongside (see KeyboardKeyData::ctrl).
+ * need the chord report the modifiers alongside (see KeyboardKeyData::modifiers).
  *
  * @param[in] hid_modifier boot report byte 0 (KeyboardHidModifier bits)
  * @param[in] hid_keycode usage code, e.g. 0x04 for 'a'

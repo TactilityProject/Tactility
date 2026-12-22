@@ -152,8 +152,8 @@ uint32_t keyboard_key_from_hid_usage(uint8_t hid_modifier, uint8_t hid_keycode,
     }
 
     // Ctrl and Alt do not suppress the key: the modifiers are reported alongside it in
-    // KeyboardKeyData (ctrl/alt), so the plain character still comes through and a consumer
-    // that wants a control code derives it. See KeyboardKeyData::ctrl's doc comment.
+    // KeyboardKeyData (modifiers), so the plain character still comes through and a consumer
+    // that wants a control code derives it. See KeyboardKeyData::modifiers' doc comment.
     if (hid_keycode < (sizeof(hid_keycode_to_ascii) / sizeof(hid_keycode_to_ascii[0]))) {
         bool is_letter = (hid_keycode >= 0x04 && hid_keycode <= 0x1D);
         bool effective_shift = is_letter ? (shift ^ caps_lock) : shift;
@@ -184,8 +184,6 @@ error_t keyboard_read_key(Device* device, KeyboardKeyData* data) {
     }
 
     // Defaulted here, not per-driver: only drivers whose hardware reports them set them.
-    data->ctrl = false;
-    data->alt = false;
     data->modifiers = 0;
     data->hid_keycode = 0;
     data->hid_modifier = 0;

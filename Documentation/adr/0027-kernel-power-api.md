@@ -38,27 +38,20 @@ Controllers report what can end a sleep with the optional `get_wake_sources` fun
 `power_request()`:
 
 1. Returns `ERROR_NOT_SUPPORTED` without emitting events when nothing can perform the action.
-2. Emits `KERNEL_EVENT_POWER_PREPARE` with the action, synchronously. For DEEP_SLEEP it also emits the deprecated `KERNEL_EVENT_DEEP_SLEEP_PREPARE`. When a prepare event can't be delivered, it cancels the action, emits `KERNEL_EVENT_POWER_RESUMED` and returns the error, as drivers that didn't get to prepare must not lose power.
-3. Tries the ready controllers that support the action, until one succeeds. When they all fail, it tries the deprecated mechanisms (see below).
+2. Emits `KERNEL_EVENT_POWER_PREPARE` with the action, synchronously. When the event can't be delivered, it cancels the action, emits `KERNEL_EVENT_POWER_RESUMED` and returns the error, as drivers that didn't get to prepare must not lose power.
+3. Tries the ready controllers that support the action, until one succeeds.
 4. Emits `KERNEL_EVENT_POWER_RESUMED` after a SUSPEND or LIGHT_SLEEP returns, and after the action failed, so drivers that prepared can restore their state. Its `PowerEvent` holds the wake cause, or `POWER_WAKE_CAUSE_NONE` when the action failed. SUSPEND and LIGHT_SLEEP block the caller until the system woke up.
 5. Runs one action at a time and returns `ERROR_RESOURCE_BUSY` while another one is in progress.
 
 Standby stays in Tactility, as it needs LVGL and the input devices.
 
-The old APIs keep working and are marked deprecated with `__attribute__((deprecated))`, which C and C++ both support:
-
-- `system_restart.h`, `sleep_controller_deep_sleep()`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE`, and the power off functions of the power supply API.
-- `power_request()` falls back to them when no power controller performed the action:
-  - power supplies for POWER_OFF, until one succeeds
-  - sleep controllers for DEEP_SLEEP, but not with a wake time, as they can't wake on a timer
-  - the function of `system_restart_set_function()` for RESTART
+Since 0.11.0 the old APIs are removed: `system_restart.h`, `sleep_controller.h`, `KERNEL_EVENT_DEEP_SLEEP_PREPARE`, and the power off functions of the power supply API. `power_request()` only uses power controllers.
 
 ## Consequences
 
 - Apps and services use one API for every power action, and can check support per action.
 - Drivers get the prepare event for every action and filter on the ones they care about. A driver that changes state on `KERNEL_EVENT_POWER_PREPARE` restores it on `KERNEL_EVENT_POWER_RESUMED`.
-- A driver that moves power off to a power controller returns false from its power supply's `supports_power_off()`, so the fallback doesn't try the same hardware again when the controller fails.
-- Out-of-tree drivers and apps keep building, with deprecation warnings. The deprecated APIs can be removed with the next breaking SDK change.
+- Out-of-tree drivers and apps that use the old APIs must be ported, see `MIGRATION.md`.
 - Apps that sleep on a timer check `power_is_supported_with_wake_time()`. Without wake pins, a board offers no sleep in the power menu, as it requests a sleep without a wake time.
 - `PowerControllerApi` got `get_wake_sources` and `get_wake_cause` after it shipped in 0.9.0-beta.1, within the same SDK version. A controller built against the 0.9.0-beta.1 headers must be rebuilt. No such controllers exist outside this repository.
 - Follow-up: a timeout for standby.

@@ -165,8 +165,6 @@ void push_key(GenericHid& context, uint32_t key, bool pressed, uint16_t usage, u
     data.key = key;
     data.pressed = pressed;
     data.modifiers = keyboard_modifiers_from_hid(modifier);
-    data.ctrl = (data.modifiers & KEYBOARD_MODIFIER_CTRL) != 0;
-    data.alt = (data.modifiers & KEYBOARD_MODIFIER_ALT) != 0;
     data.hid_keycode = static_cast<uint8_t>(usage);
     data.hid_modifier = modifier;
 
