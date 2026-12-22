@@ -549,10 +549,11 @@ TEST_CASE("a notification for a device that is starting is handled by a later po
 }
 
 static std::atomic<int> failing_driver_start_called { 0 };
+static std::atomic<error_t> failing_driver_error { ERROR_IO };
 
 static error_t failing_driver_start(Device*) {
     failing_driver_start_called++;
-    return ERROR_RESOURCE;
+    return failing_driver_error;
 }
 
 static Driver failing_driver = {
@@ -572,36 +573,42 @@ TEST_CASE("a device without probe() that fails to start isn't ready and is only 
         .config = nullptr,
         .parent = nullptr,
     };
-    failing_driver_start_called = 0;
-    CHECK_EQ(driver_construct_add(&failing_driver), ERROR_NONE);
-    CHECK_EQ(device_construct_add(&device, "hotplug_test,failing"), ERROR_NONE);
-    int calls;
-    {
-        const NoTimerPolls no_timer_polls;
-        device_hotplug_register(&device);
-        CHECK_NE(device_hotplug_poll_once(), ERROR_NONE);
-        CHECK_FALSE(device_is_ready(&device));
-        CHECK_EQ(device_get_start_error(&device), ERROR_RESOURCE);
-        calls = failing_driver_start_called;
-        CHECK_EQ(calls, 1);
-        CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
-    }
-    // Covers the polls of the timer too
-    delay_millis(1100);
-    CHECK_EQ(failing_driver_start_called.load(), calls);
+    // The kernel returns some of these itself when another task starts the device
+    for (const error_t driver_error : { ERROR_IO, ERROR_INVALID_STATE, ERROR_RESOURCE_BUSY }) {
+        CAPTURE(driver_error);
+        failing_driver_error = driver_error;
+        failing_driver_start_called = 0;
+        CHECK_EQ(driver_construct_add(&failing_driver), ERROR_NONE);
+        CHECK_EQ(device_construct_add(&device, "hotplug_test,failing"), ERROR_NONE);
+        int calls;
+        {
+            const NoTimerPolls no_timer_polls;
+            device_hotplug_register(&device);
+            CHECK_EQ(device_hotplug_poll_once(), driver_error);
+            CHECK_FALSE(device_is_ready(&device));
+            CHECK_EQ(device_get_start_error(&device), driver_error);
+            calls = failing_driver_start_called;
+            CHECK_EQ(calls, 1);
+            CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+        }
+        // Covers the polls of the timer too
+        delay_millis(1100);
+        CHECK_EQ(failing_driver_start_called.load(), calls);
 
-    {
-        const NoTimerPolls no_timer_polls;
+        {
+            const NoTimerPolls no_timer_polls;
+            device_hotplug_unregister(&device);
+            device_hotplug_register(&device);
+            CHECK_EQ(device_hotplug_poll_once(), driver_error);
+            CHECK_EQ(failing_driver_start_called.load(), calls + 1);
+        }
+
         device_hotplug_unregister(&device);
-        device_hotplug_register(&device);
-        CHECK_NE(device_hotplug_poll_once(), ERROR_NONE);
-        CHECK_EQ(failing_driver_start_called.load(), calls + 1);
+        CHECK_EQ(device_remove(&device), ERROR_NONE);
+        CHECK_EQ(device_destruct(&device), ERROR_NONE);
+        CHECK_EQ(driver_remove_destruct(&failing_driver), ERROR_NONE);
     }
-
-    device_hotplug_unregister(&device);
-    CHECK_EQ(device_remove(&device), ERROR_NONE);
-    CHECK_EQ(device_destruct(&device), ERROR_NONE);
-    CHECK_EQ(driver_remove_destruct(&failing_driver), ERROR_NONE);
+    failing_driver_error = ERROR_IO;
 }
 
 /** Starts when the device named by its config is ready, or right away without a config */
@@ -721,7 +728,7 @@ TEST_CASE("device_hotplug_poll_once returns the error of a failed start when ano
         device_hotplug_register(&failing);
         device_hotplug_register(&devices.a);
         device_hotplug_register(&devices.b);
-        CHECK_EQ(device_hotplug_poll_once(), ERROR_RESOURCE);
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_IO);
         CHECK(device_is_ready(&devices.a));
     }
     {
@@ -730,7 +737,7 @@ TEST_CASE("device_hotplug_poll_once returns the error of a failed start when ano
         device_hotplug_unregister(&failing);
         device_hotplug_register(&failing);
         device_hotplug_register(&devices.a);
-        CHECK_EQ(device_hotplug_poll_once(), ERROR_RESOURCE);
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_IO);
         CHECK_EQ(device_get_start_error(&devices.a), ERROR_PROBE_DEFER);
     }
     device_hotplug_unregister(&failing);
@@ -766,7 +773,7 @@ TEST_CASE("the start error of a device tells that its hardware disappeared") {
     for (int i = 0; i < DEVICE_HOTPLUG_DEBOUNCE_COUNT; i++) {
         device_hotplug_poll_once();
     }
-    CHECK_EQ(device_get_start_error(&device), ERROR_RESOURCE);
+    CHECK_EQ(device_get_start_error(&device), ERROR_IO);
 
     failing_probe_present = false;
     device_hotplug_poll_once();

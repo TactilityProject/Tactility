@@ -39,6 +39,10 @@ const char* error_to_string(error_t error) {
             return "not empty";
         case ERROR_PROBE_DEFER:
             return "waiting for another device";
+        case ERROR_IO:
+            return "I/O error";
+        case ERROR_CANCELLED:
+            return "cancelled";
         default:
             return "unknown";
     }
