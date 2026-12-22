@@ -1,7 +1,7 @@
 #include "doctest.h"
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 
 // The table of the device lifecycle in device.h
@@ -37,7 +37,8 @@ int stop(Device* device) {
     return ERROR_NONE;
 }
 
-void on_event(Device* device, DeviceEvent event, void*) {
+void on_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (device == g_device && event == DEVICE_EVENT_REMOVED) {
         CHECK_EQ(device_add(device), ERROR_INVALID_STATE);
         CHECK_EQ(device_start(device), ERROR_INVALID_STATE);
@@ -57,7 +58,8 @@ Driver state_driver = {
 
 TEST_CASE("device calls return what the lifecycle table says in every state") {
     REQUIRE_EQ(driver_construct_add(&state_driver), ERROR_NONE);
-    device_listener_add(on_event, nullptr);
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(device_event_channel(), nullptr, on_event, nullptr, &subscription), ERROR_NONE);
     Device device = { .name = "device_state" };
     g_device = &device;
     g_checked_starting = g_checked_stopping = g_checked_removing = false;
@@ -99,6 +101,6 @@ TEST_CASE("device calls return what the lifecycle table says in every state") {
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
 
     g_device = nullptr;
-    device_listener_remove(on_event, nullptr);
+    event_unsubscribe(subscription);
     CHECK_EQ(driver_remove_destruct(&state_driver), ERROR_NONE);
 }

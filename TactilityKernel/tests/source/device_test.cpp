@@ -6,7 +6,7 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 
 TEST_CASE("device_construct and device_destruct should set and unset the constructed state") {
     Device device = { 0 };
@@ -202,14 +202,15 @@ TEST_CASE("device_remove should clear the state 'added'") {
 
 static std::vector<Device*> removed_devices;
 
-static void removed_listener(Device* device, DeviceEvent event, void*) {
+static void on_removed(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event == DEVICE_EVENT_REMOVED) {
         CHECK_FALSE(device_is_added(device));
         removed_devices.push_back(device);
     }
 }
 
-TEST_CASE("device_remove should notify the listeners with DEVICE_EVENT_REMOVED") {
+TEST_CASE("device_remove should emit DEVICE_EVENT_REMOVED") {
     Device device = {
         .name = "device",
         .config = nullptr,
@@ -219,7 +220,8 @@ TEST_CASE("device_remove should notify the listeners with DEVICE_EVENT_REMOVED")
     removed_devices.clear();
 
     CHECK_EQ(device_construct(&device), ERROR_NONE);
-    device_listener_add(removed_listener, nullptr);
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(device_event_channel(), nullptr, on_removed, nullptr, &subscription), ERROR_NONE);
 
     CHECK_EQ(device_add(&device), ERROR_NONE);
     CHECK(removed_devices.empty());
@@ -229,7 +231,28 @@ TEST_CASE("device_remove should notify the listeners with DEVICE_EVENT_REMOVED")
     CHECK_NE(device_remove(&device), ERROR_NONE);
     CHECK_EQ(removed_devices.size(), 1);
 
-    device_listener_remove(removed_listener, nullptr);
+    event_unsubscribe(subscription);
+    CHECK_EQ(device_destruct(&device), ERROR_NONE);
+}
+
+TEST_CASE("device_event_channel should filter the events of one device") {
+    Device device = { .name = "device" };
+    Device other = { .name = "other" };
+    CHECK_EQ(device_construct(&device), ERROR_NONE);
+    CHECK_EQ(device_construct(&other), ERROR_NONE);
+    removed_devices.clear();
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(device_event_channel(), &device, on_removed, nullptr, &subscription), ERROR_NONE);
+
+    for (Device* added : { &other, &device }) {
+        CHECK_EQ(device_add(added), ERROR_NONE);
+        CHECK_EQ(device_remove(added), ERROR_NONE);
+    }
+    REQUIRE_EQ(removed_devices.size(), 1);
+    CHECK_EQ(removed_devices[0], &device);
+
+    event_unsubscribe(subscription);
+    CHECK_EQ(device_destruct(&other), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
 }
 
@@ -268,17 +291,18 @@ TEST_CASE("device_is_ready should return true only when it is started") {
 
 struct StoppingObservation {
     Device* device = nullptr;
-    bool listenerCalled = false;
-    bool stoppingInListener = false;
+    bool callbackCalled = false;
+    bool stoppingInCallback = false;
     bool stoppingInDriver = false;
 };
 
 static StoppingObservation stopping_observation;
 
-static void stopping_listener(Device* device, DeviceEvent event, void*) {
+static void on_stopping(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (device == stopping_observation.device && event == DEVICE_EVENT_STOPPING) {
-        stopping_observation.listenerCalled = true;
-        stopping_observation.stoppingInListener = device_is_stopping(device);
+        stopping_observation.callbackCalled = true;
+        stopping_observation.stoppingInCallback = device_is_stopping(device);
     }
 }
 
@@ -287,7 +311,7 @@ static error_t stopping_driver_stop(Device* device) {
     return ERROR_NONE;
 }
 
-TEST_CASE("device_is_stopping should be true for the stopping listeners and the driver's stop") {
+TEST_CASE("device_is_stopping should be true for the subscribers and the driver's stop") {
     const char* compatible[] = { "test_compatible", nullptr };
     Driver driver = {
         .name = "test_driver",
@@ -307,18 +331,19 @@ TEST_CASE("device_is_stopping should be true for the stopping listeners and the 
     CHECK_EQ(device_construct(&device), ERROR_NONE);
     device_set_driver(&device, &driver);
     CHECK_EQ(device_add(&device), ERROR_NONE);
-    device_listener_add(stopping_listener, nullptr);
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(device_event_channel(), nullptr, on_stopping, nullptr, &subscription), ERROR_NONE);
 
     CHECK_EQ(device_is_stopping(&device), false);
     CHECK_EQ(device_start(&device), ERROR_NONE);
     CHECK_EQ(device_is_stopping(&device), false);
     CHECK_EQ(device_stop(&device), ERROR_NONE);
     CHECK_EQ(device_is_stopping(&device), false);
-    CHECK(stopping_observation.listenerCalled);
-    CHECK(stopping_observation.stoppingInListener);
+    CHECK(stopping_observation.callbackCalled);
+    CHECK(stopping_observation.stoppingInCallback);
     CHECK(stopping_observation.stoppingInDriver);
 
-    device_listener_remove(stopping_listener, nullptr);
+    event_unsubscribe(subscription);
     CHECK_EQ(device_remove(&device), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&driver), ERROR_NONE);
@@ -345,7 +370,8 @@ TEST_CASE("device_stop should not start stopping while another task holds the de
     device_set_driver(&device, &driver);
     CHECK_EQ(device_add(&device), ERROR_NONE);
     CHECK_EQ(device_start(&device), ERROR_NONE);
-    device_listener_add(stopping_listener, nullptr);
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(device_event_channel(), nullptr, on_stopping, nullptr, &subscription), ERROR_NONE);
 
     // Like a driver call that checks the state and registers a subscriber under the device lock
     device_lock(&device);
@@ -362,15 +388,15 @@ TEST_CASE("device_stop should not start stopping while another task holds the de
     CHECK_EQ(thread_start(thread), ERROR_NONE);
     delay_millis(50);
     CHECK_EQ(device_is_stopping(&device), false);
-    CHECK_FALSE(stopping_observation.listenerCalled);
+    CHECK_FALSE(stopping_observation.callbackCalled);
     device_unlock(&device);
 
     CHECK_EQ(thread_join(thread, pdMS_TO_TICKS(2000), 1), ERROR_NONE);
     thread_free(thread);
-    CHECK(stopping_observation.listenerCalled);
+    CHECK(stopping_observation.callbackCalled);
     CHECK_EQ(device_is_ready(&device), false);
 
-    device_listener_remove(stopping_listener, nullptr);
+    event_unsubscribe(subscription);
     CHECK_EQ(device_remove(&device), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&driver), ERROR_NONE);

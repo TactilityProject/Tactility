@@ -15,7 +15,7 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
-#include <tactility/driver_listener.h>
+#include <tactility/driver_event.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
@@ -157,6 +157,7 @@ struct BluezCtx {
     std::atomic<bool> dirty { true };
     // Set when a driver for peers was added, so the peers without one are tried again
     std::atomic<bool> peer_drivers_added { false };
+    EventSubscription* driver_subscription = nullptr;
 
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
@@ -904,19 +905,6 @@ void wake_worker(BluezCtx* ctx) {
     }
 }
 
-// The device whose worker is woken when a driver for peers is added
-struct DriverWatch {
-    Mutex mutex = {};
-    BluezCtx* ctx = nullptr;
-
-    DriverWatch() { mutex_construct(&mutex); }
-};
-
-DriverWatch& driver_watch() {
-    static DriverWatch instance;
-    return instance;
-}
-
 bool is_peer_driver(const Driver* driver) {
     const size_t prefix_length = strlen(BLE_PEER_COMPATIBLE_SERVICE_PREFIX);
     for (const char** compatible = driver->compatible; compatible != nullptr && *compatible != nullptr; compatible++) {
@@ -928,42 +916,12 @@ bool is_peer_driver(const Driver* driver) {
 }
 
 // Runs on the task that added the driver, so the worker does the work
-void on_driver_event(Driver* driver, DriverEvent event, void*) {
-    if (event != DRIVER_EVENT_ADDED || !is_peer_driver(driver)) {
-        return;
-    }
-    DriverWatch& watch = driver_watch();
-    mutex_lock(&watch.mutex);
-    if (watch.ctx != nullptr) {
-        watch.ctx->peer_drivers_added.store(true);
-        wake_worker(watch.ctx);
-    }
-    mutex_unlock(&watch.mutex);
-}
-
-void watch_drivers(BluezCtx* ctx) {
-    DriverWatch& watch = driver_watch();
-    mutex_lock(&watch.mutex);
-    const bool first = watch.ctx == nullptr;
-    if (first) {
-        watch.ctx = ctx;
-    }
-    mutex_unlock(&watch.mutex);
-    if (first) {
-        driver_listener_add(on_driver_event, nullptr);
-    }
-}
-
-void unwatch_drivers(BluezCtx* ctx) {
-    DriverWatch& watch = driver_watch();
-    mutex_lock(&watch.mutex);
-    const bool watching = watch.ctx == ctx;
-    if (watching) {
-        watch.ctx = nullptr;
-    }
-    mutex_unlock(&watch.mutex);
-    if (watching) {
-        driver_listener_remove(on_driver_event, nullptr);
+void on_driver_event(const void*, const void* data, size_t, void* context) {
+    auto* ctx = static_cast<BluezCtx*>(context);
+    const auto& [driver, event] = *static_cast<const DriverEventInfo*>(data);
+    if (event == DRIVER_EVENT_ADDED && is_peer_driver(driver)) {
+        ctx->peer_drivers_added.store(true);
+        wake_worker(ctx);
     }
 }
 
@@ -1568,7 +1526,9 @@ error_t start_device(Device* device) {
         destroy_ctx(ctx);
         return ERROR_RESOURCE;
     }
-    watch_drivers(ctx);
+    if (event_subscribe_callback(driver_event_channel(), nullptr, on_driver_event, ctx, &ctx->driver_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to driver events");
+    }
     return ERROR_NONE;
 }
 
@@ -1578,7 +1538,9 @@ error_t stop_device(Device* device) {
     if (ctx == nullptr) return ERROR_NONE;
 
     // Before the wake fd closes
-    unwatch_drivers(ctx);
+    if (ctx->driver_subscription != nullptr) {
+        event_unsubscribe(ctx->driver_subscription);
+    }
     ctx->running = false;
     wake_worker(ctx);
     thread_join(ctx->thread, portMAX_DELAY, millis_to_ticks(10));

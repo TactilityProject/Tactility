@@ -6,7 +6,7 @@
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/esp32_spi.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/log.h>
@@ -175,9 +175,8 @@ static bool create_display(Device* spi1, bool is_ssd16xx) {
 }
 
 // Fires for every device's start/stop in the system.
-static void on_spi1_started(Device* device, DeviceEvent event, void* context) {
-    (void)context;
-
+static void on_spi1_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (did_probe || event != DEVICE_EVENT_STARTED || strcmp(device->name, "spi1") != 0) {
         return;
     }
@@ -188,12 +187,18 @@ static void on_spi1_started(Device* device, DeviceEvent event, void* context) {
     create_display(device, is_ssd16xx);
 }
 
-void cl32_v4_display_detect_start() {
-    device_listener_add(on_spi1_started, nullptr);
+static EventSubscription* device_subscription = nullptr;
+
+error_t cl32_v4_display_detect_start() {
+    return event_subscribe_callback(device_event_channel(), nullptr, on_spi1_started, nullptr, &device_subscription);
 }
 
 void cl32_v4_display_detect_stop() {
-    device_listener_remove(on_spi1_started, nullptr);
+    // The module stops again when a teardown failed
+    if (device_subscription != nullptr) {
+        event_unsubscribe(device_subscription);
+        device_subscription = nullptr;
+    }
 }
 
 error_t cl32_v4_display_teardown() {

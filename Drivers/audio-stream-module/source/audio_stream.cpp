@@ -2,7 +2,7 @@
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/log.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_stream.h>
@@ -178,9 +178,9 @@ struct AudioStreamData {
     Device* output_deferred_close_codec = nullptr;
 
     // The audio-stream device this state belongs to; used by on_codec_device_event (which
-    // only receives the state as context) for notify_change(). Nulled during stop_device so
-    // a late listener invocation becomes a no-op.
+    // only receives the state as context) for notify_change().
     Device* self = nullptr;
+    EventSubscription* device_subscription = nullptr;
 
     AudioStreamChangeCallback change_callback = nullptr;
     void* change_callback_user_data = nullptr;
@@ -550,11 +550,9 @@ void invalidate_detached_handles(AudioStreamData* data, Device* codec) {
     }
 }
 
-void on_codec_device_event(Device* dev, DeviceEvent event, void* context) {
+void on_codec_device_event(const void*, const void* event_data, size_t, void* context) {
     auto* data = static_cast<AudioStreamData*>(context);
-    if (data == nullptr || data->self == nullptr) {
-        return;
-    }
+    const auto& [dev, event] = *static_cast<const DeviceEventInfo*>(event_data);
     if (device_get_type(dev) != &AUDIO_CODEC_TYPE) {
         return;
     }
@@ -1240,8 +1238,13 @@ error_t start_device(Device* device) {
     }
     data->self = device;
     device_set_driver_data(device, data);
-    device_listener_add(on_codec_device_event, data);
-    return ERROR_NONE;
+    const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_codec_device_event, data, &data->device_subscription);
+    if (error != ERROR_NONE) {
+        device_set_driver_data(device, nullptr);
+        vSemaphoreDelete(data->mutex);
+        delete data;
+    }
+    return error;
 }
 
 error_t stop_device(Device* device) {
@@ -1251,8 +1254,7 @@ error_t stop_device(Device* device) {
     }
 
     // Stop reacting to codec device events before tearing anything down.
-    data->self = nullptr;
-    device_listener_remove(on_codec_device_event, data);
+    event_unsubscribe(data->device_subscription);
 
     if (data->open_input != nullptr) {
         close_stream(data->open_input);

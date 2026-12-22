@@ -75,6 +75,8 @@
 #include <tactility/properties_file.h>
 #include <tactility/radio_settings.h>
 #include <tactility/safe_mode.h>
+#include <tactility/device_event.h>
+#include <tactility/driver_event.h>
 #include <tactility/system_event.h>
 #include <tactility/power.h>
 #include <tactility/system_restart.h>
@@ -644,6 +646,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(system_event_callback_remove),
     DEFINE_MODULE_SYMBOL(system_event_emit),
     DEFINE_MODULE_SYMBOL(system_event_channel),
+    DEFINE_MODULE_SYMBOL(device_event_channel),
+    DEFINE_MODULE_SYMBOL(driver_event_channel),
     DEFINE_MODULE_SYMBOL(event_subscribe_callback),
     DEFINE_MODULE_SYMBOL(event_subscribe_queue),
     DEFINE_MODULE_SYMBOL(event_subscription_get_bit),

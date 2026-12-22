@@ -7,7 +7,7 @@
 #include <tactility/device.h>
 #include <tactility/device_internal.h>
 #include <tactility/driver.h>
-#include <tactility/driver_listener.h>
+#include <tactility/driver_event.h>
 #include <tactility/log.h>
 
 #include <atomic>
@@ -51,7 +51,8 @@ struct ReportGate {
 };
 
 static ReportGate report_gate;
-static std::atomic<bool> driver_listener_added { false };
+static std::atomic<bool> subscribed_to_drivers { false };
+static EventSubscription* driver_subscription = nullptr;
 
 static const HidDeviceConfig* get_config(Device* device) {
     return static_cast<const HidDeviceConfig*>(device->config);
@@ -132,7 +133,8 @@ bool hid_is_replacing_driver(const Device* device) {
     return replacing;
 }
 
-static void on_driver_event(Driver* driver, DriverEvent event, void*) {
+static void on_driver_event(const void*, const void* data, size_t, void*) {
+    const auto& [driver, event] = *static_cast<const DriverEventInfo*>(data);
     if (event != DRIVER_EVENT_ADDED || driver->device_type != &HID_DEVICE_TYPE || is_generic(driver)) {
         return;
     }
@@ -151,8 +153,9 @@ static void on_driver_event(Driver* driver, DriverEvent event, void*) {
 
 error_t hid_device_add_start(Device* device) {
     // Devices on the generic driver move to a more specific driver that is added later
-    if (!driver_listener_added.exchange(true)) {
-        driver_listener_add(on_driver_event, nullptr);
+    if (!subscribed_to_drivers.exchange(true) && event_subscribe_callback(driver_event_channel(), nullptr, on_driver_event, nullptr, &driver_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to driver events");
+        subscribed_to_drivers.store(false);
     }
     Driver* driver = find_driver(get_config(device)->info);
     if (driver == nullptr) {

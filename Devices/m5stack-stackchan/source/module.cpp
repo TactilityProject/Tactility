@@ -2,7 +2,7 @@
 
 #include <tactility/check.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/module.h>
 
 #include <cstring>
@@ -33,8 +33,8 @@ static void run_led_boot_pattern(Device* py32) {
     py32_led_disable(py32);
 }
 
-static void on_device_event(Device* device, DeviceEvent event, void* context) {
-    (void)context;
+static void on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED) {
         return;
     }
@@ -43,13 +43,15 @@ static void on_device_event(Device* device, DeviceEvent event, void* context) {
     }
 }
 
+static EventSubscription* device_subscription = nullptr;
+
 static error_t start() {
-    device_listener_add(on_device_event, nullptr);
-    return ERROR_NONE;
+    return event_subscribe_callback(device_event_channel(), nullptr, on_device_event, nullptr, &device_subscription);
 }
 
 static error_t stop() {
-    device_listener_remove(on_device_event, nullptr);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
     return ERROR_NONE;
 }
 

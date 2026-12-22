@@ -29,7 +29,7 @@ A subscription is an opaque handle (`struct EventSubscription*`) that the kernel
 
 `event_unsubscribe()` waits until no other task runs the callback of the subscription. Called from that callback, it doesn't wait for the call it is in.
 
-The older mechanisms stay as deprecated wrappers on channels until they are removed. System events have a channel per type: `system_event_channel()`.
+The older mechanisms stay as deprecated wrappers on channels until they are removed. System events have a channel per type: `system_event_channel()`. The lifecycle events of all devices share `device_event_channel()`, and those of all drivers `driver_event_channel()`.
 
 ## Consequences
 
@@ -37,6 +37,6 @@ The older mechanisms stay as deprecated wrappers on channels until they are remo
 - Every event source is used in the same way, and a task can wait on events of several channels with one `TaskEventGroup`.
 - A subscriber can take the events of one source only, e.g. one device, without filtering them itself.
 - Subscribing allocates memory, so it can fail with `ERROR_OUT_OF_MEMORY`. The callers check the result.
-- A callback must not wait for a task that unsubscribes it, or both wait forever.
+- A callback must not wait for a task that unsubscribes it, or both wait forever. A task must not unsubscribe a callback while it holds a lock that the callback takes.
 - Until the deprecated functions are removed, there are two APIs for the same events.
-- Device listeners, driver listeners and the subscriptions of the driver types are ported to channels next, then the deprecated functions are removed.
+- The subscriptions of the driver types are ported to channels next, then the deprecated functions are removed.

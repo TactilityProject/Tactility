@@ -15,7 +15,7 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
-#include <tactility/driver_listener.h>
+#include <tactility/driver_event.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/file_ops.h>
 #include <tactility/log.h>
@@ -1142,11 +1142,10 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
 
 // endregion
 
-// region Driver listener
+// region Driver events
 
 // Set while the central state exists
-static std::atomic<bool> s_listening {false};
-static std::atomic<int> s_listenerCalls {0};
+static EventSubscription* s_driverSubscription = nullptr;
 
 static bool isPeerDriver(const Driver* driver) {
     constexpr size_t prefix_length = sizeof(BLE_PEER_COMPATIBLE_SERVICE_PREFIX) - 1;
@@ -1158,12 +1157,11 @@ static bool isPeerDriver(const Driver* driver) {
     return false;
 }
 
-static void onDriverEvent(Driver* driver, DriverEvent event, void*) {
-    s_listenerCalls.fetch_add(1);
-    if (s_listening.load() && event == DRIVER_EVENT_ADDED && isPeerDriver(driver)) {
+static void onDriverEvent(const void*, const void* data, size_t, void*) {
+    const auto& [driver, event] = *static_cast<const DriverEventInfo*>(data);
+    if (event == DRIVER_EVENT_ADDED && isPeerDriver(driver)) {
         dispatchToWorker(bindUnboundPeersTask, nullptr);
     }
-    s_listenerCalls.fetch_sub(1);
 }
 
 // endregion
@@ -1184,9 +1182,14 @@ error_t ble_central_init(Device* device) {
     }
     mutex_construct(&state->mutex);
     s_state = state;
-    s_listening.store(true);
-    driver_listener_add(onDriverEvent, nullptr);
-    return ERROR_NONE;
+    const error_t error = event_subscribe_callback(driver_event_channel(), nullptr, onDriverEvent, nullptr, &s_driverSubscription);
+    if (error != ERROR_NONE) {
+        s_state = nullptr;
+        mutex_destruct(&state->mutex);
+        dispatcher_free(state->dispatcher);
+        tt::deleteObject(state);
+    }
+    return error;
 }
 
 bool ble_central_start_worker() {
@@ -1298,12 +1301,8 @@ void ble_central_deinit() {
     if (ble_get_ctx(s_state->bleDevice)->radio_state.load() != BT_RADIO_STATE_OFF) {
         LOG_E(TAG, "deinit while the radio isn't off");
     }
-    driver_listener_remove(onDriverEvent, nullptr);
-    // A notification that copied the listeners before the removal may still run
-    s_listening.store(false);
-    while (s_listenerCalls.load() > 0) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
+    event_unsubscribe(s_driverSubscription);
+    s_driverSubscription = nullptr;
     auto* state = s_state;
     s_stopping.store(true);
     mutex_lock(&state->mutex);

@@ -1,28 +1,20 @@
 #include "tab5_keyboard_lvgl_rotation.h"
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
+#include <tactility/log.h>
 
 #include <lvgl/lvgl.h>
 #include <lvgl.h>
 
-#include <atomic>
+#define TAG "Tab5"
 
 static lv_display_rotation_t saved_rotation = LV_DISPLAY_ROTATION_0;
 static bool rotation_override_active = false;
-// device_listener_remove() doesn't wait for an in-flight on_device_event() callback to finish -
-// a DEVICE_EVENT_STARTED already snapshotted by device_listener_notify() can still fire after
-// stop() has run. This flag makes such a late callback a no-op instead of re-applying the
-// override after shutdown.
-static std::atomic<bool> listener_active { false };
+static EventSubscription* device_subscription = nullptr;
 
 static void apply_rotation(bool attached) {
     lvgl_lock();
-
-    if (attached && !listener_active.load(std::memory_order_acquire)) {
-        lvgl_unlock();
-        return;
-    }
 
     auto* display = lv_display_get_default();
     if (display == nullptr) {
@@ -48,8 +40,9 @@ static void apply_rotation(bool attached) {
     lvgl_unlock();
 }
 
-static void on_device_event(Device* device, DeviceEvent event, void*) {
-    if (!listener_active.load(std::memory_order_acquire) || !device_is_compatible(device, "m5stack,tab5-keyboard")) {
+static void on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
+    if (!device_is_compatible(device, "m5stack,tab5-keyboard")) {
         return;
     }
     if (event == DEVICE_EVENT_STARTED) {
@@ -61,13 +54,15 @@ static void on_device_event(Device* device, DeviceEvent event, void*) {
 
 void tab5_keyboard_lvgl_rotation_start() {
     rotation_override_active = false;
-    listener_active.store(true, std::memory_order_release);
-    device_listener_add(on_device_event, nullptr);
+    if (event_subscribe_callback(device_event_channel(), nullptr, on_device_event, nullptr, &device_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to device events");
+    }
 }
 
 void tab5_keyboard_lvgl_rotation_stop() {
-    // Set before apply_rotation()/device_listener_remove(): a late in-flight callback must no-op.
-    listener_active.store(false, std::memory_order_release);
+    if (device_subscription != nullptr) {
+        event_unsubscribe(device_subscription);
+        device_subscription = nullptr;
+    }
     apply_rotation(false);
-    device_listener_remove(on_device_event, nullptr);
 }

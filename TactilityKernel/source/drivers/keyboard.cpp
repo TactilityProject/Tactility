@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/device.h>
 #include <tactility/device_internal.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/error.h>
 
@@ -77,7 +77,7 @@ static KeyboardEventMutex subscriptions_mutex;
 // The key that each keyboard reports as held, so subscribers get its press once. Guarded by subscriptions_mutex.
 static tt::std::vector<::std::pair<Device*, uint32_t>> held_keys;
 
-static bool held_keys_listener_added = false;
+static EventSubscription* device_subscription = nullptr;
 
 // Caller must hold subscriptions_mutex.
 static void forget_held_key(Device* device) {
@@ -85,7 +85,8 @@ static void forget_held_key(Device* device) {
 }
 
 // A driver forgets its held key when it stops, so a press after a restart is a new press
-static void on_device_event(Device* device, DeviceEvent event, void*) {
+static void on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event == DEVICE_EVENT_STOPPED || event == DEVICE_EVENT_REMOVED) {
         mutex_lock(&subscriptions_mutex.handle);
         forget_held_key(device);
@@ -101,9 +102,9 @@ static bool is_held_report(Device* device, const KeyboardKeyData& data) {
         held_keys.erase(entry);
     }
     if (data.pressed && data.key != 0) {
-        if (!held_keys_listener_added) {
-            device_listener_add(on_device_event, nullptr);
-            held_keys_listener_added = true;
+        // Tried again with the next key when it fails
+        if (device_subscription == nullptr) {
+            event_subscribe_callback(device_event_channel(), nullptr, on_device_event, nullptr, &device_subscription);
         }
         held_keys.emplace_back(device, data.key);
     }

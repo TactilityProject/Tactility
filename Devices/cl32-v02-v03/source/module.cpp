@@ -5,8 +5,7 @@
 extern "C" {
 
 static error_t start() {
-    cl32_power_detect_start();
-    return ERROR_NONE;
+    return cl32_power_detect_start();
 }
 
 static error_t stop() {

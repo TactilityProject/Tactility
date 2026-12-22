@@ -11,7 +11,7 @@
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/drivers/bluetooth_hid_device.h>
@@ -54,8 +54,7 @@ struct BluetoothService {
     // Guards attaching and detaching the device, which happen on the service thread and on device events
     Mutex attach_mutex {};
     bool thread_active = false;
-    // Set while the service is stopped, so late device events don't attach a device. Guarded by attach_mutex.
-    bool stopped = false;
+    EventSubscription* device_subscription = nullptr;
     // Makes the thread handle the radio state it found already on. Set before the thread starts.
     bool sync_radio_state = false;
     std::atomic<bool> running {false};
@@ -707,13 +706,14 @@ static void detach_device(BluetoothService* data) {
 }
 
 // A device that is probed starts after the service, and can stop and start again
-static void on_device_event(Device* device, DeviceEvent event, void* context) {
+static void on_device_event(const void*, const void* event_data, size_t, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(event_data);
     if (device_get_type(device) != &BLUETOOTH_TYPE) {
         return;
     }
     mutex_lock(&data->attach_mutex);
-    if ((event == DEVICE_EVENT_STARTED || event == DEVICE_EVENT_STOP_FAILED) && !data->stopped && data->device == nullptr && device_get(device) == ERROR_NONE) {
+    if ((event == DEVICE_EVENT_STARTED || event == DEVICE_EVENT_STOP_FAILED) && data->device == nullptr && device_get(device) == ERROR_NONE) {
         LOG_I(TAG, "Bluetooth device %s started", device->name);
         attach_device(data, device);
     } else if (event == DEVICE_EVENT_STOPPING && data->device == device) {
@@ -724,11 +724,12 @@ static void on_device_event(Device* device, DeviceEvent event, void* context) {
 
 static error_t on_start(ServiceInstance* /*instance*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
-    device_listener_add(on_device_event, data);
+    error_t result = event_subscribe_callback(device_event_channel(), nullptr, on_device_event, data, &data->device_subscription);
+    if (result != ERROR_NONE) {
+        return result;
+    }
 
-    error_t result = ERROR_NONE;
     mutex_lock(&data->attach_mutex);
-    data->stopped = false;
     // The device can have attached through its event already
     Device* device = nullptr;
     if (data->device == nullptr) {
@@ -742,9 +743,10 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
 
     // The service manager doesn't call on_stop() for a failed start
     if (result != ERROR_NONE) {
-        device_listener_remove(on_device_event, data);
+        event_unsubscribe(data->device_subscription);
+        // An event can have attached a device after the failure
         mutex_lock(&data->attach_mutex);
-        data->stopped = true;
+        detach_device(data);
         mutex_unlock(&data->attach_mutex);
     }
     return result;
@@ -752,9 +754,8 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
 
 static void on_stop(ServiceInstance* /*instance*/, void* context) {
     auto* data = static_cast<BluetoothService*>(context);
-    device_listener_remove(on_device_event, data);
+    event_unsubscribe(data->device_subscription);
     mutex_lock(&data->attach_mutex);
-    data->stopped = true;
     detach_device(data);
     mutex_unlock(&data->attach_mutex);
 }

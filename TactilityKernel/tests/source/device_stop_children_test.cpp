@@ -4,7 +4,7 @@
 #include <vector>
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/drivers/spi_controller.h>
@@ -82,14 +82,14 @@ struct Listener {
     std::vector<DeviceEvent> events;
     bool ready_after_failure = false;
 
-    explicit Listener(Device* device) : device(device) { device_listener_add(on_event, this); }
-    ~Listener() { device_listener_remove(on_event, this); }
+    EventSubscription* subscription = nullptr;
 
-    static void on_event(Device* device, DeviceEvent event, void* context) {
+    explicit Listener(Device* device) : device(device) { REQUIRE_EQ(event_subscribe_callback(device_event_channel(), device, on_event, this, &subscription), ERROR_NONE); }
+    ~Listener() { event_unsubscribe(subscription); }
+
+    static void on_event(const void*, const void* data, size_t, void* context) {
         auto* listener = static_cast<Listener*>(context);
-        if (device != listener->device) {
-            return;
-        }
+        const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
         listener->events.push_back(event);
         if (event == DEVICE_EVENT_STOPPING && listener->stop_with != nullptr) {
             CHECK_EQ(device_stop(listener->stop_with), ERROR_NONE);

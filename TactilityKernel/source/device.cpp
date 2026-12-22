@@ -7,8 +7,8 @@
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/drivers/uart_controller.h>
 #include <tactility/device.h>
+#include <tactility/device_event.h>
 #include <tactility/device_internal.h>
-#include <tactility/device_listener_internal.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
@@ -119,7 +119,20 @@ static DeviceLedger& get_ledger() {
 
 #define ledger get_ledger()
 
+static EventChannel event_channel = { .name = "device", .max_size = sizeof(DeviceEventInfo), .internal = nullptr };
+
+static void emit_event(Device* device, DeviceEvent event) {
+    const DeviceEventInfo info = { .device = device, .event = event };
+    if (event_emit(&event_channel, device, &info, sizeof(info)) != ERROR_NONE) {
+        LOG_E(TAG, "Not all subscribers got event %d of %s", static_cast<int>(event), device->name);
+    }
+}
+
 extern "C" {
+
+EventChannel* device_event_channel(void) {
+    return &event_channel;
+}
 
 #define ledger_lock() mutex_lock(&ledger.mutex)
 #define ledger_unlock() mutex_unlock(&ledger.mutex)
@@ -323,7 +336,7 @@ error_t device_remove(Device* device) {
     ledger.devices.erase(iterator);
     ledger_unlock();
 
-    device_listener_notify(device, DEVICE_EVENT_REMOVED);
+    emit_event(device, DEVICE_EVENT_REMOVED);
 
     lock_internal(internal);
     internal->state = DeviceState::Constructed;
@@ -419,7 +432,7 @@ error_t device_start(Device* device) {
     }
     device_start_count++;
 
-    device_listener_notify(device, DEVICE_EVENT_STARTED);
+    emit_event(device, DEVICE_EVENT_STARTED);
 
     return ERROR_NONE;
 }
@@ -474,9 +487,9 @@ static Device* find_running_child(Device* device) {
     return nullptr;
 }
 
-/** Ends a stop that failed. Another stop can't begin until the listeners know that the device still runs. */
+/** Ends a stop that failed. Another stop can't begin until the subscribers know that the device still runs. */
 static void cancel_stop(Device* device) {
-    device_listener_notify(device, DEVICE_EVENT_STOP_FAILED);
+    emit_event(device, DEVICE_EVENT_STOP_FAILED);
     lock_internal(device->internal);
     device->internal->state = DeviceState::Started;
     unlock_internal(device->internal);
@@ -505,9 +518,9 @@ error_t device_stop(Device* device) {
     internal->state = DeviceState::Stopping;
     unlock_internal(internal);
 
-    device_listener_notify(device, DEVICE_EVENT_STOPPING);
+    emit_event(device, DEVICE_EVENT_STOPPING);
 
-    // Checked after the notification, as listeners can stop the children that they created
+    // Checked after the notification, as subscribers can stop the children that they created
     lock_internal(internal);
     const auto* child = find_running_child(device);
     if (child != nullptr) {
@@ -538,7 +551,7 @@ error_t device_stop(Device* device) {
     internal->state = DeviceState::Added;
     unlock_internal(internal);
 
-    device_listener_notify(device, DEVICE_EVENT_STOPPED);
+    emit_event(device, DEVICE_EVENT_STOPPED);
 
     return ERROR_NONE;
 }
