@@ -1,5 +1,6 @@
 #include <Tactility/CdnFile.h>
 
+#include <Tactility/BuildInfo.h>
 #include <Tactility/file/File.h>
 
 #include <generated_assets.h>
@@ -11,6 +12,7 @@
 #include <tactility/memory.h>
 
 #include <cstdio>
+#include <cstring>
 
 namespace tt::cdn {
 
@@ -170,9 +172,17 @@ error_t copyVerified(const ::std::string& sourcePath, const ::std::string& targe
     return ERROR_NONE;
 }
 
+::std::string getFirmwareDataPath() {
+    ::std::string version = TT_VERSION;
+    if (strcmp(tt_build_source, "local") == 0) {
+        version = version.substr(0, version.find('-')) + "-dev";
+    }
+    return "firmware-data/" + version + "/";
+}
+
 ::std::string getRemoteAssetPath(const RemoteAsset& asset) {
     const ::std::string path = asset.path;
-    return ::std::string("firmware-data/") + TT_VERSION + "/" + path.substr(0, path.find_last_of('/') + 1) + asset.remote_name;
+    return getFirmwareDataPath() + path.substr(0, path.find_last_of('/') + 1) + asset.remote_name;
 }
 
 bool getFileSize(const ::std::string& path, size_t& size) {

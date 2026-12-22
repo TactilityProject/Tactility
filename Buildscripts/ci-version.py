@@ -9,11 +9,15 @@ version.txt holds the version of the next stable release (e.g. 0.8.0), without a
 - main: 0.8.0-dev
 - anything else (pull requests, published to the snapshot channel): 0.8.0-snapshot
 
-It also prints the source of the build, which the firmware shows: main, beta, stable or pr/<number> for pull requests.
+It also prints:
+
+- the source of the build, which the firmware shows: main, beta, stable or pr/<number> for pull requests
+- the app catalog that the firmware reads: develop, beta or stable. A pull request into beta or stable gets the catalog of that
+  branch, everything else that isn't built from beta or stable gets develop.
 
 Fails when version.txt has a suffix, or when its version already has a release tag: version.txt is bumped after a release.
 
-Usage: ci-version.py <event name> <ref>
+Usage: ci-version.py <event name> <ref> [target branch of the pull request]
 The tags are read from the remote "origin".
 """
 
@@ -41,10 +45,11 @@ def next_beta_number(version, tags):
 
 
 def main():
-    if len(sys.argv) != 3:
-        print("Usage: ci-version.py <event name> <ref>", file=sys.stderr)
+    if len(sys.argv) not in (3, 4):
+        print("Usage: ci-version.py <event name> <ref> [target branch of the pull request]", file=sys.stderr)
         sys.exit(1)
     event_name, ref = sys.argv[1], sys.argv[2]
+    target_branch = sys.argv[3] if len(sys.argv) == 4 else ""
 
     version = read_version()
     if not VERSION_PATTERN.match(version):
@@ -77,10 +82,16 @@ def main():
         channel = "snapshot"
         build_version = f"{version}-snapshot"
 
+    if channel == "snapshot":
+        catalog = target_branch if target_branch in ("beta", "stable") else "develop"
+    else:
+        catalog = channel
+
     print(f"version={build_version}")
     print(f"channel={channel}")
     print(f"tag={tag}")
     print(f"source={source}")
+    print(f"catalog={catalog}")
 
 
 if __name__ == "__main__":

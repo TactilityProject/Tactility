@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <Tactility/BuildInfo.h>
 #include <Tactility/CdnFile.h>
 
 #include <filesystem>
@@ -63,4 +64,13 @@ TEST_CASE("copyVerified replaces the target, and keeps it when the copy is damag
     // Neither the partial file nor the backup of the old one stays
     CHECK_FALSE(std::filesystem::exists(root / "target.bin.part"));
     CHECK_FALSE(std::filesystem::exists(root / "target.bin.old"));
+}
+
+TEST_CASE("a local build downloads the firmware data of the develop channel") {
+    const std::string version = TT_VERSION;
+    if (std::string(tt_build_source) == "local") {
+        CHECK_EQ(cdn::getFirmwareDataPath(), "firmware-data/" + version.substr(0, version.find('-')) + "-dev/");
+    } else {
+        CHECK_EQ(cdn::getFirmwareDataPath(), "firmware-data/" + version + "/");
+    }
 }
