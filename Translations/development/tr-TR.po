@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Available at {}\nFingerprint: {}"
+msgstr "Şu adreste kullanılabilir: {}\nParmak izi: {}"
+
+msgid "Development"
+msgstr "Geliştirme"
+
+msgid "Service disabled"
+msgstr "Servis devre dışı"
+
+msgid "Trusted"
+msgstr "Güvenilir"
+
+msgid "Unknown"
+msgstr "Bilinmeyen"
+
+msgid "Waiting for IP..."
+msgstr "IP bekleniyor..."
+
+msgid "Waiting for connection..."
+msgstr "Bağlantı bekleniyor..."
