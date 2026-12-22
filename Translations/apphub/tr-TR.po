@@ -1,0 +1,40 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "All"
+msgstr "Tümü"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Cannot reach server"
+msgstr "Sunucuya ulaşılamıyor"
+
+msgid "Failed to load content"
+msgstr "İçerik yüklenemedi"
+
+msgid "Installed"
+msgstr "Yüklü"
+
+msgid "No Internet Connection"
+msgstr "İnternet bağlantısı yok"
+
+msgid "No installed apps"
+msgstr "Yüklü uygulama yok"
+
+msgid "No updates available"
+msgstr "Güncelleme yok"
+
+msgid "Update failed"
+msgstr "Güncelleme başarısız"
+
+msgid "Updates"
+msgstr "Güncellemeler"
+
+msgid "{} app failed to update: {}"
+msgstr "{} uygulama güncellenemedi: {}"
+
+msgid "{} apps failed to update: {}"
+msgstr "{} uygulama güncellenemedi: {}"
