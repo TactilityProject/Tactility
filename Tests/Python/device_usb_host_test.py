@@ -30,8 +30,24 @@ class DeviceUsbHostTest(unittest.TestCase):
         self.assertIn("CONFIG_TT_USB_HOST=y\n", config)
         self.assertIn("CONFIG_FATFS_VOLUME_COUNT=6\n", config)
 
+    def test_formatting_of_node_does_not_matter(self):
+        for dts in (
+            'usbhost0 { compatible = "espressif,esp32-usbhost"; status = "disabled"; };',
+            'usbhost0 {\n\t/* Port 2 */ compatible\n\t\t= "espressif,esp32-usbhost";\n};\n',
+            'model = "a // b /* c"; ' + NODE,
+        ):
+            with self.subTest(dts=dts):
+                self.assertIn("CONFIG_TT_USB_HOST=y\n", self.generate(dts))
+
     def test_no_node_leaves_drivers_out(self):
-        for dts in ("", '// compatible = "espressif,esp32-usbhost";\n'):
+        for dts in (
+            "",
+            '// compatible = "espressif,esp32-usbhost";\n',
+            f"/*\n{NODE}*/\n",
+            'usbhost0 { // compatible = "espressif,esp32-usbhost";\n};\n',
+            'usbhost0 { compatible = "espressif,esp32-usbhost-other"; };',
+            'usbhost0 { not-compatible = "espressif,esp32-usbhost"; };',
+        ):
             config = self.generate(dts)
             self.assertIn("CONFIG_TT_USB_HOST=n\n", config)
             self.assertNotIn("CONFIG_FATFS_VOLUME_COUNT", config)

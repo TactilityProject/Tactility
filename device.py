@@ -69,9 +69,11 @@ def read_device_properties(device_id):
 
 def has_devicetree_node(device_id: str, compatible: str):
     """Checks the .dts files of the device, not the .dtsi files that they include"""
-    pattern = re.compile(rf'^\s*compatible\s*=\s*"{re.escape(compatible)}"', re.MULTILINE)
+    # Strings are matched too, so that comment markers inside them are kept
+    comment = re.compile(r'("[^"]*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
+    pattern = re.compile(rf'(?<![\w#,-])compatible\s*=\s*"{re.escape(compatible)}"')
     paths = glob.glob(os.path.join(DEVICES_DIRECTORY, device_id, "*.dts"))
-    return any(pattern.search(read_file(path)) for path in paths)
+    return any(pattern.search(comment.sub(lambda match: match[1] or " ", read_file(path))) for path in paths)
 
 def has_group(properties: dict, group: str):
     prefix = f"{group}."
