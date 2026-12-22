@@ -4,6 +4,10 @@ import re
 import sys
 import boto3
 
+# A new build of the same version replaces its files, so the CDN must not serve cached ones.
+# An app build would otherwise get the SDK of an earlier build.
+UPLOAD_ARGUMENTS = {"CacheControl": "no-cache"}
+
 SHELL_COLOR_RED = "\033[91m"
 SHELL_COLOR_ORANGE = "\033[93m"
 SHELL_COLOR_RESET = "\033[m"
@@ -45,7 +49,7 @@ def upload_launcher(path: str, cloudflare_account_id, cloudflare_token_name: str
             exit_with_error(f"File not found: {file_path}")
         print(f"Uploading {file_name} to sdk/{file_name}")
         try:
-            s3.upload_file(file_path, "tactility", f"sdk/{file_name}")
+            s3.upload_file(file_path, "tactility", f"sdk/{file_name}", ExtraArgs=UPLOAD_ARGUMENTS)
         except Exception as e:
             exit_with_error(f"Failed to upload {file_name}: {str(e)}")
 
@@ -63,7 +67,7 @@ def main(path: str, version: str, cloudflare_account_id, cloudflare_token_name: 
             print(f"[{counter}/{total}] Uploading {file_name} to {object_path}")
             file_path = os.path.join(path, file_name)
             try:
-                s3.upload_file(file_path, "tactility", object_path)
+                s3.upload_file(file_path, "tactility", object_path, ExtraArgs=UPLOAD_ARGUMENTS)
             except Exception as e:
                 exit_with_error(f"Failed to upload {file_name}: {str(e)}")
             counter += 1
