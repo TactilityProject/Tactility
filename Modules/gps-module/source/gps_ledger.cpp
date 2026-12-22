@@ -3,6 +3,7 @@
 
 #include <gps/gps.h>
 #include <gps/gps_settings.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
@@ -31,13 +32,7 @@ struct GpsLedgerEntry {
 };
 
 // Syncs run on the app thread when settings change, and on the thread that starts or stops a UART
-struct LedgerMutex {
-    Mutex mutex {};
-    LedgerMutex() { mutex_construct(&mutex); }
-    ~LedgerMutex() { mutex_destruct(&mutex); }
-};
-
-static LedgerMutex ledger_mutex;
+static tt::OwnedMutex ledger_mutex;
 
 // Unique across every device the ledger creates, so device names ("gpsN") never collide.
 static uint32_t next_device_index = 0;
@@ -164,7 +159,7 @@ static std::vector<Device*> collect_owned_devices() {
 }
 
 void gps_ledger_sync() {
-    mutex_lock(&ledger_mutex.mutex);
+    mutex_lock(&ledger_mutex.handle);
     destroy_pending_devices();
 
     std::vector<GpsConfiguration> configurations;
@@ -201,25 +196,25 @@ void gps_ledger_sync() {
         }
     }
 
-    mutex_unlock(&ledger_mutex.mutex);
+    mutex_unlock(&ledger_mutex.handle);
 }
 
 void gps_ledger_clear() {
-    mutex_lock(&ledger_mutex.mutex);
+    mutex_lock(&ledger_mutex.handle);
     destroy_pending_devices();
     for (auto* device : collect_owned_devices()) {
         destroy_device(device);
     }
-    mutex_unlock(&ledger_mutex.mutex);
+    mutex_unlock(&ledger_mutex.handle);
 }
 
 void gps_ledger_remove_children_of(Device* parent) {
-    mutex_lock(&ledger_mutex.mutex);
+    mutex_lock(&ledger_mutex.handle);
     destroy_pending_devices();
     for (auto* device : collect_owned_devices()) {
         if (device_get_parent(device) == parent) {
             destroy_device(device);
         }
     }
-    mutex_unlock(&ledger_mutex.mutex);
+    mutex_unlock(&ledger_mutex.handle);
 }

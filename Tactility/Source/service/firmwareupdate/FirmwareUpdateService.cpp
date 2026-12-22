@@ -12,6 +12,7 @@
 #include <service/manifest.h>
 #include <service/paths.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/paths.h>
@@ -109,19 +110,13 @@ struct State {
 
 constexpr MemoryPolicy STATE_MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = alignof(State) };
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
-GlobalMutex globalMutex;
+tt::OwnedMutex globalMutex;
 
 void lock() { mutex_lock(&globalMutex.handle); }
 void unlock() { mutex_unlock(&globalMutex.handle); }
 
 /** Serializes the reads and writes of the settings file, which is rewritten as a whole. Never taken together with the global lock. */
-GlobalMutex settingsMutex;
+tt::OwnedMutex settingsMutex;
 
 /** Exists while the service does, guarded by the global lock */
 State* state = nullptr;

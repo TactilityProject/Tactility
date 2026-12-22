@@ -13,6 +13,7 @@
 
 #include <service/paths.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/filesystem/fs.h>
@@ -61,13 +62,7 @@ struct InstalledPackage {
 
 using AppList = tt::std::vector<AppHubApp>;
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
-GlobalMutex globalMutex;
+tt::OwnedMutex globalMutex;
 
 void lock() { mutex_lock(&globalMutex.handle); }
 void unlock() { mutex_unlock(&globalMutex.handle); }

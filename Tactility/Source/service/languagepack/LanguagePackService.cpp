@@ -19,6 +19,7 @@
 #include <service/manifest.h>
 
 #include <tactility/Memory.hpp>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
@@ -78,13 +79,7 @@ struct State {
     bool stopping = false;
 };
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
-GlobalMutex globalMutex;
+tt::OwnedMutex globalMutex;
 
 void lock() { mutex_lock(&globalMutex.handle); }
 void unlock() { mutex_unlock(&globalMutex.handle); }

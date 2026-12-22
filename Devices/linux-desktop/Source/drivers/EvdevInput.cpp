@@ -1,6 +1,7 @@
 #include "EvdevInput.h"
 
 #include <tactility/check.h>
+#include <tactility/MutexGuard.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
@@ -93,18 +94,6 @@ struct EvdevState {
 
     EvdevState() {
         mutex_construct(&mutex);
-    }
-};
-
-struct Lock {
-    Mutex& mutex;
-
-    explicit Lock(Mutex& mutex) : mutex(mutex) {
-        mutex_lock(&mutex);
-    }
-
-    ~Lock() {
-        mutex_unlock(&mutex);
     }
 };
 
@@ -343,7 +332,7 @@ int32_t reader_main(void*) {
     TickType_t last_scan = get_ticks();
     EvdevDevices reported;
     {
-        Lock lock(evdev.mutex);
+        tt::MutexGuard lock(evdev.mutex);
         reported = get_kinds(evdev);
     }
     while (true) {
@@ -353,7 +342,7 @@ int32_t reader_main(void*) {
         nfds_t count = 0;
         EvdevDevices current;
         {
-            Lock lock(evdev.mutex);
+            tt::MutexGuard lock(evdev.mutex);
             if (get_ticks() - last_scan > millis_to_ticks(RESCAN_INTERVAL_MS)) {
                 scan(evdev);
                 last_scan = get_ticks();
@@ -378,7 +367,7 @@ int32_t reader_main(void*) {
             continue;
         }
 
-        Lock lock(evdev.mutex);
+        tt::MutexGuard lock(evdev.mutex);
         for (nfds_t i = 0; i < count; i++) {
             if (fds[i].revents == 0) {
                 continue;
@@ -414,7 +403,7 @@ error_t touch_read_data(Device*, TickType_t) {
 
 bool touch_get_touched_points(Device*, uint16_t* x, uint16_t* y, uint16_t* strength, uint8_t* point_count, uint8_t max_point_count) {
     auto& evdev = state();
-    Lock lock(evdev.mutex);
+    tt::MutexGuard lock(evdev.mutex);
     if (!evdev.touch_pressed || max_point_count == 0) {
         *point_count = 0;
         return false;
@@ -443,7 +432,7 @@ const TouchApi evdev_touch_api = {
 
 error_t mouse_read_delta(Device*, int32_t* out_dx, int32_t* out_dy) {
     auto& evdev = state();
-    Lock lock(evdev.mutex);
+    tt::MutexGuard lock(evdev.mutex);
     *out_dx = evdev.mouse_dx;
     *out_dy = evdev.mouse_dy;
     evdev.mouse_dx = 0;
@@ -453,7 +442,7 @@ error_t mouse_read_delta(Device*, int32_t* out_dx, int32_t* out_dy) {
 
 error_t mouse_get_button_pressed(Device*, uint8_t index, bool* out_pressed) {
     auto& evdev = state();
-    Lock lock(evdev.mutex);
+    tt::MutexGuard lock(evdev.mutex);
     *out_pressed = (evdev.mouse_buttons & (1 << index)) != 0;
     return ERROR_NONE;
 }
@@ -467,7 +456,7 @@ const MouseApi evdev_mouse_api = {
 
 error_t keyboard_read_key(Device*, KeyboardKeyData* data) {
     auto& evdev = state();
-    Lock lock(evdev.mutex);
+    tt::MutexGuard lock(evdev.mutex);
     if (evdev.key_count == 0) {
         *data = {};
         return ERROR_NONE;
@@ -493,7 +482,7 @@ EvdevDevices evdev_input_start(uint16_t width, uint16_t height, EvdevChangedCall
     auto& evdev = state();
     EvdevDevices found;
     {
-        Lock lock(evdev.mutex);
+        tt::MutexGuard lock(evdev.mutex);
         evdev.width = width;
         evdev.height = height;
         evdev.on_changed = on_changed;

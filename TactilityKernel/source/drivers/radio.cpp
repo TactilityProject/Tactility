@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/radio.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/device_internal.h>
@@ -13,12 +14,6 @@
 
 #define RADIO_API(device) ((const struct RadioApi*)device_get_driver(device)->api)
 
-struct RadioStatesMutex {
-    Mutex handle {};
-    RadioStatesMutex() { mutex_construct(&handle); }
-    ~RadioStatesMutex() { mutex_destruct(&handle); }
-};
-
 static EventChannel state_event_channel = { .name = "radio_state", .max_size = sizeof(RadioStateEvent), .internal = nullptr };
 static EventChannel rx_event_channel = { .name = "radio_rx", .max_size = sizeof(RadioRxEvent), .internal = nullptr };
 static EventChannel tx_event_channel = { .name = "radio_tx", .max_size = sizeof(RadioTxEvent), .internal = nullptr };
@@ -31,7 +26,7 @@ struct RadioDeviceState {
 };
 
 static std::vector<RadioDeviceState> radio_device_states;
-static RadioStatesMutex radio_device_states_mutex;
+static tt::OwnedMutex radio_device_states_mutex;
 
 static RadioDeviceState* find_device_state(Device* device) {
     for (auto& state : radio_device_states) {

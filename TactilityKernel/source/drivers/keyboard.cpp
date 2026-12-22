@@ -6,6 +6,7 @@
 #include <tactility/error.h>
 #include <tactility/legacy_event_subscription.hpp>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/std/vector.hpp>
 
@@ -65,13 +66,7 @@ static const uint8_t hid_keycode_to_ascii[57][2] = {
 
 static EventChannel event_channel = { .name = "keyboard", .max_size = sizeof(KeyboardKeyData), .internal = nullptr };
 
-struct HeldKeysMutex {
-    Mutex handle {};
-    HeldKeysMutex() { mutex_construct(&handle); }
-    ~HeldKeysMutex() { mutex_destruct(&handle); }
-};
-
-static HeldKeysMutex held_keys_mutex;
+static tt::OwnedMutex held_keys_mutex;
 
 // The key that each keyboard reports as held, so subscribers get its press once. Guarded by held_keys_mutex.
 static tt::std::vector<::std::pair<Device*, uint32_t>> held_keys;

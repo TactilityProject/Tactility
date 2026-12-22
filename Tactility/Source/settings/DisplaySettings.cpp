@@ -6,6 +6,7 @@
 
 #include <app/paths.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/drivers/backlight.h>
@@ -20,14 +21,8 @@
 
 namespace tt::settings::display {
 
-struct FileMutex {
-    Mutex mutex {};
-    FileMutex() { mutex_construct(&mutex); }
-    ~FileMutex() { mutex_destruct(&mutex); }
-};
-
 // The settings app and the auto-rotate service both save, and a save must not overlap a load or another save
-static FileMutex file_mutex;
+static tt::OwnedMutex file_mutex;
 
 struct BacklightSaveState {
     Mutex mutex {};
@@ -174,9 +169,9 @@ DisplaySettings getDefault() {
 }
 
 bool load(DisplaySettings& settings) {
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     const bool loaded = loadUnlocked(settings) == LoadResult::Loaded;
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     return loaded;
 }
 
@@ -203,9 +198,9 @@ static bool saveUnlocked(const DisplaySettings& settings) {
 }
 
 bool save(const DisplaySettings& settings) {
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     const bool saved = saveUnlocked(settings);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     return saved;
 }
 
@@ -225,42 +220,42 @@ static bool loadForPartialSaveUnlocked(DisplaySettings& settings) {
 }
 
 bool saveOrientation(Orientation orientation) {
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     DisplaySettings settings;
     if (!loadForPartialSaveUnlocked(settings)) {
-        mutex_unlock(&file_mutex.mutex);
+        mutex_unlock(&file_mutex.handle);
         return false;
     }
     settings.orientation = orientation;
     const bool saved = saveUnlocked(settings);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     return saved;
 }
 
 bool saveOrientationAndAutoRotate(Orientation orientation, bool autoRotateEnabled) {
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     DisplaySettings settings;
     if (!loadForPartialSaveUnlocked(settings)) {
-        mutex_unlock(&file_mutex.mutex);
+        mutex_unlock(&file_mutex.handle);
         return false;
     }
     settings.orientation = orientation;
     settings.autoRotateEnabled = autoRotateEnabled;
     const bool saved = saveUnlocked(settings);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     return saved;
 }
 
 bool saveBacklightDuty(uint8_t duty) {
-    mutex_lock(&file_mutex.mutex);
+    mutex_lock(&file_mutex.handle);
     DisplaySettings settings;
     if (!loadForPartialSaveUnlocked(settings)) {
-        mutex_unlock(&file_mutex.mutex);
+        mutex_unlock(&file_mutex.handle);
         return false;
     }
     settings.backlightDuty = duty;
     const bool saved = saveUnlocked(settings);
-    mutex_unlock(&file_mutex.mutex);
+    mutex_unlock(&file_mutex.handle);
     return saved;
 }
 

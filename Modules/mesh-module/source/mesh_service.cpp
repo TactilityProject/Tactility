@@ -24,6 +24,7 @@
 
 #include <tactility/check.h>
 #include <tactility/concurrent/event_group.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
@@ -72,23 +73,17 @@ constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
 /** The nodes whose telemetry is kept */
 constexpr size_t MAX_TELEMETRY_NODES = 16;
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
 /** Guards the backend registry, the settings, the event subscriptions and the service pointer with its data */
-GlobalMutex globalMutex;
+tt::OwnedMutex globalMutex;
 
 void lock() { mutex_lock(&globalMutex.handle); }
 void unlock() { mutex_unlock(&globalMutex.handle); }
 
 /** Serializes callOnServiceThread() callers. Taken before the global lock, never while holding it */
-GlobalMutex callMutex;
+tt::OwnedMutex callMutex;
 
 /** Serializes the changes of the mute preferences, so that what is stored and what is in memory end up the same. Taken before the global lock. */
-GlobalMutex mutedMutex;
+tt::OwnedMutex mutedMutex;
 
 /**
  * Runs @a work on the file operations task and waits until it has completed. The service thread can't access files, as its

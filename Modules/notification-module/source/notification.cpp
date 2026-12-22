@@ -10,6 +10,7 @@
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/properties_file.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/delay.h>
 #include <tactility/freertos/task.h>
@@ -53,14 +54,8 @@ struct State {
     uint32_t eventOrder = 0;
 };
 
-struct Lock {
-    Mutex handle {};
-    Lock() { mutex_construct(&handle); }
-    ~Lock() { mutex_destruct(&handle); }
-};
-
-Lock& lockInstance() {
-    static Lock instance;
+tt::OwnedMutex& lockInstance() {
+    static tt::OwnedMutex instance;
     return instance;
 }
 
