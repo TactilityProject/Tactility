@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Advanced settings"
+msgstr "Gelişmiş ayarlar"
+
+msgid "Bandwidth"
+msgstr "Bant genişliği"
+
+msgid "Coding rate"
+msgstr "Kodlama oranı"
+
+msgid "Frequency (MHz)"
+msgstr "Frekans (MHz)"
+
+msgid "Mesh network"
+msgstr "Mesh ağı"
+
+msgid "Modem preset"
+msgstr "Modem ön ayarı"
+
+msgid "Name"
+msgstr "Ad"
+
+msgid "Path hash size"
+msgstr "Yol özeti boyutu"
+
+msgid "Preset"
+msgstr "Ön ayar"
+
+msgid "Profile value"
+msgstr "Profil değeri"
+
+msgid "Radio"
+msgstr "Radyo"
+
+msgid "Region"
+msgstr "Bölge"
+
+msgid "Region scope"
+msgstr "Bölge kapsamı"
+
+msgid "Select a region to turn on the radio"
+msgstr "Radyoyu açmak için bir bölge seçin"
+
+msgid "Selected preset"
+msgstr "Seçilen ön ayar"
+
+msgid "Settings not allowed in {}"
+msgstr "{} içinde ayarlara izin verilmiyor"
+
+msgid "Spreading factor"
+msgstr "Yayılım faktörü"
+
+msgid "Status"
+msgstr "Durum"
+
+msgid "The name that other nodes see"
+msgstr "Diğer düğümlerin gördüğü ad"
+
+msgid "Transmit power"
+msgstr "Verici gücü"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "örn. 869.618, ön ayar değeri için boş bırakın"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "örn. nl, yok için *, ön ayar değeri için boş bırakın"
+
+msgid "{} byte"
+msgstr "{} bayt"
+
+msgid "{} bytes"
+msgstr "{} bayt"
+
+msgid "Legal warning"
+msgstr "Yasal uyarı"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "Gelişmiş radyo ayarları, radyonuzun ülkenizde veya bölgenizde geçerli sınırların dışında çalışmasına neden olabilir. Yerel düzenlemelere uymak sizin sorumluluğunuzdadır. Yanlış ayarlar parazite yol açabilir ve yasal sonuçlar doğurabilir."
+
+msgid "RX boosted gain"
+msgstr "RX artırılmış kazanç"
+
+msgid "Continue"
+msgstr "Devam"
+
+msgid "Requires reboot"
+msgstr "Yeniden başlatma gerekli"
