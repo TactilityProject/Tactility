@@ -1,0 +1,31 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Failed to start: {}"
+msgstr "Başlatılamadı: {}"
+
+msgid "Failed to stop: {}"
+msgstr "Durdurulamadı: {}"
+
+msgid "Kernel"
+msgstr "Çekirdek"
+
+msgid "Modules"
+msgstr "Modüller"
+
+msgid "No installed modules"
+msgstr "Yüklü modül yok"
+
+msgid "Start"
+msgstr "Başlat"
+
+msgid "Started"
+msgstr "Başlatıldı"
+
+msgid "Stop"
+msgstr "Durdur"
+
+msgid "Stopped"
+msgstr "Durduruldu"
