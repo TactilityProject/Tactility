@@ -1,0 +1,70 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Back"
+msgstr "Geri"
+
+msgid "Skip"
+msgstr "Atla"
+
+msgid "Continue"
+msgstr "Devam"
+
+msgid "Finish"
+msgstr "Bitir"
+
+msgid "Welcome"
+msgstr "Hoş geldiniz"
+
+msgid "It's time to set up your {}!"
+msgstr "{} cihazınızı kurma zamanı!"
+
+msgid "Let's update some settings for your {}."
+msgstr "{} için bazı ayarları güncelleyelim."
+
+msgid "Setup Complete"
+msgstr "Kurulum Tamamlandı"
+
+msgid "You're all set."
+msgstr "Her şey hazır."
+
+msgid "Wi-Fi Setup"
+msgstr "Wi-Fi Kurulumu"
+
+msgid "Let's connect to a Wi-Fi access point."
+msgstr "Bir Wi-Fi erişim noktasına bağlanalım."
+
+msgid "Location Services"
+msgstr "Konum Servisleri"
+
+msgid "Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"
+msgstr "Uygulamaların konumunuzu almasına izin verin. GPS kullanır ve/veya geoiplookup.io ile iletişime geçer"
+
+msgid "App location access:"
+msgstr "Uygulama konum erişimi:"
+
+msgid "Time Zone"
+msgstr "Saat Dilimi"
+
+msgid "Time from satellite"
+msgstr "Uydudan saat"
+
+msgid "Set time from satellite at boot?"
+msgstr "Açılışta saat uydudan ayarlansın mı?"
+
+msgid "Enable Mesh?"
+msgstr "Mesh etkinleştirilsin mi?"
+
+msgid "Connecting"
+msgstr "Bağlanılıyor"
+
+msgid "Failed to connect"
+msgstr "Bağlantı başarısız"
+
+msgid "No Wi-Fi available."
+msgstr "Kullanılabilir Wi-Fi yok."
+
+msgid "Scanning"
+msgstr "Taranıyor"
