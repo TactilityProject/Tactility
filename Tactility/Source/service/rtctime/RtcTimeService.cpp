@@ -8,6 +8,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/rtc.h>
 #include <tactility/log.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <cassert>
@@ -101,7 +102,7 @@ void RtcTimeService::onTimeChanged() {
     }
 }
 
-void RtcTimeService::onTimeChangedTrampoline(struct SystemEvent* /*event*/, void* context) {
+void RtcTimeService::onTimeChangedTrampoline(const void*, const void*, size_t, void* context) {
     static_cast<RtcTimeService*>(context)->onTimeChanged();
 }
 
@@ -117,17 +118,15 @@ bool RtcTimeService::onStart(ServiceContext& serviceContext) {
         system_event_emit(KERNEL_EVENT_TIME_CHANGED, nullptr, 0);
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_TIME_CHANGED, &RtcTimeService::onTimeChangedTrampoline, this) == ERROR_NONE) {
-        timeEventSubscribed = true;
-    }
+    event_subscribe_callback(system_event_channel(KERNEL_EVENT_TIME_CHANGED), nullptr, &RtcTimeService::onTimeChangedTrampoline, this, &timeChangedSubscription);
 
     return true;
 }
 
 void RtcTimeService::onStop(ServiceContext& serviceContext) {
-    if (timeEventSubscribed) {
-        system_event_callback_remove(KERNEL_EVENT_TIME_CHANGED, &RtcTimeService::onTimeChangedTrampoline);
-        timeEventSubscribed = false;
+    if (timeChangedSubscription != nullptr) {
+        event_unsubscribe(timeChangedSubscription);
+        timeChangedSubscription = nullptr;
     }
 
     if (rtcDevice) {

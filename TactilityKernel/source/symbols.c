@@ -59,6 +59,7 @@
 #include <tactility/drivers/usb_msc_device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/firmware/firmware.h>
 #include <tactility/file_ops.h>
 #include <tactility/kernel_worker.h>
@@ -642,6 +643,14 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(system_event_callback_add),
     DEFINE_MODULE_SYMBOL(system_event_callback_remove),
     DEFINE_MODULE_SYMBOL(system_event_emit),
+    DEFINE_MODULE_SYMBOL(system_event_channel),
+    DEFINE_MODULE_SYMBOL(event_subscribe_callback),
+    DEFINE_MODULE_SYMBOL(event_subscribe_queue),
+    DEFINE_MODULE_SYMBOL(event_subscription_get_bit),
+    DEFINE_MODULE_SYMBOL(event_poll),
+    DEFINE_MODULE_SYMBOL(event_take_lost),
+    DEFINE_MODULE_SYMBOL(event_unsubscribe),
+    DEFINE_MODULE_SYMBOL(event_emit),
     DEFINE_MODULE_SYMBOL(system_event_subscribe),
     DEFINE_MODULE_SYMBOL(system_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(system_event_poll),

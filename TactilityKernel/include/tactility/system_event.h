@@ -14,6 +14,7 @@ extern "C" {
 #endif
 
 struct Device;
+struct EventChannel;
 struct FileSystem;
 
 /** Identifies a system-wide event */
@@ -105,6 +106,13 @@ struct SystemEvent {
 typedef void (*system_event_callback_t)(struct SystemEvent* event, void* context);
 
 /**
+ * The channel of the system events of @a type, for event_subscribe_callback() and event_subscribe_queue()
+ * (<tactility/event.h>). The data of an event is the struct that SystemEventType names for it, and the source is NULL.
+ */
+struct EventChannel* system_event_channel(enum SystemEventType type);
+
+/**
+ * @deprecated Use event_subscribe_callback() with system_event_channel()
  * Subscribe to system events of a given type.
  * @warning Does not work in ISR context.
  * @warning @a callback is invoked synchronously, on the caller's task, from within
@@ -118,6 +126,7 @@ typedef void (*system_event_callback_t)(struct SystemEvent* event, void* context
  * @param[in] context an opaque pointer passed back to @a callback unmodified
  * @return ERROR_NONE on success
  */
+__attribute__((deprecated("Use event_subscribe_callback() with system_event_channel()")))
 error_t system_event_callback_add(
     enum SystemEventType type,
     system_event_callback_t callback,
@@ -125,19 +134,21 @@ error_t system_event_callback_add(
 );
 
 /**
+ * @deprecated Use event_unsubscribe()
  * Remove a previously added subscription.
  * @warning Does not work in ISR context.
  * @param[in] type the event type passed to the matching system_event_callback_add() call
  * @param[in] callback the callback passed to the matching system_event_callback_add() call
  * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
  */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t system_event_callback_remove(
     enum SystemEventType type,
     system_event_callback_t callback
 );
 
 /**
- * Emit a system event, synchronously invoking every subscription registered for @a type
+ * Emit a system event to the subscriptions of system_event_channel(), synchronously invoking every callback
  * (in subscription order) on the calling task before returning.
  * @warning Does not work in ISR context.
  * @param[in] type the event type
@@ -194,6 +205,7 @@ struct SystemEventSubscription {
 };
 
 /**
+ * @deprecated Use event_subscribe_queue() with system_event_channel()
  * Register a poll subscription for events of @a sub->type.
  * @warning Does not work in ISR context.
  * @param[in,out] sub subscription to register; caller sets @a sub->type beforehand, owns the
@@ -207,9 +219,11 @@ struct SystemEventSubscription {
  * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
  * @retval ERROR_INVALID_STATE @a sub is already registered
  */
+__attribute__((deprecated("Use event_subscribe_queue() with system_event_channel()")))
 error_t system_event_subscribe(struct SystemEventSubscription* sub, struct TaskEventGroup* event_group);
 
 /**
+ * @deprecated Use event_unsubscribe()
  * Remove a previously registered poll subscription.
  * @warning Does not work in ISR context.
  * @warning Does not wait for a task concurrently blocked in task_event_group_wait()/
@@ -220,9 +234,11 @@ error_t system_event_subscribe(struct SystemEventSubscription* sub, struct TaskE
  * @param[in] sub subscription to remove, as passed to system_event_subscribe()
  * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
  */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t system_event_unsubscribe(struct SystemEventSubscription* sub);
 
 /**
+ * @deprecated Use event_poll()
  * Non-blocking: check whether a new event has arrived for @a sub since the last call.
  * @warning Never blocks. To wait, block in task_event_group_wait()/task_event_group_wait_any()
  * on @a sub's bit first (see system_event_subscribe()), then call this.
@@ -239,9 +255,11 @@ error_t system_event_unsubscribe(struct SystemEventSubscription* sub);
  * @retval ERROR_INVALID_STATE @a sub was unsubscribed (best-effort diagnostic, not guaranteed -
  * see system_event_unsubscribe()'s @warning)
  */
+__attribute__((deprecated("Use event_poll()")))
 error_t system_event_poll(struct SystemEventSubscription* sub);
 
 /**
+ * @deprecated Use event_poll()
  * Copies @a sub's current event payload (the data from the most recent system_event_emit()
  * that reached it) into @a data.
  * @param[in] sub subscription to read the payload from, as passed to system_event_subscribe()
@@ -251,6 +269,7 @@ error_t system_event_poll(struct SystemEventSubscription* sub);
  * @retval ERROR_BUFFER_OVERFLOW @a data_len is smaller than the stored payload - @a data is
  * left untouched
  */
+__attribute__((deprecated("Use event_poll()")))
 error_t system_event_get_data(struct SystemEventSubscription* sub, uint8_t* data, size_t data_len);
 
 #ifdef __cplusplus

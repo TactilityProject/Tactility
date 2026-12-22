@@ -11,6 +11,7 @@
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
 #include <tactility/safe_mode.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 #include <tactility/wifi_auto_scan.h>
@@ -44,7 +45,7 @@ struct WifiAutoConnect {
     bool wifi_event_subscribed = false;
     uint32_t stop_bit = 0;
     uint32_t boot_completed_bit = 0;
-    bool boot_event_subscribed = false;
+    EventSubscription* boot_completed_subscription = nullptr;
     bool has_scanned = false;
     TickType_t last_scan_time = 0;
 };
@@ -204,7 +205,7 @@ static int32_t thread_main(void* context) {
     return 0;
 }
 
-static void on_boot_completed_event(SystemEvent* /*event*/, void* context) {
+static void on_boot_completed_event(const void*, const void*, size_t, void* context) {
     auto* data = static_cast<WifiAutoConnect*>(context);
     task_event_group_signal(&data->event_group, data->boot_completed_bit);
 }
@@ -223,9 +224,9 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* data) {
 }
 
 static void release_resources(WifiAutoConnect* data) {
-    if (data->boot_event_subscribed) {
-        system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed_event);
-        data->boot_event_subscribed = false;
+    if (data->boot_completed_subscription != nullptr) {
+        event_unsubscribe(data->boot_completed_subscription);
+        data->boot_completed_subscription = nullptr;
     }
     if (data->wifi_event_subscribed) {
         wifi_event_unsubscribe(data->device, &data->wifi_event_sub);
@@ -267,9 +268,7 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
         LOG_E(TAG, "Failed to subscribe to WiFi events");
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed_event, data) == ERROR_NONE) {
-        data->boot_event_subscribed = true;
-    }
+    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed_event, data, &data->boot_completed_subscription);
 
     data->running = true;
     data->thread = thread_alloc_full("wifi-autoconnect", THREAD_STACK_SIZE, thread_main, data, -1);

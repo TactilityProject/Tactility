@@ -3,6 +3,7 @@
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/event.h>
 #include <tactility/drivers/gpio_controller.h>
 #include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
@@ -54,6 +55,7 @@ struct StickyPowerInternal {
     GpioDescriptor* charge_status_descriptor = nullptr;
     GpioDescriptor* external_power_descriptor = nullptr;
     Device* power_controller_device = nullptr;
+    EventSubscription* power_prepare_subscription = nullptr;
 };
 
 void drive_output(const GpioPinSpec& spec, int level) {
@@ -127,8 +129,8 @@ void prepare_deep_sleep(Device* device) {
     LOG_I(TAG, "Peripheral rails held for deep sleep");
 }
 
-void on_power_prepare(SystemEvent* event, void* context) {
-    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+void on_power_prepare(const void*, const void* data, size_t, void* context) {
+    if (static_cast<const PowerEvent*>(data)->action != POWER_ACTION_DEEP_SLEEP) {
         return;
     }
     prepare_deep_sleep(static_cast<Device*>(context));
@@ -232,7 +234,7 @@ error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_POWER_PREPARE, on_power_prepare, device) != ERROR_NONE) {
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_POWER_PREPARE), nullptr, on_power_prepare, device, &internal->power_prepare_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to deep-sleep events");
         gpio_descriptor_release(internal->external_power_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
@@ -243,7 +245,7 @@ error_t start(Device* device) {
     error_t error = device_create_child(device, "sticky-power-controller", &sticky_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to create power-controller device");
-        system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+        event_unsubscribe(internal->power_prepare_subscription);
         gpio_descriptor_release(internal->external_power_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
         delete internal;
@@ -271,7 +273,7 @@ error_t stop(Device* device) {
     if (error != ERROR_NONE) {
         return error;
     }
-    system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+    event_unsubscribe(internal->power_prepare_subscription);
     gpio_descriptor_release(internal->external_power_descriptor);
     gpio_descriptor_release(internal->charge_status_descriptor);
     device_set_driver_data(device, nullptr);

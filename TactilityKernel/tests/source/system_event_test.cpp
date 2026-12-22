@@ -7,6 +7,9 @@
 
 #include <vector>
 
+// Tests the deprecated functions, which stay until they are removed
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 // system_event_emit() snapshots matching subscriptions under the lock, then invokes them
 // after unlocking (see the @warning on system_event_callback_add() in system_event.h), so a
 // callback calling system_event_callback_add()/_unsubscribe()/_emit() must not deadlock -

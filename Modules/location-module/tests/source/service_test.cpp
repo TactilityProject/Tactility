@@ -8,6 +8,7 @@
 #include <service/manager.h>
 
 #include <tactility/delay.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <atomic>
@@ -279,10 +280,10 @@ namespace {
 std::atomic<int> timeEventCount = 0;
 std::atomic<int64_t> lastTimeEventMs = 0;
 
-void onLocationTime(SystemEvent* event, void*) {
-    LocationTimeEvent data;
-    memcpy(&data, event->data, sizeof(data));
-    lastTimeEventMs = data.time_ms;
+void onLocationTime(const void*, const void* data, size_t, void*) {
+    LocationTimeEvent event;
+    memcpy(&event, data, sizeof(event));
+    lastTimeEventMs = event.time_ms;
     timeEventCount++;
 }
 
@@ -293,7 +294,8 @@ TEST_CASE("location service announces the time of satellite fixes once per minut
     REQUIRE(location_provider_register(&fakeProvider) == ERROR_NONE);
     REQUIRE(location_provider_register(&fakeFallbackProvider) == ERROR_NONE);
     REQUIRE(service_manager_add(&location_service_manifest, true) == ERROR_NONE);
-    REQUIRE(system_event_callback_add(KERNEL_EVENT_LOCATION_TIME, onLocationTime, nullptr) == ERROR_NONE);
+    EventSubscription* timeSubscription = nullptr;
+    REQUIRE(event_subscribe_callback(system_event_channel(KERNEL_EVENT_LOCATION_TIME), nullptr, onLocationTime, nullptr, &timeSubscription) == ERROR_NONE);
 
     TaskEventGroup group;
     task_event_group_construct(&group);
@@ -329,7 +331,7 @@ TEST_CASE("location service announces the time of satellite fixes once per minut
     location_host_report(fakeHost, &fix);
     CHECK(timeEventCount == 1);
 
-    CHECK(system_event_callback_remove(KERNEL_EVENT_LOCATION_TIME, onLocationTime) == ERROR_NONE);
+    CHECK(event_unsubscribe(timeSubscription) == ERROR_NONE);
     CHECK(location_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&group);
     REQUIRE(service_manager_stop(location_service_manifest.id) == ERROR_NONE);

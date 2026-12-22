@@ -6,6 +6,7 @@
 #include <tactility/file_ops.h>
 #include <tactility/firmware/firmware.h>
 #include <tactility/log.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <esp_chip_info.h>
@@ -147,7 +148,10 @@ void resolvePendingResult() {
 }
 
 /** A new image runs once on trial: it only stays when it boots completely, otherwise the bootloader returns to the previous one */
-void onBootCompleted(SystemEvent* /*event*/, void* /*context*/) {
+// Never removed: the firmware stays registered
+EventSubscription* bootCompletedSubscription = nullptr;
+
+void onBootCompleted(const void*, const void*, size_t, void*) {
     esp_ota_img_states_t imageState;
     if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &imageState) == ESP_OK && imageState == ESP_OTA_IMG_PENDING_VERIFY) {
         const esp_err_t result = esp_ota_mark_app_valid_cancel_rollback();
@@ -302,6 +306,6 @@ extern "C" error_t esp32_system_firmware_register(void) {
     }
     readLayoutId();
     resolvePendingResult();
-    system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, onBootCompleted, nullptr);
+    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, onBootCompleted, nullptr, &bootCompletedSubscription);
     return firmware_register(FIRMWARE_ID_SYSTEM, &systemFirmwareOps, nullptr);
 }

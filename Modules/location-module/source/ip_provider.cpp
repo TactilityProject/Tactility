@@ -11,6 +11,7 @@
 #include <tactility/log.h>
 #include <tactility/network.h>
 #include <tactility/paths.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 
@@ -64,7 +65,7 @@ struct IpProvider {
     std::atomic<bool> running = false;
     TaskEventGroup group {};
     uint32_t stopBit = 0;
-    SystemEventSubscription networkSubscription {};
+    EventSubscription* networkSubscription = nullptr;
 };
 
 // The last lookup result, kept across provider runs until the network isn't tracked anymore.
@@ -75,12 +76,14 @@ CachedLookup* cache = nullptr;
 // A disconnect keeps the last known network, so reconnecting to it doesn't need a new lookup.
 std::atomic<uint64_t> trackedNetwork = 0;
 
-void onNetworkConnected(SystemEvent* event, void*) {
+EventSubscription* trackSubscription = nullptr;
+
+void onNetworkConnected(const void*, const void* data, size_t size, void*) {
     NetworkConnectedEvent connected;
-    if (event->data_len < sizeof(connected)) {
+    if (size < sizeof(connected)) {
         return;
     }
-    memcpy(&connected, event->data, sizeof(connected));
+    memcpy(&connected, data, sizeof(connected));
     trackedNetwork = (static_cast<uint64_t>(connected.ipv4_addr) << 32) | connected.gateway;
 }
 
@@ -217,7 +220,8 @@ int32_t threadMain(void* context) {
         }
 
         // The public IP address can change with the network
-        if (system_event_poll(&provider.networkSubscription) == ERROR_NONE) {
+        NetworkConnectedEvent connected;
+        if (event_poll(provider.networkSubscription, nullptr, &connected, sizeof(connected), nullptr) == ERROR_NONE) {
             nextAttemptMs = attempted ? lastAttemptMs + MIN_INTERVAL_MS : 0;
         }
 
@@ -266,8 +270,7 @@ void* create(LocationHost* host) {
         tt::deleteObject(provider);
         return nullptr;
     }
-    provider->networkSubscription.event.type = KERNEL_EVENT_NETWORK_CONNECTED;
-    if (system_event_subscribe(&provider->networkSubscription, &provider->group) != ERROR_NONE) {
+    if (event_subscribe_queue(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, &provider->group, 1, &provider->networkSubscription) != ERROR_NONE) {
         task_event_group_destruct(&provider->group);
         tt::deleteObject(provider);
         return nullptr;
@@ -282,7 +285,7 @@ void* create(LocationHost* host) {
         if (provider->thread != nullptr) {
             thread_free(provider->thread);
         }
-        system_event_unsubscribe(&provider->networkSubscription);
+        event_unsubscribe(provider->networkSubscription);
         task_event_group_destruct(&provider->group);
         tt::deleteObject(provider);
         return nullptr;
@@ -302,7 +305,7 @@ bool waitStopped(void* context, TickType_t timeout) {
         return false;
     }
     thread_free(provider->thread);
-    system_event_unsubscribe(&provider->networkSubscription);
+    event_unsubscribe(provider->networkSubscription);
     task_event_group_destruct(&provider->group);
     tt::deleteObject(provider);
     return true;
@@ -317,11 +320,14 @@ bool isTimeZoneCharacter(char character) {
 } // namespace
 
 error_t ip_provider_track_network(void) {
-    return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
+    return event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &trackSubscription);
 }
 
 void ip_provider_untrack_network(void) {
-    system_event_callback_remove(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected);
+    if (trackSubscription != nullptr) {
+        event_unsubscribe(trackSubscription);
+        trackSubscription = nullptr;
+    }
     if (cache != nullptr) {
         tt::deleteObject(cache);
         cache = nullptr;

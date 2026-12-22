@@ -1,0 +1,42 @@
+# 0039. One event mechanism with channels
+
+- Status: Proposed
+- Date: 2026-12-22
+
+## Context
+
+The kernel had five ways to deliver events: system event callbacks, system event poll subscriptions, device listeners, driver listeners and a subscription type per driver type (keyboard, gamepad, Wi-Fi, Bluetooth, radio and more). Each had its own locking, its own rules for removing a subscription during delivery, and its own bugs:
+
+- `system_event_callback_remove()` didn't wait for a callback that was running, so the caller could free the context while the callback still used it.
+- Subscriptions were matched by their callback, without the context, so two subscriptions with the same callback couldn't be told apart.
+- Poll subscriptions kept only the last event, without telling the reader that events were lost.
+
+Alternatives considered:
+
+- Fix each mechanism on its own. The same fixes would be needed five times, and drivers would keep learning a new API per device type.
+- A message queue per subscriber only, without callbacks. Many subscribers (drivers that prepare for sleep, the boot listeners) need to run on the emitting task before it continues.
+- Zbus-style channels (Zephyr), with callback and queue subscribers on the same channel. This is what was chosen.
+
+## Decision
+
+Events go through channels of `<tactility/event.h>`. A channel (`struct EventChannel`) is defined statically with a name and the size of its largest event. The kernel creates its state on first use.
+
+A subscription is an opaque handle (`struct EventSubscription*`) that the kernel allocates:
+
+- `event_subscribe_callback()` calls a callback on the emitting task, without kernel locks held, so a callback can subscribe, unsubscribe (also itself) and emit.
+- `event_subscribe_queue()` copies each event into a queue of a given depth and signals a bit of a `TaskEventGroup`. A full queue drops the oldest event and sets a flag that `event_take_lost()` returns.
+- Both filter on a source (e.g. a device), or take all events with `NULL`.
+
+`event_unsubscribe()` waits until no other task runs the callback of the subscription. Called from that callback, it doesn't wait for the call it is in.
+
+The older mechanisms stay as deprecated wrappers on channels until they are removed. System events have a channel per type: `system_event_channel()`.
+
+## Consequences
+
+- A context can be freed as soon as `event_unsubscribe()` returns.
+- Every event source is used in the same way, and a task can wait on events of several channels with one `TaskEventGroup`.
+- A subscriber can take the events of one source only, e.g. one device, without filtering them itself.
+- Subscribing allocates memory, so it can fail with `ERROR_OUT_OF_MEMORY`. The callers check the result.
+- A callback must not wait for a task that unsubscribes it, or both wait forever.
+- Until the deprecated functions are removed, there are two APIs for the same events.
+- Device listeners, driver listeners and the subscriptions of the driver types are ported to channels next, then the deprecated functions are removed.

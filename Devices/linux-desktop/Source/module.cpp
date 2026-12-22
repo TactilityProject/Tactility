@@ -15,6 +15,7 @@
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <cstring>
@@ -161,7 +162,9 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
 }
 
 /** The computer manages its own network, so the services that wait for a connection start once the system booted */
-static void on_boot_completed(SystemEvent* /*event*/, void* /*context*/) {
+static EventSubscription* boot_completed_subscription = nullptr;
+
+static void on_boot_completed(const void*, const void*, size_t, void*) {
     NetworkConnectedEvent connected {};
     system_event_emit(KERNEL_EVENT_NETWORK_CONNECTED, &connected, sizeof(connected));
 }
@@ -174,7 +177,7 @@ static error_t start() {
     if (firmware_error != ERROR_NONE && firmware_error != ERROR_NOT_SUPPORTED) {
         LOG_W(TAG, "Failed to register the system firmware: %s", error_to_string(firmware_error));
     }
-    system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed, nullptr);
+    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed, nullptr, &boot_completed_subscription);
     lvgl_theme_set_default_density(100, 100);
     lvgl_display_set_default_dpi(linux_desktop::getDpi());
     lvgl_theme_set_default_font_size(linux_desktop::getFontSize());
@@ -184,7 +187,10 @@ static error_t start() {
 
 static error_t stop() {
     device_listener_remove(on_root_started, nullptr);
-    system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
+    if (boot_completed_subscription != nullptr) {
+        event_unsubscribe(boot_completed_subscription);
+        boot_completed_subscription = nullptr;
+    }
     linux_desktop::systemFirmwareUnregister();
     return ERROR_NONE;
 }
