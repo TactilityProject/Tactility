@@ -161,9 +161,9 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     construct_add_start(&power_device, device, "power-controller0", nullptr, "tactility,linux-power");
 }
 
-/** The computer manages its own network, so the services that wait for a connection start once the system booted */
 static EventSubscription* boot_completed_subscription = nullptr;
 
+/** The computer manages its own network, so the services that wait for a connection start once the system booted */
 static void on_boot_completed(const void*, const void*, size_t, void*) {
     NetworkConnectedEvent connected {};
     system_event_emit(KERNEL_EVENT_NETWORK_CONNECTED, &connected, sizeof(connected));

@@ -1,12 +1,9 @@
 #include <tactility/system_event.h>
 
-#include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/error.h>
-#include <tactility/event.h>
+#include <tactility/event_internal.h>
 #include <tactility/Memory.hpp>
-#include <tactility/std/vector.hpp>
-#include <tactility/time.h>
 
 #include <algorithm>
 #include <array>
@@ -37,26 +34,26 @@ struct LegacyCallback {
     system_event_callback_t callback;
     void* context;
     EventSubscription* subscription;
+    LegacyCallback* next;
 };
 
 struct LegacyCallbacks {
     Mutex mutex {};
-    tt::std::vector<LegacyCallback*> callbacks {};
+    LegacyCallback* first = nullptr;
 
     LegacyCallbacks() { mutex_construct(&mutex); }
 };
 
 LegacyCallbacks& legacy_callbacks() {
-    static LegacyCallbacks* instance = tt::newObject<LegacyCallbacks>();
-    check(instance != nullptr);
-    return *instance;
+    static LegacyCallbacks instance;
+    return instance;
 }
 
 void call_legacy(const void*, const void* data, size_t size, void* context) {
     auto* legacy = static_cast<LegacyCallback*>(context);
     SystemEvent event {};
     event.type = legacy->type;
-    event.timestamp = get_micros_since_boot();
+    event.timestamp = event_get_running_timestamp();
     if (size > 0) {
         memcpy(event.data, data, size);
     }
@@ -86,7 +83,7 @@ error_t system_event_emit(SystemEventType type, const void* data, size_t data_le
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 error_t system_event_callback_add(SystemEventType type, system_event_callback_t callback, void* context) {
-    auto* legacy = tt::newObject<LegacyCallback>(LegacyCallback { type, callback, context, nullptr });
+    auto* legacy = tt::newObject<LegacyCallback>(LegacyCallback { type, callback, context, nullptr, nullptr });
     if (legacy == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
@@ -94,7 +91,11 @@ error_t system_event_callback_add(SystemEventType type, system_event_callback_t 
     mutex_lock(&state.mutex);
     error_t error = event_subscribe_callback(get_channel(type), nullptr, call_legacy, legacy, &legacy->subscription);
     if (error == ERROR_NONE) {
-        state.callbacks.push_back(legacy);
+        LegacyCallback** link = &state.first;
+        while (*link != nullptr) {
+            link = &(*link)->next;
+        }
+        *link = legacy;
     }
     mutex_unlock(&state.mutex);
     if (error != ERROR_NONE) {
@@ -106,13 +107,13 @@ error_t system_event_callback_add(SystemEventType type, system_event_callback_t 
 error_t system_event_callback_remove(SystemEventType type, system_event_callback_t callback) {
     auto& state = legacy_callbacks();
     mutex_lock(&state.mutex);
-    const auto found = std::ranges::find_if(state.callbacks, [type, callback](const LegacyCallback* legacy) {
-        return legacy->type == type && legacy->callback == callback;
-    });
-    LegacyCallback* legacy = nullptr;
-    if (found != state.callbacks.end()) {
-        legacy = *found;
-        state.callbacks.erase(found);
+    LegacyCallback** link = &state.first;
+    while (*link != nullptr && ((*link)->type != type || (*link)->callback != callback)) {
+        link = &(*link)->next;
+    }
+    LegacyCallback* legacy = *link;
+    if (legacy != nullptr) {
+        *link = legacy->next;
     }
     mutex_unlock(&state.mutex);
     if (legacy == nullptr) {
@@ -124,6 +125,9 @@ error_t system_event_callback_remove(SystemEventType type, system_event_callback
 }
 
 error_t system_event_subscribe(SystemEventSubscription* sub, TaskEventGroup* event_group) {
+    if (event_is_subscribed(get_channel(sub->event.type), get_poll_subscription(sub))) {
+        return ERROR_INVALID_STATE;
+    }
     EventSubscription* subscription = nullptr;
     const error_t error = event_subscribe_queue(get_channel(sub->event.type), nullptr, event_group, 1, &subscription);
     if (error != ERROR_NONE) {
@@ -155,11 +159,10 @@ error_t system_event_poll(SystemEventSubscription* sub) {
         return sub->internal.cancelled ? ERROR_INVALID_STATE : ERROR_TIMEOUT;
     }
     size_t size = 0;
-    if (event_poll(subscription, nullptr, sub->event.data, SYSTEM_EVENT_MAX_DATA_SIZE, &size) != ERROR_NONE) {
+    if (event_poll_with_timestamp(subscription, nullptr, sub->event.data, SYSTEM_EVENT_MAX_DATA_SIZE, &size, &sub->event.timestamp) != ERROR_NONE) {
         return ERROR_TIMEOUT;
     }
     sub->event.data_len = size;
-    sub->event.timestamp = get_micros_since_boot();
     return ERROR_NONE;
 }
 

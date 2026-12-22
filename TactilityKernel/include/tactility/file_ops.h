@@ -90,6 +90,7 @@ bool file_ops_is_worker(void);
  * @param[in] work the function to run
  * @param[in] context passed to @a work
  * @retval ERROR_NONE the work has run
+ * @retval ERROR_OUT_OF_MEMORY the event group could not be allocated, and the work hasn't run
  * @return otherwise the error of file_ops_subscribe() or file_ops_queue(), and the work hasn't run
  */
 error_t file_ops_run(file_ops_work_fn_t work, void* context);

@@ -358,6 +358,8 @@ const Attribute* find_attribute(const BluezPeer* peer, uint16_t handle) {
 
 error_t transport_read(void* context, uint16_t handle, uint8_t* data, size_t capacity, size_t* out_length, TickType_t timeout) {
     auto* peer = static_cast<BluezPeer*>(context);
+    // Taken before the check, as bluez_gatt_destroy() takes it between the disconnect and freeing the client
+    const PosixDbusLock dbus_lock;
     if (!peer->connected) {
         return ERROR_INVALID_STATE;
     }
@@ -365,7 +367,6 @@ error_t transport_read(void* context, uint16_t handle, uint8_t* data, size_t cap
     if (attribute == nullptr) {
         return ERROR_NOT_FOUND;
     }
-    const PosixDbusLock dbus_lock;
     DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, attribute->path.c_str(),
         attribute->isDescriptor ? DESCRIPTOR_INTERFACE : CHARACTERISTIC_INTERFACE, "ReadValue");
     DBusMessageIter iter;
@@ -387,6 +388,8 @@ error_t transport_read(void* context, uint16_t handle, uint8_t* data, size_t cap
 
 error_t transport_write(void* context, uint16_t handle, const uint8_t* data, size_t length, bool with_response, TickType_t timeout) {
     auto* peer = static_cast<BluezPeer*>(context);
+    // Taken before the check, as bluez_gatt_destroy() takes it between the disconnect and freeing the client
+    const PosixDbusLock dbus_lock;
     if (!peer->connected) {
         return ERROR_INVALID_STATE;
     }
@@ -394,7 +397,6 @@ error_t transport_write(void* context, uint16_t handle, const uint8_t* data, siz
     if (attribute == nullptr) {
         return ERROR_NOT_FOUND;
     }
-    const PosixDbusLock dbus_lock;
     DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, attribute->path.c_str(),
         attribute->isDescriptor ? DESCRIPTOR_INTERFACE : CHARACTERISTIC_INTERFACE, "WriteValue");
     DBusMessageIter iter, array, options, entry, variant;
@@ -428,6 +430,8 @@ error_t transport_write(void* context, uint16_t handle, const uint8_t* data, siz
 
 error_t transport_set_notify(void* context, uint16_t handle, bool enabled, TickType_t timeout) {
     auto* peer = static_cast<BluezPeer*>(context);
+    // Taken before the check, as bluez_gatt_destroy() takes it between the disconnect and freeing the client
+    const PosixDbusLock dbus_lock;
     if (!peer->connected) {
         return ERROR_INVALID_STATE;
     }
@@ -435,7 +439,6 @@ error_t transport_set_notify(void* context, uint16_t handle, bool enabled, TickT
     if (attribute == nullptr || attribute->isDescriptor) {
         return ERROR_NOT_FOUND;
     }
-    const PosixDbusLock dbus_lock;
     DBusMessage* message = dbus_message_new_method_call(BLUEZ_SERVICE, attribute->path.c_str(),
         CHARACTERISTIC_INTERFACE, enabled ? "StartNotify" : "StopNotify");
     error_t error;
@@ -449,10 +452,11 @@ uint16_t transport_get_mtu(void* context) {
 
 error_t transport_disconnect(void* context) {
     auto* peer = static_cast<BluezPeer*>(context);
+    // Taken before the check, as bluez_gatt_destroy() takes it between the disconnect and freeing the client
+    const PosixDbusLock dbus_lock;
     if (!peer->connected) {
         return ERROR_INVALID_STATE;
     }
-    const PosixDbusLock dbus_lock;
     error_t error;
     call(peer->gatt->connection, dbus_message_new_method_call(BLUEZ_SERVICE, peer->path.c_str(), DEVICE_INTERFACE, "Disconnect"), 5000, &error);
     return error;

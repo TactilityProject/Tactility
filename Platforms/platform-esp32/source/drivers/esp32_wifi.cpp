@@ -938,9 +938,10 @@ error_t stop_device(Device* device) {
 
     if (ctx->radioState == WIFI_RADIO_STATE_ON) {
         // Stopping the radio accesses NVS in the internal flash, which the caller's task can't do when its stack is in external RAM
-        if (file_ops_run([](void* context) { bring_down_wifi(static_cast<Esp32WifiCtx*>(context)); }, ctx) != ERROR_NONE) {
-            LOG_E(TAG, "Can't stop the radio on the file operations task");
-            bring_down_wifi(ctx);
+        const error_t error = file_ops_run([](void* context) { bring_down_wifi(static_cast<Esp32WifiCtx*>(context)); }, ctx);
+        if (error != ERROR_NONE) {
+            LOG_E(TAG, "Can't stop the radio on the file operations task: %s", error_to_string(error));
+            return error;
         }
     }
 

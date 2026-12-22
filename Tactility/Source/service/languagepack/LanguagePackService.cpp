@@ -420,6 +420,14 @@ error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
         tt::deleteObject(created);
         return ERROR_OUT_OF_MEMORY;
     }
+    // Does nothing until the state is set
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &networkConnectedSubscription);
+    if (error != ERROR_NONE) {
+        localisation_domain_close(created->domain);
+        task_event_group_destruct(&created->events);
+        tt::deleteObject(created);
+        return error;
+    }
     i18n::loadLanguageSetupCatalogs(locale);
     i18n::addLanguageSetupCatalogs(created->domain, SETUP_DOMAIN);
     LOG_I(TAG, "The %s language pack is %s", locale, created->hadUsablePack ? "outdated" : "missing");
@@ -429,7 +437,6 @@ error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
     updateNotificationLocked();
     unlock();
     i18n::setLanguagePackInstalledListener(onPackInstalled);
-    event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &networkConnectedSubscription);
     if (isNetworkConnected()) {
         requestDownload();
     }

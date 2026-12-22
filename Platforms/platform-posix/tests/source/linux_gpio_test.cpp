@@ -43,11 +43,14 @@ TEST_CASE("linux_gpio starts and stops a chip that appears and disappears withou
     close(fd);
     CHECK(wait_for_ready(&device, true));
 
-    CHECK_EQ(chmod(path.c_str(), 0400), 0);
-    CHECK(wait_for_ready(&device, false));
+    // Permissions don't apply to root
+    if (geteuid() != 0) {
+        CHECK_EQ(chmod(path.c_str(), 0400), 0);
+        CHECK(wait_for_ready(&device, false));
 
-    CHECK_EQ(chmod(path.c_str(), 0600), 0);
-    CHECK(wait_for_ready(&device, true));
+        CHECK_EQ(chmod(path.c_str(), 0600), 0);
+        CHECK(wait_for_ready(&device, true));
+    }
 
     CHECK_EQ(unlink(path.c_str()), 0);
     CHECK(wait_for_ready(&device, false));

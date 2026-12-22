@@ -123,6 +123,26 @@ TEST_CASE("mock bluetooth binds a connected peer to the driver of its services")
     CHECK_FALSE(deviceExists("mock_ble_peer0_hid"));
 }
 
+TEST_CASE("a mock peer device that is still referenced stays disconnected after a reconnect") {
+    auto radio = std::make_unique<MockRadio>();
+    REQUIRE_EQ(bluetooth_host_connect(&radio->device, SPEAKER), ERROR_NONE);
+    Device* old_peer = nullptr;
+    REQUIRE_EQ(device_get_by_name("mock_ble_peer2", &old_peer), ERROR_NONE);
+    CHECK(ble_peer_is_connected(old_peer));
+    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, SPEAKER), ERROR_NONE);
+    REQUIRE_EQ(bluetooth_host_connect(&radio->device, SPEAKER), ERROR_NONE);
+
+    Device* new_peer = nullptr;
+    REQUIRE_EQ(device_get_by_name("mock_ble_peer2", &new_peer), ERROR_NONE);
+    CHECK_NE(new_peer, old_peer);
+    CHECK_FALSE(ble_peer_is_connected(old_peer));
+    CHECK_EQ(ble_peer_disconnect(old_peer), ERROR_INVALID_STATE);
+    CHECK(ble_peer_is_connected(new_peer));
+    device_put(new_peer);
+    device_put(old_peer);
+    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, SPEAKER), ERROR_NONE);
+}
+
 TEST_CASE("mock bluetooth adds the battery of a peer with only the Battery service") {
     auto radio = std::make_unique<MockRadio>();
     REQUIRE_EQ(bluetooth_host_connect(&radio->device, SPEAKER), ERROR_NONE);

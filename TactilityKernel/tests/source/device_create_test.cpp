@@ -121,3 +121,19 @@ TEST_CASE("the release function runs for a device that was never added") {
     CHECK_EQ(device_destroy(device), ERROR_NONE);
     CHECK_EQ(released, 1);
 }
+
+TEST_CASE("device_set_parent moves the parent reference of a device from device_create()") {
+    Device first = { .name = "device_create_first_parent" };
+    Device second = { .name = "device_create_second_parent" };
+    REQUIRE_EQ(device_construct(&first), ERROR_NONE);
+    REQUIRE_EQ(device_construct(&second), ERROR_NONE);
+    Device* device = nullptr;
+    REQUIRE_EQ(device_create(&first, "reparented_device", nullptr, 0, &device), ERROR_NONE);
+
+    device_set_parent(device, &second);
+    CHECK_EQ(device_destruct(&first), ERROR_NONE);
+    CHECK_EQ(device_destruct(&second), ERROR_RESOURCE_BUSY);
+
+    CHECK_EQ(device_destroy(device), ERROR_NONE);
+    CHECK_EQ(device_destruct(&second), ERROR_NONE);
+}

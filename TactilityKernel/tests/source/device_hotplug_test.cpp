@@ -231,6 +231,9 @@ TEST_CASE("device_stop waits for a probe() that is in progress") {
         delay_millis(1);
     }
 
+    // Another poll doesn't probe the device at the same time, which would end the wait of device_stop() too early
+    CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+
     auto* stopper = thread_alloc_full("hotplug_stopper", 4096, [](void*) -> int32_t {
         return device_stop(&device);
     }, nullptr, -1);
@@ -702,4 +705,75 @@ TEST_CASE("a waiting device starts after the device it needs was started by othe
         delay_millis(1);
     }
     CHECK(device_is_ready(&devices.a));
+}
+
+TEST_CASE("device_hotplug_poll_once returns the error of a failed start when another device waits") {
+    const NoTimerPolls no_timer_polls;
+    static Device failing {
+        .name = "hotplug_failing_with_waiting",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+    CHECK_EQ(driver_construct_add(&failing_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&failing, "hotplug_test,failing"), ERROR_NONE);
+    {
+        DependentDevices devices("hotplug_dependent_b", nullptr);
+        device_hotplug_register(&failing);
+        device_hotplug_register(&devices.a);
+        device_hotplug_register(&devices.b);
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_RESOURCE);
+        CHECK(device_is_ready(&devices.a));
+    }
+    {
+        DependentDevices devices("hotplug_missing_device", nullptr);
+        // Tried again after it is registered again
+        device_hotplug_unregister(&failing);
+        device_hotplug_register(&failing);
+        device_hotplug_register(&devices.a);
+        CHECK_EQ(device_hotplug_poll_once(), ERROR_RESOURCE);
+        CHECK_EQ(device_get_start_error(&devices.a), ERROR_PROBE_DEFER);
+    }
+    device_hotplug_unregister(&failing);
+    CHECK_EQ(device_remove(&failing), ERROR_NONE);
+    CHECK_EQ(device_destruct(&failing), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&failing_driver), ERROR_NONE);
+}
+
+static bool failing_probe_present = false;
+
+static Driver failing_probe_driver = {
+    .name = "hotplug_test_failing_probe_driver",
+    .compatible = (const char*[]) { "hotplug_test,failing_probe", nullptr },
+    .start_device = failing_driver_start,
+    .stop_device = nullptr,
+    .probe = [](Device*) -> error_t { return failing_probe_present ? ERROR_NONE : ERROR_NOT_FOUND; },
+    .api = nullptr,
+    .device_type = nullptr,
+    .internal = nullptr,
+};
+
+TEST_CASE("the start error of a device tells that its hardware disappeared") {
+    const NoTimerPolls no_timer_polls;
+    static Device device {
+        .name = "hotplug_failing_probe_device",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+    failing_probe_present = true;
+    CHECK_EQ(driver_construct_add(&failing_probe_driver), ERROR_NONE);
+    CHECK_EQ(device_construct_add(&device, "hotplug_test,failing_probe"), ERROR_NONE);
+    device_hotplug_register(&device);
+    for (int i = 0; i < DEVICE_HOTPLUG_DEBOUNCE_COUNT; i++) {
+        device_hotplug_poll_once();
+    }
+    CHECK_EQ(device_get_start_error(&device), ERROR_RESOURCE);
+
+    failing_probe_present = false;
+    device_hotplug_poll_once();
+    CHECK_EQ(device_get_start_error(&device), ERROR_NOT_FOUND);
+
+    device_hotplug_unregister(&device);
+    CHECK_EQ(device_remove(&device), ERROR_NONE);
+    CHECK_EQ(device_destruct(&device), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&failing_probe_driver), ERROR_NONE);
 }

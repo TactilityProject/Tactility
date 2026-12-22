@@ -866,17 +866,16 @@ static void serviceChangedTask(void* context) {
             return;
         }
         // Holders of the removed device keep the database that its config points to
-        auto* database = tt::newObject<RetiredDatabase>(RetiredDatabase {
-            std::move(peer->client.services),
-            std::move(peer->client.characteristics),
-            std::move(peer->client.descriptors)
-        });
+        auto* database = tt::newObject<RetiredDatabase>();
         if (database == nullptr) {
             // The database stays in the client, and the release after the disconnect frees the peer
             putDevice(peer);
             terminate(peer);
             return;
         }
+        database->services = std::move(peer->client.services);
+        database->characteristics = std::move(peer->client.characteristics);
+        database->descriptors = std::move(peer->client.descriptors);
         peer->deviceHold->database = database;
         peer->client.services = {};
         peer->client.characteristics = {};

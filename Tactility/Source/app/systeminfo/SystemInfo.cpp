@@ -534,6 +534,11 @@ struct Context {
 
     /** The uptime, which changes while the tab is shown */
     lv_obj_t* uptimeLabel = nullptr;
+    /** The devices that failed to start, which change while the tab is shown. Hidden with its title when there are none. */
+    lv_obj_t* failedDevicesTitle = nullptr;
+    lv_obj_t* failedDevicesCard = nullptr;
+    /** The names and errors that the card shows */
+    tt::std::string failedDevices;
 
     bool hasExternalMem = false;
 };
@@ -547,9 +552,47 @@ void updateMemory(Context* ctx) {
     }
 }
 
+/** A device that isn't ready because its start failed or waits for another device. Absent hardware isn't listed. */
+bool isFailedDevice(Device* device) {
+    const error_t error = device_get_start_error(device);
+    return !device_is_ready(device) && error != ERROR_NONE && error != ERROR_NOT_FOUND;
+}
+
+void updateFailedDevices(Context* ctx) {
+    tt::std::string failed;
+    device_for_each(&failed, [](Device* device, void* context) {
+        if (isFailedDevice(device)) {
+            auto& text = *static_cast<tt::std::string*>(context);
+            text += device->name;
+            text += ':';
+            text += ::std::to_string(device_get_start_error(device)).c_str();
+            text += '\n';
+        }
+        return true;
+    });
+    if (failed == ctx->failedDevices) {
+        return;
+    }
+    lv_obj_clean(ctx->failedDevicesCard);
+    device_for_each(ctx->failedDevicesCard, [](Device* device, void* context) {
+        if (isFailedDevice(device)) {
+            const error_t error = device_get_start_error(device);
+            const char* reason = error == ERROR_PROBE_DEFER ? tr("Waiting for another device") : error_to_string(error);
+            addInfoRow(static_cast<lv_obj_t*>(context), device->name, reason);
+        }
+        return true;
+    });
+    lv_obj_set_hidden(ctx->failedDevicesTitle, failed.empty());
+    lv_obj_set_hidden(ctx->failedDevicesCard, failed.empty());
+    ctx->failedDevices = ::std::move(failed);
+}
+
 void updateAbout(Context* ctx) {
     if (ctx->uptimeLabel != nullptr) {
         lv_label_set_text(ctx->uptimeLabel, formatUptime(get_micros_since_boot() / 1000000).c_str());
+    }
+    if (ctx->failedDevicesCard != nullptr) {
+        updateFailedDevices(ctx);
     }
 }
 
@@ -850,32 +893,6 @@ void buildTasks(Context* ctx, lv_obj_t* tasks_tab) {
 }
 #endif
 
-/** A device that isn't ready because its start failed or waits for another device. Absent hardware isn't listed. */
-bool isFailedDevice(Device* device) {
-    const error_t error = device_get_start_error(device);
-    return !device_is_ready(device) && error != ERROR_NONE && error != ERROR_NOT_FOUND;
-}
-
-void addFailedDevices(lv_obj_t* about_tab) {
-    size_t count = 0;
-    device_for_each(&count, [](Device* device, void* context) {
-        *static_cast<size_t*>(context) += isFailedDevice(device) ? 1 : 0;
-        return true;
-    });
-    if (count == 0) {
-        return;
-    }
-    auto* card = createInfoCard(about_tab, tr("Failed devices"));
-    device_for_each(card, [](Device* device, void* context) {
-        if (isFailedDevice(device)) {
-            const error_t error = device_get_start_error(device);
-            const char* reason = error == ERROR_PROBE_DEFER ? tr("Waiting for another device") : error_to_string(error);
-            addInfoRow(static_cast<lv_obj_t*>(context), device->name, reason);
-        }
-        return true;
-    });
-}
-
 void buildAbout(Context* ctx, lv_obj_t* about_tab) {
     // The name and version in the middle, then what the device and the software are
     auto* about_header = lv_obj_create(about_tab);
@@ -912,7 +929,12 @@ void buildAbout(Context* ctx, lv_obj_t* about_tab) {
         device_put(display);
     }
 
-    addFailedDevices(about_tab);
+    // Filled by updateAbout()
+    ctx->failedDevicesCard = createInfoCard(about_tab, tr("Failed devices"));
+    ctx->failedDevicesTitle = lv_obj_get_sibling(ctx->failedDevicesCard, -1);
+    ctx->failedDevices.clear();
+    lv_obj_set_hidden(ctx->failedDevicesTitle, true);
+    lv_obj_set_hidden(ctx->failedDevicesCard, true);
 
     auto* software_card = createInfoCard(about_tab, tr("Software"));
 #ifdef ESP_PLATFORM
@@ -1105,6 +1127,8 @@ void destroyWidgets(void* userData) {
     ctx->taskLegend = nullptr;
 #endif
     ctx->uptimeLabel = nullptr;
+    ctx->failedDevicesTitle = nullptr;
+    ctx->failedDevicesCard = nullptr;
     ctx->tabs = nullptr;
     for (auto*& pane : ctx->panes) {
         pane = nullptr;

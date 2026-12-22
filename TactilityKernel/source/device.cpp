@@ -659,7 +659,17 @@ on_construct_add_error:
 
 void device_set_parent(Device* device, Device* parent) {
     assert(!is_started(device->internal->state));
+    Device* previous = device->parent;
     device->parent = parent;
+    // A device from device_create() holds a reference to its parent
+    if (device->internal->created && parent != previous) {
+        if (parent != nullptr) {
+            check(device_get(parent) == ERROR_NONE);
+        }
+        if (previous != nullptr) {
+            device_put(previous);
+        }
+    }
 }
 
 Device* device_get_parent(Device* device) {
@@ -1055,8 +1065,9 @@ static error_t poll_hotplug_device(Device* device) {
     auto* driver = internal->driver;
     const DeviceState state = internal->state;
     const bool started = is_started(state);
-    // A device that is starting or stopping is probed in a later round
-    const bool probe = driver != nullptr && driver->probe != nullptr && state != DeviceState::Starting && state != DeviceState::Stopping;
+    // A device that is starting or stopping, or that another task probes, is probed in a later round
+    const bool probe = driver != nullptr && driver->probe != nullptr && state != DeviceState::Starting && state != DeviceState::Stopping &&
+        !internal->probing;
     if (probe) {
         internal->probing = true;
     }
@@ -1097,6 +1108,10 @@ static error_t poll_hotplug_device(Device* device) {
     internal->probing = false;
 
     lock_internal(internal);
+    if (!present && internal->state == DeviceState::Added) {
+        // The error of an earlier start doesn't apply to absent hardware
+        internal->start_error = ERROR_NOT_FOUND;
+    }
     bool act = false;
     if (watched) {
         act = present != internal->hotplug.present;
@@ -1152,38 +1167,42 @@ error_t device_hotplug_poll_once(void) {
     return poll_hotplug_devices(true);
 }
 
-static error_t poll_hotplug_round(bool include_watched);
+static bool poll_hotplug_round(bool include_watched, error_t* first_start_error);
 
 // Deferred devices are tried again in another round as long as devices start, so a wrong order doesn't delay them
 static error_t poll_hotplug_devices(bool include_watched) {
-    error_t error;
+    error_t first_start_error = ERROR_NONE;
+    bool deferred;
     uint32_t start_count;
     do {
         start_count = device_start_count;
-        error = poll_hotplug_round(include_watched);
-    } while (error == ERROR_PROBE_DEFER && device_start_count != start_count);
-    return error == ERROR_PROBE_DEFER ? ERROR_NONE : error;
+        deferred = poll_hotplug_round(include_watched, &first_start_error);
+    } while (deferred && device_start_count != start_count);
+    return first_start_error;
 }
 
-static error_t poll_hotplug_round(bool include_watched) {
+/**
+ * @param[in,out] first_start_error receives the first error of a start that wasn't deferred, when it has no error yet
+ * @return whether the start of a device was deferred
+ */
+static bool poll_hotplug_round(bool include_watched, error_t* first_start_error) {
     ledger_lock();
     const uint8_t round = ++hotplug_round;
     ledger_unlock();
 
     // One device at a time, without the ledger lock: starting or stopping a device may add or remove child devices
-    error_t first_start_error = ERROR_NONE;
     bool deferred = false;
     Device* device;
     while ((device = next_hotplug_device(round, include_watched)) != nullptr) {
         const error_t error = poll_hotplug_device(device);
         if (error == ERROR_PROBE_DEFER) {
             deferred = true;
-        } else if (error != ERROR_NONE && first_start_error == ERROR_NONE) {
-            first_start_error = error;
+        } else if (error != ERROR_NONE && *first_start_error == ERROR_NONE) {
+            *first_start_error = error;
         }
         device_put(device);
     }
-    return deferred ? ERROR_PROBE_DEFER : first_start_error;
+    return deferred;
 }
 
 void device_hotplug_start_polling(void) {

@@ -282,6 +282,15 @@ error_t file_ops_run(file_ops_work_fn_t work, void* context) {
     }
     TaskEventGroup group {};
     task_event_group_construct(&group);
+    if (group.internal.handle == nullptr || group.internal.bit_mutex.handle == nullptr) {
+        if (group.internal.handle != nullptr) {
+            event_group_destruct(&group.internal.handle);
+        }
+        if (group.internal.bit_mutex.handle != nullptr) {
+            mutex_destruct(&group.internal.bit_mutex);
+        }
+        return ERROR_OUT_OF_MEMORY;
+    }
     FileOpsSubscription subscription {};
     error_t error = file_ops_subscribe(&subscription, &group);
     if (error == ERROR_NONE) {

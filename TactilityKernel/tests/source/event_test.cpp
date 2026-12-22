@@ -216,3 +216,34 @@ TEST_CASE("event_emit calls more callbacks than fit on the stack") {
         CHECK_EQ(event_unsubscribe(sub), ERROR_NONE);
     }
 }
+
+namespace {
+
+struct UnsubscribeOther {
+    EventSubscription* other = nullptr;
+    int calls = 0;
+};
+
+} // namespace
+
+TEST_CASE("an event callback can unsubscribe a later callback of the same event") {
+    static EventChannel channel = { .name = "test_unsubscribe_other", .max_size = sizeof(int), .internal = nullptr };
+    UnsubscribeOther context;
+    Counter later;
+    EventSubscription* first = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(&channel, nullptr, [](const void*, const void*, size_t, void* context) {
+        auto* unsubscribe = static_cast<UnsubscribeOther*>(context);
+        unsubscribe->calls++;
+        if (unsubscribe->other != nullptr) {
+            CHECK_EQ(event_unsubscribe(unsubscribe->other), ERROR_NONE);
+            unsubscribe->other = nullptr;
+        }
+    }, &context, &first), ERROR_NONE);
+    REQUIRE_EQ(event_subscribe_callback(&channel, nullptr, count_event, &later, &context.other), ERROR_NONE);
+
+    CHECK_EQ(event_emit(&channel, nullptr, nullptr, 0), ERROR_NONE);
+    CHECK_EQ(event_emit(&channel, nullptr, nullptr, 0), ERROR_NONE);
+    CHECK_EQ(context.calls, 2);
+    CHECK_EQ(later.calls.load(), 0);
+    CHECK_EQ(event_unsubscribe(first), ERROR_NONE);
+}

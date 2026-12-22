@@ -1355,7 +1355,7 @@ DBusHandlerResult on_presence_signal(DBusConnection*, DBusMessage* message, void
     return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 }
 
-/** @return the connection with the signal matches, or nullptr when there is no system bus */
+/** @return the connection with the signal matches, or nullptr when there is no system bus or the filter can't be added */
 DBusConnection* open_presence_connection() {
     const PosixDbusLock dbus_lock;
     dbus_threads_init_default();
@@ -1366,7 +1366,10 @@ DBusConnection* open_presence_connection() {
     for (const char* rule : PRESENCE_MATCH_RULES) {
         dbus_bus_add_match(connection, rule, nullptr);
     }
-    dbus_connection_add_filter(connection, on_presence_signal, nullptr, nullptr);
+    if (!dbus_connection_add_filter(connection, on_presence_signal, nullptr, nullptr)) {
+        close_system_bus(connection);
+        return nullptr;
+    }
     return connection;
 }
 

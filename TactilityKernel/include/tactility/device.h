@@ -350,7 +350,7 @@ bool device_is_ready(const struct Device* device);
  * @param[in] device non-null device pointer
  * @retval ERROR_NONE the last start succeeded, or the device was never started
  * @retval ERROR_PROBE_DEFER the device waits for another device to start
- * @retval ERROR_NOT_FOUND probe() reported that the hardware is absent
+ * @retval ERROR_NOT_FOUND probe() reported that the hardware is absent, also when that was after the last start
  * @return otherwise the error of start_device
  */
 error_t device_get_start_error(const struct Device* device);

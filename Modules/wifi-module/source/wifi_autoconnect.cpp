@@ -268,7 +268,11 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
         LOG_E(TAG, "Failed to subscribe to WiFi events");
     }
 
-    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed_event, data, &data->boot_completed_subscription);
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed_event, data, &data->boot_completed_subscription);
+    if (error != ERROR_NONE) {
+        release_resources(data);
+        return error;
+    }
 
     data->running = true;
     data->thread = thread_alloc_full("wifi-autoconnect", THREAD_STACK_SIZE, thread_main, data, -1);

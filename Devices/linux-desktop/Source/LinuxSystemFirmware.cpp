@@ -274,7 +274,10 @@ error_t systemFirmwareRegister() {
     // A download that was interrupted by an exit
     unlink(state->update);
     resolvePendingResult();
-    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, onBootCompleted, nullptr, &bootCompletedSubscription);
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, onBootCompleted, nullptr, &bootCompletedSubscription);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     return firmware_register(FIRMWARE_ID_SYSTEM, &systemFirmwareOps, nullptr);
 }
 

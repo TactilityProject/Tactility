@@ -11,6 +11,7 @@
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
+#include <tactility/Memory.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -130,18 +131,23 @@ constexpr const char* MOCK_DEFAULT_NAME = "Tactility";
 
 struct MockBluetoothCtx;
 
+/** The transport context of a peer device. It lives until the last reference to the device is released. */
+struct MockPeerConnection {
+    MockBluetoothCtx* owner;
+    size_t index;
+    /** Set when the device was removed. The owner can be gone from then on. */
+    std::atomic<bool> removed { false };
+};
+
 struct MockPeerState {
     bool paired = false;
     /** Bit per BtProfileId */
     uint8_t connectedProfiles = 0;
     // The peer device while connected as central
-    MockBluetoothCtx* owner = nullptr;
-    size_t index = 0;
     std::atomic<bool> deviceAdded { false };
-    char deviceName[24] = {};
-    BlePeerConfig config = {};
-    // From device_create(). The state is the transport context and lives in MockBluetoothCtx, so it isn't released.
+    // From device_create(). Its release function frees the connection.
     Device* peerDevice = nullptr;
+    MockPeerConnection* connection = nullptr;
 };
 
 struct MockBluetoothCtx {
@@ -229,8 +235,8 @@ bool isCentralConnected(MockBluetoothCtx* ctx, size_t index) {
 }
 
 error_t transportRead(void* context, uint16_t handle, uint8_t* data, size_t capacity, size_t* out_length, TickType_t) {
-    const auto* state = static_cast<MockPeerState*>(context);
-    const MockGatt& gatt = MOCK_PEERS[state->index].gatt;
+    const auto* connection = static_cast<MockPeerConnection*>(context);
+    const MockGatt& gatt = MOCK_PEERS[connection->index].gatt;
     for (size_t i = 0; i < gatt.attributeCount; i++) {
         if (gatt.attributes[i].handle == handle) {
             *out_length = gatt.attributes[i].length;
@@ -254,17 +260,20 @@ uint16_t transportGetMtu(void*) {
 }
 
 error_t transportDisconnect(void* context) {
-    auto* state = static_cast<MockPeerState*>(context);
-    return apiHostDisconnect(state->owner->device, MOCK_PEERS[state->index].addr);
+    auto* connection = static_cast<MockPeerConnection*>(context);
+    if (connection->removed) {
+        return ERROR_INVALID_STATE;
+    }
+    return apiHostDisconnect(connection->owner->device, MOCK_PEERS[connection->index].addr);
 }
 
 bool transportIsConnected(void* context) {
-    auto* state = static_cast<MockPeerState*>(context);
-    return isCentralConnected(state->owner, state->index);
+    auto* connection = static_cast<MockPeerConnection*>(context);
+    return !connection->removed && isCentralConnected(connection->owner, connection->index);
 }
 
 error_t transportGetRssi(void* context, int8_t* out_rssi) {
-    *out_rssi = MOCK_PEERS[static_cast<MockPeerState*>(context)->index].rssi;
+    *out_rssi = MOCK_PEERS[static_cast<MockPeerConnection*>(context)->index].rssi;
     return ERROR_NONE;
 }
 
@@ -295,7 +304,10 @@ const BlePeerTransportApi MOCK_TRANSPORT = {
 
 void removePeerDevice(MockBluetoothCtx* ctx, size_t index) {
     MockPeerState& state = ctx->peers[index];
-    if (state.peerDevice != nullptr && device_destroy(state.peerDevice) == ERROR_NONE) {
+    if (state.peerDevice != nullptr && device_stop_remove(state.peerDevice) == ERROR_NONE) {
+        state.connection->removed = true;
+        state.connection = nullptr;
+        device_put(state.peerDevice);
         state.peerDevice = nullptr;
         state.deviceAdded = false;
     }
@@ -309,24 +321,29 @@ error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
     if (state.peerDevice != nullptr) {
         return ERROR_RESOURCE_BUSY;
     }
-    state.owner = ctx;
-    state.index = index;
-    snprintf(state.deviceName, sizeof(state.deviceName), "mock_ble_peer%u", static_cast<unsigned>(index));
-    state.config = {};
-    memcpy(state.config.addr, MOCK_PEERS[index].addr, BT_ADDR_LEN);
-    state.config.name = MOCK_PEERS[index].name;
-    state.config.services = MOCK_PEERS[index].gatt.services;
-    state.config.service_count = MOCK_PEERS[index].gatt.serviceCount;
-    state.config.transport = &MOCK_TRANSPORT;
-    state.config.transport_context = &state;
-    error_t error = device_create(ctx->device, state.deviceName, &state.config, sizeof(state.config), &state.peerDevice);
+    auto* connection = tt::newObject<MockPeerConnection>(ctx, index);
+    if (connection == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    char name[24];
+    snprintf(name, sizeof(name), "mock_ble_peer%u", static_cast<unsigned>(index));
+    BlePeerConfig config = {};
+    memcpy(config.addr, MOCK_PEERS[index].addr, BT_ADDR_LEN);
+    config.name = MOCK_PEERS[index].name;
+    config.services = MOCK_PEERS[index].gatt.services;
+    config.service_count = MOCK_PEERS[index].gatt.serviceCount;
+    config.transport = &MOCK_TRANSPORT;
+    config.transport_context = connection;
+    error_t error = device_create(ctx->device, name, &config, sizeof(config), &state.peerDevice);
     if (error != ERROR_NONE) {
+        tt::deleteObject(connection);
         return error;
     }
+    device_set_release(state.peerDevice, [](void* context) { tt::deleteObject(static_cast<MockPeerConnection*>(context)); }, connection);
+    state.connection = connection;
     error = ble_peer_add_start(state.peerDevice);
     if (error != ERROR_NONE) {
-        device_destroy(state.peerDevice);
-        state.peerDevice = nullptr;
+        removePeerDevice(ctx, index);
         return error;
     }
     state.deviceAdded = true;

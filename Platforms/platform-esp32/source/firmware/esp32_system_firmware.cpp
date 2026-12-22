@@ -147,10 +147,10 @@ void resolvePendingResult() {
     LOG_I(TAG, "The update of %s %s", target, succeeded ? "is running" : "didn't start");
 }
 
-/** A new image runs once on trial: it only stays when it boots completely, otherwise the bootloader returns to the previous one */
 // Never removed: the firmware stays registered
 EventSubscription* bootCompletedSubscription = nullptr;
 
+/** A new image runs once on trial: it only stays when it boots completely, otherwise the bootloader returns to the previous one */
 void onBootCompleted(const void*, const void*, size_t, void*) {
     esp_ota_img_states_t imageState;
     if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &imageState) == ESP_OK && imageState == ESP_OTA_IMG_PENDING_VERIFY) {
@@ -306,6 +306,9 @@ extern "C" error_t esp32_system_firmware_register(void) {
     }
     readLayoutId();
     resolvePendingResult();
-    event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, onBootCompleted, nullptr, &bootCompletedSubscription);
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, onBootCompleted, nullptr, &bootCompletedSubscription);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     return firmware_register(FIRMWARE_ID_SYSTEM, &systemFirmwareOps, nullptr);
 }
