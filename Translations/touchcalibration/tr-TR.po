@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Calibration Complete"
+msgstr "Kalibrasyon Tamamlandı"
+
+msgid "Calibration Failed"
+msgstr "Kalibrasyon Başarısız"
+
+msgid "Range invalid. Tap to close."
+msgstr "Aralık geçersiz. Kapatmak için dokunun."
+
+msgid "Tap target {}/4"
+msgstr "Hedefe dokunun: {}/4"
+
+msgid "Touch anywhere to continue."
+msgstr "Devam etmek için herhangi bir yere dokunun."
+
+msgid "Touchscreen Calibration"
+msgstr "Dokunmatik Ekran Kalibrasyonu"
+
+msgid "Unable to save settings. Tap to close."
+msgstr "Ayarlar kaydedilemedi. Kapatmak için dokunun."
