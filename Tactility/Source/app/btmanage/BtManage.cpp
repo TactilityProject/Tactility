@@ -140,9 +140,6 @@ void onBtEvent(Context* ctx, const BtEvent& event) {
             ctx->state.updateScanResults();
             ctx->state.updatePairedPeers();
             break;
-        case BT_EVENT_PEER_FOUND:
-            ctx->state.updateScanResults();
-            break;
         case BT_EVENT_PAIR_RESULT:
             ctx->state.updatePairedPeers();
             break;
@@ -222,10 +219,13 @@ int32_t appMain(int argc, char* argv[]) {
     // dev is started for the process lifetime once ble0 is enabled in the devicetree -
     // subscribe once here rather than resubscribing on every radio toggle.
     if (dev != nullptr) {
-        if (bluetooth_event_subscribe(dev, &ctx->btEventSub, &event_group) == ERROR_NONE) {
+        if (event_subscribe_queue(bluetooth_event_channel(), dev, &event_group, BT_EVENT_QUEUE_CAPACITY, &ctx->btSubscription) == ERROR_NONE) {
             ctx->btDevice = dev;
         } else {
             LOG_W(TAG, "Failed to subscribe to BT events");
+        }
+        if (event_subscribe_queue(bluetooth_peer_found_event_channel(), dev, &event_group, 1, &ctx->btPeerSubscription) != ERROR_NONE) {
+            LOG_W(TAG, "Failed to subscribe to found BT peers");
         }
     }
 
@@ -264,15 +264,23 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (ctx->btDevice != nullptr) {
             BtEvent bt_event {};
-            while (bluetooth_event_poll(&ctx->btEventSub, &bt_event) == ERROR_NONE) {
+            while (event_poll(ctx->btSubscription, nullptr, &bt_event, sizeof(bt_event), nullptr) == ERROR_NONE) {
                 onBtEvent(ctx, bt_event);
             }
+        }
+        BtPeerRecord bt_peer;
+        if (ctx->btPeerSubscription != nullptr && event_poll(ctx->btPeerSubscription, nullptr, &bt_peer, sizeof(bt_peer), nullptr) == ERROR_NONE) {
+            ctx->state.updateScanResults();
+            requestViewUpdate(ctx);
         }
     }
 
     if (ctx->btDevice) {
-        bluetooth_event_unsubscribe(ctx->btDevice, &ctx->btEventSub);
+        event_unsubscribe(ctx->btSubscription);
         ctx->btDevice = nullptr;
+    }
+    if (ctx->btPeerSubscription != nullptr) {
+        event_unsubscribe(ctx->btPeerSubscription);
     }
 
     if (dev != nullptr) {

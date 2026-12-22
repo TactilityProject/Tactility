@@ -4,79 +4,42 @@
 #include <tactility/device_internal.h>
 #include <tactility/drivers/button.h>
 #include <tactility/error.h>
+#include <tactility/legacy_event_subscription.hpp>
 
 #define BUTTON_DRIVER_API(driver) ((struct ButtonApi*)driver->api)
 
-static ButtonEventSubscription* subscriptions = nullptr;
+static EventChannel event_channel = { .name = "button", .max_size = sizeof(ButtonEvent), .internal = nullptr };
 
-struct ButtonEventMutex {
-    Mutex handle {};
-    ButtonEventMutex() { mutex_construct(&handle); }
-    ~ButtonEventMutex() { mutex_destruct(&handle); }
-};
-
-static ButtonEventMutex subscriptions_mutex;
-
+/** A callback of the deprecated API. The entry is free when it has no callback. */
 struct ButtonCallbackEntry {
     button_event_callback_t callback;
     void* context;
+    /** nullptr while the callback is removed */
+    EventSubscription* subscription;
 };
 
-static ButtonCallbackEntry callbacks[BUTTON_CALLBACK_CAPACITY];
-static uint8_t callback_count = 0;
+struct ButtonCallbacks {
+    Mutex mutex {};
+    ButtonCallbackEntry entries[BUTTON_CALLBACK_CAPACITY] {};
+    ButtonCallbacks() { mutex_construct(&mutex); }
+    ~ButtonCallbacks() { mutex_destruct(&mutex); }
+};
+
+static ButtonCallbacks callbacks;
+
+static void call_entry(const void* source, const void* data, size_t, void* context) {
+    const auto* entry = static_cast<const ButtonCallbackEntry*>(context);
+    entry->callback(static_cast<Device*>(const_cast<void*>(source)), static_cast<const ButtonEvent*>(data), entry->context);
+}
 
 extern "C" {
 
+EventChannel* button_event_channel(void) {
+    return &event_channel;
+}
+
 void button_emit_event(Device* device, ButtonEvent event) {
-    mutex_lock(&subscriptions_mutex.handle);
-    for (ButtonEventSubscription* sub = subscriptions; sub != nullptr; sub = sub->internal.next) {
-        if (sub->internal.device != device || sub->internal.count >= BUTTON_EVENT_QUEUE_CAPACITY) {
-            continue;
-        }
-        uint8_t tail = (sub->internal.head + sub->internal.count) % BUTTON_EVENT_QUEUE_CAPACITY;
-        sub->internal.queue[tail] = event;
-        sub->internal.count++;
-    }
-
-    // The callbacks are copied, so they can add or remove callbacks without deadlocking
-    ButtonCallbackEntry snapshot[BUTTON_CALLBACK_CAPACITY];
-    const uint8_t snapshot_count = callback_count;
-    for (uint8_t i = 0; i < snapshot_count; i++) {
-        snapshot[i] = callbacks[i];
-    }
-    mutex_unlock(&subscriptions_mutex.handle);
-
-    for (uint8_t i = 0; i < snapshot_count; i++) {
-        snapshot[i].callback(device, &event, snapshot[i].context);
-    }
-}
-
-error_t button_callback_add(button_event_callback_t callback, void* context) {
-    mutex_lock(&subscriptions_mutex.handle);
-    error_t result = ERROR_RESOURCE;
-    if (callback_count < BUTTON_CALLBACK_CAPACITY) {
-        callbacks[callback_count++] = ButtonCallbackEntry { callback, context };
-        result = ERROR_NONE;
-    }
-    mutex_unlock(&subscriptions_mutex.handle);
-    return result;
-}
-
-error_t button_callback_remove(button_event_callback_t callback) {
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&subscriptions_mutex.handle);
-    for (uint8_t i = 0; i < callback_count; i++) {
-        if (callbacks[i].callback == callback) {
-            for (uint8_t j = i + 1; j < callback_count; j++) {
-                callbacks[j - 1] = callbacks[j];
-            }
-            callback_count--;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&subscriptions_mutex.handle);
-    return result;
+    event_emit(&event_channel, device, &event, sizeof(event));
 }
 
 error_t button_is_pressed(Device* device, bool* pressed) {
@@ -89,56 +52,63 @@ error_t button_is_pressed(Device* device, bool* pressed) {
     return BUTTON_DRIVER_API(driver)->is_pressed(device, pressed);
 }
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 error_t button_subscribe(Device* device, ButtonEventSubscription* sub) {
-    mutex_lock(&subscriptions_mutex.handle);
-
-    for (auto* current = subscriptions; current != nullptr; current = current->internal.next) {
-        if (current == sub) {
-            mutex_unlock(&subscriptions_mutex.handle);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.device = device;
-    sub->internal.head = 0;
-    sub->internal.count = 0;
-    sub->internal.next = subscriptions;
-    subscriptions = sub;
-
-    mutex_unlock(&subscriptions_mutex.handle);
-    return ERROR_NONE;
+    return legacy_event_subscribe(sub, &event_channel, device, nullptr, BUTTON_EVENT_QUEUE_CAPACITY);
 }
 
 error_t button_unsubscribe(Device*, ButtonEventSubscription* sub) {
-    error_t result = ERROR_NOT_FOUND;
-
-    mutex_lock(&subscriptions_mutex.handle);
-    for (ButtonEventSubscription** link = &subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&subscriptions_mutex.handle);
-
-    return result;
+    return legacy_event_unsubscribe(sub, &event_channel);
 }
 
 error_t button_poll(Device*, ButtonEventSubscription* sub, ButtonEvent* out_event) {
-    error_t result = ERROR_TIMEOUT;
+    return legacy_event_poll(sub, out_event);
+}
 
-    mutex_lock(&subscriptions_mutex.handle);
-    if (sub->internal.count > 0) {
-        *out_event = sub->internal.queue[sub->internal.head];
-        sub->internal.head = (sub->internal.head + 1) % BUTTON_EVENT_QUEUE_CAPACITY;
-        sub->internal.count--;
-        result = ERROR_NONE;
+error_t button_callback_add(button_event_callback_t callback, void* context) {
+    error_t result = ERROR_RESOURCE;
+    mutex_lock(&callbacks.mutex);
+    for (auto& entry : callbacks.entries) {
+        if (entry.callback == nullptr) {
+            entry = { callback, context, nullptr };
+            result = event_subscribe_callback(&event_channel, nullptr, call_entry, &entry, &entry.subscription);
+            if (result != ERROR_NONE) {
+                entry = {};
+            }
+            break;
+        }
     }
-    mutex_unlock(&subscriptions_mutex.handle);
-
+    mutex_unlock(&callbacks.mutex);
     return result;
 }
+
+error_t button_callback_remove(button_event_callback_t callback) {
+    ButtonCallbackEntry* removed = nullptr;
+    EventSubscription* subscription = nullptr;
+    mutex_lock(&callbacks.mutex);
+    for (auto& entry : callbacks.entries) {
+        if (entry.callback == callback && entry.subscription != nullptr) {
+            removed = &entry;
+            subscription = entry.subscription;
+            entry.subscription = nullptr;
+            break;
+        }
+    }
+    mutex_unlock(&callbacks.mutex);
+    if (removed == nullptr) {
+        return ERROR_NOT_FOUND;
+    }
+    // Without the mutex, as it waits for a callback that can take it. The entry stays taken until then.
+    event_unsubscribe(subscription);
+    mutex_lock(&callbacks.mutex);
+    *removed = {};
+    mutex_unlock(&callbacks.mutex);
+    return ERROR_NONE;
+}
+
+#pragma GCC diagnostic pop
 
 const DeviceType BUTTON_TYPE {
     .name = "button",

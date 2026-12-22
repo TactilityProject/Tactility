@@ -10,6 +10,7 @@ extern "C" {
 
 #include <tactility/device.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 
 /**
  * @brief Named Unicode codepoints for KeyboardKeyData::key.
@@ -107,27 +108,16 @@ struct KeyboardKeyData {
     uint8_t hid_modifier;
 };
 
-/**
- * @brief Number of key events that can be queued per subscription in the default
- * subscribe/unsubscribe/poll implementation before older subscribers' fanned-out events start
- * being dropped for that subscriber (silently, preserving FIFO order of what's already queued).
- */
+/** A queue depth that suits most subscribers of keyboard_event_channel() */
 #define KEYBOARD_EVENT_QUEUE_CAPACITY 4
 
 /**
- * @brief Caller-owned subscription node for keyboard_subscribe()/keyboard_unsubscribe()/
- * keyboard_poll().
- * @warning `internal` is private to keyboard.cpp; do not read or write it directly.
+ * @brief The channel of the keys of all keyboards, with the keyboard device as source and a KeyboardKeyData as data.
+ * A held key is emitted once. Keyboards with KeyboardApi::read_key only emit when something reads them, so subscribers
+ * that don't rely on others for that use keyboard_poll_event().
+ * Callbacks run on the task that reads the keyboard or on the task of the driver, so they must not block.
  */
-struct KeyboardEventSubscription {
-    struct {
-        struct Device* device;
-        struct KeyboardKeyData queue[KEYBOARD_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-        struct KeyboardEventSubscription* next;
-    } internal;
-};
+struct EventChannel* keyboard_event_channel(void);
 
 /**
  * @brief Optional capabilities of the keyboard.
@@ -168,8 +158,7 @@ struct KeyboardApi {
 };
 
 /**
- * @brief Reads the next pending key event using the specified keyboard device. Also fans the
- * result out to every keyboard_subscribe()'d subscriber, same as keyboard_emit_key().
+ * @brief Reads the next pending key event using the specified keyboard device. Also emits it on keyboard_event_channel().
  * @retval ERROR_NONE @a data filled - key == 0 if nothing is pending
  * @retval ERROR_INVALID_STATE @a device isn't currently started (e.g. hotplug-absent)
  * @retval ERROR_NOT_SUPPORTED the driver has no KeyboardApi::read_key (it pushes events via
@@ -178,7 +167,17 @@ struct KeyboardApi {
 error_t keyboard_read_key(struct Device* device, struct KeyboardKeyData* data);
 
 /**
- * @brief Push a key event from @a device to every current subscriber (see keyboard_subscribe()).
+ * @brief Takes the next event from a queue subscription to keyboard_event_channel(). Reads the keyboard when the queue is empty.
+ * @param[in] device the keyboard device that @a subscription is for
+ * @param[in] subscription the subscription
+ * @param[out] out_data the key
+ * @retval ERROR_NONE @a out_data was filled
+ * @retval ERROR_TIMEOUT there is no event
+ */
+error_t keyboard_poll_event(struct Device* device, struct EventSubscription* subscription, struct KeyboardKeyData* out_data);
+
+/**
+ * @brief For drivers: emits a key event on keyboard_event_channel().
  * For a driver whose hardware delivers key events asynchronously (e.g. from a dedicated
  * interrupt-handling task) rather than on demand - KeyboardApi::read_key may be left NULL when
  * the driver calls this instead.
@@ -249,26 +248,23 @@ static inline uint8_t keyboard_modifiers_from_hid(uint8_t hid_modifier) {
  */
 uint32_t keyboard_key_from_hid_usage(uint8_t hid_modifier, uint8_t hid_keycode, bool caps_lock, bool num_lock);
 
-/**
- * @brief Register @a sub for async key events from @a device, derived from `read_key`.
- * @param[in,out] sub subscription to register; owns the storage, must stay alive (and stationary)
- * until unsubscribed
- * @retval ERROR_NONE on success
- */
+/** @deprecated Use event_subscribe_queue() with keyboard_event_channel(). `internal` is for internal use only. */
+struct KeyboardEventSubscription {
+    struct {
+        struct EventSubscription* subscription;
+    } internal;
+};
+
+/** @deprecated Use event_subscribe_queue() with keyboard_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with keyboard_event_channel()")))
 error_t keyboard_subscribe(struct Device* device, struct KeyboardEventSubscription* sub);
 
-/**
- * @brief Remove a subscription previously registered with keyboard_subscribe().
- * @retval ERROR_NONE on success
- */
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t keyboard_unsubscribe(struct Device* device, struct KeyboardEventSubscription* sub);
 
-/**
- * @brief Non-blocking: pop the next event for @a sub if one is already queued.
- * @warning Never blocks.
- * @retval ERROR_NONE @a out_data was filled
- * @retval ERROR_TIMEOUT nothing queued right now
- */
+/** @deprecated Use keyboard_poll_event() */
+__attribute__((deprecated("Use keyboard_poll_event()")))
 error_t keyboard_poll(struct Device* device, struct KeyboardEventSubscription* sub, struct KeyboardKeyData* out_data);
 
 extern const struct DeviceType KEYBOARD_TYPE;

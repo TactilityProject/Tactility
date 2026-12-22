@@ -246,8 +246,8 @@ void wifiStart(Context* ctx, TaskEventGroup* eventGroup) {
     }
 
     Device* wifi_device = nullptr;
-    if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
-        if (wifi_event_subscribe(wifi_device, &ctx->wifiEventSub, eventGroup) == ERROR_NONE) {
+    if (device_get_first_active_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
+        if (event_subscribe_queue(wifi_event_channel(), wifi_device, eventGroup, WIFI_EVENT_QUEUE_CAPACITY, &ctx->wifiSubscription) == ERROR_NONE) {
             ctx->wifiDevice = wifi_device;
         } else {
             LOG_W(TAG, "Failed to subscribe to Wi-Fi events");
@@ -258,7 +258,8 @@ void wifiStart(Context* ctx, TaskEventGroup* eventGroup) {
 
 void wifiStop(Context* ctx) {
     if (ctx->wifiDevice != nullptr) {
-        wifi_event_unsubscribe(ctx->wifiDevice, &ctx->wifiEventSub);
+        event_unsubscribe(ctx->wifiSubscription);
+        ctx->wifiSubscription = nullptr;
         device_put(ctx->wifiDevice);
         ctx->wifiDevice = nullptr;
     }
@@ -269,7 +270,7 @@ void wifiProcess(Context* ctx) {
 
     if (ctx->wifiDevice != nullptr) {
         WifiEvent wifi_event {};
-        while (wifi_event_poll(&ctx->wifiEventSub, &wifi_event) == ERROR_NONE) {
+        while (event_poll(ctx->wifiSubscription, nullptr, &wifi_event, sizeof(wifi_event), nullptr) == ERROR_NONE) {
             onWifiEvent(ctx, wifi_event);
         }
     }

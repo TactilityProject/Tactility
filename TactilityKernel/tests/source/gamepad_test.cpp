@@ -7,6 +7,9 @@
 
 #include <cstdio>
 
+// The deprecated functions are tested too
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 // The layout of the Xbox controllers over Bluetooth LE: sticks X, Y, Z and Rz, Brake and Accelerator triggers,
 // a hat switch with a null state, and 15 buttons
 static const uint8_t XBOX_DESCRIPTOR[] = {
@@ -274,15 +277,17 @@ TEST_CASE("a full gamepad subscription reports the lost events once") {
     for (int i = 0; i < GAMEPAD_EVENT_QUEUE_CAPACITY; i++) {
         send_xbox_report(hid, 0x8000, (i % 2) == 0 ? 0x0001 : 0x0000);
     }
-    // Lost: the queue is full
+    // The queue is full, so the oldest event is lost
     send_xbox_report(hid, 0x8000, 0x0002);
 
     GamepadEvent event {};
-    for (int i = 0; i < GAMEPAD_EVENT_QUEUE_CAPACITY; i++) {
+    for (int i = 0; i < GAMEPAD_EVENT_QUEUE_CAPACITY - 1; i++) {
         REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
         CHECK_EQ(event.type, GAMEPAD_EVENT_BUTTON);
         CHECK_EQ(event.index, GAMEPAD_BUTTON_SOUTH);
     }
+    REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
+    CHECK_EQ(event.index, GAMEPAD_BUTTON_EAST);
     REQUIRE_EQ(gamepad_poll(&sub, &event), ERROR_NONE);
     CHECK_EQ(event.type, GAMEPAD_EVENT_OVERFLOW);
     CHECK_EQ(gamepad_poll(&sub, &event), ERROR_TIMEOUT);
@@ -293,6 +298,46 @@ TEST_CASE("a full gamepad subscription reports the lost events once") {
     CHECK_EQ(state.buttons, bit(GAMEPAD_BUTTON_EAST));
 
     CHECK_EQ(gamepad_unsubscribe(gamepad, &sub), ERROR_NONE);
+    task_event_group_destruct(&group);
+    CHECK_EQ(device_destroy(hid), ERROR_NONE);
+}
+
+TEST_CASE("gamepad channels keep the button events when axes change often") {
+    HidDeviceConfig config;
+    Device* hid = nullptr;
+    Device* gamepad = add_xbox(hid, config, "gamepad_test_channels");
+    REQUIRE(gamepad != nullptr);
+
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    EventSubscription* buttons = nullptr;
+    EventSubscription* axes = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(gamepad_event_channel(), gamepad, &group, GAMEPAD_EVENT_QUEUE_CAPACITY, &buttons), ERROR_NONE);
+    REQUIRE_EQ(event_subscribe_queue(gamepad_axes_event_channel(), gamepad, &group, 1, &axes), ERROR_NONE);
+
+    send_xbox_report(hid, 0x8000, 0x0001);
+    for (int i = 0; i < 2 * GAMEPAD_EVENT_QUEUE_CAPACITY; i++) {
+        send_xbox_report(hid, static_cast<uint16_t>(i * 0x100), 0x0001);
+    }
+
+    GamepadEvent event {};
+    REQUIRE_EQ(event_poll(buttons, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.type, GAMEPAD_EVENT_BUTTON);
+    CHECK_EQ(event.index, GAMEPAD_BUTTON_SOUTH);
+    CHECK(event.pressed);
+    CHECK_EQ(event_poll(buttons, nullptr, &event, sizeof(event), nullptr), ERROR_TIMEOUT);
+    CHECK_FALSE(event_take_lost(buttons));
+
+    // Only the latest axes
+    GamepadAxesEvent latest {};
+    REQUIRE_EQ(event_poll(axes, nullptr, &latest, sizeof(latest), nullptr), ERROR_NONE);
+    GamepadState state {};
+    REQUIRE_EQ(gamepad_get_state(gamepad, &state), ERROR_NONE);
+    CHECK_EQ(latest.axes[GAMEPAD_AXIS_LEFT_X], state.axes[GAMEPAD_AXIS_LEFT_X]);
+    CHECK_EQ(event_poll(axes, nullptr, &latest, sizeof(latest), nullptr), ERROR_TIMEOUT);
+
+    event_unsubscribe(axes);
+    event_unsubscribe(buttons);
     task_event_group_destruct(&group);
     CHECK_EQ(device_destroy(hid), ERROR_NONE);
 }

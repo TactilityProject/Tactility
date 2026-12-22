@@ -210,10 +210,9 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
     Device* btDevice = nullptr;
-    // Too large for the stack of the app task
-    auto* btSub = tt::newObject<BtEventSubscription>();
-    if (btSub != nullptr && device_get_first_active_by_type(&BLUETOOTH_TYPE, &btDevice) == ERROR_NONE) {
-        if (bluetooth_event_subscribe(btDevice, btSub, &event_group) != ERROR_NONE) {
+    EventSubscription* btSubscription = nullptr;
+    if (device_get_first_active_by_type(&BLUETOOTH_TYPE, &btDevice) == ERROR_NONE) {
+        if (event_subscribe_queue(bluetooth_event_channel(), btDevice, &event_group, BT_EVENT_QUEUE_CAPACITY, &btSubscription) != ERROR_NONE) {
             device_put(btDevice);
             btDevice = nullptr;
         }
@@ -244,17 +243,16 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (btDevice != nullptr) {
             BtEvent bt_event {};
-            while (bluetooth_event_poll(btSub, &bt_event) == ERROR_NONE) {
+            while (event_poll(btSubscription, nullptr, &bt_event, sizeof(bt_event), nullptr) == ERROR_NONE) {
                 onBtEvent(&ctx);
             }
         }
     }
 
     if (btDevice != nullptr) {
-        bluetooth_event_unsubscribe(btDevice, btSub);
+        event_unsubscribe(btSubscription);
         device_put(btDevice);
     }
-    if (btSub != nullptr) tt::deleteObject(btSub);
 
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

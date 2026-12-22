@@ -146,7 +146,9 @@ void enqueue(EventSubscription* subscription, uint64_t timestamp, const void* so
     }
     subscription->count++;
     mutex_unlock(&subscription->queue_mutex);
-    task_event_group_signal(subscription->group, subscription->bit);
+    if (subscription->group != nullptr) {
+        task_event_group_signal(subscription->group, subscription->bit);
+    }
 }
 
 /** @return the number of callbacks of @a subscription that run on this task */
@@ -237,7 +239,7 @@ error_t event_subscribe_queue(EventChannel* channel, const void* source, TaskEve
         return ERROR_OUT_OF_MEMORY;
     }
     subscription->depth = depth;
-    if (task_event_group_claim_bit(group, &subscription->bit) != ERROR_NONE) {
+    if (group != nullptr && task_event_group_claim_bit(group, &subscription->bit) != ERROR_NONE) {
         destroy(subscription);
         return ERROR_RESOURCE;
     }

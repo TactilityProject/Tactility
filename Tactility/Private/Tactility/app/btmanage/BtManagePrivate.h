@@ -18,7 +18,9 @@ struct Context {
     State state;
     View view = View(&bindings, &state);
     Device* btDevice = nullptr;
-    BtEventSubscription btEventSub {};
+    EventSubscription* btSubscription = nullptr;
+    // Only tells that a scan found peers, as their records come from the Bluetooth service
+    EventSubscription* btPeerSubscription = nullptr;
 
     // Requested from LVGL callbacks, handled on the app task: -1 none, 0 turn off, 1 turn on
     TaskEventGroup* eventGroup = nullptr;

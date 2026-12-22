@@ -153,22 +153,22 @@ Device* findDevice(const char* name) {
 
 struct Subscription {
     TaskEventGroup group {};
-    UsbMidiEventSubscription subscription {};
+    EventSubscription* subscription = nullptr;
 
     explicit Subscription(Device* device) {
         task_event_group_construct(&group);
-        REQUIRE_EQ(usb_midi_event_subscribe(&subscription, &group, device), ERROR_NONE);
+        REQUIRE_EQ(event_subscribe_queue(usb_midi_event_channel(), device, &group, USB_MIDI_EVENT_QUEUE_CAPACITY, &subscription), ERROR_NONE);
     }
 
     ~Subscription() {
-        usb_midi_event_unsubscribe(&subscription);
+        event_unsubscribe(subscription);
         task_event_group_destruct(&group);
     }
 
     std::vector<usb_midi_message_t> take() {
         std::vector<usb_midi_message_t> messages;
         UsbMidiEvent event {};
-        while (usb_midi_event_poll(&subscription, &event) == ERROR_NONE) {
+        while (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             messages.push_back(event.message);
         }
         return messages;

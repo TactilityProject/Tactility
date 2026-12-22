@@ -160,19 +160,12 @@ struct MockBluetoothCtx {
     /** Empty means "use deviceName". */
     char identity[BLE_IDENTITY_MAX + 1] = {};
     MockPeerState peers[MOCK_PEER_COUNT];
-
-    Mutex subscriptionsMutex {};
-    BtEventSubscription* subscriptions = nullptr;
 };
 
 #define GET_CTX(device) (static_cast<MockBluetoothCtx*>(device_get_driver_data(device)))
 
 void fireEvent(MockBluetoothCtx* ctx, const BtEvent& event) {
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
+    bluetooth_event_emit(ctx->device, &event);
 }
 
 // Returns the index of the peer, or MOCK_PEER_COUNT when the address isn't a mock peer
@@ -614,56 +607,6 @@ error_t apiGetConnectedPeers(Device* device, BtAddr* out, size_t* count) {
     return ERROR_NONE;
 }
 
-error_t apiEventSubscribe(Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptionsMutex);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (BtEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptionsMutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    return ERROR_NONE;
-}
-
-error_t apiEventUnsubscribe(Device* device, BtEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 error_t apiSetDeviceName(Device* device, const char* name) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || name == nullptr || strlen(name) > BLE_DEVICE_NAME_MAX) return ERROR_INVALID_ARGUMENT;
@@ -722,8 +665,6 @@ const BluetoothApi mock_bluetooth_api = {
     .get_paired_peers = apiGetPairedPeers,
     .host_connect = apiHostConnect,
     .host_disconnect = apiHostDisconnect,
-    .event_subscribe = apiEventSubscribe,
-    .event_unsubscribe = apiEventUnsubscribe,
     .set_device_name = apiSetDeviceName,
     .get_device_name = apiGetDeviceName,
     .set_identity = apiSetIdentity,
@@ -735,8 +676,7 @@ const BluetoothApi mock_bluetooth_api = {
 };
 
 // ---- Driver lifecycle ----
-// startDevice()/stopDevice() only allocate/free this driver's bookkeeping (subscriber list
-// included), so event subscribers can stay subscribed across radio on/off toggles.
+// startDevice()/stopDevice() only allocate/free this driver's bookkeeping.
 
 error_t startDevice(Device* device) {
     auto* ctx = new(std::nothrow) MockBluetoothCtx();
@@ -745,7 +685,6 @@ error_t startDevice(Device* device) {
     ctx->device = device;
     strncpy(ctx->deviceName, MOCK_DEFAULT_NAME, BLE_DEVICE_NAME_MAX);
     mutex_construct(&ctx->mutex);
-    mutex_construct(&ctx->subscriptionsMutex);
 
     device_set_driver_data(device, ctx);
     return ERROR_NONE;
@@ -759,25 +698,7 @@ error_t stopDevice(Device* device) {
         apiSetRadioEnabled(device, false);
     }
 
-    // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still
-    // using this device, so a later bluetooth_event_unsubscribe() would find no ctx and skip
-    // releasing the bit.
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        BtEventSubscription* next = sub->internal.next;
-        // Force-close, don't destruct: a concurrent bluetooth_event_poll() may hold/await this
-        // same lock (see BtEventSubscription::internal::closed).
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptionsMutex);
-
     device_set_driver_data(device, nullptr);
-    mutex_destruct(&ctx->subscriptionsMutex);
     mutex_destruct(&ctx->mutex);
     delete ctx;
 

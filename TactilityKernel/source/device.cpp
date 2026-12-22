@@ -447,16 +447,6 @@ error_t device_call_begin(Device* device) {
     return ERROR_NONE;
 }
 
-error_t device_call_begin_wait(Device* device) {
-    error_t error = device_call_begin(device);
-    // The device stays started until the driver has stopped
-    while (error != ERROR_NONE && is_started(device->internal->state)) {
-        delay_millis(1);
-        error = device_call_begin(device);
-    }
-    return error;
-}
-
 void device_call_end(Device* device) {
     device->internal->calls.fetch_sub(1);
 }

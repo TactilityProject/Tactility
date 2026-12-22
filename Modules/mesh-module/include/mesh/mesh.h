@@ -17,7 +17,7 @@ extern "C" {
  * Mesh networking service. One protocol backend (e.g. MeshCore or Meshtastic) is active at a time and owns
  * the radio. Messages are stored durably, independent of the backend that produced them.
  *
- * Received raw frames are available to anyone through radio_rx_event_subscribe() on the radio device.
+ * Received raw frames are available to anyone through radio_rx_event_channel() with the radio device as source.
  */
 
 /** Incremented when the API changes in a way that matters to apps */

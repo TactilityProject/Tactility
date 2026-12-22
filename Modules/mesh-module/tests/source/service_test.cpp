@@ -1006,8 +1006,8 @@ TEST_CASE("mesh service sends and receives through the active backend") {
 
         TaskEventGroup group {};
         task_event_group_construct(&group);
-        static RadioRxEventSubscription remoteRx {};
-        REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
+        static EventSubscription* remoteRx = nullptr;
+        REQUIRE_EQ(event_subscribe_queue(radio_rx_event_channel(), &remote, &group, RADIO_RX_EVENT_QUEUE_CAPACITY, &remoteRx), ERROR_NONE);
         MeshEventSubscription meshEvents {};
         REQUIRE_EQ(mesh_event_subscribe(&meshEvents, &group), ERROR_NONE);
 
@@ -1017,7 +1017,7 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
 
         static RadioRxEvent rxEvent;
-        REQUIRE_EQ(radio_rx_event_poll(&remoteRx, &rxEvent), ERROR_NONE);
+        REQUIRE_EQ(event_poll(remoteRx, nullptr, &rxEvent, sizeof(rxEvent), nullptr), ERROR_NONE);
         CHECK_EQ(rxEvent.data[0], 3);
         CHECK_EQ(std::string(reinterpret_cast<const char*>(rxEvent.data + 1), rxEvent.length - 1), "hello mesh");
 
@@ -1149,7 +1149,7 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         }));
 
         CHECK_EQ(mesh_event_unsubscribe(&meshEvents), ERROR_NONE);
-        CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE);
+        CHECK_EQ(event_unsubscribe(remoteRx), ERROR_NONE);
         task_event_group_destruct(&group);
     }
 

@@ -41,8 +41,7 @@ struct WifiAutoConnect {
     Thread* thread = nullptr;
     std::atomic<bool> running {false};
     TaskEventGroup event_group {};
-    WifiEventSubscription wifi_event_sub {};
-    bool wifi_event_subscribed = false;
+    EventSubscription* wifi_subscription = nullptr;
     uint32_t stop_bit = 0;
     uint32_t boot_completed_bit = 0;
     EventSubscription* boot_completed_subscription = nullptr;
@@ -196,7 +195,7 @@ static int32_t thread_main(void* context) {
         }
 
         WifiEvent event {};
-        while (wifi_event_poll(&data->wifi_event_sub, &event) == ERROR_NONE) {
+        while (data->wifi_subscription != nullptr && event_poll(data->wifi_subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             on_wifi_event(data, event);
         }
 
@@ -228,9 +227,9 @@ static void release_resources(WifiAutoConnect* data) {
         event_unsubscribe(data->boot_completed_subscription);
         data->boot_completed_subscription = nullptr;
     }
-    if (data->wifi_event_subscribed) {
-        wifi_event_unsubscribe(data->device, &data->wifi_event_sub);
-        data->wifi_event_subscribed = false;
+    if (data->wifi_subscription != nullptr) {
+        event_unsubscribe(data->wifi_subscription);
+        data->wifi_subscription = nullptr;
     }
     task_event_group_destruct(&data->event_group);
     device_stop(data->device);
@@ -262,9 +261,7 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
         return ERROR_RESOURCE;
     }
 
-    if (wifi_event_subscribe(device, &data->wifi_event_sub, &data->event_group) == ERROR_NONE) {
-        data->wifi_event_subscribed = true;
-    } else {
+    if (event_subscribe_queue(wifi_event_channel(), device, &data->event_group, WIFI_EVENT_QUEUE_CAPACITY, &data->wifi_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to WiFi events");
     }
 

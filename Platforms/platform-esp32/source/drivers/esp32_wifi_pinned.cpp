@@ -38,6 +38,8 @@ constexpr configSTACK_DEPTH_TYPE PINNED_THREAD_STACK_SIZE = 4096;
 struct Esp32WifiPinnedCtx {
     Device* device = nullptr;
     Device* child = nullptr;
+    // Forwards the events of the child as events of this device
+    EventSubscription* childSubscription = nullptr;
     // Written under callMutex, and read without it to recognise calls from the task itself
     std::atomic<Thread*> thread { nullptr };
     DispatcherHandle_t dispatcher = nullptr;
@@ -47,12 +49,6 @@ struct Esp32WifiPinnedCtx {
 };
 
 #define GET_CTX(device) (static_cast<Esp32WifiPinnedCtx*>(device_get_driver_data(device)))
-// Only for event_subscribe()/event_unsubscribe(): unlike the rest of WifiApi, have
-// construct/destruct side effects on sub->ring_mutex at the wifi_event_subscribe()/
-// wifi_event_unsubscribe() kernel-wrapper layer (see wifi.cpp) - calling that wrapper AGAIN here
-// (instead of the child driver's raw vtable entry) double-runs those side effects, corrupting the
-// mutex. Every other WifiApi call below is a plain pass-through.
-#define CHILD_WIFI_API(child) ((const struct WifiApi*)device_get_driver(child)->api)
 
 struct MarshalledCall {
     const std::function<void()>* work;
@@ -161,6 +157,10 @@ error_t run_on_pinned_thread(Esp32WifiPinnedCtx* ctx, const std::function<void()
 
 // ---- Work that must run on the pinned thread (see start_device/stop_device) ----
 
+void on_child_event(const void*, const void* data, size_t, void* context) {
+    wifi_event_emit(static_cast<Esp32WifiPinnedCtx*>(context)->device, static_cast<const WifiEvent*>(data));
+}
+
 error_t start_child_work(Esp32WifiPinnedCtx* ctx) {
     ctx->child = new(std::nothrow) Device();
     if (ctx->child == nullptr) {
@@ -170,7 +170,14 @@ error_t start_child_work(Esp32WifiPinnedCtx* ctx) {
     ctx->child->parent = ctx->device;
     ctx->child->name = ctx->device->name;
 
-    error_t err = device_construct_add_start(ctx->child, "espressif,esp32-wifi");
+    error_t err = event_subscribe_callback(wifi_event_channel(), ctx->child, on_child_event, ctx, &ctx->childSubscription);
+    if (err == ERROR_NONE) {
+        err = device_construct_add_start(ctx->child, "espressif,esp32-wifi");
+        if (err != ERROR_NONE) {
+            event_unsubscribe(ctx->childSubscription);
+            ctx->childSubscription = nullptr;
+        }
+    }
     if (err != ERROR_NONE) {
         LOG_E(TAG, "%s: failed to start child wifi device: %s", ctx->device->name, error_to_string(err));
         delete ctx->child;
@@ -197,6 +204,8 @@ error_t stop_child_work(Esp32WifiPinnedCtx* ctx) {
     if (error != ERROR_NONE) {
         return error;
     }
+    event_unsubscribe(ctx->childSubscription);
+    ctx->childSubscription = nullptr;
     delete ctx->child;
     ctx->child = nullptr;
     return ERROR_NONE;
@@ -250,18 +259,6 @@ error_t api_station_get_rssi(Device* device, int32_t* rssi) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || ctx->child == nullptr) return ERROR_INVALID_STATE;
     return wifi_station_get_rssi(ctx->child, rssi);
-}
-
-error_t api_event_subscribe(Device* device, WifiEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || ctx->child == nullptr) return ERROR_INVALID_STATE;
-    return CHILD_WIFI_API(ctx->child)->event_subscribe(ctx->child, sub, event_group);
-}
-
-error_t api_event_unsubscribe(Device* device, WifiEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || ctx->child == nullptr) return ERROR_INVALID_STATE;
-    return CHILD_WIFI_API(ctx->child)->event_unsubscribe(ctx->child, sub);
 }
 
 // ---- WifiApi: state-changing calls are marshalled onto the pinned WiFi task ----
@@ -370,8 +367,6 @@ const WifiApi esp32_wifi_pinned_api = {
     .station_connect = api_station_connect,
     .station_disconnect = api_station_disconnect,
     .station_get_rssi = api_station_get_rssi,
-    .event_subscribe = api_event_subscribe,
-    .event_unsubscribe = api_event_unsubscribe,
     .get_firmware_ops = nullptr,
     .access_point_start = api_access_point_start,
     .access_point_stop = api_access_point_stop,

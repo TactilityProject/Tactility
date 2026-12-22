@@ -61,8 +61,8 @@ struct BluetoothService {
     // Set when the radio was turned on through the service. Other apps can use the radio without the service interfering.
     std::atomic<bool> managed {false};
     TaskEventGroup event_group {};
-    BtEventSubscription event_sub {};
-    bool event_subscribed = false;
+    EventSubscription* event_subscription = nullptr;
+    EventSubscription* peer_subscription = nullptr;
     uint32_t stop_bit = 0;
 
     // Guards the fields below
@@ -132,6 +132,14 @@ static void cache_peer(BluetoothService* data, const BtPeerRecord& record) {
     peer.appearance = record.appearance;
     data->scan_results.push_back(peer);
     mutex_unlock(&data->mutex);
+}
+
+/** Caches the peers that scans found since the last call */
+static void read_found_peers(BluetoothService* data) {
+    BtPeerRecord record;
+    while (data->peer_subscription != nullptr && event_poll(data->peer_subscription, nullptr, &record, sizeof(record), nullptr) == ERROR_NONE) {
+        cache_peer(data, record);
+    }
 }
 
 static void clear_scan_results(BluetoothService* data) {
@@ -430,14 +438,12 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
             break;
 
         case BT_EVENT_SCAN_FINISHED:
+            // Auto-connect uses the peers of this scan
+            read_found_peers(data);
             schedule_auto_scan(data, AUTO_SCAN_INTERVAL);
             if (data->managed) {
                 auto_connect_central(data);
             }
-            break;
-
-        case BT_EVENT_PEER_FOUND:
-            cache_peer(data, event.peer);
             break;
 
         case BT_EVENT_PAIR_RESULT:
@@ -450,6 +456,22 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
 
         default:
             break;
+    }
+}
+
+/** Learns about the peers that connected before the service subscribed, e.g. when the host OS manages the radio */
+static void load_connected_peers(BluetoothService* data) {
+    BtAddr peers[RESYNC_PEER_CAPACITY];
+    size_t count = RESYNC_PEER_CAPACITY;
+    if (bluetooth_get_connected_peers(data->device, peers, &count) != ERROR_NONE) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        BtProfileStateData state {};
+        memcpy(state.addr, peers[i], BT_ADDR_LEN);
+        state.profile = BT_PROFILE_CENTRAL;
+        state.state = BT_PROFILE_STATE_CONNECTED;
+        on_profile_state_changed(data, state);
     }
 }
 
@@ -512,6 +534,7 @@ static void resync_connected_peers(BluetoothService* data) {
 
 static int32_t thread_main(void* context) {
     auto* data = static_cast<BluetoothService*>(context);
+    load_connected_peers(data);
     if (data->sync_radio_state) {
         data->sync_radio_state = false;
         BtEvent on_event {};
@@ -526,9 +549,11 @@ static int32_t thread_main(void* context) {
         }
 
         BtEvent event {};
-        while (data->event_subscribed && bluetooth_event_poll(&data->event_sub, &event) == ERROR_NONE) {
+        while (data->event_subscription != nullptr && event_poll(data->event_subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             on_bluetooth_event(data, event);
         }
+        // After the events, as the start of a scan clears the results
+        read_found_peers(data);
 
         if (data->auto_connect_changed.exchange(false) && data->connect_any_pending) {
             connect_saved_central_peers(data);
@@ -631,9 +656,11 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* context) 
 }
 
 static void release_resources(BluetoothService* data) {
-    if (data->event_subscribed) {
-        bluetooth_event_unsubscribe(data->device, &data->event_sub);
-        data->event_subscribed = false;
+    for (auto** subscription : { &data->event_subscription, &data->peer_subscription }) {
+        if (*subscription != nullptr) {
+            event_unsubscribe(*subscription);
+            *subscription = nullptr;
+        }
     }
     task_event_group_destruct(&data->event_group);
     device_put(data->device);
@@ -660,9 +687,8 @@ static error_t attach_device(BluetoothService* data, Device* device) {
         return ERROR_RESOURCE;
     }
 
-    if (bluetooth_event_subscribe(device, &data->event_sub, &data->event_group) == ERROR_NONE) {
-        data->event_subscribed = true;
-    } else {
+    if (event_subscribe_queue(bluetooth_event_channel(), device, &data->event_group, BT_EVENT_QUEUE_CAPACITY, &data->event_subscription) != ERROR_NONE ||
+        event_subscribe_queue(bluetooth_peer_found_event_channel(), device, &data->event_group, BT_EVENT_QUEUE_CAPACITY, &data->peer_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to Bluetooth events");
     }
 

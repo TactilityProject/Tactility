@@ -29,7 +29,9 @@ A subscription is an opaque handle (`struct EventSubscription*`) that the kernel
 
 `event_unsubscribe()` waits until no other task runs the callback of the subscription. Called from that callback, it doesn't wait for the call it is in.
 
-The older mechanisms stay as deprecated wrappers on channels until they are removed. System events have a channel per type: `system_event_channel()`. The lifecycle events of all devices share `device_event_channel()`, and those of all drivers `driver_event_channel()`.
+The older mechanisms stay as deprecated wrappers on channels. System events have a channel per type: `system_event_channel()`. The lifecycle events of all devices share `device_event_channel()`, and those of all drivers `driver_event_channel()`.
+
+Each driver type has a channel per kind of event, with the device as source, e.g. `keyboard_event_channel()` and `wifi_event_channel()`. Events that come often have their own channel, so they can't push others out of a queue: `gamepad_axes_event_channel()` and `bluetooth_peer_found_event_channel()`. Drivers emit with the function of their type, e.g. `wifi_event_emit()`, and keep no subscriber lists.
 
 ## Consequences
 
@@ -38,5 +40,7 @@ The older mechanisms stay as deprecated wrappers on channels until they are remo
 - A subscriber can take the events of one source only, e.g. one device, without filtering them itself.
 - Subscribing allocates memory, so it can fail with `ERROR_OUT_OF_MEMORY`. The callers check the result.
 - A callback must not wait for a task that unsubscribes it, or both wait forever. A task must not unsubscribe a callback while it holds a lock that the callback takes.
-- Until the deprecated functions are removed, there are two APIs for the same events.
-- The subscriptions of the driver types are ported to channels next, then the deprecated functions are removed.
+- While the deprecated functions exist, there are two APIs for the same events.
+- A subscription to the events of a device can be made before the device starts, and stays valid when it stops.
+- The order of events is only kept within a channel. A subscriber of Bluetooth events reads the found peers when the scan finished.
+- Callbacks for the events of a device run on the task of its driver, so they must not block or call the device.

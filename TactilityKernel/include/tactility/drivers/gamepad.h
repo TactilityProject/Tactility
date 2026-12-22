@@ -10,6 +10,7 @@ extern "C" {
 
 #include <tactility/device.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 
 /**
  * @file gamepad.h
@@ -107,9 +108,9 @@ enum GamepadEventType {
     GAMEPAD_EVENT_BUTTON,
     /** A hat changed its direction */
     GAMEPAD_EVENT_HAT,
-    /** One or more axes changed. Read their values with gamepad_get_state(). Queued once until it is polled. */
+    /** One or more axes changed. Only from the deprecated gamepad_poll(), see gamepad_axes_event_channel(). */
     GAMEPAD_EVENT_AXES,
-    /** The queue was full, so later button and hat events were lost. Read the current state with gamepad_get_state(). */
+    /** Button and hat events were lost. Only from the deprecated gamepad_poll(), see event_take_lost(). */
     GAMEPAD_EVENT_OVERFLOW,
 };
 
@@ -123,28 +124,27 @@ struct GamepadEvent {
     uint8_t direction;
 };
 
-/** The number of button and hat events that a subscription holds */
+/** The data of an event of gamepad_axes_event_channel() */
+struct GamepadAxesEvent {
+    /** The values of all axes, indexed by GamepadAxis */
+    int16_t axes[GAMEPAD_AXIS_MAX];
+};
+
+/** A queue depth that suits most subscribers of gamepad_event_channel() */
 #define GAMEPAD_EVENT_QUEUE_CAPACITY 16
 
 /**
- * @brief Caller-owned subscription node for gamepad_subscribe(), gamepad_unsubscribe() and gamepad_poll().
- * @warning Fields other than `bit` are for internal use only. Don't read or write them.
+ * @brief The channel of the button and hat events of all gamepads, with the gamepad device as source and a GamepadEvent as data.
+ * When event_take_lost() reports lost events, read the current state with gamepad_get_state().
+ * Callbacks run on the task of the driver, so they must not block or call the gamepad.
  */
-struct GamepadEventSubscription {
-    /** Set by gamepad_subscribe(): the bit of the event group that is signalled when an event is queued */
-    uint32_t bit;
+struct EventChannel* gamepad_event_channel(void);
 
-    struct {
-        struct Device* device;
-        struct TaskEventGroup* event_group;
-        struct GamepadEvent queue[GAMEPAD_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-        bool axes_pending;
-        bool overflow;
-        struct GamepadEventSubscription* next;
-    } internal;
-};
+/**
+ * @brief The channel of the axis changes of all gamepads, with the gamepad device as source and a GamepadAxesEvent as data.
+ * Axes change often. Subscribe with a queue depth of 1 to get only the latest values.
+ */
+struct EventChannel* gamepad_axes_event_channel(void);
 
 struct GamepadApi {
     /**
@@ -191,32 +191,7 @@ error_t gamepad_get_state(struct Device* device, struct GamepadState* out_state)
 error_t gamepad_set_rumble(struct Device* device, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms);
 
 /**
- * @brief Registers a subscription for the events of @a device.
- * @param[in,out] sub the subscription. It must stay alive and in place until it is unsubscribed.
- * @param[in] event_group the group that is signalled when an event is queued. It must outlive @a sub.
- * @retval ERROR_NONE on success
- * @retval ERROR_RESOURCE @a event_group has no free bits left
- * @retval ERROR_INVALID_STATE @a sub is subscribed already
- */
-error_t gamepad_subscribe(struct Device* device, struct GamepadEventSubscription* sub, struct TaskEventGroup* event_group);
-
-/**
- * @brief Removes a subscription. Its events aren't queued anymore once this returns.
- * @retval ERROR_NOT_FOUND @a sub isn't subscribed
- */
-error_t gamepad_unsubscribe(struct Device* device, struct GamepadEventSubscription* sub);
-
-/**
- * @brief Takes the next event of @a sub. Never blocks: wait for the bit of @a sub on its event group first.
- * Button and hat events come in the order they happened, followed by GAMEPAD_EVENT_OVERFLOW when events were lost.
- * GAMEPAD_EVENT_AXES comes after them.
- * @retval ERROR_NONE @a out_event was filled
- * @retval ERROR_TIMEOUT there is no event
- */
-error_t gamepad_poll(struct GamepadEventSubscription* sub, struct GamepadEvent* out_event);
-
-/**
- * @brief For drivers: queues the events of the changes from @a previous to @a current for the subscribers of @a device.
+ * @brief For drivers: emits the events of the changes from @a previous to @a current.
  * Call it after each change of the state, on one task at a time per device.
  */
 void gamepad_publish(struct Device* device, const struct GamepadState* previous, const struct GamepadState* current);
@@ -227,6 +202,35 @@ void gamepad_publish(struct Device* device, const struct GamepadState* previous,
 static inline bool gamepad_state_is_pressed(const struct GamepadState* state, enum GamepadButton button) {
     return (unsigned)button < GAMEPAD_BUTTON_MAX && (state->buttons & (1UL << (unsigned)button)) != 0;
 }
+
+/**
+ * @deprecated Use event_subscribe_queue() with gamepad_event_channel() and gamepad_axes_event_channel().
+ * Fields other than `bit` are for internal use only.
+ */
+struct GamepadEventSubscription {
+    /** The bits of the event group that an event signals */
+    uint32_t bit;
+
+    struct {
+        struct EventSubscription* subscription;
+        struct EventSubscription* axes_subscription;
+    } internal;
+};
+
+/** @deprecated Use event_subscribe_queue() with gamepad_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with gamepad_event_channel()")))
+error_t gamepad_subscribe(struct Device* device, struct GamepadEventSubscription* sub, struct TaskEventGroup* event_group);
+
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
+error_t gamepad_unsubscribe(struct Device* device, struct GamepadEventSubscription* sub);
+
+/**
+ * @deprecated Use event_poll()
+ * Returns button and hat events first, then GAMEPAD_EVENT_OVERFLOW when events were lost, then GAMEPAD_EVENT_AXES.
+ */
+__attribute__((deprecated("Use event_poll()")))
+error_t gamepad_poll(struct GamepadEventSubscription* sub, struct GamepadEvent* out_event);
 
 extern const struct DeviceType GAMEPAD_TYPE;
 

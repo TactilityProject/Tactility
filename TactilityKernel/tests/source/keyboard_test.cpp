@@ -4,6 +4,9 @@
 #include <tactility/driver.h>
 #include <tactility/drivers/keyboard.h>
 
+// The deprecated functions are tested too
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 TEST_CASE("keyboard_key_from_hid_usage maps letters and digits") {
     CHECK_EQ(keyboard_key_from_hid_usage(0, 0x04, false, false), (uint32_t)'a');
     CHECK_EQ(keyboard_key_from_hid_usage(0, 0x1D, false, false), (uint32_t)'z');
@@ -157,6 +160,41 @@ TEST_CASE("keyboard_read_key returns ERROR_INVALID_STATE, without touching the d
     CHECK_EQ(out.key, 0);
     CHECK_EQ(read_key_call_count, 0);
 
+    CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
+    CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&fake_keyboard_driver), ERROR_NONE);
+}
+
+TEST_CASE("keyboard_poll_event reads the keyboard only when the subscription has no events") {
+    read_key_call_count = 0;
+    static Device fake_device {
+        .name = "fake_keyboard_device_channel",
+        .config = nullptr,
+        .parent = nullptr,
+    };
+    REQUIRE_EQ(driver_construct_add(&fake_keyboard_driver), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add(&fake_device, "keyboard_test,fake"), ERROR_NONE);
+    REQUIRE_EQ(device_start(&fake_device), ERROR_NONE);
+
+    EventSubscription* sub_a = nullptr;
+    EventSubscription* sub_b = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(keyboard_event_channel(), &fake_device, nullptr, KEYBOARD_EVENT_QUEUE_CAPACITY, &sub_a), ERROR_NONE);
+    REQUIRE_EQ(event_subscribe_queue(keyboard_event_channel(), &fake_device, nullptr, KEYBOARD_EVENT_QUEUE_CAPACITY, &sub_b), ERROR_NONE);
+
+    KeyboardKeyData out {};
+    CHECK_EQ(keyboard_poll_event(&fake_device, sub_a, &out), ERROR_NONE);
+    CHECK_EQ(out.key, 'a');
+    CHECK_EQ(read_key_call_count, 1);
+    // The other subscription got the same key without another read
+    CHECK_EQ(keyboard_poll_event(&fake_device, sub_b, &out), ERROR_NONE);
+    CHECK_EQ(out.key, 'a');
+    CHECK_EQ(read_key_call_count, 1);
+    CHECK_EQ(keyboard_poll_event(&fake_device, sub_b, &out), ERROR_TIMEOUT);
+    CHECK_EQ(read_key_call_count, 2);
+
+    event_unsubscribe(sub_a);
+    event_unsubscribe(sub_b);
+    CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
     CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
     CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&fake_keyboard_driver), ERROR_NONE);
@@ -339,8 +377,8 @@ TEST_CASE("keyboard_read_key fans out a held key to subscribers only once") {
     CHECK_EQ(device_construct_add(&fake_device, "keyboard_test,fake_held"), ERROR_NONE);
     CHECK_EQ(device_start(&fake_device), ERROR_NONE);
 
-    KeyboardEventSubscription sub {};
-    CHECK_EQ(keyboard_subscribe(&fake_device, &sub), ERROR_NONE);
+    EventSubscription* sub = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(keyboard_event_channel(), &fake_device, nullptr, KEYBOARD_EVENT_QUEUE_CAPACITY, &sub), ERROR_NONE);
 
     KeyboardKeyData out {};
     for (int i = 0; i < 5; i++) {
@@ -349,16 +387,16 @@ TEST_CASE("keyboard_read_key fans out a held key to subscribers only once") {
     }
 
     // Press, release, press: the second and third held reports aren't fanned out
-    CHECK_EQ(sub.internal.count, 3);
     const bool expected_pressed[] = { true, false, true };
     for (bool pressed : expected_pressed) {
         KeyboardKeyData polled {};
-        REQUIRE_EQ(keyboard_poll(&fake_device, &sub, &polled), ERROR_NONE);
+        REQUIRE_EQ(event_poll(sub, nullptr, &polled, sizeof(polled), nullptr), ERROR_NONE);
         CHECK_EQ(polled.key, 'h');
         CHECK_EQ(polled.pressed, pressed);
     }
+    CHECK_EQ(event_poll(sub, nullptr, &out, sizeof(out), nullptr), ERROR_TIMEOUT);
 
-    CHECK_EQ(keyboard_unsubscribe(&fake_device, &sub), ERROR_NONE);
+    event_unsubscribe(sub);
     CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
     CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
     CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
@@ -378,8 +416,8 @@ TEST_CASE("keyboard_read_key fans out a held key again after the keyboard restar
     CHECK_EQ(device_construct_add(&fake_device, "keyboard_test,fake_held"), ERROR_NONE);
     CHECK_EQ(device_start(&fake_device), ERROR_NONE);
 
-    KeyboardEventSubscription sub {};
-    CHECK_EQ(keyboard_subscribe(&fake_device, &sub), ERROR_NONE);
+    EventSubscription* sub = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(keyboard_event_channel(), &fake_device, nullptr, KEYBOARD_EVENT_QUEUE_CAPACITY, &sub), ERROR_NONE);
 
     KeyboardKeyData out {};
     CHECK_EQ(keyboard_read_key(&fake_device, &out), ERROR_NONE);
@@ -389,9 +427,13 @@ TEST_CASE("keyboard_read_key fans out a held key again after the keyboard restar
     CHECK(out.pressed);
 
     // Both presses reach the subscriber
-    CHECK_EQ(sub.internal.count, 2);
+    for (int i = 0; i < 2; i++) {
+        REQUIRE_EQ(event_poll(sub, nullptr, &out, sizeof(out), nullptr), ERROR_NONE);
+        CHECK(out.pressed);
+    }
+    CHECK_EQ(event_poll(sub, nullptr, &out, sizeof(out), nullptr), ERROR_TIMEOUT);
 
-    CHECK_EQ(keyboard_unsubscribe(&fake_device, &sub), ERROR_NONE);
+    event_unsubscribe(sub);
     CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
     CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
     CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);

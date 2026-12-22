@@ -136,9 +136,6 @@ struct NmWifiCtx {
     /** The saved connections of the SSID from before the attempt, which new credentials replace */
     SavedConnections replaced_connections {};
 
-    Mutex subscriptions_mutex {};
-    WifiEventSubscription* subscriptions = nullptr;
-
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
 };
@@ -685,19 +682,8 @@ bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* p
 
 // region Events
 
-void fire_event(NmWifiCtx* ctx, WifiEvent event) {
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        mutex_lock(&sub->internal.ring_mutex);
-        if (sub->internal.count < WIFI_EVENT_QUEUE_CAPACITY) {
-            uint8_t tail = (sub->internal.head + sub->internal.count) % WIFI_EVENT_QUEUE_CAPACITY;
-            sub->internal.queue[tail] = event;
-            sub->internal.count++;
-        }
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
+void fire_event(NmWifiCtx* ctx, const WifiEvent& event) {
+    wifi_event_emit(ctx->device, &event);
 }
 
 void fire_simple_event(NmWifiCtx* ctx, WifiEventType type) {
@@ -1119,53 +1105,6 @@ error_t api_station_get_rssi(Device* device, int32_t* rssi) {
     return connected ? ERROR_NONE : ERROR_INVALID_STATE;
 }
 
-error_t api_event_subscribe(Device* device, WifiEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptions_mutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptions_mutex);
-    return ERROR_NONE;
-}
-
-error_t api_event_unsubscribe(Device* device, WifiEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 error_t api_access_point_start(Device*, const WifiAccessPointConfig*) {
     return ERROR_NOT_SUPPORTED;
 }
@@ -1192,8 +1131,6 @@ const WifiApi networkmanager_wifi_api = {
     .station_connect = api_station_connect,
     .station_disconnect = api_station_disconnect,
     .station_get_rssi = api_station_get_rssi,
-    .event_subscribe = api_event_subscribe,
-    .event_unsubscribe = api_event_unsubscribe,
     .get_firmware_ops = nullptr,
     .access_point_start = api_access_point_start,
     .access_point_stop = api_access_point_stop,
@@ -1226,7 +1163,6 @@ void destroy_ctx(NmWifiCtx* ctx) {
     if (ctx->connection != nullptr) {
         close_system_bus(ctx->connection);
     }
-    mutex_destruct(&ctx->subscriptions_mutex);
     mutex_destruct(&ctx->mutex);
     tt::deleteObject(ctx);
 }
@@ -1239,7 +1175,6 @@ error_t start_device(Device* device) {
     if (ctx == nullptr) return ERROR_OUT_OF_MEMORY;
     ctx->device = device;
     mutex_construct(&ctx->mutex);
-    mutex_construct(&ctx->subscriptions_mutex);
 
     ctx->connection = open_system_bus();
     if (ctx->connection == nullptr || !find_wifi_device(ctx->connection, ctx->device_path, ctx->interface_name)) {
@@ -1281,19 +1216,6 @@ error_t stop_device(Device* device) {
 
     // Taken after the join, as the worker takes it too
     const PosixDbusLock dbus_lock;
-
-    // Release the subscribers that never unsubscribed
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        WifiEventSubscription* next = sub->internal.next;
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptions_mutex);
 
     device_set_driver_data(device, nullptr);
     destroy_ctx(ctx);

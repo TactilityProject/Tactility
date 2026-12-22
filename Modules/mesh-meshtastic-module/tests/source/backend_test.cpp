@@ -155,13 +155,13 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     TaskEventGroup group {};
     task_event_group_construct(&group);
     teardown.add([&group] { task_event_group_destruct(&group); });
-    static RadioRxEventSubscription remoteRx {};
-    REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
-    teardown.add([] { CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE); });
+    static EventSubscription* remoteRx = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(radio_rx_event_channel(), &remote, &group, RADIO_RX_EVENT_QUEUE_CAPACITY, &remoteRx), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(event_unsubscribe(remoteRx), ERROR_NONE); });
     static RadioRxEvent event;
     // The backend announces itself after the start
     delay_millis(300);
-    while (radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE) {}
+    while (event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {}
 
     // A broadcast of another node, which this node doesn't have to be able to read
     MeshtasticHeader header;
@@ -178,7 +178,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
 
     MeshtasticHeader rebroadcast;
     REQUIRE(waitFor([&] {
-        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
+        return event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
     }));
     CHECK_EQ(rebroadcast.from, header.from);
     CHECK_EQ(rebroadcast.hopLimit, 2);
@@ -195,7 +195,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     header.hopLimit = 3;
     meshtastic_write_header(header, frame);
     REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
-    CHECK_FALSE(waitFor([&] { return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && event.length == sizeof(frame); }, 50));
+    CHECK_FALSE(waitFor([&] { return event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE && event.length == sizeof(frame); }, 50));
 
     // A rebroadcast that waits in the transmit queue for a busy channel is dropped when another node sends the packet on
     mock_radio_set_busy_for(&local, 10000);
@@ -218,7 +218,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     }));
     mock_radio_set_busy_for(&local, 0);
     CHECK_FALSE(waitFor([&] {
-        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
+        return event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
     }, 50));
 
     // A channel message of this node that another node sends on was heard by the mesh
@@ -226,7 +226,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     REQUIRE_EQ(mesh_send_text(nullptr, 0, "hello mesh", &seq), ERROR_NONE);
     MeshtasticHeader sent;
     REQUIRE(waitFor([&] {
-        return radio_rx_event_poll(&remoteRx, &event) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &sent) && sent.to == MESHTASTIC_BROADCAST;
+        return event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &sent) && sent.to == MESHTASTIC_BROADCAST;
     }, 600));
     sent.hopLimit--;
     sent.relayNode = 0x44;

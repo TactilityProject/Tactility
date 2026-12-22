@@ -78,13 +78,10 @@ void ble_set_scan_active(struct Device* device, bool v) {
 // ---- Event publishing ----
 
 void ble_publish_event(struct Device* device, struct BtEvent event) {
-    BleCtx* ctx = ble_get_ctx(device);
+    const BleCtx* ctx = ble_get_ctx(device);
     if (!ctx) return;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
+    // The device can be a child, but the events are of the Bluetooth device
+    bluetooth_event_emit(ctx->device, &event);
 }
 
 // ---- GAP connection event handler ----
@@ -494,56 +491,6 @@ static error_t api_set_pair_agent(struct Device* device, bool registered) {
     return ble_pairing_set_agent(device, registered);
 }
 
-static error_t api_event_subscribe(struct Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
-    BleCtx* ctx = (BleCtx*)device_get_driver_data(device);
-    if (!ctx || !sub || !event_group) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptionsMutex);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (BtEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptionsMutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    return ERROR_NONE;
-}
-
-static error_t api_event_unsubscribe(struct Device* device, BtEventSubscription* sub) {
-    BleCtx* ctx = (BleCtx*)device_get_driver_data(device);
-    if (!ctx || !sub) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 static error_t api_set_device_name(struct Device* device, const char* name) {
     BleCtx* ctx = (BleCtx*)device_get_driver_data(device);
     if (!ctx || !name) return ERROR_INVALID_ARGUMENT;
@@ -627,8 +574,6 @@ const BluetoothApi nimble_bluetooth_api = {
     .get_paired_peers       = api_get_paired_peers,
     .host_connect           = api_host_connect,
     .host_disconnect        = api_host_disconnect,
-    .event_subscribe        = api_event_subscribe,
-    .event_unsubscribe      = api_event_unsubscribe,
     .set_device_name        = api_set_device_name,
     .get_device_name        = api_get_device_name,
     .set_identity           = api_set_identity,
@@ -678,8 +623,6 @@ static error_t esp32_ble_start_device(struct Device* device) {
     }
     ctx->radio_mutex = xSemaphoreCreateMutex();
     ctx->gap_mutex = xSemaphoreCreateMutex();
-    mutex_construct(&ctx->subscriptionsMutex);
-    ctx->subscriptions = nullptr;
     mutex_construct(&ctx->pairing_mutex);
     for (auto& pending : ctx->pending_pairings) {
         pending.conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -793,23 +736,6 @@ static error_t esp32_ble_stop_device(struct Device* device) {
         ctx->gap_mutex = nullptr;
     }
 
-    // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still
-    // using this device, so a later bluetooth_event_unsubscribe() would find no ctx and skip
-    // releasing the bit.
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        BtEventSubscription* next = sub->internal.next;
-        // Force-close, don't destruct: a concurrent bluetooth_event_poll() may hold/await this
-        // same lock (see BtEventSubscription::internal::closed).
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    mutex_destruct(&ctx->subscriptionsMutex);
     mutex_destruct(&ctx->pairing_mutex);
 
     ble_radio_attach(nullptr);

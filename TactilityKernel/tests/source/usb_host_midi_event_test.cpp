@@ -4,6 +4,9 @@
 #include <tactility/device.h>
 #include <tactility/drivers/usb_host_midi.h>
 
+// The deprecated functions are tested too
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 static usb_midi_message_t make_message(uint8_t data1) {
     return usb_midi_message_t { .cable = 0, .status = 0x90, .data1 = data1, .data2 = 100 };
 }
@@ -47,7 +50,7 @@ TEST_CASE("usb_midi_event_emit only delivers to subscriptions of the emitting de
     REQUIRE_EQ(usb_midi_event_subscribe(&sub, &group, &device_a), ERROR_NONE);
 
     auto message = make_message(60);
-    CHECK_EQ(usb_midi_event_emit(&device_b, &message), ERROR_NOT_FOUND);
+    CHECK_EQ(usb_midi_event_emit(&device_b, &message), ERROR_NONE);
 
     UsbMidiEvent event = {};
     CHECK_EQ(usb_midi_event_poll(&sub, &event), ERROR_TIMEOUT);
@@ -56,7 +59,7 @@ TEST_CASE("usb_midi_event_emit only delivers to subscriptions of the emitting de
     task_event_group_destruct(&group);
 }
 
-TEST_CASE("usb_midi_event_emit drops the newest message when the queue is full") {
+TEST_CASE("usb_midi_event_emit drops the oldest message when the queue is full") {
     Device device = {};
     TaskEventGroup group;
     task_event_group_construct(&group);
@@ -69,13 +72,15 @@ TEST_CASE("usb_midi_event_emit drops the newest message when the queue is full")
         CHECK_EQ(usb_midi_event_emit(&device, &message), ERROR_NONE);
     }
     auto overflow = make_message(127);
-    CHECK_EQ(usb_midi_event_emit(&device, &overflow), ERROR_RESOURCE);
+    CHECK_EQ(usb_midi_event_emit(&device, &overflow), ERROR_NONE);
 
     UsbMidiEvent event = {};
-    for (int i = 0; i < USB_MIDI_EVENT_QUEUE_CAPACITY; i++) {
+    for (int i = 1; i < USB_MIDI_EVENT_QUEUE_CAPACITY; i++) {
         REQUIRE_EQ(usb_midi_event_poll(&sub, &event), ERROR_NONE);
         CHECK_EQ(event.message.data1, i);
     }
+    REQUIRE_EQ(usb_midi_event_poll(&sub, &event), ERROR_NONE);
+    CHECK_EQ(event.message.data1, 127);
     CHECK_EQ(usb_midi_event_poll(&sub, &event), ERROR_TIMEOUT);
 
     CHECK_EQ(usb_midi_event_unsubscribe(&sub), ERROR_NONE);

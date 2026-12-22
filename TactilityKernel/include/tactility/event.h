@@ -56,7 +56,7 @@ error_t event_subscribe_callback(struct EventChannel* channel, const void* sourc
  * When the queue is full, the oldest event is dropped (see event_take_lost()). A depth of 1 keeps the latest event.
  * @param[in] channel the channel
  * @param[in] source only events from this source, or NULL for all
- * @param[in] group the group to signal. It must outlive the subscription.
+ * @param[in] group the group to signal, or NULL when the queue is only polled. It must outlive the subscription.
  * @param[in] depth the number of events that the queue holds, at least 1
  * @param[out] out_subscription the subscription
  * @retval ERROR_NONE on success
@@ -66,7 +66,7 @@ error_t event_subscribe_callback(struct EventChannel* channel, const void* sourc
  */
 error_t event_subscribe_queue(struct EventChannel* channel, const void* source, struct TaskEventGroup* group, size_t depth, struct EventSubscription** out_subscription);
 
-/** @return the bit of the event group that a queue subscription signals, or 0 for a callback subscription */
+/** @return the bit of the event group that a queue subscription signals, or 0 when it has no event group */
 uint32_t event_subscription_get_bit(const struct EventSubscription* subscription);
 
 /**

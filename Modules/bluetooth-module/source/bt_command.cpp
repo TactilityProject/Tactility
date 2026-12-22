@@ -102,7 +102,7 @@ static bool is_radio_on(Device* device) {
 
 struct EventWait {
     TaskEventGroup event_group;
-    BtEventSubscription subscription;
+    EventSubscription* subscription;
 };
 
 /**
@@ -110,30 +110,31 @@ struct EventWait {
  */
 static error_t event_wait_begin(Device* device, EventWait* wait) {
     task_event_group_construct(&wait->event_group);
-    const error_t error = bluetooth_event_subscribe(device, &wait->subscription, &wait->event_group);
+    const error_t error = event_subscribe_queue(bluetooth_event_channel(), device, &wait->event_group, BT_EVENT_QUEUE_CAPACITY, &wait->subscription);
     if (error != ERROR_NONE) {
         task_event_group_destruct(&wait->event_group);
     }
     return error;
 }
 
-static void event_wait_end(Device* device, EventWait* wait) {
-    bluetooth_event_unsubscribe(device, &wait->subscription);
+static void event_wait_end(EventWait* wait) {
+    event_unsubscribe(wait->subscription);
     task_event_group_destruct(&wait->event_group);
 }
 
 /**
- * Passes every event to on_event until it returns true.
+ * Passes every event to on_event until it returns true. Calls on_wake each time the event group is signalled.
  * @retval ERROR_TIMEOUT on_event didn't return true in time
  */
-template <typename OnEvent>
-static error_t event_wait_for(EventWait* wait, TickType_t timeout, OnEvent on_event) {
+template <typename OnEvent, typename OnWake>
+static error_t event_wait_for(EventWait* wait, TickType_t timeout, OnEvent on_event, OnWake on_wake) {
     const TickType_t start = get_ticks();
     TickType_t elapsed = 0;
     while (elapsed < timeout) {
         task_event_group_wait_any(&wait->event_group, nullptr, timeout - elapsed);
+        on_wake();
         BtEvent event {};
-        while (bluetooth_event_poll(&wait->subscription, &event) == ERROR_NONE) {
+        while (event_poll(wait->subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             if (on_event(event)) {
                 return ERROR_NONE;
             }
@@ -141,6 +142,11 @@ static error_t event_wait_for(EventWait* wait, TickType_t timeout, OnEvent on_ev
         elapsed = get_ticks() - start;
     }
     return ERROR_TIMEOUT;
+}
+
+template <typename OnEvent>
+static error_t event_wait_for(EventWait* wait, TickType_t timeout, OnEvent on_event) {
+    return event_wait_for(wait, timeout, on_event, [] {});
 }
 
 static int command_status(Device* device) {
@@ -216,27 +222,37 @@ static int command_scan(Device* device) {
     if (error != ERROR_NONE) {
         return report_error("scan", error);
     }
+    EventSubscription* peer_subscription = nullptr;
+    error = event_subscribe_queue(bluetooth_peer_found_event_channel(), device, &wait.event_group, BT_EVENT_QUEUE_CAPACITY, &peer_subscription);
+    if (error != ERROR_NONE) {
+        event_wait_end(&wait);
+        return report_error("scan", error);
+    }
 
     // A scan that is already running also ends with SCAN_FINISHED
     if (!bluetooth_is_scanning(device)) {
         error = bluetooth_scan_start(device);
     }
     tt::std::vector<BluetoothPeer> peers;
+    const auto read_peers = [&peers, peer_subscription] {
+        BtPeerRecord record;
+        while (event_poll(peer_subscription, nullptr, &record, sizeof(record), nullptr) == ERROR_NONE) {
+            BluetoothPeer peer = {};
+            memcpy(peer.addr, record.addr, BT_ADDR_LEN);
+            memcpy(peer.name, record.name, sizeof(peer.name));
+            peer.rssi = record.rssi;
+            peer.paired = record.paired;
+            add_scan_record(peers, peer);
+        }
+    };
     if (error == ERROR_NONE) {
         printf("Scanning...\n");
-        error = event_wait_for(&wait, SCAN_TIMEOUT, [&peers](const BtEvent& event) {
-            if (event.type == BT_EVENT_PEER_FOUND) {
-                BluetoothPeer peer = {};
-                memcpy(peer.addr, event.peer.addr, BT_ADDR_LEN);
-                memcpy(peer.name, event.peer.name, sizeof(peer.name));
-                peer.rssi = event.peer.rssi;
-                peer.paired = event.peer.paired;
-                add_scan_record(peers, peer);
-            }
-            return event.type == BT_EVENT_SCAN_FINISHED;
-        });
+        error = event_wait_for(&wait, SCAN_TIMEOUT, [](const BtEvent& event) { return event.type == BT_EVENT_SCAN_FINISHED; }, read_peers);
+        // The peers that arrived just before the end of the scan
+        read_peers();
     }
-    event_wait_end(device, &wait);
+    event_unsubscribe(peer_subscription);
+    event_wait_end(&wait);
     if (error != ERROR_NONE) {
         return report_error("scan", error);
     }
@@ -316,7 +332,7 @@ static int command_connect(Device* device, int argc, char* argv[]) {
     printf("Connecting to %s...\n", argv[2]);
     error = bluetooth_service_connect(addr, BT_PROFILE_CENTRAL);
     if (error != ERROR_NONE) {
-        event_wait_end(device, &wait);
+        event_wait_end(&wait);
         return report_error("connect", error);
     }
     bool connected = false;
@@ -327,7 +343,7 @@ static int command_connect(Device* device, int argc, char* argv[]) {
         connected = event.profile_state.state == BT_PROFILE_STATE_CONNECTED;
         return connected || event.profile_state.state == BT_PROFILE_STATE_IDLE;
     });
-    event_wait_end(device, &wait);
+    event_wait_end(&wait);
 
     if (error != ERROR_NONE) {
         return report_error("connect", error);
@@ -354,19 +370,19 @@ static int command_disconnect(Device* device, int argc, char* argv[]) {
 
     // A peer that isn't connected publishes no event
     if (!is_connected(addr)) {
-        event_wait_end(device, &wait);
+        event_wait_end(&wait);
         printf("%s is not connected\n", argv[2]);
         return 0;
     }
     error = bluetooth_service_disconnect(addr, BT_PROFILE_CENTRAL);
     if (error != ERROR_NONE) {
-        event_wait_end(device, &wait);
+        event_wait_end(&wait);
         return report_error("disconnect", error);
     }
     error = event_wait_for(&wait, DISCONNECT_TIMEOUT, [&addr](const BtEvent& event) {
         return is_central_state(event, addr) && event.profile_state.state == BT_PROFILE_STATE_IDLE;
     });
-    event_wait_end(device, &wait);
+    event_wait_end(&wait);
 
     if (error != ERROR_NONE) {
         return report_error("disconnect", error);

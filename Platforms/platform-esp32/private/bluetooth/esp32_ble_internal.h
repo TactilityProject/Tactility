@@ -57,10 +57,6 @@ struct BleCtx {
     // Set while the central has peers that are connecting or connected
     std::atomic<bool>         central_active;
 
-    // Event subscriptions (guarded by subscriptionsMutex)
-    Mutex subscriptionsMutex;
-    BtEventSubscription* subscriptions;
-
     // Guards pending_pairings
     Mutex pairing_mutex;
     BlePendingPairing pending_pairings[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];

@@ -32,15 +32,16 @@ namespace {
 /** The radio of the other node: a mock radio device that the test polls */
 class DeviceRadio final : public mesh::Radio {
     Device* device;
-    RadioRxEventSubscription* subscription;
+    /** Refers to the variable, as each subcase makes a new subscription */
+    EventSubscription*& subscription;
     RadioRxEvent event {};
     bool sending = false;
 
 public:
-    DeviceRadio(Device* device, RadioRxEventSubscription* subscription) : device(device), subscription(subscription) {}
+    DeviceRadio(Device* device, EventSubscription*& subscription) : device(device), subscription(subscription) {}
 
     int recvRaw(uint8_t* bytes, int size) override {
-        if (radio_rx_event_poll(subscription, &event) != ERROR_NONE) {
+        if (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) != ERROR_NONE) {
             return 0;
         }
         const int length = std::min(static_cast<int>(event.length), size);
@@ -181,16 +182,16 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     TaskEventGroup group {};
     task_event_group_construct(&group);
     teardown.add([&group] { task_event_group_destruct(&group); });
-    static RadioRxEventSubscription remoteRx {};
-    REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
-    teardown.add([] { CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE); });
+    static EventSubscription* remoteRx = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(radio_rx_event_channel(), &remote, &group, RADIO_RX_EVENT_QUEUE_CAPACITY, &remoteRx), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(event_unsubscribe(remoteRx), ERROR_NONE); });
 
     static RealClock clock;
     static TestRandom random;
     static TestTime time;
     static StaticPoolPacketManager packets { 8 };
     static SimpleMeshTables tables;
-    static DeviceRadio radio { &remote, &remoteRx };
+    static DeviceRadio radio { &remote, remoteRx };
     static TestNode other { radio, clock, random, time, packets, tables };
     other.begin();
 

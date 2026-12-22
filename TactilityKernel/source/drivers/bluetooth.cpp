@@ -3,8 +3,12 @@
 #include <tactility/device.h>
 #include <tactility/device_internal.h>
 #include <tactility/driver.h>
+#include <tactility/event_internal.h>
 
 #define BT_API(device) ((const struct BluetoothApi*)device_get_driver(device)->api)
+
+static EventChannel event_channel = { .name = "bluetooth", .max_size = sizeof(BtEvent), .internal = nullptr };
+static EventChannel peer_found_event_channel = { .name = "bluetooth_peer_found", .max_size = sizeof(BtPeerRecord), .internal = nullptr };
 
 constexpr size_t MAX_RADIO_REQUEST_CALLBACKS = 4;
 
@@ -160,63 +164,117 @@ error_t bluetooth_pair_respond(struct Device* device, const BtAddr addr, bool ac
 
 // ---- Event subscription ----
 
-error_t bluetooth_event_subscribe(struct Device* device, struct BtEventSubscription* sub, struct TaskEventGroup* event_group) {
-    mutex_construct(&sub->internal.ring_mutex);
-    sub->internal.head = 0;
-    sub->internal.count = 0;
-    sub->internal.closed = false;
-    sub->internal.constructed = true;
-
-    const DeviceCall call(device);
-    error_t result = call.error;
-    if (result == ERROR_NONE) {
-        result = BT_API(device)->event_subscribe(device, sub, event_group);
-    }
-    if (result != ERROR_NONE) {
-        sub->internal.constructed = false;
-        mutex_destruct(&sub->internal.ring_mutex);
-    }
-    return result;
+EventChannel* bluetooth_event_channel(void) {
+    return &event_channel;
 }
 
-error_t bluetooth_event_unsubscribe(struct Device* device, struct BtEventSubscription* sub) {
-    // Afterwards, a stopped driver has closed the subscription and doesn't use it anymore
-    error_t result = device_call_begin_wait(device);
-    if (result == ERROR_NONE) {
-        result = BT_API(device)->event_unsubscribe(device, sub);
-        device_call_end(device);
+EventChannel* bluetooth_peer_found_event_channel(void) {
+    return &peer_found_event_channel;
+}
+
+error_t bluetooth_event_emit(struct Device* device, const struct BtEvent* event) {
+    if (event->type == BT_EVENT_PEER_FOUND) {
+        return event_emit(&peer_found_event_channel, device, &event->peer, sizeof(event->peer));
     }
-    // sub was never subscribed, or was already unsubscribed. ring_mutex was never constructed,
-    // unsafe to lock or destruct.
-    if (!sub->internal.constructed) {
-        return result;
+    return event_emit(&event_channel, device, event, sizeof(*event));
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+// The events of both channels share a queue, which keeps their order
+static void queue_legacy_event(BtEventSubscription* sub, const BtEvent& event) {
+    auto& internal = sub->internal;
+    mutex_lock(&internal.mutex);
+    bool queued = internal.count < BT_EVENT_QUEUE_CAPACITY;
+    if (!queued && event.type != BT_EVENT_PEER_FOUND) {
+        // A scan result is repeated by the next scan, a state change is not: drop the oldest scan result
+        for (uint8_t i = 0; i < internal.count && !queued; i++) {
+            if (internal.queue[(internal.head + i) % BT_EVENT_QUEUE_CAPACITY].type != BT_EVENT_PEER_FOUND) continue;
+            for (uint8_t j = i; j + 1 < internal.count; j++) {
+                internal.queue[(internal.head + j) % BT_EVENT_QUEUE_CAPACITY] = internal.queue[(internal.head + j + 1) % BT_EVENT_QUEUE_CAPACITY];
+            }
+            internal.count--;
+            queued = true;
+        }
     }
-    mutex_lock(&sub->internal.ring_mutex);
-    bool was_closed = sub->internal.closed;
-    mutex_unlock(&sub->internal.ring_mutex);
-    // Destruct on success or force-close.
-    if (result == ERROR_NONE || was_closed) {
-        sub->internal.constructed = false;
-        mutex_destruct(&sub->internal.ring_mutex);
+    if (queued) {
+        internal.queue[(internal.head + internal.count) % BT_EVENT_QUEUE_CAPACITY] = event;
+        internal.count++;
     }
-    return result;
+    mutex_unlock(&internal.mutex);
+    if (queued) {
+        task_event_group_signal(internal.event_group, sub->bit);
+    }
+}
+
+static void on_legacy_event(const void*, const void* data, size_t, void* context) {
+    queue_legacy_event(static_cast<BtEventSubscription*>(context), *static_cast<const BtEvent*>(data));
+}
+
+static void on_legacy_peer_found(const void*, const void* data, size_t, void* context) {
+    BtEvent event {};
+    event.type = BT_EVENT_PEER_FOUND;
+    event.peer = *static_cast<const BtPeerRecord*>(data);
+    queue_legacy_event(static_cast<BtEventSubscription*>(context), event);
+}
+
+error_t bluetooth_event_subscribe(struct Device* device, struct BtEventSubscription* sub, struct TaskEventGroup* event_group) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
+    auto& internal = sub->internal;
+    if (event_is_subscribed(&event_channel, internal.subscription)) {
+        return ERROR_INVALID_STATE;
+    }
+    error_t error = task_event_group_claim_bit(event_group, &sub->bit);
+    if (error != ERROR_NONE) return error;
+    internal.event_group = event_group;
+    internal.head = 0;
+    internal.count = 0;
+    mutex_construct(&internal.mutex);
+
+    error = event_subscribe_callback(&event_channel, device, on_legacy_event, sub, &internal.subscription);
+    if (error == ERROR_NONE) {
+        error = event_subscribe_callback(&peer_found_event_channel, device, on_legacy_peer_found, sub, &internal.peer_found_subscription);
+        if (error == ERROR_NONE) return ERROR_NONE;
+        event_unsubscribe(internal.subscription);
+    }
+    internal.subscription = nullptr;
+    mutex_destruct(&internal.mutex);
+    task_event_group_release_bit(event_group, sub->bit);
+    return error;
+}
+
+error_t bluetooth_event_unsubscribe(struct Device* /*device*/, struct BtEventSubscription* sub) {
+    auto& internal = sub->internal;
+    if (!event_is_subscribed(&event_channel, internal.subscription)) {
+        return ERROR_NOT_FOUND;
+    }
+    event_unsubscribe(internal.subscription);
+    event_unsubscribe(internal.peer_found_subscription);
+    internal.subscription = nullptr;
+    mutex_destruct(&internal.mutex);
+    task_event_group_release_bit(internal.event_group, sub->bit);
+    return ERROR_NONE;
 }
 
 error_t bluetooth_event_poll(struct BtEventSubscription* sub, struct BtEvent* out_event) {
-    mutex_lock(&sub->internal.ring_mutex);
-    if (sub->internal.closed) {
-        mutex_unlock(&sub->internal.ring_mutex);
+    auto& internal = sub->internal;
+    if (internal.subscription == nullptr) {
         return ERROR_TIMEOUT;
     }
-    bool has_event = sub->internal.count > 0;
+    mutex_lock(&internal.mutex);
+    const bool has_event = internal.count > 0;
     if (has_event) {
-        *out_event = sub->internal.queue[sub->internal.head];
-        sub->internal.head = (sub->internal.head + 1) % BT_EVENT_QUEUE_CAPACITY;
-        sub->internal.count--;
+        *out_event = internal.queue[internal.head];
+        internal.head = (internal.head + 1) % BT_EVENT_QUEUE_CAPACITY;
+        internal.count--;
     }
-    mutex_unlock(&sub->internal.ring_mutex);
+    mutex_unlock(&internal.mutex);
     return has_event ? ERROR_NONE : ERROR_TIMEOUT;
 }
+
+#pragma GCC diagnostic pop
 
 error_t bluetooth_set_pair_agent(struct Device* device, bool registered) {
     const DeviceCall call(device);
@@ -230,40 +288,6 @@ error_t bluetooth_get_connected_peers(struct Device* device, BtAddr* out, size_t
     if (call.error != ERROR_NONE) return call.error;
     if (BT_API(device)->get_connected_peers == nullptr) return ERROR_NOT_SUPPORTED;
     return BT_API(device)->get_connected_peers(device, out, count);
-}
-
-void bluetooth_event_queue(struct BtEventSubscription* sub, const struct BtEvent* event) {
-    mutex_lock(&sub->internal.ring_mutex);
-    if (sub->internal.closed) {
-        mutex_unlock(&sub->internal.ring_mutex);
-        return;
-    }
-    bool queued = false;
-    if (sub->internal.count < BT_EVENT_QUEUE_CAPACITY) {
-        uint8_t tail = (sub->internal.head + sub->internal.count) % BT_EVENT_QUEUE_CAPACITY;
-        sub->internal.queue[tail] = *event;
-        sub->internal.count++;
-        queued = true;
-    } else if (event->type != BT_EVENT_PEER_FOUND) {
-        // A scan result is repeated by the next scan, a state change is not: drop the oldest scan result
-        for (uint8_t i = 0; i < sub->internal.count; i++) {
-            uint8_t index = (sub->internal.head + i) % BT_EVENT_QUEUE_CAPACITY;
-            if (sub->internal.queue[index].type != BT_EVENT_PEER_FOUND) continue;
-            for (uint8_t j = i; j + 1 < sub->internal.count; j++) {
-                uint8_t to = (sub->internal.head + j) % BT_EVENT_QUEUE_CAPACITY;
-                uint8_t from = (sub->internal.head + j + 1) % BT_EVENT_QUEUE_CAPACITY;
-                sub->internal.queue[to] = sub->internal.queue[from];
-            }
-            uint8_t tail = (sub->internal.head + sub->internal.count - 1) % BT_EVENT_QUEUE_CAPACITY;
-            sub->internal.queue[tail] = *event;
-            queued = true;
-            break;
-        }
-    }
-    mutex_unlock(&sub->internal.ring_mutex);
-    if (queued) {
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
 }
 
 error_t bluetooth_set_device_name(struct Device* device, const char* name) {

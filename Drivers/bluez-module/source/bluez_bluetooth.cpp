@@ -129,9 +129,6 @@ struct BluezCtx {
     TickType_t scan_start_ticks = 0;
     PendingCall pending {};
 
-    Mutex subscriptions_mutex {};
-    BtEventSubscription* subscriptions = nullptr;
-
     BluezGatt* gatt = nullptr;
     // The connected peers that the worker passes to the GATT client
     std::vector<std::string> connected_paths;
@@ -427,11 +424,7 @@ void close_system_bus(DBusConnection* connection) {
 // region Events
 
 void publish_event(BluezCtx* ctx, const BtEvent& event) {
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
+    bluetooth_event_emit(ctx->device, &event);
 }
 
 void publish_simple_event(BluezCtx* ctx, BtEventType type) {
@@ -1196,76 +1189,6 @@ error_t api_get_paired_peers(Device* device, BtPeerRecord* out, size_t* count) {
     return ERROR_NONE;
 }
 
-error_t api_event_subscribe(Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptions_mutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-
-    // A subscriber learns about the connections that exist already, e.g. a keyboard that connected before Tactility
-    mutex_lock(&ctx->mutex);
-    for (size_t i = 0; i < ctx->snapshot.peer_count; i++) {
-        const Peer& peer = ctx->snapshot.peers[i];
-        if (peer.is_hid && peer.record.connected) {
-            BtEvent event = {};
-            event.type = BT_EVENT_PROFILE_STATE_CHANGED;
-            memcpy(event.profile_state.addr, peer.record.addr, BT_ADDR_LEN);
-            event.profile_state.profile = BT_PROFILE_CENTRAL;
-            event.profile_state.state = BT_PROFILE_STATE_CONNECTED;
-            bluetooth_event_queue(sub, &event);
-        }
-    }
-    for (const auto& bound_peer : ctx->bound_peers) {
-        BtEvent event = {};
-        event.type = BT_EVENT_PROFILE_STATE_CHANGED;
-        memcpy(event.profile_state.addr, bound_peer.addr, BT_ADDR_LEN);
-        event.profile_state.profile = BT_PROFILE_CENTRAL;
-        event.profile_state.state = BT_PROFILE_STATE_CONNECTED;
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->mutex);
-    mutex_unlock(&ctx->subscriptions_mutex);
-    return ERROR_NONE;
-}
-
-error_t api_event_unsubscribe(Device* device, BtEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 error_t api_set_device_name(Device* device, const char* name) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || name == nullptr || strlen(name) > BLE_DEVICE_NAME_MAX) return ERROR_INVALID_ARGUMENT;
@@ -1410,8 +1333,6 @@ const BluetoothApi bluez_bluetooth_api = {
     .get_paired_peers = api_get_paired_peers,
     .host_connect = api_host_connect,
     .host_disconnect = api_host_disconnect,
-    .event_subscribe = api_event_subscribe,
-    .event_unsubscribe = api_event_unsubscribe,
     .set_device_name = api_set_device_name,
     .get_device_name = api_get_device_name,
     .set_identity = api_set_identity,
@@ -1462,7 +1383,6 @@ void destroy_ctx(BluezCtx* ctx) {
     if (ctx->wake_fd >= 0) {
         close(ctx->wake_fd);
     }
-    mutex_destruct(&ctx->subscriptions_mutex);
     mutex_destruct(&ctx->refresh_mutex);
     mutex_destruct(&ctx->mutex);
     tt::deleteObject(ctx);
@@ -1477,7 +1397,6 @@ error_t start_device(Device* device) {
     ctx->device = device;
     mutex_construct(&ctx->mutex);
     mutex_construct(&ctx->refresh_mutex);
-    mutex_construct(&ctx->subscriptions_mutex);
 
     ctx->connection = open_system_bus();
     if (ctx->connection == nullptr || !read_objects(ctx->connection, ctx->adapter_path, &ctx->snapshot)) {
@@ -1560,19 +1479,6 @@ error_t stop_device(Device* device) {
         dbus_pending_call_unref(ctx->pending.call);
     }
     unregister_agent(ctx);
-
-    // Release the subscribers that never unsubscribed
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        BtEventSubscription* next = sub->internal.next;
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptions_mutex);
 
     device_set_driver_data(device, nullptr);
     destroy_ctx(ctx);

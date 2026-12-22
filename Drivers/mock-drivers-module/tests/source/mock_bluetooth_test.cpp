@@ -22,7 +22,8 @@ const BtAddr SPEAKER = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x03 };
 struct MockRadio {
     Device device {};
     TaskEventGroup eventGroup {};
-    BtEventSubscription subscription {};
+    EventSubscription* subscription = nullptr;
+    EventSubscription* peerSubscription = nullptr;
 
     MockRadio() {
         REQUIRE_EQ(driver_construct_add(&mock_bluetooth_driver), ERROR_NONE);
@@ -32,14 +33,16 @@ struct MockRadio {
         REQUIRE_EQ(device_add(&device), ERROR_NONE);
         REQUIRE_EQ(device_start(&device), ERROR_NONE);
         task_event_group_construct(&eventGroup);
-        REQUIRE_EQ(bluetooth_event_subscribe(&device, &subscription, &eventGroup), ERROR_NONE);
+        REQUIRE_EQ(event_subscribe_queue(bluetooth_event_channel(), &device, &eventGroup, BT_EVENT_QUEUE_CAPACITY, &subscription), ERROR_NONE);
+        REQUIRE_EQ(event_subscribe_queue(bluetooth_peer_found_event_channel(), &device, &eventGroup, BT_EVENT_QUEUE_CAPACITY, &peerSubscription), ERROR_NONE);
         REQUIRE_EQ(bluetooth_set_radio_enabled(&device, true), ERROR_NONE);
         drain();
     }
 
     ~MockRadio() {
         bluetooth_set_radio_enabled(&device, false);
-        bluetooth_event_unsubscribe(&device, &subscription);
+        event_unsubscribe(subscription);
+        event_unsubscribe(peerSubscription);
         task_event_group_destruct(&eventGroup);
         device_stop(&device);
         device_remove(&device);
@@ -50,7 +53,7 @@ struct MockRadio {
     std::vector<BtEvent> drain() {
         std::vector<BtEvent> events;
         BtEvent event {};
-        while (bluetooth_event_poll(&subscription, &event) == ERROR_NONE) {
+        while (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             events.push_back(event);
         }
         return events;
@@ -82,15 +85,16 @@ TEST_CASE("mock bluetooth scan results carry the advertised service and appearan
     auto radio = std::make_unique<MockRadio>();
     REQUIRE_EQ(bluetooth_scan_start(&radio->device), ERROR_NONE);
     bool found_keyboard = false;
-    for (const auto& event : radio->drain()) {
-        if (event.type == BT_EVENT_PEER_FOUND && memcmp(event.peer.addr, KEYBOARD, BT_ADDR_LEN) == 0) {
+    BtPeerRecord peer;
+    while (event_poll(radio->peerSubscription, nullptr, &peer, sizeof(peer), nullptr) == ERROR_NONE) {
+        if (memcmp(peer.addr, KEYBOARD, BT_ADDR_LEN) == 0) {
             found_keyboard = true;
-            REQUIRE_EQ(event.peer.service_uuid_count, 1);
+            REQUIRE_EQ(peer.service_uuid_count, 1);
             uint16_t service = 0;
-            CHECK(ble_uuid_to_16(&event.peer.service_uuids[0], &service));
+            CHECK(ble_uuid_to_16(&peer.service_uuids[0], &service));
             CHECK_EQ(service, 0x1812);
-            CHECK_EQ(event.peer.appearance, 0x03C1);
-            CHECK(ble_peer_is_supported(event.peer.service_uuids, event.peer.service_uuid_count));
+            CHECK_EQ(peer.appearance, 0x03C1);
+            CHECK(ble_peer_is_supported(peer.service_uuids, peer.service_uuid_count));
         }
     }
     CHECK(found_keyboard);
