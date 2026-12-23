@@ -37,11 +37,11 @@ constexpr LanguageInfo LANGUAGES[] = {
     { Language::de_DE, "de-DE", "Deutsch", nullptr },
     { Language::pl_PL, "pl-PL", "Polski", nullptr },
     { Language::pt_BR, "pt-BR", "Português (Brasil)", nullptr },
+    { Language::tr_TR, "tr-TR", "Türkçe", nullptr },
     { Language::zh_CN, "zh-CN", "简体中文", "Chinese (Simplified)" },
     { Language::zh_TW, "zh-TW", "繁體中文", "Chinese (Traditional)" },
     { Language::ja_JP, "ja-JP", "日本語", "Japanese" },
     { Language::ko_KR, "ko-KR", "한국어", "Korean" },
-    { Language::tr_TR, "tr-TR", "Türkçe", "Turkish" },
 };
 
 static_assert(sizeof(LANGUAGES) / sizeof(LANGUAGES[0]) == static_cast<size_t>(Language::count));
@@ -71,9 +71,9 @@ constexpr struct { const char* language; Language fallback; } LANGUAGE_DEFAULTS[
     { "de", Language::de_DE },
     { "pl", Language::pl_PL },
     { "pt", Language::pt_BR },
+    { "tr", Language::tr_TR },
     { "ja", Language::ja_JP },
     { "ko", Language::ko_KR },
-    { "tr", Language::tr_TR },
 };
 
 const LanguageInfo& getInfo(Language language) {
