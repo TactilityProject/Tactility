@@ -1,7 +1,0 @@
-# The Turkish uppercase and lowercase letters (Ç, Ğ, İ, I, Ö, Ş, Ü and their lowercase forms), basic Latin letters, digits, common UI symbols, dashes, quotes, and currency signs for tr-TR
-# Lines starting with # are comments. Every other character in this file is included in the language pack font.
-ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVWXYZ
-abcçdefgğhıijklmnoöprsştuüvwxyz
-0123456789
-.,:;!?'"`~@#$%^&*()-_=+[]{}|\/<>
-…–—‘’“”«»•·°′″℃±×÷≠≤≥∞§©®™€£¥₺
