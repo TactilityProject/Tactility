@@ -7,7 +7,7 @@
 #include <tactility/system_event.h>
 #include <Tactility/settings/LedStripSettings.h>
 
-constexpr auto* TAG = "tembed-cc1101-plus";
+constexpr auto* TAG = "tembed-cc1101";
 
 extern "C" {
 

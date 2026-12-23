@@ -44,6 +44,7 @@
 #include <tactility/drivers/vibration.h>
 #include <tactility/drivers/gamepad.h>
 #include <tactility/drivers/mouse.h>
+#include <tactility/drivers/nfc.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/drivers/trackball.h>
 #include <tactility/drivers/uart_controller.h>
@@ -327,6 +328,14 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(compass_read_field),
     DEFINE_MODULE_SYMBOL(compass_read_heading),
     DEFINE_MODULE_SYMBOL(COMPASS_TYPE),
+    // drivers/nfc
+    DEFINE_MODULE_SYMBOL(nfc_get_technologies),
+    DEFINE_MODULE_SYMBOL(nfc_set_field_enabled),
+    DEFINE_MODULE_SYMBOL(nfc_detect),
+    DEFINE_MODULE_SYMBOL(nfc_transceive),
+    DEFINE_MODULE_SYMBOL(nfc_type2_write_page),
+    DEFINE_MODULE_SYMBOL(nfc_mifare_authenticate),
+    DEFINE_MODULE_SYMBOL(NFC_TYPE),
     // drivers/vibration
     DEFINE_MODULE_SYMBOL(vibration_set_strength),
     DEFINE_MODULE_SYMBOL(vibration_pulse),
