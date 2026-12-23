@@ -55,6 +55,7 @@ LANGUAGES = {
     "nl-NL": {"name": "Nederlands"},
     "pl-PL": {"name": "Polski"},
     "pt-BR": {"name": "Português (Brasil)"},
+    "tr-TR": {"name": "Türkçe"},
     "zh-CN": {
         "name": "简体中文",
         "font": "NotoSansSC.ttf",
@@ -87,14 +88,6 @@ LANGUAGES = {
         "font": "NotoSansKR.ttf",
         "source": "NotoSansKR-Regular.ttf",
         "ranges": CJK_RANGES,
-        "large_font": False,
-        "min_font_size": 14,
-    },
-    "tr-TR": {
-        "name": "Türkçe",
-        "font": "NotoSansTR.ttf",
-        "source": "NotoSansTR-Regular.ttf",
-        "ranges": [],
         "large_font": False,
         "min_font_size": 14,
     },
