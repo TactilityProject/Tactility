@@ -179,11 +179,11 @@ constexpr SetupCatalog FR_FR_SETUP_CATALOGS[] = { SETUP_CATALOGS(fr_FR) };
 constexpr SetupCatalog NL_NL_SETUP_CATALOGS[] = { SETUP_CATALOGS(nl_NL) };
 constexpr SetupCatalog PL_PL_SETUP_CATALOGS[] = { SETUP_CATALOGS(pl_PL) };
 constexpr SetupCatalog PT_BR_SETUP_CATALOGS[] = { SETUP_CATALOGS(pt_BR) };
+constexpr SetupCatalog TR_TR_SETUP_CATALOGS[] = { SETUP_CATALOGS(tr_TR) };
 constexpr SetupCatalog ZH_CN_SETUP_CATALOGS[] = { SETUP_CATALOGS(zh_CN) };
 constexpr SetupCatalog ZH_TW_SETUP_CATALOGS[] = { SETUP_CATALOGS(zh_TW) };
 constexpr SetupCatalog JA_JP_SETUP_CATALOGS[] = { SETUP_CATALOGS(ja_JP) };
 constexpr SetupCatalog KO_KR_SETUP_CATALOGS[] = { SETUP_CATALOGS(ko_KR) };
-constexpr SetupCatalog TR_TR_SETUP_CATALOGS[] = { SETUP_CATALOGS(tr_TR) };
 
 #define PACK_LANGUAGE(language, locale, symbol, catalogs) \
     { settings::Language::language, locale, asset_languages_##symbol##_properties, catalogs, sizeof(catalogs) / sizeof(catalogs[0]) }
@@ -195,11 +195,11 @@ constexpr PackLanguage PACK_LANGUAGES[] = {
     PACK_LANGUAGE(nl_NL, "nl-NL", nl_NL, NL_NL_SETUP_CATALOGS),
     PACK_LANGUAGE(pl_PL, "pl-PL", pl_PL, PL_PL_SETUP_CATALOGS),
     PACK_LANGUAGE(pt_BR, "pt-BR", pt_BR, PT_BR_SETUP_CATALOGS),
+    PACK_LANGUAGE(tr_TR, "tr-TR", tr_TR, TR_TR_SETUP_CATALOGS),
     PACK_LANGUAGE(zh_CN, "zh-CN", zh_CN, ZH_CN_SETUP_CATALOGS),
     PACK_LANGUAGE(zh_TW, "zh-TW", zh_TW, ZH_TW_SETUP_CATALOGS),
     PACK_LANGUAGE(ja_JP, "ja-JP", ja_JP, JA_JP_SETUP_CATALOGS),
     PACK_LANGUAGE(ko_KR, "ko-KR", ko_KR, KO_KR_SETUP_CATALOGS),
-    PACK_LANGUAGE(tr_TR, "tr-TR", tr_TR, TR_TR_SETUP_CATALOGS),
 };
 
 constexpr size_t PACK_LANGUAGE_COUNT = sizeof(PACK_LANGUAGES) / sizeof(PACK_LANGUAGES[0]);
