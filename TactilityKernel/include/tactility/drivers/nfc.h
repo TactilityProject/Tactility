@@ -91,7 +91,7 @@ error_t nfc_set_field_enabled(struct Device* device, bool enabled);
  * @param[out] tag the tag that was selected
  * @retval ERROR_NONE when a tag was selected
  * @retval ERROR_NOT_FOUND when there is no tag
- * @retval ERROR_INVALID_STATE when the field is off
+ * @retval ERROR_INVALID_STATE when the field is off, also because an earlier call failed to turn it on again
  */
 error_t nfc_detect(struct Device* device, uint32_t technologies, struct NfcTag* tag);
 

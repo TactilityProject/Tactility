@@ -32,6 +32,8 @@ constexpr uint8_t TYPE5_VERSION_1_READ_WRITE = 0x40;
 constexpr size_t BLOCK_COUNT_LIMIT = 256;
 
 constexpr uint8_t TLV_NULL = 0x00;
+constexpr uint8_t TLV_LOCK_CONTROL = 0x01;
+constexpr uint8_t TLV_MEMORY_CONTROL = 0x02;
 constexpr uint8_t TLV_NDEF = 0x03;
 constexpr uint8_t TLV_TERMINATOR = 0xFE;
 constexpr uint8_t TLV_LONG_LENGTH = 0xFF;
@@ -185,6 +187,21 @@ error_t read_byte(Storage* storage, size_t offset, uint8_t* value) {
     return ERROR_NONE;
 }
 
+/** Tells whether the bytes that a lock control or memory control TLV block reserves are within the data */
+error_t check_reserved_bytes(Storage* storage, uint8_t type, size_t value_offset) {
+    uint8_t value[3];
+    for (size_t i = 0; i < sizeof(value); i++) {
+        const error_t error = read_byte(storage, value_offset + i, &value[i]);
+        if (error != ERROR_NONE) return error;
+    }
+    const size_t start = (value[0] >> 4) * (1U << (value[2] & 0x0F)) + (value[0] & 0x0F);
+    // Lock control counts bits and memory control counts bytes
+    const size_t count = value[1] == 0 ? 256 : value[1];
+    const size_t end = start + (type == TLV_LOCK_CONTROL ? (count + 7) / 8 : count);
+    const size_t data_start = storage->first_block * BLOCK_SIZE;
+    return start < data_start + storage->length && end > data_start ? ERROR_NOT_SUPPORTED : ERROR_NONE;
+}
+
 error_t find_message(Storage* storage, MessageLocation* location) {
     size_t offset = 0;
     while (offset < storage->length) {
@@ -216,6 +233,10 @@ error_t find_message(Storage* storage, MessageLocation* location) {
             location->message_offset = value_offset;
             location->message_length = value_length;
             return ERROR_NONE;
+        }
+        if (is_type2(*storage->tag) && (type == TLV_LOCK_CONTROL || type == TLV_MEMORY_CONTROL) && value_length == 3) {
+            error = check_reserved_bytes(storage, type, value_offset);
+            if (error != ERROR_NONE) return error;
         }
         offset = value_offset + value_length;
         // The message goes after the TLV blocks that describe the memory
@@ -304,6 +325,7 @@ error_t nfc_tag_get_info(Device* device, const NfcTag* tag, NfcTagInfo* info) {
 
     MessageLocation location;
     error = find_message(&storage, &location);
+    if (error == ERROR_NOT_SUPPORTED) return ERROR_NONE;
     if (error != ERROR_NONE && error != ERROR_INVALID_ARGUMENT) return error;
     info->supports_ndef = true;
     info->writable = storage.writable;
@@ -344,7 +366,8 @@ error_t nfc_tag_write_ndef(Device* device, const NfcTag* tag, const uint8_t* mes
     // A damaged message is replaced at the position that was found so far
     if (error != ERROR_NONE && error != ERROR_INVALID_ARGUMENT) return error;
     const size_t start = location.tlv_offset;
-    if (length > get_capacity(storage, start)) return ERROR_BUFFER_OVERFLOW;
+    // An empty message also needs a type and a length
+    if (storage.length - start < 2 || length > get_capacity(storage, start)) return ERROR_BUFFER_OVERFLOW;
 
     uint8_t header[4] = {TLV_NDEF, static_cast<uint8_t>(length)};
     size_t header_length = 2;

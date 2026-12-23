@@ -562,13 +562,13 @@ static error_t initialize(Device* device) {
     return error;
 }
 
-static void disable_field(Device* device) {
+static error_t disable_field(Device* device) {
     auto* data = GET_DATA(device);
     data->field_enabled = false;
     data->tag_selected = false;
     run_command(device, COMMAND_STOP);
     // Also stops the oscillator. The registers keep their values.
-    write_register(device, REGISTER_OPERATION_CONTROL, 0);
+    return write_register(device, REGISTER_OPERATION_CONTROL, 0);
 }
 
 // endregion
@@ -688,11 +688,9 @@ static error_t get_technologies(Device*, uint32_t* technologies) {
 static error_t set_field_enabled(Device* device, bool enabled) {
     auto* data = GET_DATA(device);
     const tt::MutexGuard guard(data->mutex);
-    if (enabled == data->field_enabled) return ERROR_NONE;
-    if (!enabled) {
-        disable_field(device);
-        return ERROR_NONE;
-    }
+    // Always turned off, because the field can still be on after an error
+    if (!enabled) return disable_field(device);
+    if (data->field_enabled) return ERROR_NONE;
     error_t error = enable_oscillator(device);
     if (error == ERROR_NONE) error = write_register(device, REGISTER_OPERATION_CONTROL, OPERATION_ENABLE | OPERATION_RX | OPERATION_TX);
     if (error != ERROR_NONE) {
@@ -709,6 +707,7 @@ static error_t detect(Device* device, uint32_t technologies, NfcTag* tag) {
     if (!data->field_enabled) return ERROR_INVALID_STATE;
     data->tag_selected = false;
     data->encrypted = false;
+    data->field_enabled = false;
 
     // Tags that were selected or halted only answer again after the field was off
     error_t error = write_register(device, REGISTER_OPERATION_CONTROL, OPERATION_ENABLE);
@@ -716,6 +715,7 @@ static error_t detect(Device* device, uint32_t technologies, NfcTag* tag) {
     delay_millis(FIELD_RESET_MS);
     error = write_register(device, REGISTER_OPERATION_CONTROL, OPERATION_ENABLE | OPERATION_RX | OPERATION_TX);
     if (error != ERROR_NONE) return error;
+    data->field_enabled = true;
     delay_millis(GUARD_MS);
 
     struct Detector {
@@ -846,7 +846,8 @@ static error_t start_with(Device* device, error_t (*acquire_resources)(Device* d
     if (error == ERROR_NONE) error = acquire_resources(device);
     if (error == ERROR_NONE) {
         error = initialize(device);
-        disable_field(device);
+        const error_t disable_error = disable_field(device);
+        if (error == ERROR_NONE) error = disable_error;
     }
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start: %s", error_to_string(error));

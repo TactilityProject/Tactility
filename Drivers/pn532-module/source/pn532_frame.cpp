@@ -36,7 +36,7 @@ error_t pn532_frame_decode(const uint8_t* frame, size_t frame_length, uint8_t co
     if (static_cast<uint8_t>(frame[3] + frame[4]) != 0 || length < 2) {
         return ERROR_IO;
     }
-    if (HEADER_LENGTH + length + 1 > frame_length) {
+    if (HEADER_LENGTH + length + 2 > frame_length) {
         return ERROR_BUFFER_OVERFLOW;
     }
     uint8_t sum = 0;

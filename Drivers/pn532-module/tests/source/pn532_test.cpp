@@ -37,6 +37,8 @@ struct FakePn532 {
     int refused_writes = 0;
     /** The number of commands that get no answer */
     int lost_commands = 0;
+    /** Whether commands that turn the field on fail */
+    bool refuse_field = false;
 };
 
 FakePn532 chip;
@@ -113,6 +115,7 @@ const I2cControllerApi i2c_api = {
             return ERROR_NONE;
         }
         CHECK(fake_gpio_levels[PIN_RESET]);
+        if (chip.refuse_field && data[6] == 0x32 && data[7] == 0x01 && data[8] == 1) return ERROR_TIMEOUT;
         CHECK_EQ(data[3], length - 7);
         CHECK_EQ(data[5], 0xD4);
         chip.frames.push_back(Bytes(PN532_ACK, PN532_ACK + PN532_ACK_LENGTH));
@@ -141,8 +144,10 @@ struct Fixture {
     Device nfc {.name = "pn532_nfc", .config = &config, .parent = &i2c};
     error_t start_error = ERROR_NONE;
 
-    explicit Fixture(bool present = true) {
+    explicit Fixture(bool present = true, bool has_reset_pin = true) {
         chip = {};
+        fake_gpio_levels[PIN_RESET] = !has_reset_pin;
+        if (!has_reset_pin) config.pin_reset = {};
         chip.present = present;
         update_irq();
         REQUIRE_EQ(driver_construct_add(&fake_gpio_driver), ERROR_NONE);
@@ -191,6 +196,7 @@ TEST_CASE("pn532_frame_decode checks the frame") {
 
     CHECK_EQ(pn532_frame_decode(frame, sizeof(frame), 0x04, &data, &length), ERROR_IO);
     CHECK_EQ(pn532_frame_decode(frame, 10, 0x02, &data, &length), ERROR_BUFFER_OVERFLOW);
+    CHECK_EQ(pn532_frame_decode(frame, sizeof(frame) - 1, 0x02, &data, &length), ERROR_BUFFER_OVERFLOW);
     CHECK_EQ(pn532_frame_decode(frame, 3, 0x02, &data, &length), ERROR_IO);
     for (size_t i = 2; i < sizeof(frame) - 1; i++) {
         uint8_t damaged[sizeof(frame)];
@@ -217,6 +223,28 @@ TEST_CASE("pn532 is powered down while the field is off") {
     CHECK(chip.field);
     CHECK_EQ(nfc_set_field_enabled(&fixture.nfc, false), ERROR_NONE);
     CHECK_FALSE(fake_gpio_levels[PIN_RESET]);
+}
+
+TEST_CASE("pn532 can turn the field off and on after errors") {
+    Fixture fixture(true, false);
+    REQUIRE_EQ(fixture.start_error, ERROR_NONE);
+    REQUIRE_EQ(nfc_set_field_enabled(&fixture.nfc, true), ERROR_NONE);
+
+    chip.present = false;
+    CHECK_NE(nfc_set_field_enabled(&fixture.nfc, false), ERROR_NONE);
+    CHECK(chip.field);
+    chip.present = true;
+    CHECK_EQ(nfc_set_field_enabled(&fixture.nfc, false), ERROR_NONE);
+    CHECK_FALSE(chip.field);
+
+    REQUIRE_EQ(nfc_set_field_enabled(&fixture.nfc, true), ERROR_NONE);
+    chip.refuse_field = true;
+    NfcTag tag;
+    CHECK_EQ(nfc_detect(&fixture.nfc, NFC_TECHNOLOGY_ISO14443A, &tag), ERROR_TIMEOUT);
+    CHECK_FALSE(chip.field);
+    chip.refuse_field = false;
+    CHECK_EQ(nfc_set_field_enabled(&fixture.nfc, true), ERROR_NONE);
+    CHECK(chip.field);
 }
 
 TEST_CASE("pn532 retries while the chip doesn't acknowledge its address") {

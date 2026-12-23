@@ -49,8 +49,8 @@ struct NdefWifi {
  * @param[in,out] offset where the record starts, which has to be 0 for the first one. It moves to the next record.
  * @param[out] record the record
  * @retval ERROR_NONE when a record was read
- * @retval ERROR_NOT_FOUND when there are no more records
- * @retval ERROR_INVALID_ARGUMENT when the message is damaged
+ * @retval ERROR_NOT_FOUND after the record that is marked as the last one, or at the end of the message
+ * @retval ERROR_INVALID_ARGUMENT when a record continues after the end of the message
  * @retval ERROR_NOT_SUPPORTED when the record is split in chunks
  */
 error_t ndef_read_record(const uint8_t* message, size_t length, size_t* offset, struct NdefRecord* record);

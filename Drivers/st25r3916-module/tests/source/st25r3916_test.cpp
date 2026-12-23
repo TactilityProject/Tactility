@@ -12,6 +12,7 @@
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/drivers/nfc.h>
 #include <tactility/drivers/spi_controller.h>
+#include <tactility/freertos/task.h>
 #include <tactility/module.h>
 
 #include <algorithm>
@@ -85,6 +86,10 @@ struct FakeChip {
     FakeMifare mifare;
     /** Whether the chip is connected to the I2C bus */
     bool connected = true;
+    /** Whether transfers on the SPI bus fail */
+    bool refuse_transfers = false;
+    /** Whether transfers that turn the field on fail */
+    bool refuse_field = false;
 };
 
 FakeChip chip;
@@ -173,7 +178,7 @@ Response encrypt_response(const Bytes& data, uint32_t nonce_input = 0) {
     response.data.assign((bits + 7) / 8, 0);
     response.last_bits = bits % 8;
     for (size_t i = 0; i < data.size(); i++) {
-        const uint8_t input = static_cast<uint8_t>(nonce_input >> (i * 8));
+        const uint8_t input = static_cast<uint8_t>(i < sizeof(nonce_input) ? nonce_input >> (i * 8) : 0);
         const auto value = static_cast<uint8_t>(data[i] ^ crypto1_next(chip.mifare.cipher, input, false, 8));
         for (int bit = 0; bit < 8; bit++) response.data[(i * 9 + bit) / 8] |= static_cast<uint8_t>(((value >> bit) & 1) << ((i * 9 + bit) % 8));
     }
@@ -436,6 +441,8 @@ const SpiControllerApi spi_api = {
         CHECK(fake_gpio_levels[PIN_ENABLE]);
         const auto* tx = static_cast<const uint8_t*>(tx_data);
         auto* rx = static_cast<uint8_t*>(rx_data);
+        if (chip.refuse_transfers) return ERROR_TIMEOUT;
+        if (chip.refuse_field && tx[0] == REGISTER_OPERATION_CONTROL && (tx[1] & OPERATION_TX) != 0) return ERROR_TIMEOUT;
         access_bus(tx, rx, length);
         return ERROR_NONE;
     },
@@ -557,6 +564,28 @@ TEST_CASE("st25r3916 only turns the field on when asked") {
     CHECK_EQ(nfc_set_field_enabled(&fixture.nfc, false), ERROR_NONE);
     CHECK_FALSE(chip.field);
     CHECK_EQ(chip.registers[REGISTER_OPERATION_CONTROL], 0);
+}
+
+TEST_CASE("st25r3916 can turn the field off and on after errors") {
+    Fixture fixture;
+    REQUIRE_EQ(fixture.start_error, ERROR_NONE);
+    REQUIRE_EQ(nfc_set_field_enabled(&fixture.nfc, true), ERROR_NONE);
+
+    chip.refuse_transfers = true;
+    CHECK_NE(nfc_set_field_enabled(&fixture.nfc, false), ERROR_NONE);
+    CHECK(chip.field);
+    chip.refuse_transfers = false;
+    CHECK_EQ(nfc_set_field_enabled(&fixture.nfc, false), ERROR_NONE);
+    CHECK_FALSE(chip.field);
+
+    REQUIRE_EQ(nfc_set_field_enabled(&fixture.nfc, true), ERROR_NONE);
+    chip.refuse_field = true;
+    NfcTag tag;
+    CHECK_EQ(nfc_detect(&fixture.nfc, ALL, &tag), ERROR_TIMEOUT);
+    CHECK_FALSE(chip.field);
+    chip.refuse_field = false;
+    CHECK_EQ(nfc_set_field_enabled(&fixture.nfc, true), ERROR_NONE);
+    CHECK(chip.field);
 }
 
 TEST_CASE("st25r3916 selects ISO 14443A tags with every UID length") {
@@ -750,8 +779,13 @@ TEST_CASE("st25r3916 is found when it is connected to a Grove port") {
     CHECK_EQ(tag.uid[3], 0xEF);
 
     // A chip that was disconnected for a moment lost its settings
+    // The polls of the timer would start it again before it is checked
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
     run_command(COMMAND_SET_DEFAULT);
-    CHECK_FALSE(poll());
+    const bool found_after_reset = poll();
+    vTaskPrioritySet(nullptr, priority);
+    CHECK_FALSE(found_after_reset);
     CHECK(poll());
 
     chip.connected = false;

@@ -27,6 +27,6 @@ Notes:
 - Starting the device reads the firmware version, so an absent chip fails at device start.
 - `nfc_transceive()` sends raw frames. After `nfc_mifare_authenticate()` succeeds, the PN532 encrypts them and only
   accepts the commands that it knows, such as the MIFARE read (0x30) and write (0xA0) commands.
-- Requests are limited to 252 bytes and responses to 253 bytes.
+- Requests and responses are limited to 252 bytes.
 
 License: [Apache v2.0](LICENSE-Apache-2.0.md)

@@ -45,20 +45,20 @@ error_t nfc_tag_get_info(struct Device* device, const struct NfcTag* tag, struct
  * @param[out] length the length of the message
  * @retval ERROR_NONE when the message was read
  * @retval ERROR_NOT_FOUND when the tag is formatted, but has no message
- * @retval ERROR_NOT_SUPPORTED when the tag isn't formatted for NDEF, or is of a type that isn't supported
+ * @retval ERROR_NOT_SUPPORTED when the tag isn't formatted for NDEF, or is of a type or has a memory layout that isn't supported
  * @retval ERROR_BUFFER_OVERFLOW when the message doesn't fit
  */
 error_t nfc_tag_read_ndef(struct Device* device, const struct NfcTag* tag, uint8_t* message, size_t capacity, size_t* length);
 
 /**
  * @brief Replaces the NDEF message of a tag. An empty ISO 15693 tag is formatted first.
- * When it is interrupted, the tag has an empty message.
+ * After an error, the tag has the old message, an empty one or the new one, but never a part of a message.
  * @param[in] device the NFC device that detected the tag
  * @param[in] tag the tag, which has to be selected
  * @param[in] message the message
  * @param[in] length the length of the message
  * @retval ERROR_NONE when the message was written
- * @retval ERROR_NOT_SUPPORTED when the tag isn't formatted for NDEF, or is of a type that isn't supported
+ * @retval ERROR_NOT_SUPPORTED when the tag isn't formatted for NDEF, or is of a type or has a memory layout that isn't supported
  * @retval ERROR_NOT_ALLOWED when the tag is read-only
  * @retval ERROR_BUFFER_OVERFLOW when the message doesn't fit on the tag
  */

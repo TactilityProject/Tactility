@@ -368,6 +368,7 @@ TEST_CASE("a scan loads the modules of a package only when it is built for this 
         binary << std::ifstream(MODULE_INSTALL_DIR_BINARY_PATH, std::ios::binary).rdbuf();
         binary.close();
         REQUIRE(binary.good());
+        REQUIRE_EQ(std::filesystem::file_size(binary_path), std::filesystem::file_size(MODULE_INSTALL_DIR_BINARY_PATH));
         std::ofstream(package_path + "/manifest.properties")
             << "manifest.version=0.3\n"
                "id=" << id << "\n"

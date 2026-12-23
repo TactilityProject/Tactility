@@ -206,9 +206,39 @@ TEST_CASE("the TLV blocks before the message stay on the tag") {
     CHECK(std::all_of(fake.memory.begin() + 16 + 144, fake.memory.end(), [](uint8_t value) { return value == 0; }));
 }
 
+TEST_CASE("tags with reserved bytes within the data aren't supported") {
+    Fixture fixture;
+    const uint8_t message[4] = {};
+    uint8_t result[16];
+    size_t length = 0;
+    // Memory control and lock control of the bytes from 80 on
+    for (const Bytes& data: {Bytes {0x02, 0x03, 0xA0, 0x04, 0x03, 0x03, 0x00, 0xFE}, Bytes {0x01, 0x03, 0xA0, 0x0C, 0x33, 0x03, 0x00, 0xFE}}) {
+        insert_type2(0x12, data);
+        const Bytes memory = fake.memory;
+        CHECK_EQ(nfc_tag_read_ndef(&fixture.device, &fake.tag, result, sizeof(result), &length), ERROR_NOT_SUPPORTED);
+        CHECK_EQ(nfc_tag_write_ndef(&fixture.device, &fake.tag, message, sizeof(message)), ERROR_NOT_SUPPORTED);
+        CHECK_EQ(fake.memory, memory);
+        NfcTagInfo info;
+        CHECK_EQ(nfc_tag_get_info(&fixture.device, &fake.tag, &info), ERROR_NONE);
+        CHECK_FALSE(info.supports_ndef);
+    }
+}
+
+TEST_CASE("an empty message is only written when it fits") {
+    Fixture fixture;
+    for (const uint8_t padding: {140, 141, 142}) {
+        CAPTURE(padding);
+        insert_type2(0x12, {0xFD, padding});
+        const Bytes memory = fake.memory;
+        const bool fits = padding == 140;
+        CHECK_EQ(nfc_tag_write_ndef(&fixture.device, &fake.tag, nullptr, 0), fits ? ERROR_NONE : ERROR_BUFFER_OVERFLOW);
+        CHECK_EQ(fake.memory != memory, fits);
+    }
+}
+
 TEST_CASE("an interrupted write leaves an empty message") {
     Fixture fixture;
-    for (const Bytes& data: {Bytes {0x03, 0x00, 0xFE}, Bytes {0x01, 0x03, 0xA0, 0x0C, 0x34, 0x03, 0x00, 0xFE}, Bytes {0x00, 0x00, 0x00, 0x03, 0x00, 0xFE}}) {
+    for (const Bytes& data: {Bytes {0x03, 0x00, 0xFE}, Bytes {0x01, 0x03, 0xE8, 0x0E, 0x66, 0x03, 0x00, 0xFE}, Bytes {0x00, 0x00, 0x00, 0x03, 0x00, 0xFE}}) {
         for (const size_t length: {size_t(20), size_t(300)}) {
             insert_type2(0x6D, data);
             check_round_trip(&fixture.device, 40);

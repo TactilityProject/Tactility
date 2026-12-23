@@ -167,16 +167,15 @@ static error_t set_tag_timeout(Device* device, uint32_t timeout_ms) {
 
 // region Power
 
-static void power_down(Device* device) {
+static error_t power_down(Device* device) {
     auto* data = GET_DATA(device);
     data->tag_selected = false;
     data->authenticated = false;
     data->field_enabled = false;
     if (data->pin_reset != nullptr) {
-        gpio_descriptor_set_level(data->pin_reset, false);
-    } else {
-        set_rf_field(device, false);
+        return gpio_descriptor_set_level(data->pin_reset, false);
     }
+    return set_rf_field(device, false);
 }
 
 static error_t reset_and_configure(Device* device) {
@@ -281,11 +280,9 @@ static error_t get_technologies(Device*, uint32_t* technologies) {
 static error_t set_field_enabled(Device* device, bool enabled) {
     auto* data = GET_DATA(device);
     const tt::MutexGuard guard(data->mutex);
-    if (enabled == data->field_enabled) return ERROR_NONE;
-    if (!enabled) {
-        power_down(device);
-        return ERROR_NONE;
-    }
+    // Always turned off, because the field can still be on after an error
+    if (!enabled) return power_down(device);
+    if (data->field_enabled) return ERROR_NONE;
     error_t error = power_up(device);
     if (error == ERROR_NONE) {
         error = set_rf_field(device, true);
@@ -304,6 +301,7 @@ static error_t detect(Device* device, uint32_t technologies, NfcTag* tag) {
     if (!data->field_enabled) return ERROR_INVALID_STATE;
     data->tag_selected = false;
     data->authenticated = false;
+    data->field_enabled = false;
 
     // Tags that were selected or halted only answer again after the field was off
     error_t error = set_rf_field(device, false);
@@ -311,6 +309,7 @@ static error_t detect(Device* device, uint32_t technologies, NfcTag* tag) {
     delay_millis(FIELD_RESET_MS);
     error = set_rf_field(device, true);
     if (error != ERROR_NONE) return error;
+    data->field_enabled = true;
 
     error = ERROR_NOT_FOUND;
     if ((technologies & NFC_TECHNOLOGY_ISO14443A) != 0) {
@@ -452,7 +451,8 @@ static error_t start(Device* device) {
     if (error == ERROR_NONE) {
         error = check_identity(device);
     }
-    power_down(device);
+    const error_t power_down_error = power_down(device);
+    if (error == ERROR_NONE) error = power_down_error;
     if (error != ERROR_NONE) {
         LOG_E(TAG, "No response: %s", error_to_string(error));
         free_data(device);
