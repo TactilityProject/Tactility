@@ -12,9 +12,6 @@ msgstr "Aparência"
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-msgid "Camera"
-msgstr "Câmera"
-
 msgid "Development"
 msgstr "Desenvolvimento"
 

@@ -28,7 +28,6 @@ constexpr AppTranslation APP_TRANSLATIONS[] = {
     { "tactility.apphubdetails", { "apphubdetails" } },
     { "tactility.btmanage", { "btmanage" } },
     { "tactility.btpeersettings", { "btpeersettings" } },
-    { "tactility.camera", { "camera" } },
     { "tactility.development", { "development", "developmentprompt" } },
     { "tactility.display", { "display" } },
     { "tactility.files", { "files" } },

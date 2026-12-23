@@ -12,9 +12,6 @@ msgstr "모양"
 msgid "Bluetooth"
 msgstr "블루투스"
 
-msgid "Camera"
-msgstr "카메라"
-
 msgid "Development"
 msgstr "개발"
 
