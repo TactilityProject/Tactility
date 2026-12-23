@@ -41,13 +41,6 @@ TEST_CASE("isLanguagePackFor checks the locale and the pack id") {
     CHECK_FALSE(i18n::isLanguagePackFor("locale=nl-NL\n", "nl-NL", 0));
 }
 
-TEST_CASE("The Turkish pack has its configured font") {
-    i18n::LanguagePackInfo info;
-    REQUIRE(i18n::getLanguagePackInfo("tr-TR", info));
-    CHECK_EQ(info.font, "NotoSansTR-Regular.ttf");
-    CHECK_NE(info.packId, 0u);
-}
-
 #ifdef TT_LANGUAGE_PACKS
 TEST_CASE("The firmware knows the font of a pack and its Setup fonts") {
     i18n::LanguagePackInfo info;
@@ -98,7 +91,7 @@ TEST_CASE("Languages are listed by name, then the ones the system fonts can't sh
         tags.push_back(settings::toString(language));
     }
     const std::vector<std::string> expected = {
-        "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "nl-NL", "pl-PL", "pt-BR", "ja-JP", "ko-KR", "zh-CN", "zh-TW"
+        "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "nl-NL", "pl-PL", "pt-BR", "tr-TR", "ja-JP", "ko-KR", "zh-CN", "zh-TW"
     };
     CHECK_EQ(tags, expected);
 }
