@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Accept"
+msgstr "Kabul et"
+
+msgid "Fingerprint"
+msgstr "Parmak izi"
+
+msgid "Fingerprint: {}"
+msgstr "Parmak izi: {}"
+
+msgid "Reject"
+msgstr "Reddet"
+
+msgid "Remote access"
+msgstr "Uzaktan erişim"
+
+msgid "{} at {} requests {} access."
+msgstr "{}, {} adresinden {} erişimi istiyor."

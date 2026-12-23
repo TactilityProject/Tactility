@@ -1,0 +1,343 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Add by key"
+msgstr "Anahtarla ekle"
+
+msgid "Add channel"
+msgstr "Kanal ekle"
+
+msgid "Add contact"
+msgstr "Kişi ekle"
+
+msgid "Add seen"
+msgstr "Görüleni ekle"
+
+msgid "Cancelled"
+msgstr "İptal edildi"
+
+msgid "Channel key"
+msgstr "Kanal anahtarı"
+
+msgid "Channels"
+msgstr "Kanallar"
+
+msgid "Contacts"
+msgstr "Kişiler"
+
+msgid "Couldn't add contact"
+msgstr "Kişi eklenemedi"
+
+msgid "Couldn't create QR code"
+msgstr "QR kod oluşturulamadı"
+
+msgid "Couldn't create channel"
+msgstr "Kanal oluşturulamadı"
+
+msgid "Couldn't join channel"
+msgstr "Kanala katılınamadı"
+
+msgid "Couldn't remove"
+msgstr "Kaldırılamadı"
+
+msgid "Create private channel"
+msgstr "Özel kanal oluştur"
+
+msgid "Delivered"
+msgstr "İletildi"
+
+msgid "Enter a name for the channel."
+msgstr "Kanal için bir ad girin."
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "Anahtarı onaltılık karakter olarak girin, her bayt için iki karakter."
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "Açık anahtarı onaltılık karakter olarak girin, her bayt için iki karakter."
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "Etiketli kanal adı, örn. #test. Public kanalına katılmak için önce # işaretini silin."
+
+msgid "Invalid key"
+msgstr "Geçersiz anahtar"
+
+msgid "Join channel"
+msgstr "Kanala katıl"
+
+msgid "Join private channel"
+msgstr "Özel kanala katıl"
+
+msgid "Join public channel"
+msgstr "Genel kanala katıl"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "Onaltılık biçimde kanal anahtarı"
+
+msgid "Leave channel"
+msgstr "Kanaldan ayrıl"
+
+msgid "Load more"
+msgstr "Daha fazla yükle"
+
+msgid "Mesh is off"
+msgstr "Mesh kapalı"
+
+msgid "Mesh: {}"
+msgstr "Mesh: {}"
+
+msgid "Name of the channel"
+msgstr "Kanal adı"
+
+msgid "Name of the contact"
+msgstr "Kişinin adı"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "Henüz kişi yok. Duyduğunuz bir düğümü ekleyin veya doğrudan mesaj bekleyin."
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "Henüz duyulan düğüm yok. Mesh ağında duyduğunuz düğümler burada listelenir."
+
+msgid "Not available"
+msgstr "Kullanılamıyor"
+
+msgid "Not delivered"
+msgstr "İletilemedi"
+
+msgid "Public key"
+msgstr "Açık anahtar"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "Onaltılık biçimde kişinin açık anahtarı"
+
+msgid "Remove"
+msgstr "Kaldır"
+
+msgid "Remove contact"
+msgstr "Kişiyi kaldır"
+
+msgid "Send"
+msgstr "Gönder"
+
+msgid "Sending..."
+msgstr "Gönderiliyor..."
+
+msgid "Sent"
+msgstr "Gönderildi"
+
+msgid "The key isn't available."
+msgstr "Anahtar kullanılamıyor."
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "Mesajlar saklanır ancak bu kanaldaki yeni mesajlar artık alınmaz."
+
+msgid "The messages are kept."
+msgstr "Mesajlar saklanır."
+
+msgid "There are too many contacts."
+msgstr "Çok fazla kişi var."
+
+msgid "This channel can't be left."
+msgstr "Bu kanaldan ayrılınamaz."
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "Bu mesh ağı bir kişiyi QR kod olarak paylaşamaz."
+
+msgid "This mesh network expects a key of a different length."
+msgstr "Bu mesh ağı farklı uzunlukta bir anahtar bekliyor."
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "Bu mesh ağı farklı uzunlukta bir açık anahtar bekliyor."
+
+msgid "Turn mesh on to send messages"
+msgstr "Mesaj göndermek için Mesh'i açın"
+
+msgid "Type a message..."
+msgstr "Bir mesaj yazın..."
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "# veya Public ile başlayan bir kanal adı kullanın. Bu mesh ağı ada göre kanala katılamaz."
+
+msgid "Waiting"
+msgstr "Bekleniyor"
+
+msgid "You"
+msgstr "Siz"
+
+msgid "Heard 1 repeat"
+msgstr "1 tekrar duyuldu"
+
+msgid "Heard repeats"
+msgstr "Tekrarlar duyuldu"
+
+msgid "Heard {} repeats"
+msgstr "{} tekrar duyuldu"
+
+msgid "Inspect"
+msgstr "İncele"
+
+msgid "Retrying {}/{}..."
+msgstr "Yeniden deneniyor {}/{}..."
+
+msgid "Retrying..."
+msgstr "Yeniden deneniyor..."
+
+msgid "Advert: Zero hop"
+msgstr "Duyuru: Sıfır atlama"
+
+msgid "Advert: Flood routed"
+msgstr "Duyuru: Taşkın yönlendirmeli"
+
+msgid "Turn mesh on to send an advert"
+msgstr "Duyuru göndermek için Mesh'i açın"
+
+msgid "This mesh network has no adverts."
+msgstr "Bu mesh ağında duyuru yok."
+
+msgid "Couldn't send advert"
+msgstr "Duyuru gönderilemedi"
+
+msgid "Show QR"
+msgstr "QR göster"
+
+msgid "Info"
+msgstr "Bilgi"
+
+msgid "Status: {}"
+msgstr "Durum: {}"
+
+msgid "Network: {}"
+msgstr "Ağ: {}"
+
+msgid "Region: {}"
+msgstr "Bölge: {}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "Radyo: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+
+msgid "Duty cycle: unrestricted"
+msgstr "Görev döngüsü: sınırsız"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "Görev döngüsü: {} / {} sn kullanıldı (%{}: izin verilen)"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "Bütçe boşalana kadar aktarım duraklatıldı"
+
+msgid "Waiting to transmit: {}"
+msgstr "Aktarım bekleniyor: {}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "Çerçeveler: {} gönderildi, {} başarısız, {} alındı, {} okunamayan"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "Mesajlar: {} alındı, {} gönderildi, {} başarısız"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "Duyulan düğümler: {}, kişiler: {}"
+
+msgid "Set path"
+msgstr "Yol ayarla"
+
+msgid "Reset path"
+msgstr "Yolu sıfırla"
+
+msgid "No contacts"
+msgstr "Kişi yok"
+
+msgid "Add a contact first."
+msgstr "Önce bir kişi ekleyin."
+
+msgid "Couldn't change path"
+msgstr "Yol değiştirilemedi"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "Onaltılık biçimde tekrarlayıcı özetleri, örn. a1,b2,c3"
+
+msgid "Invalid path"
+msgstr "Geçersiz yol"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "Tekrarlayıcı özetlerini onaltılık karakter olarak, tamamı aynı uzunlukta ve virgülle ayrılmış biçimde girin."
+
+msgid "The path is too long."
+msgstr "Yol çok uzun."
+
+msgid "Delete message history"
+msgstr "Mesaj geçmişini sil"
+
+msgid "All messages of this conversation are deleted."
+msgstr "Bu konuşmanın tüm mesajları silinir."
+
+msgid "Delete"
+msgstr "Sil"
+
+msgid "Couldn't delete"
+msgstr "Silinemedi"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "Mesajları silmek için Mesh'i açın."
+
+msgid "Details"
+msgstr "Ayrıntılar"
+
+msgid "{} s ago"
+msgstr "{} sn önce"
+
+msgid "{} min ago"
+msgstr "{} dk önce"
+
+msgid "{} h ago"
+msgstr "{} sa önce"
+
+msgid "Name: {}"
+msgstr "Ad: {}"
+
+msgid "Public key: {}"
+msgstr "Açık anahtar: {}"
+
+msgid "Path (set by you): {}"
+msgstr "Yol (sizin ayarladığınız): {}"
+
+msgid "Path (learned): {}"
+msgstr "Yol (öğrenilen): {}"
+
+msgid "Path: none, messages are flooded"
+msgstr "Yol: yok, mesajlar taşkın iletilir"
+
+msgid "Last advert heard: {}"
+msgstr "Son duyulan duyuru: {}"
+
+msgid "Last advert heard: not since start"
+msgstr "Son duyulan duyuru: başlangıçtan beri yok"
+
+msgid "Last heard: {}"
+msgstr "Son duyulma: {}"
+
+msgid "Signal: {} dBm"
+msgstr "Sinyal: {} dBm"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "Sinyal: {} dBm, {} dB"
+
+msgid "All messages"
+msgstr "Tüm mesajlar"
+
+msgid "current"
+msgstr "mevcut"
+
+msgid "Mark all as read"
+msgstr "Tümünü okundu olarak işaretle"
+
+msgid "Show on map"
+msgstr "Haritada göster"
+
+msgid "Share location"
+msgstr "Konumu paylaş"
+
+msgid "The location isn't known yet."
+msgstr "Konum henüz bilinmiyor."
+
+msgid "Couldn't send"
+msgstr "Gönderilemedi"

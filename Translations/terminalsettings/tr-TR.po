@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "Terminal yeniden başlatıldığında uygulanır"
+
+msgid "Background"
+msgstr "Arka plan"
+
+msgid "Bar"
+msgstr "Çubuk"
+
+msgid "Blink"
+msgstr "Yanıp sönme"
+
+msgid "Block"
+msgstr "Blok"
+
+msgid "Colours"
+msgstr "Renkler"
+
+msgid "Cursor"
+msgstr "İmleç"
+
+msgid "Downloading the font..."
+msgstr "Yazı tipi indiriliyor..."
+
+msgid "Font size"
+msgstr "Yazı tipi boyutu"
+
+msgid "History"
+msgstr "Geçmiş"
+
+msgid "Off"
+msgstr "Kapalı"
+
+msgid "Scrollback lines"
+msgstr "Kaydırma geçmişi satırları"
+
+msgid "Style"
+msgstr "Stil"
+
+msgid "System"
+msgstr "Sistem"
+
+msgid "Terminal settings"
+msgstr "Terminal ayarları"
+
+msgid "Text"
+msgstr "Metin"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "Yazı tipi indirilemedi. İnternet bağlantısını kontrol edin."
+
+msgid "Underline"
+msgstr "Alt çizgi"

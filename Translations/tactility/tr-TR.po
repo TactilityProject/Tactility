@@ -1,0 +1,367 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Amber"
+msgstr "Kehribar"
+
+msgid "Approximate"
+msgstr "Yaklaşık"
+
+msgid "Auto-connect"
+msgstr "Otomatik bağlan"
+
+msgid "Black"
+msgstr "Siyah"
+
+msgid "Brightness"
+msgstr "Parlaklık"
+
+msgid "Can't access {}"
+msgstr "{} konumuna erişilemiyor"
+
+msgid "Cancel"
+msgstr "İptal"
+
+msgid "Close"
+msgstr "Kapat"
+
+msgid "Confirmation"
+msgstr "Onay"
+
+msgid "Connect"
+msgstr "Bağlan"
+
+msgid "Custom"
+msgstr "Özel"
+
+msgid "Cyan"
+msgstr "Camgöbeği"
+
+msgid "Dark grey"
+msgstr "Koyu gri"
+
+msgid "Disabled"
+msgstr "Devre dışı"
+
+msgid "Disconnect"
+msgstr "Bağlantıyı kes"
+
+msgid "Enabled"
+msgstr "Etkin"
+
+msgid "Enter to confirm"
+msgstr "Onaylamak için Enter tuşuna basın"
+
+msgid "Error"
+msgstr "Hata"
+
+msgid "Failed to start USB mass storage:"
+msgstr "USB yığın depolama başlatılamadı:"
+
+msgid "File not found"
+msgstr "Dosya bulunamadı"
+
+msgid "Forget"
+msgstr "Unut"
+
+msgid "Green"
+msgstr "Yeşil"
+
+msgid "Grey"
+msgstr "Gri"
+
+msgid "Insert SD card and reboot."
+msgstr "SD kartı takın ve yeniden başlatın."
+
+msgid "Language"
+msgstr "Dil"
+
+msgid "Light grey"
+msgstr "Açık gri"
+
+msgid "Loading..."
+msgstr "Yükleniyor..."
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Mode"
+msgstr "Mod"
+
+msgid "Navy"
+msgstr "Lacivert"
+
+msgid "Never"
+msgstr "Hiçbir zaman"
+
+msgid "No"
+msgstr "Hayır"
+
+msgid "No networks found."
+msgstr "Ağ bulunamadı."
+
+msgid "None"
+msgstr "Yok"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "OK"
+msgstr "Tamam"
+
+msgid "Only the cause is known: {}"
+msgstr "Yalnızca neden biliniyor: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Hay aksi! Çöktük ..."
+
+msgid "Open"
+msgstr "Aç"
+
+msgid "Power off failed."
+msgstr "Kapatma başarısız oldu."
+
+msgid "Precise"
+msgstr "Hassas"
+
+msgid "Press any key to continue"
+msgstr "Devam etmek için herhangi bir tuşa basın"
+
+msgid "Press any key to reboot"
+msgstr "Yeniden başlatmak için herhangi bir tuşa basın"
+
+msgid "Press any key to return to the OS"
+msgstr "Sisteme dönmek için herhangi bir tuşa basın"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Radyolar, otomatik başlatma ve uygulama modülleri yeniden başlatılana kadar kapalı kalır."
+
+msgid "Restart device"
+msgstr "Cihazı yeniden başlat"
+
+msgid "Retry"
+msgstr "Yeniden dene"
+
+msgid "Safe mode"
+msgstr "Güvenli mod"
+
+msgid "Select"
+msgstr "Seç"
+
+msgid "Select boot mode"
+msgstr "Önyükleme modunu seçin"
+
+msgid "Storage not found."
+msgstr "Depolama alanı bulunamadı."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Seçmek için dokunun, onaylamak için basılı tutun"
+
+msgid "The system crashed repeatedly"
+msgstr "Sistem tekrar tekrar çöktü"
+
+msgid "Timeout"
+msgstr "Zaman aşımı"
+
+msgid "Touch the screen to continue"
+msgstr "Devam etmek için ekrana dokunun"
+
+msgid "Touch the screen to reboot"
+msgstr "Yeniden başlatmak için ekrana dokunun"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Sisteme dönmek için ekrana dokunun"
+
+msgid "White"
+msgstr "Beyaz"
+
+msgid "Yes"
+msgstr "Evet"
+
+msgid "Settings"
+msgstr "Ayarlar"
+
+msgid "Notifications"
+msgstr "Bildirimler"
+
+msgid "Clear"
+msgstr "Temizle"
+
+msgid "No notifications"
+msgstr "Bildirim yok"
+
+msgid "now"
+msgstr "şimdi"
+
+msgid "{} crashed"
+msgstr "{} çöktü"
+
+msgid "{} new message"
+msgstr "{} yeni mesaj"
+
+msgid "{} new messages"
+msgstr "{} yeni mesaj"
+
+msgid "Standby"
+msgstr "Bekleme"
+
+msgid "Suspend"
+msgstr "Askıya al"
+
+msgid "Reboot"
+msgstr "Yeniden başlat"
+
+msgid "Power off"
+msgstr "Kapat"
+
+msgid "Enter filename"
+msgstr "Dosya adı girin"
+
+msgid "Can't select this"
+msgstr "Bu seçilemez"
+
+msgid "Failed to open the folder"
+msgstr "Klasör açılamadı"
+
+msgid "Add repository"
+msgstr "Depo ekle"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Üçüncü taraf bir depodaki uygulamalar Tactility projesi tarafından denetlenmez. Verilerinizi çalan veya cihazınıza zarar veren zararlı yazılımlar içerebilir. Yalnızca güvendiğiniz bir depo ekleyin."
+
+msgid "Continue"
+msgstr "Devam"
+
+msgid "The address must start with https://"
+msgstr "Adres https:// ile başlamalıdır"
+
+msgid "The address of the repository, starting with https://"
+msgstr "https:// ile başlayan depo adresi"
+
+msgid "The change could not be saved."
+msgstr "Değişiklik kaydedilemedi."
+
+msgid "There is no room for more repositories."
+msgstr "Daha fazla depo için yer yok."
+
+msgid "Third party apps"
+msgstr "Üçüncü taraf uygulamalar"
+
+msgid "This repository is in the list already."
+msgstr "Bu depo zaten listede."
+
+msgid "App Hub Repositories"
+msgstr "App Hub Depoları"
+
+msgid "Tactility update available"
+msgstr "Tactility güncellemesi mevcut"
+
+msgid "Version {} is ready to install"
+msgstr "{} sürümü yüklenmeye hazır"
+
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "{} sürümünü install.tactilityproject.org üzerinden yükleyin"
+
+msgid "Language pack"
+msgstr "Dil paketi"
+
+msgid "Download"
+msgstr "İndir"
+
+msgid "Downloading..."
+msgstr "İndiriliyor..."
+
+msgid "Preparing fonts..."
+msgstr "Yazı tipleri hazırlanıyor..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Dil paketi indirilemedi."
+
+msgid "The downloaded language pack is damaged."
+msgstr "İndirilen dil paketi bozuk."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Yeterli depolama alanı yok: {} MB gerekli ve {} MB boş."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "Dilin yazı tipleri hazırlanamadı."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} için dil paketi gerekiyor. İndirilsin mi?"
+
+msgid "{} language pack"
+msgstr "{} dil paketi"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Dil paketini indirmek için Wi-Fi'ye bağlanın."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Dil paketi indiriliyor: %{}"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "Dil paketi güncellendi. Yeniden başlatmak için dokunun."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Dil paketi indirilemedi. Yeniden denemek için dokunun."
+
+msgid "The task could not be started. Try again."
+msgstr "Görev başlatılamadı. Tekrar deneyin."
+
+msgid "The language could not be saved."
+msgstr "Dil kaydedilemedi."
+
+msgid "The Fonts app could not be opened."
+msgstr "\"Yazı Tipleri\" uygulaması açılamadı."
+
+msgid "The settings could not be saved."
+msgstr "Ayarlar kaydedilemedi."
+
+msgid "Firmware update"
+msgstr "Bellenim güncellemesi"
+
+msgid "The firmware was updated successfully."
+msgstr "Bellenim başarıyla güncellendi."
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "Yeni bellenim başlatılamadı, bu nedenle önceki bellenim geri yüklendi."
+
+msgid "The update channel Main is now called Stable."
+msgstr "Main güncelleme kanalının yeni adı Kararlı."
+
+msgid "The update channel Beta is now called Develop."
+msgstr "Beta güncelleme kanalının yeni adı Geliştirme."
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "Geliştirme güncelleme kanalının yeni adı Anlık Görüntü."
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "Bazı uygulamalar bu bellenimle çalışmaz. Bunları App Hub'da güncelleyin."
+
+msgid "Pairing"
+msgstr "Eşleştirme"
+
+msgid "Type {} on {}"
+msgstr "{} üzerinde {} yazın"
+
+msgid "Does {} show {}?"
+msgstr "{} üzerinde {} görünüyor mu?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "{} üzerinde görünen geçiş anahtarını girin"
+
+msgid "Pairing with {} failed"
+msgstr "{} ile eşleştirme başarısız oldu"
+
+msgid "Default"
+msgstr "Varsayılan"
+
+msgid "Palette"
+msgstr "Palet"
+
+msgid "Hue"
+msgstr "Ton"
+
+msgid "Saturation"
+msgstr "Doygunluk"

@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "{} karakter içeriyor: yazı tiplerini oluşturmak uzun sürebilir ve çok bellek kullanabilir."
+
+msgid "Default"
+msgstr "Varsayılan"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "Yazı tipleri oluşturulamadı. Seçilen dosyaların TrueType yazı tipi olduğundan emin olun."
+
+msgid "Font size"
+msgstr "Yazı tipi boyutu"
+
+msgid "Fonts"
+msgstr "Yazı tipleri"
+
+msgid "Monospace font"
+msgstr "Sabit genişlikli yazı tipi"
+
+msgid "Regular font"
+msgstr "Normal yazı tipi"
+
+msgid "System font"
+msgstr "Sistem yazı tipi"
+
+msgid "Custom fonts"
+msgstr "Özel yazı tipleri"
+
+msgid "Downloads"
+msgstr "İndirilenler"
+
+msgid "In use"
+msgstr "Kullanımda"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "Yazı tipi boyutunu değiştirmek için aşağıdaki sistem yazı tiplerini indirin."
+
+msgid "The file could not be deleted."
+msgstr "Dosya silinemedi."
+
+msgid "The downloaded file is damaged."
+msgstr "İndirilen dosya bozuk."
+
+msgid "The file could not be downloaded."
+msgstr "Dosya indirilemedi."

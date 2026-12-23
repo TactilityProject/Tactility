@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "(open)"
+msgstr "(açık)"
+
+msgid "Connect to hidden SSID"
+msgstr "Gizli SSID'ye bağlan"
+
+msgid "Connected"
+msgstr "Bağlandı"
+
+msgid "Networks"
+msgstr "Ağlar"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

@@ -1,0 +1,109 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "\"{}\" already exists."
+msgstr "\"{}\" zaten var."
+
+msgid "\"{}\" can't be pasted into itself."
+msgstr "\"{}\" kendi içine yapıştırılamaz."
+
+msgid "\"{}\" changed while the dialog was open."
+msgstr "İletişim kutusu açıkken \"{}\" değiştirildi."
+
+msgid "\"{}\" could not be copied."
+msgstr "\"{}\" kopyalanamadı."
+
+msgid "\"{}\" could not be moved."
+msgstr "\"{}\" taşınamadı."
+
+msgid "\"{}\" is not an executable."
+msgstr "\"{}\" çalıştırılabilir bir dosya değil."
+
+msgid "\"{}\" was copied but the original could not be removed."
+msgstr "\"{}\" kopyalandı ancak özgün öge kaldırılamadı."
+
+msgid "Are you sure?"
+msgstr "Emin misiniz?"
+
+msgid "Copy"
+msgstr "Kopyala"
+
+msgid "Could not eject \"{}\"."
+msgstr "\"{}\" çıkarılamadı."
+
+msgid "Could not remove \"{}\" before overwriting."
+msgstr "Üzerine yazmadan önce \"{}\" kaldırılamadı."
+
+msgid "Could not run \"{}\"."
+msgstr "\"{}\" çalıştırılamadı."
+
+msgid "Cut"
+msgstr "Kes"
+
+msgid "Delete"
+msgstr "Sil"
+
+msgid "Deselect all"
+msgstr "Seçimi kaldır"
+
+msgid "Do you want to delete these {} items?"
+msgstr "Bu {} ögeyi silmek istiyor musunuz?"
+
+msgid "Do you want to delete this?\n{}"
+msgstr "Bunu silmek istiyor musunuz?\n{}"
+
+msgid "Do you want to install {}?"
+msgstr "{} yüklensin mi?"
+
+msgid "Eject"
+msgstr "Çıkar"
+
+msgid "Eject failed"
+msgstr "Çıkarma başarısız"
+
+msgid "Enter filename:"
+msgstr "Dosya adını girin:"
+
+msgid "Enter folder name:"
+msgstr "Klasör adını girin:"
+
+msgid "File exists"
+msgstr "Dosya mevcut"
+
+msgid "Files"
+msgstr "Dosyalar"
+
+msgid "Install?"
+msgstr "Yüklensin mi?"
+
+msgid "New File"
+msgstr "Yeni Dosya"
+
+msgid "New Folder"
+msgstr "Yeni Klasör"
+
+msgid "Overwrite"
+msgstr "Üzerine yaz"
+
+msgid "Overwrite \"{}\"?"
+msgstr "\"{}\" üzerine yazılsın mı?"
+
+msgid "Paste"
+msgstr "Yapıştır"
+
+msgid "Paste failed"
+msgstr "Yapıştırma başarısız"
+
+msgid "Rename"
+msgstr "Yeniden adlandır"
+
+msgid "Rename failed"
+msgstr "Yeniden adlandırma başarısız"
+
+msgid "Run failed"
+msgstr "Çalıştırma başarısız"
+
+msgid "{} selected"
+msgstr "{} seçili"

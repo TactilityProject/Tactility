@@ -91,7 +91,7 @@ TEST_CASE("Languages are listed by name, then the ones the system fonts can't sh
         tags.push_back(settings::toString(language));
     }
     const std::vector<std::string> expected = {
-        "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "nl-NL", "pl-PL", "pt-BR", "ja-JP", "ko-KR", "zh-CN", "zh-TW"
+        "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "nl-NL", "pl-PL", "pt-BR", "tr-TR", "ja-JP", "ko-KR", "zh-CN", "zh-TW"
     };
     CHECK_EQ(tags, expected);
 }
@@ -157,6 +157,16 @@ TEST_CASE("Japanese and Korean tags resolve, also without a region") {
     CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::ko_KR));
     CHECK_EQ(settings::toString(settings::Language::ja_JP), "ja-JP");
     CHECK_EQ(settings::toString(settings::Language::ko_KR), "ko-KR");
+}
+
+TEST_CASE("Turkish tags resolve, also without a region") {
+    settings::Language language = settings::Language::en_US;
+    CHECK(settings::fromString("tr-TR", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::tr_TR));
+    language = settings::Language::en_US;
+    CHECK(settings::fromString("tr", language));
+    CHECK(static_cast<int>(language) == static_cast<int>(settings::Language::tr_TR));
+    CHECK_EQ(settings::toString(settings::Language::tr_TR), "tr-TR");
 }
 
 TEST_CASE("Chinese tags resolve to their script") {

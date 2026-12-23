@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Cancel"
+msgstr "İptal"
+
+msgid "Software"
+msgstr "Yazılım"
+
+msgid "App Hub Repositories"
+msgstr "App Hub Depoları"
+
+msgid "{} repository"
+msgstr "{} depo"
+
+msgid "{} repositories"
+msgstr "{} depo"
+
+msgid "{} from {}"
+msgstr "{} - {}"
+
+msgid "Couldn't check for updates."
+msgstr "Güncellemeler denetlenemedi."
+
+msgid "Installing: {}%"
+msgstr "Yükleniyor: %{} "
+
+msgid "The update couldn't be installed."
+msgstr "Güncelleme yüklenemedi."
+
+msgid "Restart to use update"
+msgstr "Güncellemeyi kullanmak için yeniden başlatın"
+
+msgid "Install"
+msgstr "Yükle"
+
+msgid "Update channel"
+msgstr "Güncelleme kanalı"
+
+msgid "Stable"
+msgstr "Kararlı"
+
+msgid "Beta"
+msgstr "Beta"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "{} sürümü indirilsin ve yüklensin mi? Güncelleme yüklenene kadar cihazı açık tutun."
+
+msgid "Install update"
+msgstr "Güncellemeyi yükle"
+
+msgid "Update installed"
+msgstr "Güncelleme yüklendi"
+
+msgid "Restart now to use the new version?"
+msgstr "Yeni sürümü kullanmak için şimdi yeniden başlatılsın mı?"
+
+msgid "Later"
+msgstr "Daha sonra"
+
+msgid "Restart"
+msgstr "Yeniden başlat"
+
+msgid "Develop"
+msgstr "Geliştirme"
+
+msgid "Snapshot"
+msgstr "Anlık görüntü"
+
+msgid "Up to date"
+msgstr "Güncel"
+
+msgid "Update available"
+msgstr "Güncelleme mevcut"
+
+msgid "Check"
+msgstr "Denetle"
+
+msgid "Update"
+msgstr "Güncelle"
+
+msgid "Checking..."
+msgstr "Denetleniyor..."
+
+msgid "Updating..."
+msgstr "Güncelleniyor..."
+
+msgid "Version {}, built on {}"
+msgstr "Sürüm {}, derleme: {}"
+
+msgid "Force update"
+msgstr "Güncellemeyi zorla"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "{} kanalının en son derlemesi, daha yeni olmasa bile indirilsin ve yüklensin mi? Güncelleme yüklenene kadar cihazı açık tutun."
+
+msgid "Preparing update..."
+msgstr "Güncelleme hazırlanıyor..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "Bu güncelleme için web flasher ile tam kurulum gerekir."
+
+msgid "Incompatible update"
+msgstr "Uyumsuz güncelleme"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "Bu güncellemeyi install.tactilityproject.org üzerinden yükleyin"
+
+msgid "Not available yet"
+msgstr "Henüz mevcut değil"
+
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "Bu kanalda bu cihaz için henüz derleme yok. O zamana kadar Geliştirme kanalını kullanın."
+
+msgid "Restart failed"
+msgstr "Yeniden başlatma başarısız"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "Cihaz yeniden başlatılamadı. Tekrar denensin mi?"

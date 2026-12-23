@@ -1,0 +1,139 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid " · largest block {}"
+msgstr " · en büyük blok {}"
+
+msgid "(unnamed)"
+msgstr "(adsız)"
+
+msgid "About"
+msgstr "Hakkında"
+
+msgid "All"
+msgstr "Tümü"
+
+msgid "Chip"
+msgstr "Çip"
+
+msgid "Device"
+msgstr "Cihaz"
+
+msgid "Display"
+msgstr "Ekran"
+
+msgid "Flash"
+msgstr "Flash"
+
+msgid "Internal"
+msgstr "Dahili"
+
+msgid "External"
+msgstr "Harici"
+
+msgid "RAM"
+msgstr "RAM"
+
+msgid "Low stack first"
+msgstr "Önce düşük yığın"
+
+msgid "Memory"
+msgstr "Bellek"
+
+msgid "Model"
+msgstr "Model"
+
+msgid "Paused"
+msgstr "Duraklatıldı"
+
+msgid "Paused tasks"
+msgstr "Duraklatılan görevler"
+
+msgid "Priority"
+msgstr "Öncelik"
+
+msgid "Ready"
+msgstr "Hazır"
+
+msgid "Ready to run"
+msgstr "Çalışmaya hazır"
+
+msgid "Running"
+msgstr "Çalışıyor"
+
+msgid "Running now"
+msgstr "Şu an çalışıyor"
+
+msgid "SD card"
+msgstr "SD kart"
+
+msgid "Software"
+msgstr "Yazılım"
+
+msgid "Stack minimum"
+msgstr "Minimum yığın"
+
+msgid "State"
+msgstr "Durum"
+
+msgid "Storage"
+msgstr "Depolama"
+
+msgid "Tasks"
+msgstr "Görevler"
+
+msgid "Uptime"
+msgstr "Çalışma süresi"
+
+msgid "Vendor"
+msgstr "Üretici"
+
+msgid "Version {}"
+msgstr "Sürüm {}"
+
+msgid "Waiting"
+msgstr "Bekliyor"
+
+msgid "Waiting for something"
+msgstr "Bir şey bekleniyor"
+
+msgid "{} d {} h"
+msgstr "{} g {} sa"
+
+msgid "{} free of {}"
+msgstr "{} / {} boş"
+
+msgid "{} h {} min"
+msgstr "{} sa {} dk"
+
+msgid "{} min"
+msgstr "{} dk"
+
+msgid "{} · {} cores"
+msgstr "{} · {} çekirdek"
+
+msgid "Build"
+msgstr "Derleme"
+
+msgid "Created"
+msgstr "Oluşturulma"
+
+msgid "Source"
+msgstr "Kaynak"
+
+msgid "Pull request #{}"
+msgstr "Çekme isteği #{}"
+
+msgid "Local build"
+msgstr "Yerel derleme"
+
+msgid "Branch {}"
+msgstr "Dal {}"
+
+msgid "Failed devices"
+msgstr "Başarısız cihazlar"
+
+msgid "Waiting for another device"
+msgstr "Başka bir cihaz bekleniyor"

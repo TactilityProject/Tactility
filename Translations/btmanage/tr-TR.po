@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Available"
+msgstr "Kullanılabilir"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "No devices found."
+msgstr "Cihaz bulunamadı."
+
+msgid "Paired"
+msgstr "Eşleşmiş"
+
+msgid "Scan"
+msgstr "Tara"
+
+msgid "Stop scan"
+msgstr "Taramayı durdur"
+
+msgid "Unknown ({}) {}%"
+msgstr "Bilinmeyen ({}) {}%"

@@ -179,6 +179,7 @@ constexpr SetupCatalog FR_FR_SETUP_CATALOGS[] = { SETUP_CATALOGS(fr_FR) };
 constexpr SetupCatalog NL_NL_SETUP_CATALOGS[] = { SETUP_CATALOGS(nl_NL) };
 constexpr SetupCatalog PL_PL_SETUP_CATALOGS[] = { SETUP_CATALOGS(pl_PL) };
 constexpr SetupCatalog PT_BR_SETUP_CATALOGS[] = { SETUP_CATALOGS(pt_BR) };
+constexpr SetupCatalog TR_TR_SETUP_CATALOGS[] = { SETUP_CATALOGS(tr_TR) };
 constexpr SetupCatalog ZH_CN_SETUP_CATALOGS[] = { SETUP_CATALOGS(zh_CN) };
 constexpr SetupCatalog ZH_TW_SETUP_CATALOGS[] = { SETUP_CATALOGS(zh_TW) };
 constexpr SetupCatalog JA_JP_SETUP_CATALOGS[] = { SETUP_CATALOGS(ja_JP) };
@@ -194,6 +195,7 @@ constexpr PackLanguage PACK_LANGUAGES[] = {
     PACK_LANGUAGE(nl_NL, "nl-NL", nl_NL, NL_NL_SETUP_CATALOGS),
     PACK_LANGUAGE(pl_PL, "pl-PL", pl_PL, PL_PL_SETUP_CATALOGS),
     PACK_LANGUAGE(pt_BR, "pt-BR", pt_BR, PT_BR_SETUP_CATALOGS),
+    PACK_LANGUAGE(tr_TR, "tr-TR", tr_TR, TR_TR_SETUP_CATALOGS),
     PACK_LANGUAGE(zh_CN, "zh-CN", zh_CN, ZH_CN_SETUP_CATALOGS),
     PACK_LANGUAGE(zh_TW, "zh-TW", zh_TW, ZH_TW_SETUP_CATALOGS),
     PACK_LANGUAGE(ja_JP, "ja-JP", ja_JP, JA_JP_SETUP_CATALOGS),
