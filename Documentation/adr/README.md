@@ -54,3 +54,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0039](0039-one-event-mechanism-with-channels.md) | One event mechanism with channels | Proposed |
 | [0040](0040-device-lifetime-and-lifecycle.md) | Device lifetime and lifecycle | Proposed |
 | [0041](0041-boot-continues-when-a-device-fails.md) | The boot continues when a device fails to start | Proposed |
+| [0042](0042-full-frame-displays-render-in-direct-mode.md) | Full frame displays render in direct mode | Proposed |

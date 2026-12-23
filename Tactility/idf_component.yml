@@ -60,7 +60,7 @@ dependencies:
   espressif/esp_lcd_touch_cst816s: "1.1.2"
   espressif/esp_lcd_touch_gt911: "1.2.1"
   espressif/esp_lcd_touch_ft5x06: "1.0.6~1"
-  espressif/esp_lcd_axs15231b: "2.0.2"
+  espressif/esp_lcd_axs15231b: "2.1.1~1"
   lambage/esp_lcd_touch_ft6336u: "1.0.8"
   espressif/esp_lcd_st7701:
     version: "2.0.2~2"
