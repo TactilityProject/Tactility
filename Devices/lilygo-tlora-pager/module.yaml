@@ -11,5 +11,6 @@ dependencies:
   - Drivers/gpio-encoder-module
   - Drivers/sx126x-module
   - Drivers/xl9555-module
+  - Drivers/st25r3916-module
 dts: lilygo,tlora-pager.dts
 dts-only: true

@@ -42,6 +42,7 @@
 #include <lodepng/module.h>
 #include <miniz_module/module.h>
 #include <nanopb_module/module.h>
+#include <nfc/module.h>
 #include <localisation/module.h>
 #include <location/module.h>
 #include <lvgl/module.h>
@@ -98,6 +99,7 @@ static Module* const BASE_MODULES[] = {
     &mbedtls_module,
     &gps_module,
     &gps_uart_module,
+    &nfc_module,
 #ifdef ESP_PLATFORM
     &app_esp32_module,
 #elif TT_IS_POSIX

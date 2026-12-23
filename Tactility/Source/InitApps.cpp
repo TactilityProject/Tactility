@@ -20,7 +20,6 @@
 #include <app/start.h>
 
 #include <tactility/device.h>
-#include <tactility/drivers/camera.h>
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/grove.h>
 #include <tactility/drivers/led_strip.h>
@@ -100,7 +99,6 @@ namespace app {
     namespace wifimanage { extern const ::AppManifest manifest; }
 
 #ifdef ESP_PLATFORM
-    namespace camera { extern const ::AppManifest manifest; }
 #if CONFIG_TT_TDECK_WORKAROUND == 1
     namespace keyboardsettings { extern const ::AppManifest manifest; } // T-Deck only for now
 #endif
@@ -194,9 +192,6 @@ static void registerInternalApps() {
     app_manager_add(&app::development::manifest);
     app_manager_add(&app::developmentprompt::manifest);
 #ifdef ESP_PLATFORM
-    if (device_exists_of_type(&CAMERA_TYPE)) {
-        app_manager_add(&app::camera::manifest);
-    }
 #if defined(CONFIG_TT_TDECK_WORKAROUND)
         app_manager_add(&app::keyboardsettings::manifest);
 #endif

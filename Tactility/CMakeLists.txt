@@ -50,6 +50,7 @@ list(APPEND REQUIRES_LIST
     mesh-meshcore-module
     mesh-meshtastic-module
     nanopb-module
+    nfc-module
     notification-module
     posix-symbols-module
     pthread-module

@@ -64,7 +64,6 @@ struct BuiltInIconAsset {
 
 const BuiltInIconAsset BUILT_IN_ICONS[] = {
     BUILT_IN_ICON("tactility.apphub", tactility_apphub),
-    BUILT_IN_ICON("tactility.camera", tactility_camera),
     BUILT_IN_ICON("tactility.chat", tactility_chat),
     BUILT_IN_ICON("tactility.files", tactility_files),
     BUILT_IN_ICON("tactility.i2cscanner", tactility_i2cscanner),

@@ -18,6 +18,7 @@ wifi-module
 binfont-module
 notification-module
 nanopb-module
+nfc-module
 jpeg-module
 lodepng-module
 mesh-module

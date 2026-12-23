@@ -23,6 +23,7 @@
 #include <bindings/gpio_encoder.h>
 #include <bindings/sx1262.h>
 #include <bindings/xl9555.h>
+#include <bindings/st25r3916.h>
 
 // Reference: https://wiki.lilygo.cc/get_started/en/LoRa_GPS/T-LoraPager/T-LoraPager.html
 / {
@@ -194,6 +195,14 @@
 			pin-enable = <&xl9555 3 GPIO_FLAG_NONE>;
 			tcxo-millivolts = <3000>;
 			dio2-as-rf-switch;
+		};
+
+		// NFC reader. Its power is gated by XL9555 GPIO5.
+		nfc@3 {
+			compatible = "st,st25r3916";
+			reg = <3>;
+			pin-irq = <&gpio0 5 GPIO_FLAG_NONE>;
+			pin-enable = <&xl9555 5 GPIO_FLAG_NONE>;
 		};
 	};
 

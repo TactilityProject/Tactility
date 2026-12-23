@@ -1,0 +1,18 @@
+description: >
+  NXP PN532 NFC reader on I2C. Reads and writes ISO 14443A (NTAG, MIFARE) and FeliCa tags.
+
+include: ["i2c-device.yaml"]
+
+compatible: "nxp,pn532"
+
+bus: i2c
+
+properties:
+  pin-irq:
+    type: phandles
+    required: true
+    description: The P70_IRQ line, which is low when the PN532 has a frame to read
+  pin-reset:
+    type: phandles
+    default: GPIO_PIN_SPEC_NONE
+    description: Optional RSTPDN line. It is low while the RF field is off, which powers the PN532 down.

@@ -363,7 +363,12 @@ TEST_CASE("a scan loads the modules of a package only when it is built for this 
         const std::string package_path = std::string(root) + "/" + id;
         const std::string binary_path = package_path + (MODULE_INSTALL_DIR_BINARY_PATH + strlen(MODULE_INSTALL_DIR_PATH));
         std::filesystem::create_directories(std::filesystem::path(binary_path).parent_path());
-        std::filesystem::copy_file(MODULE_INSTALL_DIR_BINARY_PATH, binary_path);
+        // std::filesystem::copy_file() fails with EINTR when the tick signal of FreeRTOS interrupts it, file streams retry
+        std::ofstream binary(binary_path, std::ios::binary);
+        binary << std::ifstream(MODULE_INSTALL_DIR_BINARY_PATH, std::ios::binary).rdbuf();
+        binary.close();
+        REQUIRE(binary.good());
+        REQUIRE_EQ(std::filesystem::file_size(binary_path), std::filesystem::file_size(MODULE_INSTALL_DIR_BINARY_PATH));
         std::ofstream(package_path + "/manifest.properties")
             << "manifest.version=0.3\n"
                "id=" << id << "\n"
