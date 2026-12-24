@@ -1,0 +1,45 @@
+description: >
+  Board-level e-paper display driver for the Seeed reTerminal Sticky (800x480 panel with an
+  SSD1677 or SSD2677 controller). The controller is auto-detected over half-duplex 3-wire SPI
+  and refresh follows Seeed's official seeed_epaper component. The controllers run their own
+  OTP waveforms, with the SSD2677 selecting its waveform by temperature. draw_bitmap() only
+  ever runs partial refreshes. The full refreshes that clear ghosting come from refresh() (the
+  LVGL idle repaint after 5 seconds of no input, the standby screen, shutdown), from clear()
+  and from failure recovery. The SSD2677 powers down after 5 seconds without updates. The
+  SSD1677 stays powered when idle because its standby sequence wedges the controller. The node
+  must be a child of an SPI controller and shares its host, clock and MOSI pins. The driver
+  adds its own SPI device, drives the CS pin itself and owns the DC, RESET and BUSY pins.
+
+compatible: "seeed,reterminal-sticky-display"
+
+bus: spi
+
+properties:
+  pin-dc:
+    type: phandles
+    required: true
+    description: Data/Command GPIO pin
+  pin-reset:
+    type: phandles
+    required: true
+    description: Reset GPIO pin
+  pin-busy:
+    type: phandles
+    required: true
+    description: Busy GPIO pin (active low on SSD2677, active high on SSD1677)
+  pin-cs:
+    type: phandles
+    required: true
+    description: Chip-select GPIO pin, driven by the driver
+  clock-speed-hz:
+    type: int
+    default: 10000000
+    description: SPI clock frequency in Hz, at most 20 MHz for writes
+  rotation:
+    type: int
+    min: 0
+    max: 3
+    default: 0
+    description: >
+      Fixed display rotation applied at start. 0 = 0 degrees, 1 = 90 degrees,
+      2 = 180 degrees, 3 = 270 degrees counter-clockwise (matching LV_DISPLAY_ROTATION_*).
