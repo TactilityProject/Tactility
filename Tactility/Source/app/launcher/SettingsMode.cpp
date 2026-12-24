@@ -61,7 +61,7 @@ const SettingsIconAsset SETTINGS_ICONS[] = {
 
 constexpr size_t SETTINGS_ICON_COUNT = sizeof(SETTINGS_ICONS) / sizeof(SETTINGS_ICONS[0]);
 
-// Written by loadSettingsIcons() on the file operations task, read when collecting items on the LVGL thread
+// Written by loadSettingsIcons(), read when collecting items on the LVGL thread
 struct SettingsIcons {
     Mutex mutex;
     lv_draw_buf_t* images[SETTINGS_ICON_COUNT] = {};
@@ -131,6 +131,24 @@ std::vector<TileGridItem> collectItems() {
     return items;
 }
 
+struct SettingsRasterizeWork {
+    uint32_t size;
+    bool preferMono;
+    lv_draw_buf_t* images[SETTINGS_ICON_COUNT];
+};
+
+void rasterizeSettingsIcons(void* context) {
+    auto& work = *static_cast<SettingsRasterizeWork*>(context);
+    for (size_t i = 0; i < SETTINGS_ICON_COUNT; i++) {
+        const auto& asset = SETTINGS_ICONS[i];
+        work.images[i] = lvgl_svg_rasterize_variants(
+            reinterpret_cast<const char*>(asset.colour), asset.colourSize,
+            reinterpret_cast<const char*>(asset.mono), asset.monoSize,
+            work.preferMono, work.size, nullptr
+        );
+    }
+}
+
 } // namespace
 
 void loadSettingsIcons(void*) {
@@ -141,23 +159,15 @@ void loadSettingsIcons(void*) {
     // Only this task writes the icons, so reading them here needs no lock
     if (state.loaded && state.forMono == preferMono) return;
 
-    const auto size = getCardIconSize();
-    lv_draw_buf_t* images[SETTINGS_ICON_COUNT] = {};
-    for (size_t i = 0; i < SETTINGS_ICON_COUNT; i++) {
-        const auto& asset = SETTINGS_ICONS[i];
-        images[i] = lvgl_svg_rasterize_variants(
-            reinterpret_cast<const char*>(asset.colour), asset.colourSize,
-            reinterpret_cast<const char*>(asset.mono), asset.monoSize,
-            preferMono, size, nullptr
-        );
-    }
+    SettingsRasterizeWork work { static_cast<uint32_t>(getCardIconSize()), preferMono, {} };
+    if (!runOnRasterizerTask(rasterizeSettingsIcons, &work)) return;
 
     mutex_lock(&state.mutex);
     for (size_t i = 0; i < SETTINGS_ICON_COUNT; i++) {
         if (state.images[i] != nullptr) {
             state.retired.push_back(state.images[i]);
         }
-        state.images[i] = images[i];
+        state.images[i] = work.images[i];
     }
     state.loaded = true;
     state.forMono = preferMono;

@@ -119,8 +119,8 @@ void destroyLogoWidgets(void*) {
 }
 
 /**
- * Rasterizes the icons of the launcher, so it shows them right away. Runs on the boot task, as rasterizing needs more
- * stack than the file operations task has.
+ * Loads the icons of the launcher, so it shows them right away. Reads files, so it runs on a task with its stack in
+ * internal RAM.
  */
 void loadLauncherIcons() {
     launcher::loadPackageIcons(nullptr);
