@@ -88,9 +88,12 @@ error_t ble_midi_encode(const uint8_t* data, size_t length, size_t packet_size, 
         .context = context,
     };
     MidiParser parser {};
-    midi_parser_feed(&parser, data, length, &ENCODER_CALLBACKS, &encoder);
+    const bool valid = midi_parser_feed(&parser, data, length, &ENCODER_CALLBACKS, &encoder);
     encoder.flush();
-    return encoder.error;
+    if (encoder.error != ERROR_NONE) {
+        return encoder.error;
+    }
+    return valid && midi_parser_is_idle(&parser) ? ERROR_NONE : ERROR_INVALID_ARGUMENT;
 }
 
 void ble_midi_receive(MidiParser* parser, Device* device, const uint8_t* packet, size_t length) {

@@ -1,12 +1,15 @@
 #include "doctest.h"
 
 #include <tactility/concurrent/task_event_group.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/midi.h>
 #include <tactility/drivers/usb_host_device.h>
+#include <tactility/drivers/usb_midi_packet.h>
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 namespace {
@@ -54,6 +57,9 @@ struct FakeTransport {
     std::vector<uint8_t> listening;
     std::vector<std::vector<uint8_t>> sent;
     error_t transferResult = ERROR_NONE;
+    /** Makes transfers wait until it is false */
+    std::atomic<bool> blocked { false };
+    std::atomic<bool> waiting { false };
 };
 
 error_t fakeControlTransfer(void*, const UsbSetupPacket*, uint8_t*, size_t*, TickType_t) {
@@ -74,6 +80,10 @@ error_t fakeTransfer(void* context, uint8_t endpoint_address, uint8_t* data, siz
     auto* transport = static_cast<FakeTransport*>(context);
     CHECK_EQ(endpoint_address, EP_MIDI_OUT);
     transport->sent.emplace_back(data, data + length);
+    while (transport->blocked) {
+        transport->waiting = true;
+        vTaskDelay(1);
+    }
     return transport->transferResult;
 }
 
@@ -419,4 +429,41 @@ TEST_CASE("SysEx event packets become chunks per cable") {
 
     event_unsubscribe(subscription);
     REQUIRE_EQ(usb.destroy(), ERROR_NONE);
+}
+
+TEST_CASE("USB MIDI encoding reports an incomplete message") {
+    const uint8_t data[] = { 0x90, 60, 100, 0x90, 62 };
+    int packets = 0;
+    CHECK_EQ(usb_midi_encode(0, data, sizeof(data), [](void* context, const uint8_t*) -> error_t {
+        (*static_cast<int*>(context))++;
+        return ERROR_NONE;
+    }, &packets), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(packets, 1);
+}
+
+TEST_CASE("A USB MIDI device that can't stop during a transfer keeps receiving") {
+    UsbDevice usb("usbmidi", MIDI_CONFIGURATION, sizeof(MIDI_CONFIGURATION));
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
+    Device* midi = findDevice("usbmidi.1_midi");
+    REQUIRE_NE(midi, nullptr);
+
+    usb.transport.blocked = true;
+    Thread* sender = thread_alloc_full("midi_sender", 4096, [](void* context) -> int32_t {
+        const uint8_t data[] = { 0xFA };
+        return midi_send(static_cast<Device*>(context), 0, data, sizeof(data));
+    }, midi, -1);
+    REQUIRE_EQ(thread_start(sender), ERROR_NONE);
+    while (!usb.transport.waiting) {
+        vTaskDelay(1);
+    }
+
+    CHECK_EQ(usb.destroy(), ERROR_RESOURCE_BUSY);
+    CHECK_EQ(usb.transport.listening, std::vector<uint8_t> { EP_MIDI_IN });
+    CHECK_EQ(findDevice("usbmidi.1_midi"), midi);
+
+    usb.transport.blocked = false;
+    REQUIRE_EQ(thread_join(sender, portMAX_DELAY, 1), ERROR_NONE);
+    thread_free(sender);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
+    CHECK(usb.transport.listening.empty());
 }

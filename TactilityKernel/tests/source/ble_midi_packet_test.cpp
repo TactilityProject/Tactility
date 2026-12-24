@@ -76,6 +76,18 @@ TEST_CASE("BLE MIDI messages are split over packets") {
     CHECK_EQ(ble_midi_encode(data, 1, 4, 0, [](void*, const uint8_t*, size_t) -> error_t { return ERROR_NONE; }, nullptr), ERROR_INVALID_ARGUMENT);
 }
 
+TEST_CASE("BLE MIDI encoding reports an incomplete message") {
+    const auto writer = [](void* context, const uint8_t*, size_t length) -> error_t {
+        *static_cast<size_t*>(context) += length;
+        return ERROR_NONE;
+    };
+    size_t written = 0;
+    const uint8_t data[] = { 0x90, 60, 100, 0x90, 62 };
+    CHECK_EQ(ble_midi_encode(data, sizeof(data), 20, 0, writer, &written), ERROR_INVALID_ARGUMENT);
+    // The header, a timestamp and the first message
+    CHECK_EQ(written, 5);
+}
+
 TEST_CASE("A failed packet ends BLE MIDI encoding") {
     int count = 0;
     const uint8_t data[] = { 0x90, 60, 100, 0x90, 62, 101 };

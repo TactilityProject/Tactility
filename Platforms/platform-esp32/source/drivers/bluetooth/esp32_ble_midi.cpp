@@ -30,6 +30,7 @@ constexpr auto* TAG = "esp32_ble_midi";
 // ---- MIDI device context (stored as driver data of the MIDI child device) ----
 
 struct BleMidiCtx {
+    Device* device = nullptr; // midi child device
     MidiPort* port = nullptr;
     Mutex send_mutex {};
     /** Only used on the NimBLE host task */
@@ -38,6 +39,27 @@ struct BleMidiCtx {
     BleMidiCtx() { mutex_construct(&send_mutex); }
     ~BleMidiCtx() { mutex_destruct(&send_mutex); }
 };
+
+/** The context for callbacks of the NimBLE host, which keeps running while the midi child device stops */
+struct CallbackState {
+    /** Held while a callback uses the context */
+    Mutex mutex {};
+    BleMidiCtx* ctx = nullptr;
+
+    CallbackState() { mutex_construct(&mutex); }
+};
+
+static CallbackState& callback_state() {
+    static CallbackState state;
+    return state;
+}
+
+static void set_callback_ctx(BleMidiCtx* mctx) {
+    auto& state = callback_state();
+    mutex_lock(&state.mutex);
+    state.ctx = mctx;
+    mutex_unlock(&state.mutex);
+}
 
 constexpr TickType_t SEND_TIMEOUT = pdMS_TO_TICKS(500);
 constexpr size_t NOTIFICATION_HEADER_SIZE = 3;
@@ -86,15 +108,18 @@ void ble_midi_set_use_indicate(struct Device* device, bool v) {
     midi_root_ctx(device)->midi_use_indicate.store(v);
 }
 
-void ble_midi_connection_changed(struct Device* midi_child) {
-    if (midi_child == nullptr) return;
-    auto* mctx = static_cast<BleMidiCtx*>(device_get_driver_data(midi_child));
-    if (mctx == nullptr) return;
-    const bool connected = ble_midi_get_conn_handle(midi_child) != BLE_HS_CONN_HANDLE_NONE;
-    if (connected) {
-        mctx->parser = {};
+void ble_midi_connection_changed() {
+    auto& state = callback_state();
+    mutex_lock(&state.mutex);
+    BleMidiCtx* mctx = state.ctx;
+    if (mctx != nullptr) {
+        const bool connected = ble_midi_get_conn_handle(mctx->device) != BLE_HS_CONN_HANDLE_NONE;
+        if (connected) {
+            mctx->parser = {};
+        }
+        midi_port_set_connected(mctx->port, connected);
     }
-    midi_port_set_connected(mctx->port, connected);
+    mutex_unlock(&state.mutex);
 }
 
 error_t ble_midi_ensure_keepalive(struct Device* device, esp_timer_cb_t cb, uint64_t period_us) {
@@ -128,14 +153,17 @@ void ble_midi_stop_keepalive(struct Device* device) {
     }
 }
 
-// midi_chr_access is called with the midi child Device* (set via ble_midi_init_gatt_handles).
 static int midi_chr_access(uint16_t conn_handle, uint16_t attr_handle,
                            struct ble_gatt_access_ctxt* ctxt, void* arg) {
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
         uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
-        struct Device* device = (struct Device*)arg; // midi child device
-        BleMidiCtx* mctx = (BleMidiCtx*)device_get_driver_data(device);
-        if (mctx != nullptr && len > 0) {
+        auto& state = callback_state();
+        struct Device* root = nullptr;
+        mutex_lock(&state.mutex);
+        BleMidiCtx* mctx = state.ctx;
+        // Only the subscribed central owns the port
+        if (mctx != nullptr && len > 0 && conn_handle == ble_midi_get_conn_handle(mctx->device)) {
+            root = device_get_parent(mctx->device);
             uint8_t packet[BLE_ATT_ATTR_MAX_LEN];
             const uint16_t packet_length = std::min<uint16_t>(len, sizeof(packet));
             os_mbuf_copydata(ctxt->om, 0, packet_length, packet);
@@ -144,9 +172,13 @@ static int midi_chr_access(uint16_t conn_handle, uint16_t attr_handle,
                 ble_midi_receive(&mctx->parser, port, packet, packet_length);
                 device_put(port);
             }
+        }
+        mutex_unlock(&state.mutex);
+        // Without the lock, as subscribers can stop MIDI
+        if (root != nullptr) {
             struct BtEvent e = {};
             e.type = BT_EVENT_MIDI_DATA_RECEIVED;
-            ble_publish_event(device, e);
+            ble_publish_event(root, e);
         }
     }
     return 0;
@@ -156,19 +188,12 @@ struct ble_gatt_chr_def midi_chars[] = {
     {
         .uuid       = &MIDI_IO_UUID.u,
         .access_cb  = midi_chr_access,
-        .arg        = nullptr, // set to midi child Device* in ble_midi_init_gatt_handles()
+        .arg        = nullptr,
         .flags      = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_INDICATE,
         .val_handle = &midi_io_handle,
     },
     { 0 }
 };
-
-void ble_midi_init_gatt_handles(struct Device* midi_child) {
-    // Store the midi child Device* as the GATT callback arg so that midi_chr_access
-    // can retrieve BleMidiCtx via device_get_driver_data without a global pointer.
-    // midi_io_handle is written by NimBLE via the val_handle pointer above.
-    midi_chars[0].arg = midi_child;
-}
 
 // ---- MIDI Active Sensing keepalive ----
 // Callback arg is the midi child Device*.
@@ -221,13 +246,15 @@ static error_t midi_stop(struct Device* device) {
     ble_midi_set_active(device, false);
     midi_port_disconnect(static_cast<BleMidiCtx*>(device_get_driver_data(device))->port);
     xSemaphoreTake(root_ctx->gap_mutex, portMAX_DELAY);
+    // A start that held the mutex can have set it again
+    ble_midi_set_active(device, false);
     ble_midi_stop_keepalive(device);
     uint16_t conn = ble_midi_get_conn_handle(device);
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
         ble_midi_set_conn_handle(device, BLE_HS_CONN_HANDLE_NONE);
     }
-    ble_midi_connection_changed(device);
+    ble_midi_connection_changed();
     if (!ble_spp_get_active(device) && !ble_hid_get_active(device)) {
         ble_gap_adv_stop();
     }
@@ -339,7 +366,9 @@ static error_t esp32_ble_midi_start_device(struct Device* device) {
         tt::deleteObject(mctx);
         return error;
     }
+    mctx->device = device;
     device_set_driver_data(device, mctx);
+    set_callback_ctx(mctx);
     return ERROR_NONE;
 }
 
@@ -349,8 +378,12 @@ static error_t esp32_ble_midi_stop_device(struct Device* device) {
     // Makes messages that are being sent end, and new subscriptions are ignored
     ble_midi_set_active(device, false);
     auto* mctx = static_cast<BleMidiCtx*>(device_get_driver_data(device));
+    set_callback_ctx(nullptr);
     const error_t error = midi_port_free(mctx->port);
-    if (error != ERROR_NONE) return error;
+    if (error != ERROR_NONE) {
+        set_callback_ctx(mctx);
+        return error;
+    }
     device_set_driver_data(device, nullptr);
     tt::deleteObject(mctx);
     return ERROR_NONE;

@@ -167,6 +167,10 @@ static error_t stop_device(Device* device) {
     }
     const error_t error = device_destroy_child(&context->midi);
     if (error != ERROR_NONE) {
+        // The port stays in use
+        if (context->in_endpoint != 0) {
+            usb_host_endpoint_listen(device, context->in_endpoint, true);
+        }
         return error;
     }
     usb_host_release_interface(device, context->interface_number);

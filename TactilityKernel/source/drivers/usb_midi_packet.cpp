@@ -71,8 +71,11 @@ extern "C" {
 error_t usb_midi_encode(uint8_t cable, const uint8_t* data, size_t length, UsbMidiPacketWriter writer, void* context) {
     Encoder encoder { .cable = cable, .writer = writer, .context = context };
     MidiParser parser {};
-    midi_parser_feed(&parser, data, length, &ENCODER_CALLBACKS, &encoder);
-    return encoder.error;
+    const bool valid = midi_parser_feed(&parser, data, length, &ENCODER_CALLBACKS, &encoder);
+    if (encoder.error != ERROR_NONE) {
+        return encoder.error;
+    }
+    return valid && midi_parser_is_idle(&parser) ? ERROR_NONE : ERROR_INVALID_ARGUMENT;
 }
 
 void usb_midi_receive(MidiParser* parsers, Device* device, const uint8_t* packets, size_t length) {

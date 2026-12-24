@@ -24,6 +24,7 @@ typedef error_t (*UsbMidiPacketWriter)(void* context, const uint8_t packet[USB_M
  * @param[in] cable 0 to 15
  * @param[in] writer called for every packet
  * @param[in] context passed to @a writer
+ * @retval ERROR_INVALID_ARGUMENT @a data has an incomplete or invalid message. The valid messages were written.
  * @return ERROR_NONE, or the error of @a writer
  */
 error_t usb_midi_encode(uint8_t cable, const uint8_t* data, size_t length, UsbMidiPacketWriter writer, void* context);
