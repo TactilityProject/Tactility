@@ -80,6 +80,11 @@ struct LvglDisplayCtx {
     // Mirrors LvglDisplayConfig::swap_bytes: the panel is big endian while the OS is little endian,
     // so we fix it in software. In the future, the driver should probably expose endianness requirements instead.
     bool byte_swap;
+    // DIRECT render mode only: true until the first refresh presents. While it's set, every
+    // invalidated area is expanded to the whole screen (see the first-frame invalidate cb below):
+    // a persistent render buffer starts as uninitialized memory, and the first present is a full
+    // frame, so the first refresh must render every pixel.
+    bool first_frame_pending;
 };
 
 static void* lvgl_display_alloc_buffer(size_t size_bytes, bool prefer_external_ram) {
@@ -234,6 +239,24 @@ static void lvgl_display_aligned_invalidate_area_event_cb(lv_event_t* e) {
     }
 }
 
+// FULL render mode expands every invalidation to the whole screen inside LVGL itself
+// (lv_inv_area() in lv_refr.c). DIRECT mode renders only the invalidated areas into a persistent
+// screen-sized buffer, which starts as uninitialized memory - so until the first flush presents,
+// this cb expands invalidations to the whole screen, making the first refresh render every pixel.
+// After that, rendering stays proportional to the dirty area.
+static void lvgl_display_first_frame_invalidate_event_cb(lv_event_t* e) {
+    auto* ctx = static_cast<struct LvglDisplayCtx*>(lv_event_get_user_data(e));
+    if (!ctx->first_frame_pending) {
+        return;
+    }
+    lv_area_t* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+    lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
+    area->x1 = 0;
+    area->y1 = 0;
+    area->x2 = lv_display_get_horizontal_resolution(disp) - 1;
+    area->y2 = lv_display_get_vertical_resolution(disp) - 1;
+}
+
 static void lvgl_display_rotation_event_cb(lv_event_t* e) {
     struct LvglDeviceContext* wrapper = (struct LvglDeviceContext*)lv_event_get_user_data(e);
     lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
@@ -363,11 +386,11 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
         color_map += 8;
     }
 
-    // In FULL mode, a refresh cycle can call this once per still-unjoined invalidated area (see
-    // the comment below) before the frame is complete - rotating per-tile here would only ever
-    // reflect the last tile written, not the accumulated whole frame. Rotate the whole buffer in
-    // one shot instead, right before presenting (see the FULL-mode branch below).
-    if (rotating && ctx->render_mode != LV_DISPLAY_RENDER_MODE_FULL) {
+    // In FULL and DIRECT mode, a refresh cycle can call this once per still-unjoined invalidated
+    // area (see the comment below) before the frame is complete - rotating per-tile here would
+    // only ever reflect the last tile written, not the accumulated whole frame. Rotate the whole
+    // buffer in one shot instead, right before presenting (see the FULL/DIRECT-mode branch below).
+    if (rotating && ctx->render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
         // sw_rotate is only ever requested for displays lacking real HW mirror/swap_xy capability
         // (see lvgl_devices.c), and lvgl_display_add() only binds fb-direct (owns_buffers == false)
         // when that capability is present - so this is always the owns_buffers == true case.
@@ -402,10 +425,25 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
     }
 
     if (ctx->byte_swap) {
-        lv_draw_sw_rgb565_swap(color_map, area_size_px);
+        if (ctx->render_mode == LV_DISPLAY_RENDER_MODE_DIRECT) {
+            // DIRECT renders into the persistent screen-sized buffer: unchanged pixels keep the
+            // swap applied by earlier frames, so only the freshly rendered area needs swapping,
+            // and it must be swapped at its real position (color_map is the buffer start here,
+            // not the area's first pixel, as it is in PARTIAL mode). The stride follows LVGL's
+            // auto stride, which tracks the (possibly rotated) logical width the draw buffer is
+            // reshaped to (see layer_reshape_draw_buf()), matching where LVGL rendered the area.
+            const uint32_t stride = lv_draw_buf_width_to_stride(
+                lv_display_get_horizontal_resolution(disp), LV_COLOR_FORMAT_RGB565);
+            const int32_t width = x2 - x1 + 1;
+            for (int32_t y = y1; y <= y2; y++) {
+                lv_draw_sw_rgb565_swap(color_map + (uint32_t)y * stride + (uint32_t)x1 * 2, width);
+            }
+        } else {
+            lv_draw_sw_rgb565_swap(color_map, area_size_px);
+        }
     }
 
-    if (ctx->render_mode == LV_DISPLAY_RENDER_MODE_FULL) {
+    if (ctx->render_mode == LV_DISPLAY_RENDER_MODE_FULL || ctx->render_mode == LV_DISPLAY_RENDER_MODE_DIRECT) {
         // FULL mode always redraws (and flushes) the whole display, but a refresh cycle can still
         // call this flush_cb once per still-unjoined invalidated area (lv_refr.c's
         // refr_invalid_areas()), each writing its own tile into the *same* shared buffer - only
@@ -417,6 +455,9 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
         // also pay that scan-out wait N times per refresh instead of once; defer to the last
         // flush and present the whole buffer in one call, mirroring esp_lvgl_port_disp.c's own
         // lv_disp_flush_is_last() gate for its direct/full render mode.
+        // DIRECT mode (full-frame panels that render per dirty area into a persistent buffer,
+        // ADR 0042) reaches this branch the same way, and the present is the same full frame:
+        // the driver below always gets complete frames either way.
         if (lv_display_flush_is_last(disp)) {
             uint8_t* fb_base;
             if (ctx->owns_buffers) {
@@ -459,6 +500,10 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
             }
 
             display_draw_bitmap(wrapper->device, 0, 0, hres, vres, fb_base);
+
+            // The first frame rendered every pixel (see the first-frame invalidate cb), so later
+            // refreshes can go back to rendering just the invalidated areas.
+            ctx->first_frame_pending = false;
         }
     } else if (ctx->owns_buffers) {
         // PARTIAL mode: each flush_cb call is one independent, complete tile into a buffer that
@@ -597,7 +642,13 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
             }
         }
         ctx->owns_buffers = true;
-        render_mode = config->force_full_frame ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_PARTIAL;
+        // Full-frame panels render in DIRECT mode: LVGL draws only the invalidated areas into the
+        // persistent screen-sized buffer, and the present below is still one whole frame, which
+        // is what panels with DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME need (ADR 0042). FULL mode
+        // would force LVGL to re-render the entire screen for every change. I1 full-frame panels
+        // (e-paper/OLED) keep FULL mode: their whole-buffer present relies on LVGL's
+        // whole-screen redraw semantics (see the I1 branch above).
+        render_mode = config->force_full_frame ? LV_DISPLAY_RENDER_MODE_DIRECT : LV_DISPLAY_RENDER_MODE_PARTIAL;
     }
 
     ctx->buf_size_bytes = buf_size_bytes;
@@ -630,6 +681,10 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     }
     if ((ctx->requires_full_width || ctx->requires_even_area) && render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
         lv_display_add_event_cb(disp, lvgl_display_aligned_invalidate_area_event_cb, LV_EVENT_INVALIDATE_AREA, ctx);
+    }
+    if (render_mode == LV_DISPLAY_RENDER_MODE_DIRECT) {
+        ctx->first_frame_pending = true;
+        lv_display_add_event_cb(disp, lvgl_display_first_frame_invalidate_event_cb, LV_EVENT_INVALIDATE_AREA, ctx);
     }
 
     // Apply once explicitly, independent of whether LV_EVENT_RESOLUTION_CHANGED fires on creation.
