@@ -43,6 +43,9 @@
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/drivers/vibration.h>
 #include <tactility/drivers/gamepad.h>
+#include <tactility/drivers/ble_midi_packet.h>
+#include <tactility/drivers/midi.h>
+#include <tactility/drivers/midi_port.h>
 #include <tactility/drivers/mouse.h>
 #include <tactility/drivers/nfc.h>
 #include <tactility/drivers/touch.h>
@@ -52,9 +55,9 @@
 #include <tactility/drivers/usb_hid_device.h>
 #include <tactility/drivers/usb_host.h>
 #include <tactility/drivers/usb_host_device.h>
-#include <tactility/drivers/usb_host_midi.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/usb_midi_device.h>
+#include <tactility/drivers/usb_midi_packet.h>
 #include <tactility/drivers/usb_msc_device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/error.h>
@@ -480,6 +483,29 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(gamepad_poll),
     DEFINE_MODULE_SYMBOL(gamepad_publish),
     DEFINE_MODULE_SYMBOL(GAMEPAD_TYPE),
+    // drivers/midi
+    DEFINE_MODULE_SYMBOL(midi_get_info),
+    DEFINE_MODULE_SYMBOL(midi_send),
+    DEFINE_MODULE_SYMBOL(midi_event_channel),
+    DEFINE_MODULE_SYMBOL(midi_sysex_event_channel),
+    DEFINE_MODULE_SYMBOL(midi_event_emit),
+    DEFINE_MODULE_SYMBOL(midi_sysex_event_emit),
+    DEFINE_MODULE_SYMBOL(midi_parser_feed),
+    DEFINE_MODULE_SYMBOL(midi_parser_is_idle),
+    DEFINE_MODULE_SYMBOL(midi_parser_receive),
+    DEFINE_MODULE_SYMBOL(MIDI_TYPE),
+    // drivers/midi_port
+    DEFINE_MODULE_SYMBOL(midi_port_create),
+    DEFINE_MODULE_SYMBOL(midi_port_set_connected),
+    DEFINE_MODULE_SYMBOL(midi_port_disconnect),
+    DEFINE_MODULE_SYMBOL(midi_port_free),
+    DEFINE_MODULE_SYMBOL(midi_port_get_device),
+    // drivers/ble_midi_packet
+    DEFINE_MODULE_SYMBOL(ble_midi_encode),
+    DEFINE_MODULE_SYMBOL(ble_midi_receive),
+    // drivers/usb_midi_packet
+    DEFINE_MODULE_SYMBOL(usb_midi_encode),
+    DEFINE_MODULE_SYMBOL(usb_midi_receive),
     // drivers/mouse
     DEFINE_MODULE_SYMBOL(mouse_read_delta),
     DEFINE_MODULE_SYMBOL(mouse_get_button_count),
@@ -719,13 +745,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(usb_host_clear_halt),
     DEFINE_MODULE_SYMBOL(USB_HOST_DEVICE_TYPE),
     DEFINE_MODULE_SYMBOL(USB_HOST_INTERFACE_TYPE),
-    // drivers/usb_host_midi
-    DEFINE_MODULE_SYMBOL(usb_midi_event_channel),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_subscribe),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_unsubscribe),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_poll),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_emit),
-    DEFINE_MODULE_SYMBOL(USB_HOST_MIDI_TYPE),
     // drivers/usb_host_msc
     DEFINE_MODULE_SYMBOL(usb_msc_eject),
     DEFINE_MODULE_SYMBOL(USB_HOST_MSC_TYPE),

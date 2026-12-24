@@ -41,6 +41,10 @@ Game controllers are `GAMEPAD_TYPE` devices (`<tactility/drivers/gamepad.h>`) wi
 Drivers call `gamepad_publish()` with the previous and the new state after every change, and publish a released state before they remove the device. Apps read `gamepad_get_state()` or subscribe to `gamepad_event_channel()` (buttons and hats) and `gamepad_axes_event_channel()`.
 A driver for a HID controller binds by `hid,vvvv:pppp` and creates its own gamepad device. The generic HID driver maps standard HID gamepads (ADR 0038).
 
+MIDI ports are `MIDI_TYPE` devices (`<tactility/drivers/midi.h>`) that exist while connected. Apps send complete messages with `midi_send()` and subscribe to `midi_event_channel()` and `midi_sysex_event_channel()` (SysEx in chunks).
+Drivers of byte streams pass received bytes to `midi_parser_receive()`, with a `MidiParser` per cable. The driver starts and stops its transport outside of `MIDI_TYPE`.
+Drivers that learn about connections on the task of a stack create the port with `MidiPort` (`<tactility/drivers/midi_port.h>`). Packet formats are in `usb_midi_packet.h` and `ble_midi_packet.h` (ADR 0043).
+
 Modules with drivers can be stored in:
 - TactilityKernel
 - A subproject in `Platforms` folder

@@ -14,7 +14,8 @@
 #include <tactility/drivers/bluetooth_serial.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/hid.h>
-#include <tactility/drivers/usb_host_midi.h>
+#include <tactility/drivers/midi.h>
+#include <tactility/drivers/usb_host_device.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/filesystem/file_system.h>
@@ -313,18 +314,22 @@ class StatusbarService final : public Service {
         return connected;
     }
 
-    static bool isHidOrMidiConnected() {
-        Device* midi_dev = nullptr;
-        device_get_first_active_by_type(&USB_HOST_MIDI_TYPE, &midi_dev);
-
-        // These devices only exist while connected
-        bool connected = midi_dev != nullptr || isUsbHidConnected();
-
-        if (midi_dev) {
-            device_put(midi_dev);
-        }
-
+    static bool isUsbMidiConnected() {
+        bool connected = false;
+        device_for_each_of_type(&MIDI_TYPE, &connected, [](Device* device, void* context) -> bool {
+            Device* parent = device_get_parent(device);
+            if (device_is_ready(device) && parent != nullptr && device_get_type(parent) == &USB_HOST_INTERFACE_TYPE) {
+                *static_cast<bool*>(context) = true;
+                return false;
+            }
+            return true;
+        });
         return connected;
+    }
+
+    static bool isHidOrMidiConnected() {
+        // These devices only exist while connected
+        return isUsbMidiConnected() || isUsbHidConnected();
     }
 
     void updateUsbIcon() {

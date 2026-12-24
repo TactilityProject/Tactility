@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <host/ble_att.h>
 #include <host/ble_gap.h>
 #include <host/ble_gatt.h>
 #include <host/ble_hs_mbuf.h>
@@ -16,18 +17,30 @@ constexpr auto* TAG = "esp32_ble_midi";
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/drivers/ble_midi_packet.h>
+#include <tactility/drivers/midi.h>
+#include <tactility/drivers/midi_port.h>
 #include <tactility/log.h>
-#include <tactility/std/deque.hpp>
-#include <tactility/std/vector.hpp>
+#include <tactility/Memory.hpp>
+#include <tactility/time.h>
 
 // ---- MIDI device context (stored as driver data of the MIDI child device) ----
 
 struct BleMidiCtx {
-    SemaphoreHandle_t                rx_mutex;
-    tt::std::deque<tt::std::vector<uint8_t>> rx_queue;
+    MidiPort* port = nullptr;
+    Mutex send_mutex {};
+    /** Only used on the NimBLE host task */
+    MidiParser parser {};
+
+    BleMidiCtx() { mutex_construct(&send_mutex); }
+    ~BleMidiCtx() { mutex_destruct(&send_mutex); }
 };
+
+constexpr TickType_t SEND_TIMEOUT = pdMS_TO_TICKS(500);
+constexpr size_t NOTIFICATION_HEADER_SIZE = 3;
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
@@ -73,6 +86,17 @@ void ble_midi_set_use_indicate(struct Device* device, bool v) {
     midi_root_ctx(device)->midi_use_indicate.store(v);
 }
 
+void ble_midi_connection_changed(struct Device* midi_child) {
+    if (midi_child == nullptr) return;
+    auto* mctx = static_cast<BleMidiCtx*>(device_get_driver_data(midi_child));
+    if (mctx == nullptr) return;
+    const bool connected = ble_midi_get_conn_handle(midi_child) != BLE_HS_CONN_HANDLE_NONE;
+    if (connected) {
+        mctx->parser = {};
+    }
+    midi_port_set_connected(mctx->port, connected);
+}
+
 error_t ble_midi_ensure_keepalive(struct Device* device, esp_timer_cb_t cb, uint64_t period_us) {
     BleCtx* ctx = midi_root_ctx(device);
     if (ctx->midi_keepalive_timer == nullptr) {
@@ -109,17 +133,16 @@ static int midi_chr_access(uint16_t conn_handle, uint16_t attr_handle,
                            struct ble_gatt_access_ctxt* ctxt, void* arg) {
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
         uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
-        LOG_I(TAG, "MIDI RX %u bytes", (unsigned)len);
         struct Device* device = (struct Device*)arg; // midi child device
         BleMidiCtx* mctx = (BleMidiCtx*)device_get_driver_data(device);
         if (mctx != nullptr && len > 0) {
-            tt::std::vector<uint8_t> packet(len);
-            os_mbuf_copydata(ctxt->om, 0, len, packet.data());
-            {
-                xSemaphoreTake(mctx->rx_mutex, portMAX_DELAY);
-                mctx->rx_queue.push_back(std::move(packet));
-                while (mctx->rx_queue.size() > 16) mctx->rx_queue.pop_front();
-                xSemaphoreGive(mctx->rx_mutex);
+            uint8_t packet[BLE_ATT_ATTR_MAX_LEN];
+            const uint16_t packet_length = std::min<uint16_t>(len, sizeof(packet));
+            os_mbuf_copydata(ctxt->om, 0, packet_length, packet);
+            struct Device* port = midi_port_get_device(mctx->port);
+            if (port != nullptr) {
+                ble_midi_receive(&mctx->parser, port, packet, packet_length);
+                device_put(port);
             }
             struct BtEvent e = {};
             e.type = BT_EVENT_MIDI_DATA_RECEIVED;
@@ -194,14 +217,17 @@ error_t ble_midi_start_internal(struct Device* midi_child) {
 
 static error_t midi_stop(struct Device* device) {
     BleCtx* root_ctx = ble_get_ctx(device);
-    xSemaphoreTake(root_ctx->gap_mutex, portMAX_DELAY);
+    // Makes messages that are being sent end, and new subscriptions are ignored
     ble_midi_set_active(device, false);
+    midi_port_disconnect(static_cast<BleMidiCtx*>(device_get_driver_data(device))->port);
+    xSemaphoreTake(root_ctx->gap_mutex, portMAX_DELAY);
     ble_midi_stop_keepalive(device);
     uint16_t conn = ble_midi_get_conn_handle(device);
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
         ble_midi_set_conn_handle(device, BLE_HS_CONN_HANDLE_NONE);
     }
+    ble_midi_connection_changed(device);
     if (!ble_spp_get_active(device) && !ble_hid_get_active(device)) {
         ble_gap_adv_stop();
     }
@@ -209,26 +235,56 @@ static error_t midi_stop(struct Device* device) {
     return ERROR_NONE;
 }
 
-static error_t midi_send(struct Device* device, const uint8_t* msg, size_t len) {
-    uint16_t conn = ble_midi_get_conn_handle(device);
+struct Sender {
+    struct Device* device; // midi child device
+    uint16_t conn;
+    TickType_t timeout;
+};
+
+static error_t write_packet(void* context, const uint8_t* packet, size_t length) {
+    const auto* sender = static_cast<Sender*>(context);
+    const TickType_t start = xTaskGetTickCount();
+    while (true) {
+        if (!ble_midi_get_active(sender->device) || ble_midi_get_conn_handle(sender->device) != sender->conn) {
+            return ERROR_INVALID_STATE;
+        }
+        int rc = BLE_HS_ENOMEM;
+        struct os_mbuf* om = ble_hs_mbuf_from_flat(packet, length);
+        if (om != nullptr) {
+            rc = ble_midi_get_use_indicate(sender->device)
+                ? ble_gatts_indicate_custom(sender->conn, midi_io_handle, om)
+                : ble_gatts_notify_custom(sender->conn, midi_io_handle, om);
+        }
+        if (rc == 0) {
+            return ERROR_NONE;
+        }
+        // These errors pass when earlier packets were sent
+        if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EBUSY && rc != BLE_HS_EALREADY && rc != BLE_HS_EAGAIN) {
+            LOG_E(TAG, "midi_send failed rc=%d", rc);
+            return ERROR_RESOURCE;
+        }
+        if (xTaskGetTickCount() - start >= sender->timeout) {
+            return ERROR_TIMEOUT;
+        }
+        vTaskDelay(1);
+    }
+}
+
+static error_t send(struct Device* device, const uint8_t* data, size_t length, TickType_t timeout) {
+    const uint16_t conn = ble_midi_get_conn_handle(device);
     if (conn == BLE_HS_CONN_HANDLE_NONE) return ERROR_INVALID_STATE;
-    // BLE MIDI 2-byte header: [0x80|(ts_high&0x3F)][0x80|(ts_low&0x7F)]
-    uint8_t header[2] = { 0x80, 0x80 };
-    struct os_mbuf* om = ble_hs_mbuf_from_flat(header, 2);
-    if (om == nullptr) return ERROR_INVALID_STATE;
-    if (os_mbuf_append(om, msg, len) != 0) {
-        os_mbuf_free_chain(om);
-        LOG_E(TAG, "midi_send: mbuf append failed");
-        return ERROR_INVALID_STATE;
-    }
-    LOG_I(TAG, "midi_send %u bytes (indicate=%d)", (unsigned)len, (int)ble_midi_get_use_indicate(device));
-    int rc = ble_midi_get_use_indicate(device)
-        ? ble_gatts_indicate_custom(conn, midi_io_handle, om)
-        : ble_gatts_notify_custom(conn, midi_io_handle, om);
-    if (rc != 0) {
-        LOG_E(TAG, "midi_send failed rc=%d", rc);
-    }
-    return (rc == 0) ? ERROR_NONE : ERROR_INVALID_STATE;
+    const uint16_t mtu = ble_att_mtu(conn);
+    if (mtu <= NOTIFICATION_HEADER_SIZE) return ERROR_INVALID_STATE;
+    auto* mctx = static_cast<BleMidiCtx*>(device_get_driver_data(device));
+    if (!mutex_try_lock(&mctx->send_mutex, timeout)) return ERROR_TIMEOUT;
+    Sender sender { .device = device, .conn = conn, .timeout = timeout };
+    const error_t error = ble_midi_encode(data, length, mtu - NOTIFICATION_HEADER_SIZE, get_millis(), write_packet, &sender);
+    mutex_unlock(&mctx->send_mutex);
+    return error;
+}
+
+static error_t midi_send(struct Device* device, const uint8_t* msg, size_t len) {
+    return send(device, msg, len, 0);
 }
 
 static bool midi_is_connected(struct Device* device) {
@@ -244,9 +300,45 @@ extern const BtMidiApi nimble_midi_api = {
 
 // ---- MIDI child driver lifecycle ----
 
+static error_t port_get_info(struct Device* /*device*/, struct MidiInfo* out_info) {
+    *out_info = {
+        .capabilities = MIDI_CAPABILITY_INPUT | MIDI_CAPABILITY_OUTPUT,
+        .input_cable_count = 1,
+        .output_cable_count = 1,
+    };
+    return ERROR_NONE;
+}
+
+static error_t port_send(struct Device* device, uint8_t /*cable*/, const uint8_t* data, size_t length) {
+    return send(device_get_parent(device), data, length, SEND_TIMEOUT);
+}
+
+static const MidiApi port_api = {
+    .get_info = port_get_info,
+    .send = port_send,
+};
+
+/** The MIDI port, which exists while a central is subscribed */
+Driver esp32_ble_midi_port_driver = {
+    .name         = "esp32_ble_midi_port",
+    .compatible   = nullptr,
+    .start_device = nullptr,
+    .stop_device  = nullptr,
+    .probe        = nullptr,
+    .api          = &port_api,
+    .device_type  = &MIDI_TYPE,
+    .watch        = nullptr,
+    .internal     = nullptr,
+};
+
 static error_t esp32_ble_midi_start_device(struct Device* device) {
-    BleMidiCtx* mctx = new BleMidiCtx();
-    mctx->rx_mutex = xSemaphoreCreateMutex();
+    auto* mctx = tt::newObject<BleMidiCtx>();
+    if (mctx == nullptr) return ERROR_OUT_OF_MEMORY;
+    const error_t error = midi_port_create(device, "ble_midi_port", &esp32_ble_midi_port_driver, &mctx->port);
+    if (error != ERROR_NONE) {
+        tt::deleteObject(mctx);
+        return error;
+    }
     device_set_driver_data(device, mctx);
     return ERROR_NONE;
 }
@@ -254,12 +346,13 @@ static error_t esp32_ble_midi_start_device(struct Device* device) {
 static error_t esp32_ble_midi_stop_device(struct Device* device) {
     // Its callback uses this device
     ble_midi_stop_keepalive(device);
-    BleMidiCtx* mctx = (BleMidiCtx*)device_get_driver_data(device);
-    if (mctx != nullptr) {
-        vSemaphoreDelete(mctx->rx_mutex);
-        delete mctx;
-        device_set_driver_data(device, nullptr);
-    }
+    // Makes messages that are being sent end, and new subscriptions are ignored
+    ble_midi_set_active(device, false);
+    auto* mctx = static_cast<BleMidiCtx*>(device_get_driver_data(device));
+    const error_t error = midi_port_free(mctx->port);
+    if (error != ERROR_NONE) return error;
+    device_set_driver_data(device, nullptr);
+    tt::deleteObject(mctx);
     return ERROR_NONE;
 }
 

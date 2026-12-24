@@ -445,6 +445,7 @@ extern Driver esp32_wifi_pinned_driver;
 extern Driver esp32_bluetooth_driver;
 extern Driver esp32_ble_serial_driver;
 extern Driver esp32_ble_midi_driver;
+extern Driver esp32_ble_midi_port_driver;
 extern Driver esp32_ble_hid_device_driver;
 #endif
 #if CONFIG_TT_USB_HOST
@@ -465,6 +466,7 @@ extern Driver esp32_usb_msc_device_driver;
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_MIDI_COUNT
 extern Driver esp32_usb_midi_device_driver;
+extern Driver esp32_usb_midi_port_driver;
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_CDC_ENABLED
 extern Driver esp32_usb_cdc_device_driver;
@@ -497,6 +499,7 @@ static Driver* const platform_esp32_drivers[] = {
     &esp32_bluetooth_driver,
     &esp32_ble_serial_driver,
     &esp32_ble_midi_driver,
+    &esp32_ble_midi_port_driver,
     &esp32_ble_hid_device_driver,
 #endif
 #if CONFIG_TT_USB_HOST
@@ -517,6 +520,7 @@ static Driver* const platform_esp32_drivers[] = {
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_MIDI_COUNT
     &esp32_usb_midi_device_driver,
+    &esp32_usb_midi_port_driver,
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_CDC_ENABLED
     &esp32_usb_cdc_device_driver,

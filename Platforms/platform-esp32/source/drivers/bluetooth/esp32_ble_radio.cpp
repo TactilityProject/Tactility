@@ -571,6 +571,7 @@ void ble_radio_disable(BleCtx* ctx) {
     ctx->spp_active.store(false);
     ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     ctx->midi_active.store(false);
+    ble_midi_connection_changed(ctx->midi_child);
     ctx->hid_active.store(false);
     // No link survives a host restart, so linked state has to be cleared here too.
     ctx->central_active.store(false);

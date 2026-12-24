@@ -3,8 +3,8 @@
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/drivers/midi.h>
 #include <tactility/drivers/usb_host_device.h>
-#include <tactility/drivers/usb_host_midi.h>
 
 #include <algorithm>
 #include <vector>
@@ -25,7 +25,9 @@ const uint8_t MIDI_CONFIGURATION[] = {
     9, USB_DESCRIPTOR_TYPE_INTERFACE, 1, 0, 2, USB_CLASS_CODE_AUDIO, SUBCLASS_MIDI_STREAMING, 0x00, 0,
     7, 0x24, 0x01, 0x00, 0x01, 7, 0,
     9, USB_DESCRIPTOR_TYPE_ENDPOINT, EP_MIDI_OUT, USB_TRANSFER_BULK, 64, 0, 0, 0, 0,
+    5, 0x25, 0x01, 1, 1,
     9, USB_DESCRIPTOR_TYPE_ENDPOINT, EP_MIDI_IN, USB_TRANSFER_BULK, 64, 0, 0, 0, 0,
+    6, 0x25, 0x01, 2, 3, 4,
 };
 
 /** An audio interface: an association of Audio Control and MIDI Streaming, with an interrupt endpoint for MIDI */
@@ -50,6 +52,8 @@ struct FakeTransport {
     std::vector<uint8_t> claimed;
     std::vector<uint8_t> released;
     std::vector<uint8_t> listening;
+    std::vector<std::vector<uint8_t>> sent;
+    error_t transferResult = ERROR_NONE;
 };
 
 error_t fakeControlTransfer(void*, const UsbSetupPacket*, uint8_t*, size_t*, TickType_t) {
@@ -66,8 +70,11 @@ error_t fakeReleaseInterface(void* context, uint8_t interface_number) {
     return ERROR_NONE;
 }
 
-error_t fakeTransfer(void*, uint8_t, uint8_t*, size_t, size_t*, TickType_t) {
-    return ERROR_NOT_SUPPORTED;
+error_t fakeTransfer(void* context, uint8_t endpoint_address, uint8_t* data, size_t length, size_t*, TickType_t) {
+    auto* transport = static_cast<FakeTransport*>(context);
+    CHECK_EQ(endpoint_address, EP_MIDI_OUT);
+    transport->sent.emplace_back(data, data + length);
+    return transport->transferResult;
 }
 
 error_t fakeEndpointListen(void* context, uint8_t endpoint_address, bool enabled) {
@@ -157,7 +164,7 @@ struct Subscription {
 
     explicit Subscription(Device* device) {
         task_event_group_construct(&group);
-        REQUIRE_EQ(event_subscribe_queue(usb_midi_event_channel(), device, &group, USB_MIDI_EVENT_QUEUE_CAPACITY, &subscription), ERROR_NONE);
+        REQUIRE_EQ(event_subscribe_queue(midi_event_channel(), device, &group, MIDI_EVENT_QUEUE_CAPACITY, &subscription), ERROR_NONE);
     }
 
     ~Subscription() {
@@ -165,11 +172,11 @@ struct Subscription {
         task_event_group_destruct(&group);
     }
 
-    std::vector<usb_midi_message_t> take() {
-        std::vector<usb_midi_message_t> messages;
-        UsbMidiEvent event {};
+    std::vector<MidiEvent> take() {
+        std::vector<MidiEvent> messages;
+        MidiEvent event {};
         while (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
-            messages.push_back(event.message);
+            messages.push_back(event);
         }
         return messages;
     }
@@ -190,11 +197,11 @@ TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
 
     Device* midi = findDevice("usbmidi.1_midi");
     REQUIRE_NE(midi, nullptr);
-    CHECK_EQ(device_get_type(midi), &USB_HOST_MIDI_TYPE);
+    CHECK_EQ(device_get_type(midi), &MIDI_TYPE);
     CHECK(device_is_ready(midi));
     CHECK_EQ(device_get_parent(midi), findDevice("usbmidi.1"));
     Device* first = nullptr;
-    REQUIRE_EQ(device_get_first_active_by_type(&USB_HOST_MIDI_TYPE, &first), ERROR_NONE);
+    REQUIRE_EQ(device_get_first_active_by_type(&MIDI_TYPE, &first), ERROR_NONE);
     CHECK_EQ(first, midi);
     device_put(first);
 
@@ -240,7 +247,7 @@ TEST_CASE("A MIDI Streaming interface becomes a USB MIDI device") {
     CHECK_EQ(findDevice("usbmidi.1_midi"), nullptr);
     CHECK_EQ(findDevice("usbmidi.1"), nullptr);
     Device* none = nullptr;
-    CHECK_EQ(device_get_first_active_by_type(&USB_HOST_MIDI_TYPE, &none), ERROR_NOT_FOUND);
+    CHECK_EQ(device_get_first_active_by_type(&MIDI_TYPE, &none), ERROR_NOT_FOUND);
 }
 
 TEST_CASE("MIDI Streaming inside an interface association without a driver is used") {
@@ -288,10 +295,128 @@ TEST_CASE("Two USB MIDI devices work at the same time") {
     REQUIRE_EQ(second.destroy(), ERROR_NONE);
 }
 
-TEST_CASE("A MIDI Streaming interface without an IN endpoint gets no MIDI device") {
+TEST_CASE("A USB MIDI device sends event packets") {
+    UsbDevice usb("usbmidi", MIDI_CONFIGURATION, sizeof(MIDI_CONFIGURATION));
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
+    Device* midi = findDevice("usbmidi.1_midi");
+    REQUIRE_NE(midi, nullptr);
+    auto& sent = usb.transport.sent;
+
+    MidiInfo info {};
+    REQUIRE_EQ(midi_get_info(midi, &info), ERROR_NONE);
+    CHECK_EQ(info.capabilities, MIDI_CAPABILITY_INPUT | MIDI_CAPABILITY_OUTPUT);
+    CHECK_EQ(info.input_cable_count, 2);
+    CHECK_EQ(info.output_cable_count, 1);
+
+    SUBCASE("several messages go in one transfer") {
+        const uint8_t data[] = { 0x90, 60, 100, 0xC1, 5, 0xF2, 1, 2, 0xF3, 3, 0xF6, 0xF8 };
+        REQUIRE_EQ(midi_send(midi, 0, data, sizeof(data)), ERROR_NONE);
+        REQUIRE_EQ(sent.size(), 1);
+        CHECK_EQ(sent[0], std::vector<uint8_t> {
+            0x09, 0x90, 60, 100, 0x0C, 0xC1, 5, 0, 0x03, 0xF2, 1, 2,
+            0x02, 0xF3, 3, 0, 0x05, 0xF6, 0, 0, 0x0F, 0xF8, 0, 0
+        });
+    }
+
+    SUBCASE("SysEx ends with the code index number for its last bytes") {
+        const uint8_t one[] = { 0xF0, 1, 2, 0xF7 };
+        const uint8_t two[] = { 0xF0, 1, 2, 3, 0xF7 };
+        const uint8_t three[] = { 0xF0, 1, 0xF7 };
+        REQUIRE_EQ(midi_send(midi, 0, one, sizeof(one)), ERROR_NONE);
+        REQUIRE_EQ(midi_send(midi, 0, two, sizeof(two)), ERROR_NONE);
+        REQUIRE_EQ(midi_send(midi, 0, three, sizeof(three)), ERROR_NONE);
+        REQUIRE_EQ(sent.size(), 3);
+        CHECK_EQ(sent[0], std::vector<uint8_t> { 0x04, 0xF0, 1, 2, 0x05, 0xF7, 0, 0 });
+        CHECK_EQ(sent[1], std::vector<uint8_t> { 0x04, 0xF0, 1, 2, 0x06, 3, 0xF7, 0 });
+        CHECK_EQ(sent[2], std::vector<uint8_t> { 0x07, 0xF0, 1, 0xF7 });
+    }
+
+    SUBCASE("a long SysEx message is split into transfers") {
+        std::vector<uint8_t> data(100, 7);
+        data.front() = 0xF0;
+        data.back() = 0xF7;
+        REQUIRE_EQ(midi_send(midi, 0, data.data(), data.size()), ERROR_NONE);
+        // 34 event packets
+        REQUIRE_EQ(sent.size(), 3);
+        CHECK_EQ(sent[0].size(), 64);
+        CHECK_EQ(sent[1].size(), 64);
+        CHECK_EQ(sent[2].size(), 8);
+        CHECK_EQ(sent[2][4], 0x05);
+    }
+
+    SUBCASE("a failed transfer ends the message") {
+        usb.transport.transferResult = ERROR_TIMEOUT;
+        std::vector<uint8_t> data(100, 7);
+        data.front() = 0xF0;
+        data.back() = 0xF7;
+        CHECK_EQ(midi_send(midi, 0, data.data(), data.size()), ERROR_TIMEOUT);
+        CHECK_EQ(sent.size(), 1);
+    }
+
+    SUBCASE("invalid messages and cables are refused") {
+        const uint8_t note[] = { 0x90, 60, 100 };
+        const uint8_t no_status[] = { 60, 100 };
+        const uint8_t no_end[] = { 0xF0, 1, 2 };
+        CHECK_EQ(midi_send(midi, 1, note, sizeof(note)), ERROR_INVALID_ARGUMENT);
+        CHECK_EQ(midi_send(midi, 0, note, 1), ERROR_INVALID_ARGUMENT);
+        CHECK_EQ(midi_send(midi, 0, note, 2), ERROR_INVALID_ARGUMENT);
+        CHECK_EQ(midi_send(midi, 0, no_status, sizeof(no_status)), ERROR_INVALID_ARGUMENT);
+        CHECK_EQ(midi_send(midi, 0, no_end, sizeof(no_end)), ERROR_INVALID_ARGUMENT);
+        CHECK(sent.empty());
+    }
+
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
+}
+
+TEST_CASE("A MIDI Streaming interface without an IN endpoint can only send") {
     UsbDevice usb("usbmidi", OUTPUT_ONLY_CONFIGURATION, sizeof(OUTPUT_ONLY_CONFIGURATION));
     REQUIRE_EQ(usb.addStart(), ERROR_NONE);
-    CHECK_EQ(findDevice("usbmidi.0"), nullptr);
-    CHECK(usb.transport.claimed.empty());
+    Device* midi = findDevice("usbmidi.0_midi");
+    REQUIRE_NE(midi, nullptr);
+    CHECK(usb.transport.listening.empty());
+    MidiInfo info {};
+    REQUIRE_EQ(midi_get_info(midi, &info), ERROR_NONE);
+    CHECK_EQ(info.capabilities, MIDI_CAPABILITY_OUTPUT);
+    CHECK_EQ(info.input_cable_count, 0);
+    CHECK_EQ(info.output_cable_count, 1);
+    const uint8_t data[] = { 0xFA };
+    CHECK_EQ(midi_send(midi, 0, data, sizeof(data)), ERROR_NONE);
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
+}
+
+TEST_CASE("A MIDI Streaming interface without an OUT endpoint can't send") {
+    UsbDevice usb("usbmidi", ASSOCIATION_CONFIGURATION, sizeof(ASSOCIATION_CONFIGURATION));
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
+    Device* midi = findDevice("usbmidi.1_midi");
+    REQUIRE_NE(midi, nullptr);
+    const uint8_t data[] = { 0xFA };
+    CHECK_EQ(midi_send(midi, 0, data, sizeof(data)), ERROR_NOT_SUPPORTED);
+    CHECK(usb.transport.sent.empty());
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
+}
+
+TEST_CASE("SysEx event packets become chunks per cable") {
+    UsbDevice usb("usbmidi", MIDI_CONFIGURATION, sizeof(MIDI_CONFIGURATION));
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
+    Device* midi = findDevice("usbmidi.1_midi");
+    REQUIRE_NE(midi, nullptr);
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(midi_sysex_event_channel(), midi, nullptr, 4, &subscription), ERROR_NONE);
+
+    // The messages of two cables arrive interleaved
+    const uint8_t data[] = { 0x04, 0xF0, 1, 2, 0x14, 0xF0, 11, 12, 0x05, 0xF7, 0, 0, 0x16, 13, 0xF7, 0 };
+    usb_host_device_receive(usb.device, EP_MIDI_IN, data, sizeof(data));
+
+    MidiSysexEvent event {};
+    REQUIRE_EQ(event_poll(subscription, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.cable, 0);
+    CHECK_EQ(event.flags, MIDI_SYSEX_FLAG_FIRST | MIDI_SYSEX_FLAG_LAST);
+    CHECK_EQ(std::vector<uint8_t>(event.data, event.data + event.length), std::vector<uint8_t> { 0xF0, 1, 2, 0xF7 });
+    REQUIRE_EQ(event_poll(subscription, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.cable, 1);
+    CHECK_EQ(std::vector<uint8_t>(event.data, event.data + event.length), std::vector<uint8_t> { 0xF0, 11, 12, 13, 0xF7 });
+    CHECK_EQ(event_poll(subscription, nullptr, &event, sizeof(event), nullptr), ERROR_TIMEOUT);
+
+    event_unsubscribe(subscription);
     REQUIRE_EQ(usb.destroy(), ERROR_NONE);
 }
