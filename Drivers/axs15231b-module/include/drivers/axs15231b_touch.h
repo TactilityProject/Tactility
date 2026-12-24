@@ -12,8 +12,6 @@ extern "C" {
 #include <tactility/drivers/gpio.h>
 
 struct Axs15231bTouchConfig {
-    // Devicetree address hint. Unused by the driver: the AXS15231B always sits at a fixed
-    // I2C address (see ESP_LCD_TOUCH_IO_I2C_AXS15231B_ADDRESS in esp_lcd_axs15231b.h).
     uint8_t address;
     uint16_t x_max;
     uint16_t y_max;

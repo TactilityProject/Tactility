@@ -10,6 +10,7 @@
 #include <tactility/drivers/touch.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
+#include <tactility/Memory.hpp>
 
 #include <esp_err.h>
 #include <esp_lcd_axs15231b.h>
@@ -17,10 +18,11 @@
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_touch.h>
 
-#include <cstdlib>
+constexpr auto* TAG = "AXS15231BTouch";
 
-#define TAG "AXS15231BTouch"
-#define GET_CONFIG(device) (static_cast<const Axs15231bTouchConfig*>((device)->config))
+static constexpr const Axs15231bTouchConfig* getConfig(const Device* device) {
+    return static_cast<const Axs15231bTouchConfig*>(device->config);
+}
 
 struct Axs15231bTouchInternal {
     esp_lcd_panel_io_handle_t io_handle;
@@ -33,9 +35,9 @@ static inline gpio_num_t pin_or_nc(const struct GpioPinSpec& pin) {
 
 // region Driver lifecycle
 
-static esp_err_t create_io_handle(Device* parent, esp_lcd_panel_io_handle_t* out_handle) {
+static esp_err_t create_io_handle(Device* parent, uint8_t address, esp_lcd_panel_io_handle_t* out_handle) {
     esp_lcd_panel_io_i2c_config_t io_config = {
-        .dev_addr = ESP_LCD_TOUCH_IO_I2C_AXS15231B_ADDRESS,
+        .dev_addr = address,
         .scl_speed_hz = 400000,
         .control_phase_bytes = 1,
         .dc_bit_offset = 0,
@@ -65,16 +67,16 @@ static error_t start(Device* device) {
     auto* parent = device_get_parent(device);
     check(device_get_type(parent) == &I2C_CONTROLLER_TYPE);
 
-    const auto* config = GET_CONFIG(device);
+    const auto* config = getConfig(device);
 
-    auto* internal = static_cast<Axs15231bTouchInternal*>(malloc(sizeof(Axs15231bTouchInternal)));
+    auto* internal = tt::newObject<Axs15231bTouchInternal>();
     if (internal == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    esp_err_t ret = create_io_handle(parent, &internal->io_handle);
+    esp_err_t ret = create_io_handle(parent, config->address, &internal->io_handle);
     if (ret != ESP_OK) {
-        free(internal);
+        tt::deleteObject(internal);
         return ERROR_RESOURCE;
     }
 
@@ -102,7 +104,7 @@ static error_t start(Device* device) {
     if (ret != ESP_OK) {
         LOG_E(TAG, "Failed to create touch handle: %s", esp_err_to_name(ret));
         esp_lcd_panel_io_del(internal->io_handle);
-        free(internal);
+        tt::deleteObject(internal);
         return ERROR_RESOURCE;
     }
 
@@ -129,7 +131,7 @@ static error_t stop(Device* device) {
         internal->io_handle = nullptr;
     }
 
-    free(internal);
+    tt::deleteObject(internal);
     device_set_driver_data(device, nullptr);
     return ERROR_NONE;
 }

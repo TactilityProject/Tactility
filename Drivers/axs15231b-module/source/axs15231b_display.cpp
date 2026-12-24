@@ -7,6 +7,7 @@
 #include <tactility/driver.h>
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/esp32_spi.h>
+#include <tactility/drivers/gpio_controller.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
@@ -33,13 +34,12 @@ struct Axs15231bDisplayInternal {
     // (see lvgl_display.c: the caller reuses/overwrites the color buffer as soon as draw_bitmap
     // returns) - esp_lcd_panel_draw_bitmap() itself only queues the transfer and returns early.
     SemaphoreHandle_t draw_done_semaphore;
-    // Non-null only when a TE (Tearing-Effect) pin is configured. Signaled by te_isr_handler()
-    // on each rising edge, so draw_bitmap() can wait for the next V-blank before transferring.
+    // Non-null only when a TE (Tearing-Effect) pin is configured. Signaled by te_isr_handler() on
+    // each TE pulse (negative edge, as configured below), so draw_bitmap() can wait for the next
+    // V-blank before transferring.
     SemaphoreHandle_t te_semaphore;
-    bool te_isr_installed;
-    // Whether we're the one who called gpio_install_isr_service() - if so, we must be the one to
-    // uninstall it, but only if no other pin on the system is still relying on it.
-    bool te_isr_service_installed_by_us;
+    // The TE pin's kernel descriptor: owns the interrupt routing through the gpio_controller API.
+    GpioDescriptor* te_descriptor;
     axs15231b_lcd_init_cmd_t* parsed_init_cmds;
 };
 
@@ -50,7 +50,8 @@ static bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_pan
     return high_task_woken == pdTRUE;
 }
 
-static void IRAM_ATTR te_isr_handler(void* arg) {
+// Runs in the GPIO ISR context: signals the next V-blank window.
+static void te_isr_handler(void* arg) {
     auto* semaphore = static_cast<SemaphoreHandle_t>(arg);
     BaseType_t high_task_woken = pdFALSE;
     xSemaphoreGiveFromISR(semaphore, &high_task_woken);
@@ -61,10 +62,6 @@ static void IRAM_ATTR te_isr_handler(void* arg) {
 
 static int pin_or_unused(const struct GpioPinSpec& pin) {
     return pin.gpio_controller == nullptr ? -1 : static_cast<int>(pin.pin);
-}
-
-static gpio_num_t pin_or_nc(const struct GpioPinSpec& pin) {
-    return pin.gpio_controller == nullptr ? GPIO_NUM_NC : static_cast<gpio_num_t>(pin.pin);
 }
 
 // Unpacks the devicetree's flat [cmd, data_len, delay_ms, data_len bytes...] encoding (produced
@@ -108,11 +105,25 @@ static bool parse_init_sequence(const uint8_t* bytes, uint32_t length, axs15231b
 
 // region Driver lifecycle
 
+// Releases the optional TE input (interrupt, callback, pin) and its semaphore.
+static void teardown_te_sync(Axs15231bDisplayInternal* internal) {
+    if (internal->te_descriptor != nullptr) {
+        gpio_descriptor_disable_interrupt(internal->te_descriptor);
+        gpio_descriptor_remove_callback(internal->te_descriptor);
+        gpio_descriptor_release(internal->te_descriptor);
+        internal->te_descriptor = nullptr;
+    }
+    if (internal->te_semaphore != nullptr) {
+        vSemaphoreDelete(internal->te_semaphore);
+        internal->te_semaphore = nullptr;
+    }
+}
+
 // Best-effort: a TE pin is a hardware refinement, not a requirement, so failures here are logged
 // and left for the caller to treat as non-fatal (matches the original deprecated-HAL driver,
 // which continued without TE sync if setup failed).
-static bool setup_te_sync(Axs15231bDisplayInternal* internal, gpio_num_t te_pin) {
-    if (te_pin == GPIO_NUM_NC) {
+static bool setup_te_sync(Axs15231bDisplayInternal* internal, const struct GpioPinSpec& te_pin) {
+    if (te_pin.gpio_controller == nullptr) {
         return true;
     }
 
@@ -122,59 +133,30 @@ static bool setup_te_sync(Axs15231bDisplayInternal* internal, gpio_num_t te_pin)
         return false;
     }
 
-    gpio_config_t io_conf = {
-        .pin_bit_mask = 1ULL << te_pin,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_NEGEDGE,
-    };
-    if (gpio_config(&io_conf) != ESP_OK) {
-        LOG_E(TAG, "Failed to configure TE GPIO");
+    // The kernel GPIO descriptor API owns the interrupt routing: no shared GPIO ISR service is
+    // installed or uninstalled here, and the pin may also sit behind a GPIO expander.
+    gpio_flags_t flags = GPIO_FLAG_INTERRUPT_TO_OPTIONS(GPIO_FLAG_DIRECTION_INPUT, GPIO_INTERRUPT_NEG_EDGE);
+    internal->te_descriptor = gpio_descriptor_acquire(te_pin.gpio_controller, te_pin.pin, flags, GPIO_OWNER_GPIO);
+    if (internal->te_descriptor == nullptr) {
+        LOG_E(TAG, "Failed to acquire TE pin");
         vSemaphoreDelete(internal->te_semaphore);
         internal->te_semaphore = nullptr;
         return false;
     }
 
-    esp_err_t ret = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
-    if (ret == ESP_OK) {
-        internal->te_isr_service_installed_by_us = true;
-    } else if (ret != ESP_ERR_INVALID_STATE) { // ESP_ERR_INVALID_STATE means it's already installed elsewhere
-        LOG_E(TAG, "Failed to install GPIO ISR service");
-        vSemaphoreDelete(internal->te_semaphore);
-        internal->te_semaphore = nullptr;
+    if (gpio_descriptor_add_callback(internal->te_descriptor, te_isr_handler, internal->te_semaphore) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to add TE interrupt callback");
+        teardown_te_sync(internal);
         return false;
     }
 
-    if (gpio_isr_handler_add(te_pin, te_isr_handler, internal->te_semaphore) != ESP_OK) {
-        LOG_E(TAG, "Failed to add TE ISR handler");
-        if (internal->te_isr_service_installed_by_us) {
-            gpio_uninstall_isr_service();
-            internal->te_isr_service_installed_by_us = false;
-        }
-        vSemaphoreDelete(internal->te_semaphore);
-        internal->te_semaphore = nullptr;
+    if (gpio_descriptor_enable_interrupt(internal->te_descriptor) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to enable TE interrupt");
+        teardown_te_sync(internal);
         return false;
     }
 
-    internal->te_isr_installed = true;
     return true;
-}
-
-static void teardown_te_sync(Axs15231bDisplayInternal* internal, gpio_num_t te_pin) {
-    if (internal->te_isr_installed) {
-        gpio_isr_handler_remove(te_pin);
-        gpio_intr_disable(te_pin);
-        internal->te_isr_installed = false;
-    }
-    if (internal->te_isr_service_installed_by_us) {
-        gpio_uninstall_isr_service();
-        internal->te_isr_service_installed_by_us = false;
-    }
-    if (internal->te_semaphore != nullptr) {
-        vSemaphoreDelete(internal->te_semaphore);
-        internal->te_semaphore = nullptr;
-    }
 }
 
 static error_t start(Device* device) {
@@ -195,8 +177,7 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
     internal->te_semaphore = nullptr;
-    internal->te_isr_installed = false;
-    internal->te_isr_service_installed_by_us = false;
+    internal->te_descriptor = nullptr;
     internal->parsed_init_cmds = nullptr;
 
     const axs15231b_lcd_init_cmd_t* init_cmds = nullptr;
@@ -310,7 +291,7 @@ static error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
-    if (!setup_te_sync(internal, pin_or_nc(config->pin_te))) {
+    if (!setup_te_sync(internal, config->pin_te)) {
         LOG_W(TAG, "TE sync setup failed, continuing without TE synchronization");
     }
 
@@ -322,7 +303,7 @@ static error_t stop(Device* device) {
     const auto* config = GET_CONFIG(device);
     auto* internal = static_cast<Axs15231bDisplayInternal*>(device_get_driver_data(device));
 
-    teardown_te_sync(internal, pin_or_nc(config->pin_te));
+    teardown_te_sync(internal);
 
     if (internal->panel_handle != nullptr) {
         if (esp_lcd_panel_del(internal->panel_handle) != ESP_OK) {
@@ -445,9 +426,10 @@ static error_t axs15231b_get_backlight(Device* device, Device** backlight) {
 
 // REQUIRES_FULL_FRAME is the only capability that varies per device instance (via the
 // requires-full-frame devicetree property, see axs15231b_display.h) - a sub-region draw_bitmap()
-// call desyncs this chip's row auto-increment counter, since its QSPI command set has no
-// row-address command, but that's been confirmed needed on some boards' wiring/panel combination
-// and not assumed true for every AXS15231B board (see start()'s notes on what's been tested where).
+// call desyncs the panel's row auto-increment counter on the JC3248W535C (the AXS15231B, or a
+// clone of it, has no row-address command over QSPI there), but that's been confirmed needed
+// on that wiring/panel combination and not assumed true for every AXS15231B board (see
+// start()'s notes on what's been tested where).
 // Every other bit stays fixed for the driver, mirrored here from axs15231b_display_api.capabilities.
 static bool axs15231b_has_capability(Device* device, uint32_t capability) {
     uint32_t static_capabilities = DISPLAY_CAPABILITY_CAP_MIRROR | DISPLAY_CAPABILITY_INVERT_COLOR |

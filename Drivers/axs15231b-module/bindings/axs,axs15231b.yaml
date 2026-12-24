@@ -59,7 +59,7 @@ properties:
     type: boolean
     default: false
     description: >
-      Whether this panel needs full-frame-only draws (DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME) - a sub-region draw_bitmap() call desyncs this chip's row auto-increment counter, since its QSPI command set has no row-address command. It's not certain that this is required for all driver implementations, so it's a config option for now.
+      Whether this panel needs full-frame-only draws (DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME) - a sub-region draw_bitmap() call desyncs the panel's row auto-increment counter on the JC3248W535C (the AXS15231B, or a clone of it, has no row-address command over QSPI there). It's not certain that this is required for all boards, so it's a config option for now.
   backlight:
     type: phandle
     default: "NULL"
