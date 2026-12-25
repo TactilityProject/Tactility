@@ -13,13 +13,18 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <hal/axi_dma_ll.h>
+#include <hal/axi_icm_ll.h>
 #include <hal/gdma_channel.h>
 #include <hal/gdma_ll.h>
 #include <hal/lcd_ll.h>
+#include <soc/icm_sys_axi_ic_struct.h>
 #include <soc/interrupts.h>
+#include <soc/reg_base.h>
+#include <soc/spi_mem_s_struct.h>
 
 #include <atomic>
 #include <cstdlib>
+#include <inttypes.h>
 #include <new>
 
 #define TAG "RgbDisplay"
@@ -85,6 +90,78 @@ static void restart(void* arg) {
     xSemaphoreGive(recovery->mutex);
 }
 
+// Prioritize RGB LCD reads across AXI-GDMA, AXI_IC, and the PSRAM controller (SPIMEM2).
+static void configure_psram_qos_for_rgb() {
+    auto* dma = AXI_DMA_LL_GET_HW(0);
+    for (uint32_t channel = 0; channel < GDMA_LL_AXI_PAIRS_PER_GROUP; channel++) {
+        if (dma->out[channel].conf.out_peri_sel.peri_out_sel_chn == SOC_GDMA_TRIG_PERIPH_LCD0) {
+            axi_dma_ll_tx_set_priority(dma, channel, GDMA_LL_CHANNEL_MAX_PRIORITY);
+        }
+    }
+
+    axi_icm_ll_set_gdma_qos_arbiter_prio(0, 15);
+    axi_icm_ll_set_cache_qos_arbiter_prio(0, 0);
+    axi_icm_ll_set_cpu_qos_arbiter_prio(0, 0);
+    axi_icm_ll_set_dma2d_qos_arbiter_prio(0, 0);
+    axi_icm_ll_set_gmac_qos_arbiter_prio(0, 0);
+    axi_icm_ll_set_sdmmc_qos_arbiter_prio(0, 0);
+
+    // Master indices: 0=CPU, 1=Cache, 2=DMA2D, 3=AXI-GDMA (LCD), 4=GMAC, 5=SDMMC
+    auto* axi_ic = reinterpret_cast<axi_ic_dev_t*>(DR_REG_AXI_IC_BASE);
+    axi_ic->clk_en.reg_clk_en = 1;
+
+    axi_ic->ar_qos_value_0.reg_ar_qos_value_0 = 0;
+    axi_ic->aw_qos_value_0.reg_aw_qos_value_0 = 0;
+    axi_ic->ar_qos_sel_0.reg_ar_qos_sel_0 = 1;
+    axi_ic->aw_qos_sel_0.reg_aw_qos_sel_0 = 1;
+
+    axi_ic->ar_qos_value_1.reg_ar_qos_value_1 = 0;
+    axi_ic->aw_qos_value_1.reg_aw_qos_value_1 = 0;
+    axi_ic->ar_qos_sel_1.reg_ar_qos_sel_1 = 1;
+    axi_ic->aw_qos_sel_1.reg_aw_qos_sel_1 = 1;
+
+    axi_ic->ar_qos_value_2.reg_ar_qos_value_2 = 0;
+    axi_ic->aw_qos_value_2.reg_aw_qos_value_2 = 0;
+    axi_ic->ar_qos_sel_2.reg_ar_qos_sel_2 = 1;
+    axi_ic->aw_qos_sel_2.reg_aw_qos_sel_2 = 1;
+
+    axi_ic->ar_qos_value_3.reg_ar_qos_value_3 = 15;
+    axi_ic->aw_qos_value_3.reg_aw_qos_value_3 = 0;
+    axi_ic->ar_qos_sel_3.reg_ar_qos_sel_3 = 1;
+    axi_ic->aw_qos_sel_3.reg_aw_qos_sel_3 = 1;
+
+    axi_ic->ar_qos_value_4.reg_ar_qos_value_4 = 0;
+    axi_ic->aw_qos_value_4.reg_aw_qos_value_4 = 0;
+    axi_ic->ar_qos_sel_4.reg_ar_qos_sel_4 = 1;
+    axi_ic->aw_qos_sel_4.reg_aw_qos_sel_4 = 1;
+
+    axi_ic->ar_qos_value_5.reg_ar_qos_value_5 = 0;
+    axi_ic->aw_qos_value_5.reg_aw_qos_value_5 = 0;
+    axi_ic->ar_qos_sel_5.reg_ar_qos_sel_5 = 1;
+    axi_ic->aw_qos_sel_5.reg_aw_qos_sel_5 = 1;
+
+    // Keep slave outstanding queues shallow so pending requests stay in front of the QoS arbiter
+    axi_ic->max_ost_aw_s_0.reg_max_ost_aw_s_0 = 2;
+    axi_ic->max_ost_aw_s_1.reg_max_ost_aw_s_1 = 2;
+    axi_ic->max_ost_aw_s_2.reg_max_ost_aw_s_2 = 2;
+    axi_ic->max_ost_ar_s_0.reg_max_ost_ar_s_0 = 4;
+    axi_ic->max_ost_ar_s_1.reg_max_ost_ar_s_1 = 4;
+    axi_ic->max_ost_ar_s_2.reg_max_ost_ar_s_2 = 4;
+
+    // Prioritize AXI reads (req0) over AXI writes (req1) inside the PSRAM controller
+    SPIMEM2.mem_cache_fctrl.mem_arb_req0_pri = 1;
+    SPIMEM2.mem_cache_fctrl.mem_arb_req1_pri = 0;
+    SPIMEM2.mem_cache_fctrl.mem_arb_wei_en = 1;
+    SPIMEM2.mem_cache_fctrl.mem_arb_req0_wei = 15;
+    SPIMEM2.mem_cache_fctrl.mem_arb_req1_wei = 0;
+
+    LOG_I(TAG, "PSRAM QoS configured for RGB LCD (ost_aw=%u, ost_ar=%u, lcd_qos=%u, spimem_fctrl=0x%" PRIx32 ")",
+          (unsigned)axi_ic->max_ost_aw_s_0.reg_max_ost_aw_s_0,
+          (unsigned)axi_ic->max_ost_ar_s_0.reg_max_ost_ar_s_0,
+          (unsigned)axi_ic->ar_qos_value_3.reg_ar_qos_value_3,
+          SPIMEM2.mem_cache_fctrl.val);
+}
+
 RgbDisplayRecovery* rgb_display_recovery_create(esp_lcd_panel_handle_t panel, RgbDisplayRecoveredFn on_recovered, void* context) {
     void* memory = heap_caps_malloc(sizeof(RgbDisplayRecovery), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (memory == nullptr) {
@@ -126,6 +203,8 @@ RgbDisplayRecovery* rgb_display_recovery_create(esp_lcd_panel_handle_t panel, Rg
         heap_caps_free(memory);
         return nullptr;
     }
+
+    configure_psram_qos_for_rgb();
 
     return recovery;
 }
