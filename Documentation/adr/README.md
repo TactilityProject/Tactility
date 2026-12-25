@@ -20,7 +20,7 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0005](0005-c-api-for-kernel-apps-and-services.md) | C API for the kernel, apps and services | Accepted |
 | [0006](0006-no-exceptions-and-restricted-libstdcxx.md) | No exceptions and a restricted libstdc++ subset | Accepted |
 | [0007](0007-no-file-operations-on-the-lvgl-thread.md) | No file operations on the LVGL thread | Accepted |
-| [0008](0008-rebuild-windows-on-resurface.md) | Rebuild windows when they resurface | Accepted |
+| [0008](0008-rebuild-windows-on-resurface.md) | Rebuild windows when they resurface | Superseded by 0046 |
 | [0009](0009-lss-generated-themes.md) | LSS-generated themes | Accepted |
 | [0010](0010-keyboard-and-grid-navigation.md) | Keyboard and grid navigation for non-touch devices | Accepted |
 | [0011](0011-density-independent-layout.md) | Density-independent layout | Accepted |
@@ -58,3 +58,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0043](0043-midi-device-type-for-ports-of-every-transport.md) | MIDI device type for the ports of every transport | Proposed |
 | [0044](0044-replace-files-through-the-kernel.md) | Files are replaced through the kernel | Proposed |
 | [0045](0045-apps-end-in-a-fixed-order.md) | Apps end in a fixed order that removes what they leave behind | Proposed |
+| [0046](0046-apps-build-their-own-windows.md) | Apps build their own windows | Proposed |

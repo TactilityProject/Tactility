@@ -12,7 +12,9 @@
 
 #include <service/manager.h>
 
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/delay.h>
+#include <tactility/event.h>
 #include <tactility/module.h>
 
 #include <atomic>
@@ -231,3 +233,158 @@ TEST_CASE("an app can't exit from a function that the window manager calls") {
     CHECK_NE(window, 0);
     window_manager_remove(window);
 }
+
+// region window_manager_open()
+
+namespace {
+
+/** Waits until the group is signaled */
+bool wait_signal(TaskEventGroup& group) {
+    return task_event_group_wait_any(&group, nullptr, pdMS_TO_TICKS(2000)) == ERROR_NONE;
+}
+
+bool is_display_held() {
+    lvgl_lock();
+    const bool held = !lv_display_is_invalidation_enabled(lv_display_get_default());
+    lvgl_unlock();
+    return held;
+}
+
+struct OpenWindow {
+    TaskEventGroup group {};
+    WindowId id = 0;
+    EventSubscription* events = nullptr;
+
+    OpenWindow() {
+        task_event_group_construct(&group);
+        REQUIRE_EQ(window_manager_open(OTHER_APP, &group, &id, &events), ERROR_NONE);
+    }
+
+    ~OpenWindow() {
+        window_manager_close(id);
+        task_event_group_destruct(&group);
+    }
+};
+
+} // namespace
+
+TEST_CASE("an app builds the window that it opened, again after it was covered") {
+    Fixture fixture;
+    OpenWindow window;
+    REQUIRE(wait_signal(window.group));
+    WindowEvent event {};
+    REQUIRE_EQ(event_poll(window.events, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.type, WINDOW_EVENT_SHOWN);
+    CHECK_EQ(event.window, window.id);
+
+    WindowContent content {};
+    REQUIRE(window_manager_begin(window.id, &content));
+    CHECK(content.is_new);
+    CHECK_EQ(lv_obj_get_child_count(content.root), 0);
+    lv_label_create(content.root);
+    window_manager_end(window.id);
+
+    REQUIRE(window_manager_begin(window.id, &content));
+    CHECK_FALSE(content.is_new);
+    CHECK_EQ(lv_obj_get_child_count(content.root), 1);
+    window_manager_end(window.id);
+    CHECK_FALSE(lvgl_unlock_all());
+
+    const WindowId cover = window_manager_create(OTHER_APP, create_other_widgets, nullptr);
+    REQUIRE(wait_signal(window.group));
+    REQUIRE_EQ(event_poll(window.events, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.type, WINDOW_EVENT_HIDDEN);
+    CHECK_FALSE(window_manager_begin(window.id, &content));
+    CHECK_FALSE(lvgl_unlock_all());
+
+    window_manager_remove(cover);
+    REQUIRE(wait_signal(window.group));
+    REQUIRE(window_manager_begin(window.id, &content));
+    CHECK(content.is_new);
+    CHECK_EQ(lv_obj_get_child_count(content.root), 0);
+    window_manager_end(window.id);
+}
+
+TEST_CASE("the window is new again after the window manager restarted") {
+    Fixture fixture;
+    OpenWindow window;
+    WindowContent content {};
+    REQUIRE(window_manager_begin(window.id, &content));
+    window_manager_end(window.id);
+    REQUIRE_EQ(window_manager_stop(), ERROR_NONE);
+    CHECK_FALSE(window_manager_begin(window.id, &content));
+    task_event_group_wait_any(&window.group, nullptr, 0);
+    REQUIRE_EQ(window_manager_start(), ERROR_NONE);
+    REQUIRE(wait_signal(window.group));
+    REQUIRE(window_manager_begin(window.id, &content));
+    CHECK(content.is_new);
+    window_manager_end(window.id);
+}
+
+TEST_CASE("the display keeps its contents until the window is built") {
+    Fixture fixture;
+    CHECK_FALSE(is_display_held());
+    OpenWindow window;
+    CHECK(is_display_held());
+    WindowContent content {};
+    REQUIRE(window_manager_begin(window.id, &content));
+    window_manager_end(window.id);
+    CHECK_FALSE(is_display_held());
+
+    // A window that isn't built in time is shown empty
+    OpenWindow slow;
+    CHECK(is_display_held());
+    delay_millis(400);
+    CHECK_FALSE(is_display_held());
+
+    // A window that the window manager builds ends it too
+    OpenWindow covered;
+    CHECK(is_display_held());
+    const WindowId cover = window_manager_create(OTHER_APP, create_other_widgets, nullptr);
+    CHECK_FALSE(is_display_held());
+    window_manager_remove(cover);
+}
+
+TEST_CASE("an app that ends while it builds its window leaves nothing behind") {
+    Fixture fixture;
+    lvgl_lock();
+    lv_group_t* const group = lv_group_get_default();
+    lvgl_unlock();
+    OpenWindow below;
+    fixture.run([](int, char*[]) -> int32_t {
+        TaskEventGroup event_group {};
+        task_event_group_construct(&event_group);
+        WindowId window = 0;
+        CHECK_EQ(window_manager_open(app_scheduler_current_app_id(), &event_group, &window, nullptr), ERROR_NONE);
+        WindowContent content {};
+        CHECK(window_manager_begin(window, &content));
+        lv_label_create(content.root);
+        app_scheduler_exit_current(1);
+        return 0;
+    });
+    CHECK(can_lock_lvgl());
+    lvgl_lock();
+    CHECK_EQ(lv_group_get_default(), group);
+    lvgl_unlock();
+    // The window below is back, and must be built again
+    WindowContent content {};
+    REQUIRE(window_manager_begin(below.id, &content));
+    CHECK(content.is_new);
+    window_manager_end(below.id);
+}
+
+TEST_CASE("opening a window reports errors") {
+    Fixture fixture;
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    WindowId id = 0;
+    CHECK_EQ(window_manager_open(0, &group, &id, nullptr), ERROR_INVALID_ARGUMENT);
+    window_manager_stop();
+    CHECK_EQ(window_manager_open(OTHER_APP, &group, &id, nullptr), ERROR_INVALID_STATE);
+    CHECK_EQ(id, 0);
+    WindowContent content {};
+    CHECK_FALSE(window_manager_begin(id, &content));
+    task_event_group_destruct(&group);
+}
+
+// endregion

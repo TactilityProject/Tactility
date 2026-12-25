@@ -27,6 +27,7 @@
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -50,14 +51,15 @@ struct Context {
     bool hasGps = false;
     bool gpsSyncAtBoot = false;
     bool timeFormat24h = true;
-    // Guarded by the LVGL lock, and refreshed by the app's task
+    // Only used by the app's task
     bool locationEnabled = false;
     std::string timeZoneName;
+    std::string dateFormat;
     uint32_t pendingTimeZoneDialogId = 0;
     /** Signaled by the date format dialog, which stores the selected index in dateFormatResult first */
     uint32_t dateFormatResultBit = 0;
     int32_t dateFormatResult = WINDOW_DIALOG_DISMISSED;
-    // Valid while the window is shown
+    // Set when the widgets are built, and only used between window_manager_begin() and window_manager_end()
     lv_obj_t* timeZoneLabel = nullptr;
     lv_obj_t* dateFormatLabel = nullptr;
     lv_obj_t* gpsSyncLabel = nullptr;
@@ -65,9 +67,18 @@ struct Context {
 
 constexpr uint32_t LOCATION_REFRESH_MS = 1000;
 
-void updateGpsSyncText(Context* ctx) {
-    if (ctx->gpsSyncLabel != nullptr) {
-        lv_label_set_text(ctx->gpsSyncLabel, ctx->locationEnabled ? tr("Sets the clock once after boot") : tr("Requires location services"));
+/** Setting the same text would restart the scrolling of a long one */
+void updateText(lv_obj_t* label, const char* text) {
+    if (strcmp(lv_label_get_text(label), text) != 0) {
+        lv_label_set_text(label, text);
+    }
+}
+
+void updateWidgets(Context* ctx) {
+    updateText(ctx->dateFormatLabel, ctx->dateFormat.c_str());
+    updateText(ctx->timeZoneLabel, ctx->timeZoneName.empty() ? tr("not set") : ctx->timeZoneName.c_str());
+    if (ctx->hasGps) {
+        updateText(ctx->gpsSyncLabel, ctx->locationEnabled ? tr("Sets the clock once after boot") : tr("Requires location services"));
     }
 }
 
@@ -123,11 +134,7 @@ void onDateFormatSelectionResult(Context* ctx) {
             sysSettings.dateFormat = DATE_FORMATS[selected];
             return true;
         });
-        lvgl_lock();
-        if (ctx->dateFormatLabel != nullptr) {
-            lv_label_set_text(ctx->dateFormatLabel, getDateFormat().c_str());
-        }
-        lvgl_unlock();
+        ctx->dateFormat = getDateFormat();
     }
 }
 
@@ -159,9 +166,7 @@ lv_obj_t* createTitleAndValue(lv_obj_t* row, const char* title) {
     return value_label;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -209,7 +214,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_scrollable(date_format_row, false);
 
     ctx->dateFormatLabel = createTitleAndValue(date_format_row, tr("Date format"));
-    lv_label_set_text(ctx->dateFormatLabel, getDateFormat().c_str());
 
     auto* date_format_button = lv_button_create(date_format_row);
     auto* date_format_icon = lv_label_create(date_format_button);
@@ -230,7 +234,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         lv_obj_set_scrollable(gps_sync_row, false);
 
         ctx->gpsSyncLabel = createTitleAndValue(gps_sync_row, tr("Satellite sync at boot"));
-        updateGpsSyncText(ctx);
 
         auto* gps_sync_switch = lv_switch_create(gps_sync_row);
         lv_obj_set_state(gps_sync_switch, LV_STATE_CHECKED, ctx->gpsSyncAtBoot);
@@ -250,20 +253,12 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_scrollable(timezone_row, false);
 
     ctx->timeZoneLabel = createTitleAndValue(timezone_row, tr("Timezone"));
-    lv_label_set_text(ctx->timeZoneLabel, ctx->timeZoneName.empty() ? tr("not set") : ctx->timeZoneName.c_str());
 
     auto* timezone_button = lv_button_create(timezone_row);
     auto* timezone_icon = lv_label_create(timezone_button);
     lv_obj_set_style_text_font(timezone_icon, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
     lv_label_set_text(timezone_icon, LVGL_ICON_SHARED_LIST_ALT);
     lv_obj_add_event_cb(timezone_button, onTimeZonePressed, LV_EVENT_SHORT_CLICKED, ctx);
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->timeZoneLabel = nullptr;
-    ctx->dateFormatLabel = nullptr;
-    ctx->gpsSyncLabel = nullptr;
 }
 
 /** Saves the switches that changed, for the event group bits in @a flags */
@@ -290,6 +285,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.timeFormatChangedBit) == ERROR_NONE);
 
     ctx.timeZoneName = settings::getTimeZoneName();
+    ctx.dateFormat = getDateFormat();
     ctx.timeFormat24h = settings::isTimeFormat24Hour();
     ctx.hasGps = device_exists_of_type(&GPS_TYPE);
     if (ctx.hasGps) {
@@ -300,22 +296,17 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         // Location settings can change while this app is buried, so the explanation of the GPS row is refreshed regularly
         task_event_group_wait_any(&event_group, &flags, ctx.hasGps ? pdMS_TO_TICKS(LOCATION_REFRESH_MS) : portMAX_DELAY);
 
         if (ctx.hasGps) {
-            const bool locationEnabled = location_is_enabled();
-            lvgl_lock();
-            if (locationEnabled != ctx.locationEnabled) {
-                ctx.locationEnabled = locationEnabled;
-                updateGpsSyncText(&ctx);
-            }
-            lvgl_unlock();
+            ctx.locationEnabled = location_is_enabled();
         }
 
         if (flags & ctx.selectDateFormatBit) {
@@ -339,12 +330,7 @@ int32_t appMain(int argc, char* argv[]) {
                             const auto name = timezone::getLastName();
                             LOG_I(TAG, "Result name=%s code=%s", name.c_str(), timezone::getLastCode().c_str());
                             if (!name.empty()) {
-                                lvgl_lock();
                                 ctx.timeZoneName = name;
-                                if (ctx.timeZoneLabel != nullptr) {
-                                    lv_label_set_text(ctx.timeZoneLabel, name.c_str());
-                                }
-                                lvgl_unlock();
                             }
                         }
                     }
@@ -355,10 +341,19 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            updateWidgets(&ctx);
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
-    // A switch can change between the last wait and the removal of the window
+    window_manager_close(window);
+    // A switch can change between the last wait and the closing of the window
     uint32_t flags = 0;
     task_event_group_wait_any(&event_group, &flags, 0);
     saveSwitches(&ctx, flags);

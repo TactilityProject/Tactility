@@ -1,6 +1,6 @@
 # 0008. Rebuild windows when they resurface
 
-- Status: Accepted
+- Status: Superseded by 0046
 - Date: 2026-12-01
 
 ## Context
