@@ -162,4 +162,11 @@ menu "Tactility App"
             Build the translations (French, Dutch, Spanish, German) into the firmware, with the Language
             settings app and the language page of the setup. When disabled, only English is built in,
             which saves flash space (about 90 KiB) on devices with small partitions.
+    config TT_ESP32S31_PSRAM_READ_PRIORITY
+        bool "Prioritize PSRAM AXI reads over writes on ESP32-S31"
+        depends on IDF_TARGET_ESP32S31
+        default n
+        help
+            Configures SPIMEM2 to prioritize AXI read requests (req0) over write requests (req1) at startup,
+            preventing write bursts from starving real-time PSRAM readers such as RGB LCD DMA.
 endmenu
