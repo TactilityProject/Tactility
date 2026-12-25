@@ -99,14 +99,8 @@ void onPicked(Context* ctx) {
     app_event_emit_close(ctx->appInstanceId);
 }
 
-
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->view->init(parent);
-}
-
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->view->destroyWidgets();
+void onWindowDeleted(lv_event_t* event) {
+    static_cast<Context*>(lv_event_get_user_data(event))->view->destroyWidgets();
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -149,9 +143,10 @@ int32_t appMain(int argc, char* argv[]) {
     file_ops_tag(&fileOpsSub, "FileSelection");
     check(file_ops_subscribe(&fileOpsSub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    while (true) {
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
@@ -159,7 +154,6 @@ int32_t appMain(int argc, char* argv[]) {
             onPicked(&ctx);
         }
 
-        bool shouldClose = false;
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
@@ -167,10 +161,18 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
-        if (shouldClose) break;
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                lv_obj_add_event_cb(content.root, onWindowDeleted, LV_EVENT_DELETE, &ctx);
+                ctx.view->init(content.root);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     // A directory read that was pending when the widgets were deleted still filters its entries with the view.
     // The file operations run in order, so it has completed when work that is queued after it has.

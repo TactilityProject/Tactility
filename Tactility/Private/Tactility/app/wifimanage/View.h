@@ -13,7 +13,6 @@ class View final {
     Bindings* bindings;
     State* state;
     uint32_t appInstanceId = 0;
-    lv_obj_t* root = nullptr;
     lv_obj_t* enable_switch = nullptr;
     lv_obj_t* scanning_spinner = nullptr;
     lv_obj_t* loading_label = nullptr;
@@ -40,9 +39,6 @@ public:
     void init(uint32_t appInstanceId, lv_obj_t* parent);
     /** @param[in] rebuildList recreates the network list, which resets the focused item */
     void update(bool rebuildList);
-    /** Called when this window's widgets have been (or are about to be) deleted out from under
-     * it - see WindowDestroyWidgetsFn. Only nulls out pointers; must stay lock-free. */
-    void reset();
 };
 
 

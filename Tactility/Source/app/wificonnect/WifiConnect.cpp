@@ -73,7 +73,6 @@ struct Context {
 };
 
 
-void updateView(Context* ctx);
 void resetErrors(Context* ctx);
 void setLoading(Context* ctx, bool loading);
 
@@ -139,11 +138,9 @@ void onWifiEvent(Context* ctx, WifiEvent event) {
             if (ctx->connecting) {
                 ctx->connecting = false;
                 ctx->connectionError = true;
-                updateView(ctx);
             }
         }
     }
-    updateView(ctx);
     lvgl_unlock();
 
     if (shouldClose) {
@@ -173,11 +170,8 @@ void setLoading(Context* ctx, bool loading) {
     }
 }
 
+/** Requires the LVGL lock */
 void updateView(Context* ctx) {
-    if (ctx->connect_button == nullptr) {
-        // Buried (e.g. this window's own connecting state closed it, or a future dialog opens on top)
-        return;
-    }
     if (ctx->connectionError) {
         setLoading(ctx, false);
         resetErrors(ctx);
@@ -257,21 +251,8 @@ void createBottomButtons(Context* ctx, lv_obj_t* parent) {
     lvgl_grid_navigation_add(button_container);
 }
 
-// Runs with the LVGL lock already held, possibly on another app's thread - see
-// WindowDestroyWidgetsFn's warnings. Must stay lock-free: only nulls pointers.
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    if (ctx->hideStatusbar) {
-        system_bars_set_statusbar_visible(true);
-    }
-    ctx->ssid_textarea = nullptr;
-    ctx->ssid_error = nullptr;
-    ctx->password_textarea = nullptr;
-    ctx->password_error = nullptr;
-    ctx->connect_button = nullptr;
-    ctx->remember_checkbox = nullptr;
-    ctx->connecting_spinner = nullptr;
-    ctx->connection_error = nullptr;
+void onWindowDeleted(lv_event_t*) {
+    system_bars_set_statusbar_visible(true);
 }
 
 /** A transparent row: "Title          [content]" */
@@ -306,10 +287,10 @@ lv_obj_t* createErrorLabel(lv_obj_t* parent) {
 }
 
 // TODO: Standardize dialogs
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     if (ctx->hideStatusbar) {
         system_bars_set_statusbar_visible(false);
+        lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, nullptr);
     }
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -400,12 +381,21 @@ int32_t appMain(int argc, char* argv[]) {
         LOG_W(TAG, "No WiFi device found");
     }
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         TickType_t wait_timeout = (ctx.wifiDevice == nullptr) ? pdMS_TO_TICKS(500) : portMAX_DELAY;
         task_event_group_wait_any(&event_group, nullptr, wait_timeout);
+
+        // Built before the radio turns on, which blocks
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
 
         if (ctx.wifiDevice == nullptr) {
             Device* retry_device = nullptr;
@@ -443,13 +433,21 @@ int32_t appMain(int argc, char* argv[]) {
                 onWifiEvent(&ctx, wifi_event);
             }
         }
+
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            updateView(&ctx);
+            window_manager_end(window);
+        }
     }
 
     if (ctx.wifiDevice != nullptr) {
         event_unsubscribe(ctx.wifiSubscription);
         device_put(ctx.wifiDevice);
     }
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.connectBit);
     task_event_group_destruct(&event_group);

@@ -97,9 +97,6 @@ void onNodeLongPressed(lv_event_t* event) {
 
 /** Requires the LVGL lock */
 void updateWidgets(Context* ctx) {
-    if (ctx->list == nullptr) {
-        return;
-    }
     lv_obj_clean(ctx->list);
 
     auto* card = lvgl_card_create(ctx->list);
@@ -140,9 +137,7 @@ void updateWidgets(Context* ctx) {
     lvgl_list_hide_last_divider(list);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -157,10 +152,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_border_width(ctx->list, 0, LV_STATE_DEFAULT);
 
     updateWidgets(ctx);
-}
-
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->list = nullptr;
 }
 
 /** @return true when the contact was added */
@@ -208,9 +199,9 @@ int32_t appMain(int argc, char* argv[]) {
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
 
     loadCandidates(&ctx);
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
@@ -239,13 +230,20 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (changed && !shouldClose) {
             loadCandidates(&ctx);
-            lvgl_lock();
-            updateWidgets(&ctx);
-            lvgl_unlock();
+        }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else if (changed) {
+                updateWidgets(&ctx);
+            }
+            window_manager_end(window);
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

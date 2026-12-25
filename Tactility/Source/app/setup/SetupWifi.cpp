@@ -232,7 +232,7 @@ static void onWifiEvent(Context* ctx, WifiEvent event) {
         default:
             break;
     }
-    // Covered by another app: createWidgets() renders the current page when the window is shown again
+    // Without widgets, createWidgets() renders the current page when the window is shown
     if (rebuild && ctx->phase == Phase::WifiSetup && ctx->wifiContainer != nullptr) {
         renderWifi(ctx);
     }

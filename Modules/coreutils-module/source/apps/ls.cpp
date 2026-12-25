@@ -19,6 +19,7 @@ namespace {
 struct Entry {
     std::string name;
     bool is_directory;
+    size_t size;
 };
 
 // Prefers PSRAM, like help.cpp's own command list: a directory listing isn't on any hot path.
@@ -34,17 +35,18 @@ bool looksExecutable(const char* name) {
 }
 
 void collectEntry(const DirectoryEntry* entry, void* context) {
-    static_cast<EntryList*>(context)->push_back({ entry->name, entry->is_directory });
+    static_cast<EntryList*>(context)->push_back({ entry->name, entry->is_directory, entry->size });
 }
 
-void printEntry(const DirectoryEntry* entry, void*) {
-    if (entry->is_directory) {
-        printf("%s%s/%s\n", COLOUR_DIR, entry->name, COLOUR_RESET);
+void printLong(const Entry& entry) {
+    if (entry.is_directory) {
+        printf("%s%s/%s\n", COLOUR_DIR, entry.name.c_str(), COLOUR_RESET);
         return;
     }
 
-    const char* nameColour = looksExecutable(entry->name) ? COLOUR_EXEC : "";
-    const char* nameReset = looksExecutable(entry->name) ? COLOUR_RESET : "";
+    const bool exec = looksExecutable(entry.name.c_str());
+    const char* nameColour = exec ? COLOUR_EXEC : "";
+    const char* nameReset = exec ? COLOUR_RESET : "";
 
     /*
      * The padding is applied to the name alone rather than to the coloured string: the escape
@@ -52,12 +54,13 @@ void printEntry(const DirectoryEntry* entry, void*) {
      * "%-24s" would come out short by however many bytes the colour codes take.
      */
     char padded[64];
-    snprintf(padded, sizeof(padded), "%-24s", entry->name);
+    snprintf(padded, sizeof(padded), "%-24s", entry.name.c_str());
 
     printf("%s%s%s %s%u%s\n",
                  nameColour, padded, nameReset,
-                 COLOUR_SIZE, (unsigned)entry->size, COLOUR_RESET);
+                 COLOUR_SIZE, (unsigned)entry.size, COLOUR_RESET);
 }
+
 void printColumns(const EntryList& entries) {
     int nameWidth = 0;
     for (const auto& entry : entries) {
@@ -113,20 +116,19 @@ static int32_t main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (longFormat) {
-        if (directory_list(path, nullptr, printEntry) != ERROR_NONE) {
-            printf("ls: %s: cannot read\n", path);
-            return 1;
-        }
-        return 0;
-    }
-
+    // Printed after the listing, as both need a lot of stack
     EntryList entries;
     if (directory_list(path, &entries, collectEntry) != ERROR_NONE) {
         printf("ls: %s: cannot read\n", path);
         return 1;
     }
-    printColumns(entries);
+    if (longFormat) {
+        for (const auto& entry : entries) {
+            printLong(entry);
+        }
+    } else {
+        printColumns(entries);
+    }
     return 0;
 }
 
@@ -136,7 +138,7 @@ extern const ::AppManifest manifest = {
     .category = APP_CATEGORY_SYSTEM,
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(main) },
     .flags = APP_MANIFEST_FLAG_HEADLESS,
-    .stack = { .depth = 4096, .desired_memory_capability = 0 },
+    .stack = { .depth = 5120, .desired_memory_capability = 0 },
 };
 
 } // namespace coreutils::ls

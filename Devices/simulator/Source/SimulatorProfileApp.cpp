@@ -76,9 +76,6 @@ lv_obj_t* createRow(lv_obj_t* parent) {
 }
 
 void updateWidgets(Context* ctx) {
-    if (ctx->profileLabel == nullptr) {
-        return;
-    }
     lv_label_set_text(ctx->profileLabel, getProfile(ctx->selectedIndex).name);
     const bool unchanged = ctx->selectedIndex == getActiveProfileIndex() && ctx->selectedOrientation == getActiveOrientation();
     lv_obj_set_state(ctx->rebootButton, LV_STATE_DISABLED, unchanged);
@@ -88,9 +85,7 @@ void updateWidgets(Context* ctx) {
     lv_obj_set_hidden(ctx->errorLabel, !ctx->saveFailed);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -166,14 +161,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateWidgets(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->profileLabel = nullptr;
-    ctx->rebootButton = nullptr;
-    ctx->orientationChips = nullptr;
-    ctx->errorLabel = nullptr;
-}
-
 void startProfileDialog(Context* ctx) {
     if (ctx->dialogId != 0) {
         return;
@@ -192,15 +179,12 @@ void startProfileDialog(Context* ctx) {
 }
 
 /** A failed save keeps the selection that the next start loads */
-void saveAndShow(Context* ctx, size_t profileIndex, OrientationOverride orientation) {
+void save(Context* ctx, size_t profileIndex, OrientationOverride orientation) {
     ctx->saveFailed = !saveSelection(profileIndex, orientation);
     if (!ctx->saveFailed) {
         ctx->selectedIndex = profileIndex;
         ctx->selectedOrientation = orientation;
     }
-    lvgl_lock();
-    updateWidgets(ctx);
-    lvgl_unlock();
 }
 
 // Other results than an index mean that the dialog was dismissed
@@ -210,14 +194,14 @@ void onDialogResult(Context* ctx, int32_t selected) {
         return;
     }
     // A new profile starts with its own orientation
-    saveAndShow(ctx, selected, OrientationOverride::Default);
+    save(ctx, selected, OrientationOverride::Default);
 }
 
 void onOrientationRequest(Context* ctx, int requested) {
     if (requested < 0 || requested >= ORIENTATION_COUNT) {
         return;
     }
-    saveAndShow(ctx, ctx->selectedIndex, static_cast<OrientationOverride>(requested));
+    save(ctx, ctx->selectedIndex, static_cast<OrientationOverride>(requested));
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -234,9 +218,9 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &ctx.eventGroup) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &ctx.eventGroup, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&ctx.eventGroup, &flags, portMAX_DELAY);
@@ -264,9 +248,19 @@ int32_t appMain(int argc, char* argv[]) {
                 app_manager_stop(event.result.launch_id);
             }
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateWidgets(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&ctx.eventGroup);
     return 0;

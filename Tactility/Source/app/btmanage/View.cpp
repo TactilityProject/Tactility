@@ -186,8 +186,6 @@ void View::init(void* newContext, lv_obj_t* parent) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    root = parent;
-
     // Toolbar
     auto* toolbar = window_manager_toolbar_create(parent, static_cast<Context*>(context)->appInstanceId, tr("Bluetooth"));
 
@@ -204,18 +202,7 @@ void View::init(void* newContext, lv_obj_t* parent) {
     lv_obj_set_style_border_width(peers_list, 0, LV_STATE_DEFAULT);
 }
 
-void View::destroyWidgets() {
-    root = nullptr;
-    enable_switch = nullptr;
-    scanning_spinner = nullptr;
-    peers_list = nullptr;
-}
-
 void View::update() {
-    // The widgets are gone while another window covers this one
-    if (root == nullptr) {
-        return;
-    }
     updateBtToggle();
     updateScanning();
     updatePeerList();

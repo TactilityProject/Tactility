@@ -9,6 +9,8 @@
 #include <tactility/device.h>
 #include <tactility/drivers/wifi.h>
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <lvgl/fonts.h>
 #include <lvgl.h>
 
@@ -82,6 +84,7 @@ struct StepConfiguration {
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
 
     Phase phase = Phase::Welcome;
     /** The setup completed before, and shows the steps that changed since */

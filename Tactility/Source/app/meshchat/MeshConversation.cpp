@@ -58,6 +58,7 @@ struct DeliveryDetail {
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t menuBit = 0;
     uint32_t loadOlderBit = 0;
@@ -359,9 +360,6 @@ void showMessages(Context* ctx) {
 
 /** Requires the LVGL lock */
 void updateStatus(Context* ctx) {
-    if (ctx->statusLabel == nullptr) {
-        return;
-    }
     const bool on = mesh_get_state() == MESH_STATE_ON;
     lv_label_set_text(ctx->statusLabel, i18n::format(tr("Mesh: {}"), { mesh_state_to_string(mesh_get_state()) }).c_str());
     lv_obj_set_hidden(ctx->statusLabel, on);
@@ -565,9 +563,18 @@ void onHistoryDefocused(lv_event_t* event) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** The emoji dialog and the events of the list while it's deleted check these */
+void onWindowDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->selected = nullptr;
+    ctx->statusLabel = nullptr;
+    ctx->list = nullptr;
+    ctx->loadOlderButton = nullptr;
+    ctx->input = nullptr;
+}
 
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -631,13 +638,28 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_label_set_text(lv_label_create(sendButton), tr("Send"));
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->selected = nullptr;
-    ctx->statusLabel = nullptr;
-    ctx->list = nullptr;
-    ctx->loadOlderButton = nullptr;
-    ctx->input = nullptr;
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
+    }
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
+    }
+    return true;
+}
+
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
+    }
 }
 
 /**
@@ -690,7 +712,8 @@ void loadOlderMessages(Context* ctx) {
     for (const auto& message : page) {
         ctx->messages.push_front(message);
     }
-    if (ctx->list != nullptr) {
+    lvgl_unlock();
+    if (beginUpdate(ctx)) {
         // The message that was the oldest one stays where it is on the screen
         auto* anchor = lv_obj_get_child(ctx->list, ctx->loadOlderButton != nullptr ? 1 : 0);
         lv_obj_update_layout(ctx->list);
@@ -709,8 +732,8 @@ void loadOlderMessages(Context* ctx) {
             lv_obj_update_layout(ctx->list);
             lv_obj_scroll_to_y(ctx->list, scrollY + lv_obj_get_y(anchor) - anchorY, LV_ANIM_OFF);
         }
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void onMessage(Context* ctx, uint32_t seq) {
@@ -737,7 +760,8 @@ void onMessage(Context* ctx, uint32_t seq) {
         ctx->messages.pop_front();
         ctx->hasOlder = true;
     }
-    if (ctx->list != nullptr) {
+    lvgl_unlock();
+    if (beginUpdate(ctx)) {
         if (trimmed) {
             lv_obj_delete(lv_obj_get_child(ctx->list, ctx->loadOlderButton != nullptr ? 1 : 0));
             if (ctx->loadOlderButton == nullptr) {
@@ -746,8 +770,8 @@ void onMessage(Context* ctx, uint32_t seq) {
         }
         createMessageItem(ctx, message);
         scrollToNewest(ctx);
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void onDelivery(Context* ctx, uint32_t seq, MeshDeliveryState delivery, uint8_t retryAttempt, uint8_t retryMax, uint8_t repeats) {
@@ -762,7 +786,8 @@ void onDelivery(Context* ctx, uint32_t seq, MeshDeliveryState delivery, uint8_t 
         } else {
             ctx->details.erase(seq);
         }
-        if (ctx->list != nullptr) {
+        lvgl_unlock();
+        if (beginUpdate(ctx)) {
             const uint32_t count = lv_obj_get_child_count(ctx->list);
             for (uint32_t i = 0; i < count; i++) {
                 auto* item = lv_obj_get_child(ctx->list, (int32_t)i);
@@ -777,8 +802,8 @@ void onDelivery(Context* ctx, uint32_t seq, MeshDeliveryState delivery, uint8_t 
                     break;
                 }
             }
+            window_manager_end(ctx->window);
         }
-        lvgl_unlock();
         return;
     }
 }
@@ -880,10 +905,11 @@ void onDeleteHistoryResult(Context* ctx, int32_t result) {
     ctx->details.clear();
     ctx->hasOlder = false;
     ctx->messageLimit = PAGE_SIZE;
-    if (ctx->list != nullptr) {
-        showMessages(ctx);
-    }
     lvgl_unlock();
+    if (beginUpdate(ctx)) {
+        showMessages(ctx);
+        window_manager_end(ctx->window);
+    }
 }
 
 /** The order of these matches the options of the selection dialog, see startMenu() */
@@ -1044,20 +1070,20 @@ int32_t appMain(int argc, char* argv[]) {
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
 
     // The window shows up first, and the history follows
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE;
+    buildWindow(&ctx);
     loadMessages(&ctx);
     mesh_mark_read(getPeer(&ctx), ctx.channel);
-    lvgl_lock();
-    if (ctx.list != nullptr) {
-        // The window may have been rebuilt from the messages meanwhile
+    if (beginUpdate(&ctx)) {
         showMessages(&ctx);
+        window_manager_end(ctx.window);
     }
-    lvgl_unlock();
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        buildWindow(&ctx);
 
         if (flags & ctx.menuBit) {
             startMenu(&ctx);
@@ -1101,9 +1127,10 @@ int32_t appMain(int argc, char* argv[]) {
                     onDelivery(&ctx, meshEvent.seq, meshEvent.delivery, meshEvent.retry_attempt, meshEvent.retry_max, meshEvent.repeat_count);
                     break;
                 case MESH_EVENT_STATE:
-                    lvgl_lock();
-                    updateStatus(&ctx);
-                    lvgl_unlock();
+                    if (beginUpdate(&ctx)) {
+                        updateStatus(&ctx);
+                        window_manager_end(ctx.window);
+                    }
                     break;
                 default:
                     break;
@@ -1119,7 +1146,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

@@ -21,7 +21,6 @@
 
 #include <lvgl/lvgl.h>
 
-#include <atomic>
 
 namespace tt::app::wifimanage {
 
@@ -35,6 +34,7 @@ enum class RadioRequest { None, On, Off };
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     // Set once in appMain() before subscribing, left null if this device has no WiFi driver
     Device* wifiDevice = nullptr;
     EventSubscription* wifiSubscription = nullptr;
@@ -44,8 +44,6 @@ struct Context {
     View view = View(&bindings, &state);
 
     TaskEventGroup* eventGroup = nullptr;
-    uint32_t refreshBit = 0;
-    std::atomic<bool> needsRefresh {false};
 
     // Requests from the UI that block, so the app's task handles them. Guarded by the mutex.
     uint32_t actionBit = 0;
@@ -171,18 +169,22 @@ void processRequests(Context* ctx) {
     }
 }
 
+/** Updates the widgets, or builds them when the window has none yet */
 void updateView(Context* ctx, bool rebuildList) {
     if (rebuildList) {
         ctx->state.updateSavedSsids();
     }
-    // Same lock order as createWidgets() (called with the LVGL lock already held, per the
-    // window-manager's WindowCreateWidgetsFn contract, then acquiring ctx->mutex) - acquiring
-    // these in the opposite order here would deadlock against a concurrent createWidgets() call.
-    lvgl_lock();
-    ctx->lock();
-    ctx->view.update(rebuildList);
-    ctx->unlock();
-    lvgl_unlock();
+    WindowContent content {};
+    if (window_manager_begin(ctx->window, &content)) {
+        ctx->lock();
+        if (content.is_new) {
+            ctx->state.setConnectSsid("Connected"); // TODO update with proper SSID
+            ctx->view.init(ctx->appInstanceId, content.root);
+        }
+        ctx->view.update(content.is_new || rebuildList);
+        ctx->unlock();
+        window_manager_end(ctx->window);
+    }
 }
 
 void updateStateFromDevice(Context* ctx) {
@@ -245,21 +247,6 @@ void onWifiEvent(Context* ctx, WifiEvent event) {
     updateView(ctx, rebuild_list);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->lock();
-    ctx->state.setConnectSsid("Connected"); // TODO update with proper SSID
-    ctx->view.init(ctx->appInstanceId, parent);
-    ctx->unlock();
-    ctx->needsRefresh = true;
-    task_event_group_signal(ctx->eventGroup, ctx->refreshBit);
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->view.reset();
-}
-
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx;
@@ -277,10 +264,6 @@ int32_t appMain(int argc, char* argv[]) {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
     ctx.eventGroup = &event_group;
-    if (task_event_group_claim_bit(&event_group, &ctx.refreshBit) != ERROR_NONE) {
-        LOG_W(TAG, "Failed to claim a refresh bit; resurfacing after burial won't repopulate the view");
-    }
-
     if (task_event_group_claim_bit(&event_group, &ctx.actionBit) != ERROR_NONE) {
         LOG_W(TAG, "Failed to claim an action bit; connect and radio requests won't be handled");
     }
@@ -306,13 +289,17 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.state.setScanning(wifi_is_scanning(ctx.wifiDevice));
     }
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &ctx.window, &windowEvents) != ERROR_NONE;
+    const uint32_t windowBit = shouldClose ? 0 : event_subscription_get_bit(windowEvents);
+    // Shown before the scan starts
+    updateView(&ctx, true);
 
     if (ctx.wifiDevice != nullptr && ctx.state.getRadioState() == WIFI_RADIO_STATE_ON) {
         scanIfIdle(&ctx);
     }
 
-    bool shouldClose = false;
     while (!shouldClose) {
         // If the wifi device wasn't started yet when this app opened (boot-order race),
         // ctx.wifiDevice is still null and there's no wifi-driven wake source to learn
@@ -321,7 +308,12 @@ int32_t appMain(int argc, char* argv[]) {
         // portMAX_DELAY - task_event_group_wait_any() still returns immediately for app_event
         // and (once live) wifi_event, this timeout only matters while neither has fired yet.
         TickType_t wait_timeout = (ctx.wifiDevice == nullptr) ? pdMS_TO_TICKS(500) : portMAX_DELAY;
-        task_event_group_wait_any(&event_group, nullptr, wait_timeout);
+        uint32_t flags = 0;
+        task_event_group_wait_any(&event_group, &flags, wait_timeout);
+
+        if ((flags & windowBit) != 0) {
+            updateView(&ctx, true);
+        }
 
         if (ctx.wifiDevice == nullptr) {
             Device* retry_device = nullptr;
@@ -333,7 +325,7 @@ int32_t appMain(int argc, char* argv[]) {
                     if (ctx.state.getRadioState() == WIFI_RADIO_STATE_ON) {
                         scanIfIdle(&ctx);
                     }
-                    ctx.needsRefresh = true;
+                    updateView(&ctx, true);
                 } else {
                     device_put(retry_device);
                 }
@@ -360,10 +352,6 @@ int32_t appMain(int argc, char* argv[]) {
                 onWifiEvent(&ctx, wifi_event);
             }
         }
-
-        if (ctx.needsRefresh.exchange(false)) {
-            updateView(&ctx, true);
-        }
     }
 
     if (ctx.wifiDevice != nullptr) {
@@ -371,7 +359,7 @@ int32_t appMain(int argc, char* argv[]) {
         device_put(ctx.wifiDevice);
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

@@ -40,9 +40,12 @@ struct Context {
 std::string lastName;
 std::string lastCode;
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void onWindowDeleted(lv_event_t* event) {
+    static_cast<Context*>(lv_event_get_user_data(event))->view->destroyWidgets();
+}
 
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -57,11 +60,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_all(wrapper, LV_DPX(8), LV_STATE_DEFAULT);
 
     ctx->view->createWidgets(wrapper);
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->view->destroyWidgets();
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -89,12 +87,12 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    while (true) {
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
-        bool shouldClose = false;
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
@@ -102,7 +100,14 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
-        if (shouldClose) break;
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     // Saved here, as the time zone is picked on the LVGL thread, which can't write files
@@ -110,7 +115,7 @@ int32_t appMain(int argc, char* argv[]) {
         settings::setTimeZone(lastName);
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     ctx.view.reset();
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);

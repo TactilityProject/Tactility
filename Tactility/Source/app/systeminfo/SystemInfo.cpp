@@ -495,9 +495,13 @@ constexpr size_t TAB_COUNT = 4;
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
 
     ::std::unique_ptr<Timer> memoryTimer;
     ::std::unique_ptr<Timer> tasksTimer;
+    /** Signaled by the timers */
+    uint32_t memoryBit = 0;
+    uint32_t tasksBit = 0;
 
     UsageCardWidgets internalMemCard;
     UsageCardWidgets externalMemCard;
@@ -1046,8 +1050,37 @@ void onTabChanged(lv_event_t* event) {
     showSelectedTab(ctx);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Forgets the widgets of an earlier time that the window was shown */
+void resetWidgets(Context* ctx) {
+    ctx->internalMemCard = UsageCardWidgets {};
+    ctx->externalMemCard = UsageCardWidgets {};
+    ctx->volumes.clear();
+    ctx->tasksContainer = nullptr;
+    ctx->taskNames.clear();
+#if configUSE_TRACE_FACILITY
+    ctx->taskChipRow = nullptr;
+    for (size_t i = 0; i < TASK_CHIP_COUNT; i++) {
+        ctx->taskChips[i] = nullptr;
+        ctx->taskChipWords[i] = nullptr;
+        ctx->taskChipCounts[i] = nullptr;
+    }
+    ctx->taskSubtitle = nullptr;
+    ctx->taskLegend = nullptr;
+#endif
+    ctx->uptimeLabel = nullptr;
+    ctx->failedDevicesTitle = nullptr;
+    ctx->failedDevicesCard = nullptr;
+    ctx->tabs = nullptr;
+    for (auto*& pane : ctx->panes) {
+        pane = nullptr;
+    }
+    for (bool& built : ctx->built) {
+        built = false;
+    }
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    resetWidgets(ctx);
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
@@ -1112,40 +1145,34 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     showSelectedTab(ctx);
 }
 
-/** The widgets are deleted when the window is buried. The pointers to them are cleared, and the timers keep running without updating them. */
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->internalMemCard = UsageCardWidgets {};
-    ctx->externalMemCard = UsageCardWidgets {};
-    ctx->volumes.clear();
-    ctx->tasksContainer = nullptr;
-    ctx->taskNames.clear();
-#if configUSE_TRACE_FACILITY
-    ctx->taskChipRow = nullptr;
-    for (size_t i = 0; i < TASK_CHIP_COUNT; i++) {
-        ctx->taskChips[i] = nullptr;
-        ctx->taskChipWords[i] = nullptr;
-        ctx->taskChipCounts[i] = nullptr;
-    }
-    ctx->taskSubtitle = nullptr;
-    ctx->taskLegend = nullptr;
-#endif
-    ctx->uptimeLabel = nullptr;
-    ctx->failedDevicesTitle = nullptr;
-    ctx->failedDevicesCard = nullptr;
-    ctx->tabs = nullptr;
-    for (auto*& pane : ctx->panes) {
-        pane = nullptr;
-    }
-    for (bool& built : ctx->built) {
-        built = false;
-    }
-}
-
 // Runs on the task that mounts or unmounts
 void onFileSystemsChanged(const void*, const void*, size_t, void* context) {
     auto* ctx = static_cast<Context*>(context);
     task_event_group_signal(ctx->eventGroup, ctx->storageChangedBit);
+}
+
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
+    }
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
+    }
+    return true;
+}
+
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
+    }
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -1153,33 +1180,23 @@ int32_t appMain(int argc, char* argv[]) {
     Context ctx {};
     ctx.appInstanceId = appInstanceId;
 
-    // Run for this app instance's whole lifetime (mirrors GpsSettings) - both timers keep the
-    // displayed values fresh regardless of whether the app is currently topmost.
-    // The timers can't be stopped when the widgets are destroyed, as stopping waits for a callback that waits for the LVGL lock.
-    // While the widgets don't exist, the callbacks only check for that.
-    ctx.memoryTimer = ::std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(10000), [&ctx] {
-        lvgl_lock();
-        const auto tab = static_cast<Tab>(ctx.selectedTab);
-        if (ctx.tabs != nullptr && (tab == Tab::Memory || tab == Tab::About)) {
-            updateSelectedTab(&ctx);
-        }
-        lvgl_unlock();
-    });
-
-    ctx.tasksTimer = ::std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(15000), [&ctx] {
-        lvgl_lock();
-        if (ctx.tabs != nullptr && static_cast<Tab>(ctx.selectedTab) == Tab::Tasks) {
-            updateTasks(&ctx);
-        }
-        lvgl_unlock();
-    });
-
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
 
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.storageBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.storageChangedBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.memoryBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.tasksBit) == ERROR_NONE);
+
+    // The values change while the window is shown
+    ctx.memoryTimer = ::std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(10000), [&ctx] {
+        task_event_group_signal(ctx.eventGroup, ctx.memoryBit);
+    });
+    ctx.tasksTimer = ::std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(15000), [&ctx] {
+        task_event_group_signal(ctx.eventGroup, ctx.tasksBit);
+    });
+
     EventSubscription* mountedSubscription = nullptr;
     EventSubscription* unmountedSubscription = nullptr;
     check(event_subscribe_callback(system_event_channel(KERNEL_EVENT_FILE_SYSTEM_MOUNTED), nullptr, onFileSystemsChanged, &ctx, &mountedSubscription) == ERROR_NONE);
@@ -1188,14 +1205,24 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &ctx.window, nullptr) != ERROR_NONE;
     ctx.memoryTimer->start();   // Memory: every 10s
     ctx.tasksTimer->start();    // Tasks/CPU: every 15s
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
+        buildWindow(&ctx);
+
+        if ((flags & (ctx.memoryBit | ctx.tasksBit)) != 0 && beginUpdate(&ctx)) {
+            const auto tab = static_cast<Tab>(ctx.selectedTab);
+            const uint32_t tabBit = tab == Tab::Tasks ? ctx.tasksBit : tab == Tab::Storage ? 0 : ctx.memoryBit;
+            if ((flags & tabBit) != 0) {
+                updateSelectedTab(&ctx);
+            }
+            window_manager_end(ctx.window);
+        }
 
         // On the app's task, so the LVGL task never waits for the file systems
         const uint32_t loadBit = ctx.storageLoaded ? ctx.storageChangedBit : ctx.storageBit;
@@ -1205,15 +1232,18 @@ int32_t appMain(int argc, char* argv[]) {
             lvgl_lock();
             ctx.storage = ::std::move(storage);
             ctx.storageLoaded = true;
-            const auto storage_index = static_cast<size_t>(Tab::Storage);
-            if (ctx.built[storage_index] && ctx.panes[storage_index] != nullptr) {
-                lv_obj_clean(ctx.panes[storage_index]);
-                ctx.built[storage_index] = false;
-                if (ctx.selectedTab == storage_index) {
-                    showSelectedTab(&ctx);
-                }
-            }
             lvgl_unlock();
+            if (beginUpdate(&ctx)) {
+                const auto storage_index = static_cast<size_t>(Tab::Storage);
+                if (ctx.built[storage_index]) {
+                    lv_obj_clean(ctx.panes[storage_index]);
+                    ctx.built[storage_index] = false;
+                    if (ctx.selectedTab == storage_index) {
+                        showSelectedTab(&ctx);
+                    }
+                }
+                window_manager_end(ctx.window);
+            }
         }
 
         AppEvent event {};
@@ -1231,10 +1261,12 @@ int32_t appMain(int argc, char* argv[]) {
 
     ctx.memoryTimer->stop();
     ctx.tasksTimer->stop();
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     check(event_unsubscribe(mountedSubscription) == ERROR_NONE);
     check(event_unsubscribe(unmountedSubscription) == ERROR_NONE);
+    task_event_group_release_bit(&event_group, ctx.tasksBit);
+    task_event_group_release_bit(&event_group, ctx.memoryBit);
     task_event_group_release_bit(&event_group, ctx.storageChangedBit);
     task_event_group_release_bit(&event_group, ctx.storageBit);
     task_event_group_destruct(&event_group);

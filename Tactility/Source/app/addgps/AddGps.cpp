@@ -84,9 +84,6 @@ std::vector<std::string> getBaudNames(Context* ctx) {
 
 /** Requires the LVGL lock */
 void updateViews(Context* ctx) {
-    if (ctx->modelValueLabel == nullptr) {
-        return;
-    }
     lv_label_set_text(ctx->uartValueLabel, ctx->uartName.empty() ? tr("None") : ctx->uartName.c_str());
     lv_label_set_text(ctx->modelValueLabel, getModelNames()[ctx->modelIndex].c_str());
     lv_label_set_text(ctx->baudValueLabel, std::to_string(ctx->baudRates[ctx->baudIndex]).c_str());
@@ -191,9 +188,7 @@ lv_obj_t* createSelectRow(lv_obj_t* parent, const char* title, lv_event_cb_t onS
     return value_label;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -226,13 +221,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateViews(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->uartValueLabel = nullptr;
-    ctx->modelValueLabel = nullptr;
-    ctx->baudValueLabel = nullptr;
-}
-
 error_t startSelection(Context* ctx, const char* title, const std::vector<std::string>& items) {
     return dialog::selection(ctx->appInstanceId, title, items, [](int32_t selected, void* userData) {
         auto* ctx = static_cast<Context*>(userData);
@@ -263,20 +251,18 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     bool retrySelectionStart = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, retrySelectionStart ? pdMS_TO_TICKS(50) : portMAX_DELAY);
 
         // Consume a completed selection before adding or starting newer requests.
-        bool resultConsumed = false;
         if (flags & ctx.selectResultBit) {
             SelectionState::Result result {};
             if (ctx.selectionState.takeResult(result)) {
-                resultConsumed = true;
                 switch (result.kind) {
                     case SelectionState::Kind::Uart: {
                         auto selected = getSelectionResult(result.selected, ctx.uartNames.size());
@@ -300,12 +286,6 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.selectUartBit) ctx.selectionState.request(SelectionState::Kind::Uart);
         if (flags & ctx.selectModelBit) ctx.selectionState.request(SelectionState::Kind::Model);
         if (flags & ctx.selectBaudBit) ctx.selectionState.request(SelectionState::Kind::Baud);
-
-        if (resultConsumed) {
-            lvgl_lock();
-            updateViews(&ctx);
-            lvgl_unlock();
-        }
 
         SelectionState::Kind kind;
         while (ctx.selectionState.beginNext(kind)) {
@@ -356,9 +336,19 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateViews(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

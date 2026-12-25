@@ -270,7 +270,8 @@ void View::init(uint32_t newAppInstanceId, lv_obj_t* parent) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    root = parent;
+    // Only created with the network list
+    connect_to_hidden = nullptr;
 
     // Toolbar
 
@@ -299,10 +300,6 @@ void View::init(uint32_t newAppInstanceId, lv_obj_t* parent) {
 }
 
 void View::update(bool rebuildList) {
-    if (root == nullptr) {
-        // Buried (or not yet built) - see reset().
-        return;
-    }
     updateWifiToggle();
     updateScanning();
     updateRefreshButton();
@@ -310,16 +307,6 @@ void View::update(bool rebuildList) {
         updateNetworkList();
     }
     updateConnectToHidden();
-}
-
-void View::reset() {
-    root = nullptr;
-    enable_switch = nullptr;
-    scanning_spinner = nullptr;
-    loading_label = nullptr;
-    refresh_button = nullptr;
-    networks_list = nullptr;
-    connect_to_hidden = nullptr;
 }
 
 } // namespace
