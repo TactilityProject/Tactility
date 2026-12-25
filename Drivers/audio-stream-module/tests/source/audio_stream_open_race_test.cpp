@@ -38,7 +38,10 @@ struct MockCodecState {
     // When set, open() blocks until the gate is given, letting the test hold
     // open_stream() in its mid-open window (slot reserved, codec not yet opened).
     SemaphoreHandle_t open_gate = nullptr;
+    // When set, write() blocks until the gate is given
+    SemaphoreHandle_t write_gate = nullptr;
     std::atomic<int> open_count{0};
+    std::atomic<int> write_count{0};
     int close_count = 0;
 };
 
@@ -74,7 +77,13 @@ static error_t mock_read(Device* device, void* data, size_t data_size, size_t* b
 }
 
 static error_t mock_write(Device* device, const void* data, size_t data_size, size_t* bytes_written, TickType_t timeout) {
-    return ERROR_NOT_SUPPORTED;
+    auto* state = MOCK_STATE(device);
+    state->write_count++;
+    if (state->write_gate != nullptr) {
+        xSemaphoreTake(state->write_gate, portMAX_DELAY);
+    }
+    *bytes_written = data_size;
+    return ERROR_NONE;
 }
 
 static error_t mock_set_volume(Device* device, AudioCodecDirection direction, float volume_percent) {
@@ -163,6 +172,11 @@ static void reset_mock_state(MockCodecState& state, AudioCodecDirection capabili
         vSemaphoreDelete(state.open_gate);
         state.open_gate = nullptr;
     }
+    if (state.write_gate != nullptr) {
+        vSemaphoreDelete(state.write_gate);
+        state.write_gate = nullptr;
+    }
+    state.write_count = 0;
     state.capabilities = capabilities;
     state.fail_open = false;
     state.open_count = 0;
@@ -310,6 +324,97 @@ TEST_CASE("a codec can be destructed once it stopped, unless a caller holds it")
     REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &open), ERROR_NONE);
     CHECK_EQ(audio_stream_close(open), ERROR_NONE);
     CHECK_EQ(device_stop_remove_destruct(&codec_a), ERROR_NONE);
+
+    teardown_devices_and_drivers();
+}
+
+static int32_t write_until_error_thread(void* context) {
+    auto* handle = static_cast<AudioStreamHandle>(context);
+    int16_t samples[64] = {};
+    size_t written = 0;
+    error_t error = ERROR_NONE;
+    while (error == ERROR_NONE) {
+        error = audio_stream_write(handle, samples, sizeof(samples), &written, portMAX_DELAY);
+    }
+    // Like an app: the owner closes the handle after an error
+    return (error == ERROR_INVALID_STATE && audio_stream_close(handle) == ERROR_NONE) ? 0 : 1;
+}
+
+TEST_CASE("disabling a direction leaves the handle of an open stream to its owner") {
+    reset_mock_state(state_a, AUDIO_CODEC_DIR_BOTH);
+    REQUIRE_EQ(driver_construct_add(&audio_stream_driver), ERROR_NONE);
+    REQUIRE_EQ(driver_construct_add(&mock_codec_driver), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&audio_stream_device, "audio-stream"), ERROR_NONE);
+    REQUIRE_EQ(device_construct_add_start(&codec_a, "audio-stream-test-codec"), ERROR_NONE);
+    const AudioStreamConfig config = { .sample_rate = 48000, .bits_per_sample = 16, .channels = 2 };
+    AudioStreamHandle handle = nullptr;
+    int16_t samples[64] = {};
+    size_t written = 0;
+
+    SUBCASE("without a write in progress") {
+        REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &handle), ERROR_NONE);
+        CHECK_EQ(audio_stream_write(handle, samples, sizeof(samples), &written, portMAX_DELAY), ERROR_NONE);
+        CHECK_EQ(audio_stream_set_enabled(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, false), ERROR_NONE);
+        CHECK_EQ(state_a.close_count, 1);
+        CHECK_EQ(audio_stream_write(handle, samples, sizeof(samples), &written, portMAX_DELAY), ERROR_INVALID_STATE);
+
+        // A new stream isn't affected by the late close of the old one
+        CHECK_EQ(audio_stream_set_enabled(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, true), ERROR_NONE);
+        AudioStreamHandle next = nullptr;
+        REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &next), ERROR_NONE);
+        CHECK_EQ(audio_stream_close(handle), ERROR_NONE);
+        CHECK_EQ(state_a.close_count, 1);
+        CHECK_EQ(audio_stream_write(next, samples, sizeof(samples), &written, portMAX_DELAY), ERROR_NONE);
+        CHECK_EQ(audio_stream_close(next), ERROR_NONE);
+        CHECK_EQ(state_a.close_count, 2);
+    }
+
+    SUBCASE("while another task writes") {
+        state_a.write_gate = xSemaphoreCreateBinary();
+        REQUIRE_EQ(audio_stream_open_output(&audio_stream_device, &config, &handle), ERROR_NONE);
+        Thread* writer = thread_alloc_full("writer", 4096, write_until_error_thread, handle, -1);
+        REQUIRE(writer != nullptr);
+        REQUIRE_EQ(thread_start(writer), ERROR_NONE);
+        for (int i = 0; i < 500 && state_a.write_count == 0; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        REQUIRE_EQ(state_a.write_count, 1);
+
+        Thread* disabler = thread_alloc_full("disabler", 4096, [](void*) -> int32_t {
+            return audio_stream_set_enabled(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, false);
+        }, nullptr, -1);
+        REQUIRE(disabler != nullptr);
+        REQUIRE_EQ(thread_start(disabler), ERROR_NONE);
+        vTaskDelay(pdMS_TO_TICKS(50));
+        // The codec stays open until the write returns
+        CHECK_EQ(state_a.close_count, 0);
+        xSemaphoreGive(state_a.write_gate);
+
+        REQUIRE_EQ(thread_join(disabler, pdMS_TO_TICKS(10000), pdMS_TO_TICKS(5)), ERROR_NONE);
+        REQUIRE_EQ(thread_join(writer, pdMS_TO_TICKS(10000), pdMS_TO_TICKS(5)), ERROR_NONE);
+        CHECK_EQ(thread_get_return_code(writer), 0);
+        thread_free(disabler);
+        thread_free(writer);
+        CHECK_EQ(state_a.close_count, 1);
+    }
+
+    SUBCASE("while the stream is being opened") {
+        state_a.open_gate = xSemaphoreCreateBinary();
+        OpenRequest request = { .stream = &audio_stream_device, .config = config };
+        Thread* opener = thread_alloc_full("opener", 4096, open_output_thread, &request, -1);
+        REQUIRE(opener != nullptr);
+        REQUIRE_EQ(thread_start(opener), ERROR_NONE);
+        for (int i = 0; i < 500 && state_a.open_count == 0; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        CHECK_EQ(audio_stream_set_enabled(&audio_stream_device, AUDIO_CODEC_DIR_OUTPUT, false), ERROR_NONE);
+        xSemaphoreGive(state_a.open_gate);
+        REQUIRE_EQ(thread_join(opener, pdMS_TO_TICKS(10000), pdMS_TO_TICKS(5)), ERROR_NONE);
+        thread_free(opener);
+        CHECK_EQ(request.result, ERROR_NOT_ALLOWED);
+        CHECK_EQ(request.handle, nullptr);
+        CHECK_EQ(state_a.close_count, 1);
+    }
 
     teardown_devices_and_drivers();
 }

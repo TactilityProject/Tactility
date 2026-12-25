@@ -426,7 +426,7 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size) {
     return ERROR_NONE;
 }
 
-static error_t install_package(const char* source_path) {
+static error_t install_package(const char* source_path, const char* expected_package_id) {
     LOG_I(TAG, "Installing app package from %s", source_path);
 
     std::string app_parent_path;
@@ -468,6 +468,13 @@ static error_t install_package(const char* source_path) {
     std::vector<AppManifestBinding, tt::OptExternalAllocator<AppManifestBinding>> app_bindings;
     if (app_package_manifest_parse_into(manifest_path.c_str(), package, app_bindings) != ERROR_NONE) {
         LOG_E(TAG, "Install failed: invalid manifest");
+        delete_recursively(staging_path);
+        release_staging_lock(staging_path);
+        return ERROR_INVALID_ARGUMENT;
+    }
+
+    if (expected_package_id != nullptr && strcmp(package.id, expected_package_id) != 0) {
+        LOG_E(TAG, "Install failed: expected package %s, but this is %s", expected_package_id, package.id);
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
         return ERROR_INVALID_ARGUMENT;
@@ -562,12 +569,20 @@ static error_t install_package(const char* source_path) {
 static std::atomic<int> active_install_count = 0;
 static std::atomic<uint32_t> started_install_count = 0;
 
-error_t app_install(const char* source_path) {
+static error_t install_and_count(const char* source_path, const char* expected_package_id) {
     started_install_count++;
     active_install_count++;
-    const error_t result = install_package(source_path);
+    const error_t result = install_package(source_path, expected_package_id);
     active_install_count--;
     return result;
+}
+
+error_t app_install(const char* source_path) {
+    return install_and_count(source_path, nullptr);
+}
+
+error_t app_install_package(const char* source_path, const char* package_id) {
+    return install_and_count(source_path, package_id);
 }
 
 bool app_install_is_active(void) {

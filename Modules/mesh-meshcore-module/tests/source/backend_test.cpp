@@ -205,6 +205,32 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     memcpy(otherAddress.bytes, other.self_id.pub_key, PUB_KEY_SIZE);
     REQUIRE_EQ(mesh_add_contact(&otherAddress, "other"), ERROR_NONE);
 
+    SUBCASE("the identity survives a failure to read it") {
+        if (geteuid() == 0) {
+            // Root can read every file
+            return;
+        }
+        std::filesystem::path identity;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(dataPath)) {
+            if (entry.path().filename() == "identity.bin") {
+                identity = entry.path();
+            }
+        }
+        REQUIRE_FALSE(identity.empty());
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        std::filesystem::permissions(identity, std::filesystem::perms::none);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        CHECK(waitFor([] { return mesh_get_state() == MESH_STATE_ERROR; }));
+
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        std::filesystem::permissions(identity, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        char restored[256];
+        REQUIRE_EQ(mesh_get_contact_uri(nullptr, restored, sizeof(restored)), ERROR_NONE);
+        CHECK_EQ(std::string(restored), std::string(uri));
+    }
+
     SUBCASE("an advert of the other node is verified and heard") {
         other.sendSelfAdvert("other node");
         MeshNode nodes[4];

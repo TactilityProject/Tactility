@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -424,4 +426,36 @@ TEST_CASE("MeshStore deletes only the conversation of the backend that was asked
         CHECK_EQ(store.getConversation("liquid", nullptr, 2, 0, messages, 4), 1);
         store.close();
     }
+}
+
+TEST_CASE("MeshStore ignores a message that a failed write left in two segments") {
+    const std::string directory = makeTempDirectory();
+    {
+        MeshStore store;
+        REQUIRE_EQ(store.open(directory.c_str()), ERROR_NONE);
+        for (const char* text : { "one", "two" }) {
+            auto message = makeMessage(text, false, MESH_DELIVERY_RECEIVED);
+            REQUIRE_EQ(store.add(&message), ERROR_NONE);
+        }
+        store.close();
+    }
+    std::vector<std::filesystem::path> segments;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        segments.push_back(entry.path());
+    }
+    REQUIRE_EQ(segments.size(), 1);
+    // The number in the name of the next segment is one higher
+    std::string name = segments[0].filename();
+    const size_t lastDigit = name.find_last_of("0123456789");
+    REQUIRE_NE(lastDigit, std::string::npos);
+    REQUIRE_NE(name[lastDigit], '9');
+    name[lastDigit]++;
+    std::filesystem::copy_file(segments[0], segments[0].parent_path() / name);
+
+    MeshStore store;
+    REQUIRE_EQ(store.open(directory.c_str()), ERROR_NONE);
+    CHECK_EQ(store.getMessageCount(), 2);
+    MeshMessage read {};
+    REQUIRE_EQ(store.get(2, &read), ERROR_NONE);
+    CHECK_EQ(std::string(read.text), "two");
 }

@@ -6,9 +6,11 @@
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/sdcard.h>
+#include <tactility/event.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/memory.h>
 #include <tactility/paths.h>
+#include <tactility/system_event.h>
 
 #include <Tactility/BuildInfo.h>
 #include <Tactility/Timer.h>
@@ -389,7 +391,7 @@ lv_obj_t* createPane(lv_obj_t* parent) {
 struct StorageVolume {
     tt::std::string name;
     tt::std::string path;
-    /** The capacity when the app started */
+    /** The capacity when the file systems were last read */
     uint64_t total = 0;
     uint64_t free = 0;
     UsageCardWidgets card;
@@ -499,12 +501,14 @@ struct Context {
 
     UsageCardWidgets internalMemCard;
     UsageCardWidgets externalMemCard;
-    /** The mounted file systems and their capacity, read on the app's task when the storage tab is first shown */
+    /** The mounted file systems and their capacity, read on the app's task when the storage tab is first shown and when one is mounted or unmounted */
     tt::std::vector<StorageVolume> storage;
     bool storageLoaded = false;
     TaskEventGroup* eventGroup = nullptr;
     /** Asks the app's task to read the file systems */
     uint32_t storageBit = 0;
+    /** Signaled when a file system was mounted or unmounted */
+    uint32_t storageChangedBit = 0;
     /** The mounted file systems with a capacity, which have a card each while the widgets exist */
     tt::std::vector<StorageVolume> volumes;
 
@@ -1138,6 +1142,12 @@ void destroyWidgets(void* userData) {
     }
 }
 
+// Runs on the task that mounts or unmounts
+void onFileSystemsChanged(const void*, const void*, size_t, void* context) {
+    auto* ctx = static_cast<Context*>(context);
+    task_event_group_signal(ctx->eventGroup, ctx->storageChangedBit);
+}
+
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -1169,6 +1179,11 @@ int32_t appMain(int argc, char* argv[]) {
 
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.storageBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.storageChangedBit) == ERROR_NONE);
+    EventSubscription* mountedSubscription = nullptr;
+    EventSubscription* unmountedSubscription = nullptr;
+    check(event_subscribe_callback(system_event_channel(KERNEL_EVENT_FILE_SYSTEM_MOUNTED), nullptr, onFileSystemsChanged, &ctx, &mountedSubscription) == ERROR_NONE);
+    check(event_subscribe_callback(system_event_channel(KERNEL_EVENT_FILE_SYSTEM_UNMOUNTED), nullptr, onFileSystemsChanged, &ctx, &unmountedSubscription) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
@@ -1183,7 +1198,8 @@ int32_t appMain(int argc, char* argv[]) {
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
         // On the app's task, so the LVGL task never waits for the file systems
-        if ((flags & ctx.storageBit) != 0 && !ctx.storageLoaded) {
+        const uint32_t loadBit = ctx.storageLoaded ? ctx.storageChangedBit : ctx.storageBit;
+        if ((flags & loadBit) != 0) {
             tt::std::vector<StorageVolume> storage;
             file_system_for_each_mounted(&storage, collectStorageVolume);
             lvgl_lock();
@@ -1217,6 +1233,9 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.tasksTimer->stop();
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
+    check(event_unsubscribe(mountedSubscription) == ERROR_NONE);
+    check(event_unsubscribe(unmountedSubscription) == ERROR_NONE);
+    task_event_group_release_bit(&event_group, ctx.storageChangedBit);
     task_event_group_release_bit(&event_group, ctx.storageBit);
     task_event_group_destruct(&event_group);
 

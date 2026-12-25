@@ -9,6 +9,9 @@ msgstr "\"{}\"이(가) 이미 있습니다."
 msgid "\"{}\" can't be pasted into itself."
 msgstr "\"{}\"을(를) 자기 자신 안에 붙여 넣을 수 없습니다."
 
+msgid "\"{}\" can't be replaced by an item inside it."
+msgstr "\"{}\"은(는) 그 안에 있는 항목으로 바꿀 수 없습니다."
+
 msgid "\"{}\" changed while the dialog was open."
 msgstr "대화 상자가 열려 있는 동안 \"{}\"이(가) 변경되었습니다."
 

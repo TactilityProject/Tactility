@@ -4,6 +4,7 @@
 
 #include <service/paths.h>
 
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
 #include <tactility/properties_file.h>
@@ -47,11 +48,6 @@ error_t bluetooth_ensure_directory_exists(const char* path) {
         return ERROR_RESOURCE;
     }
     return ERROR_NONE;
-}
-
-static bool is_file(const char* path) {
-    struct stat path_stat {};
-    return stat(path, &path_stat) == 0 && S_ISREG(path_stat.st_mode);
 }
 
 static error_t get_file_path(const BtAddr addr, char* out_path, size_t out_path_size) {
@@ -131,7 +127,7 @@ bool bluetooth_hex_to_addr(const char* hex, BtAddr addr) {
 
 bool bluetooth_paired_device_exists(const BtAddr addr) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    return get_file_path(addr, path, sizeof(path)) == ERROR_NONE && is_file(path);
+    return get_file_path(addr, path, sizeof(path)) == ERROR_NONE && properties_file_exists(path);
 }
 
 error_t bluetooth_paired_device_load(const BtAddr addr, struct BluetoothPairedDevice* device) {
@@ -140,7 +136,7 @@ error_t bluetooth_paired_device_load(const BtAddr addr, struct BluetoothPairedDe
     if (error != ERROR_NONE) {
         return error;
     }
-    if (!is_file(path)) {
+    if (!properties_file_exists(path)) {
         return ERROR_NOT_FOUND;
     }
     return load_from_path(path, device);
@@ -184,10 +180,10 @@ error_t bluetooth_paired_device_remove(const BtAddr addr) {
     if (error != ERROR_NONE) {
         return error;
     }
-    if (!is_file(path)) {
+    if (!properties_file_exists(path)) {
         return ERROR_NOT_FOUND;
     }
-    return remove(path) == 0 ? ERROR_NONE : ERROR_RESOURCE;
+    return file_replace_remove(path);
 }
 
 void bluetooth_paired_device_for_each(void* context, bool (*on_device)(const struct BluetoothPairedDevice* device, void* context)) {
@@ -196,6 +192,7 @@ void bluetooth_paired_device_for_each(void* context, bool (*on_device)(const str
         return;
     }
 
+    file_replace_recover_directory(directory);
     DIR* dir = opendir(directory);
     if (dir == nullptr) {
         return; // No devices saved yet
@@ -211,7 +208,7 @@ void bluetooth_paired_device_for_each(void* context, bool (*on_device)(const str
 
         char path[FILE_MAX_PATH_STRING_LENGTH];
         int written = snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name);
-        if (written < 0 || static_cast<size_t>(written) >= sizeof(path) || !is_file(path)) {
+        if (written < 0 || static_cast<size_t>(written) >= sizeof(path) || !properties_file_exists(path)) {
             continue;
         }
 

@@ -101,9 +101,6 @@ bool loadEnableOnBoot(const ServerData* data) {
     if (!getSettingsPath(data, path, sizeof(path))) {
         return false;
     }
-    if (!path_exists(path)) {
-        return false;
-    }
     PropertiesFile* file = properties_file_open(path);
     if (file == nullptr) {
         return false;

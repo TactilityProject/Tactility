@@ -12,6 +12,7 @@
 #include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
 #include <tactility/time.h>
@@ -22,7 +23,7 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
-#include <unistd.h>
+#include <sys/stat.h>
 #include <utility>
 
 constexpr auto* TAG = "meshtastic";
@@ -207,87 +208,62 @@ bool runFileWork(Backend* backend, Work work) {
 }
 
 /**
- * Reads a file written by writeFile(). When the file is missing but its backup is there, a replacement was interrupted
- * between moving the file aside and installing the new one, so the backup is the last complete content and is put back.
+ * Reads a whole file, and restores it first when its replacement was interrupted.
+ * @retval ERROR_NOT_FOUND the file doesn't exist. Any other error means that it can't be read, so it must not be replaced.
  */
-bool readFile(const char* path, tt::std::vector<uint8_t>& data) {
-    FILE* file = fopen(path, "rb");
-    if (file == nullptr) {
-        char backupPath[FILE_MAX_PATH_STRING_LENGTH];
-        if (snprintf(backupPath, sizeof(backupPath), "%s.old", path) >= (int)sizeof(backupPath)) {
-            return false;
+error_t readFile(const char* path, tt::std::vector<uint8_t>& data) {
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        if (recovered != ERROR_NOT_FOUND) {
+            LOG_E(TAG, "Failed to read %s", path);
         }
-        file = fopen(backupPath, "rb");
-        if (file == nullptr) {
-            return false;
-        }
-        fclose(file);
-        if (rename(backupPath, path) != 0) {
-            return false;
-        }
-        file = fopen(path, "rb");
-        if (file == nullptr) {
-            return false;
-        }
+        return recovered;
     }
-    uint8_t buffer[256];
-    size_t read;
-    while ((read = fread(buffer, 1, sizeof(buffer), file)) > 0) {
-        data.insert(data.end(), buffer, buffer + read);
+    struct stat info {};
+    if (stat(path, &info) != 0) {
+        return ERROR_RESOURCE;
     }
-    fclose(file);
-    return true;
+    data.resize(static_cast<size_t>(info.st_size));
+    size_t size = data.size();
+    const error_t error = file_read_binary(path, data.data(), &size);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to read %s", path);
+        return ERROR_RESOURCE;
+    }
+    data.resize(size);
+    return ERROR_NONE;
 }
 
-/**
- * Writes the new contents to "<path>.tmp" and checks that they are complete before they replace the file, so a failed
- * write keeps what was there. Some filesystems can't rename over an existing file, so it is moved aside first.
- */
+/** Keeps a file with invalid contents under another name, as it is about to be replaced */
+void setAside(const char* path) {
+    char badPath[FILE_MAX_PATH_STRING_LENGTH];
+    if (snprintf(badPath, sizeof(badPath), "%s.bad", path) >= (int)sizeof(badPath)) {
+        return;
+    }
+    LOG_E(TAG, "%s is invalid and is kept as %s", path, badPath);
+    remove(badPath);
+    rename(path, badPath);
+}
+
 bool writeFile(const char* path, const uint8_t* data, size_t length) {
-    char tempPath[FILE_MAX_PATH_STRING_LENGTH];
-    char backupPath[FILE_MAX_PATH_STRING_LENGTH];
-    if (snprintf(tempPath, sizeof(tempPath), "%s.tmp", path) >= (int)sizeof(tempPath) ||
-        snprintf(backupPath, sizeof(backupPath), "%s.old", path) >= (int)sizeof(backupPath)) {
-        return false;
-    }
-    FILE* file = fopen(tempPath, "wb");
-    if (file == nullptr) {
-        return false;
-    }
-    const bool written = (length == 0 || fwrite(data, 1, length, file) == length) && fflush(file) == 0;
-    const bool closed = fclose(file) == 0;
-    if (!written || !closed) {
-        remove(tempPath);
-        return false;
-    }
-    if (rename(tempPath, path) == 0) {
-        return true;
-    }
-    remove(backupPath);
-    if (rename(path, backupPath) != 0) {
-        // There is no file to move aside, so the first rename failed for another reason
-        const bool created = rename(tempPath, path) == 0;
-        if (!created) {
-            remove(tempPath);
-        }
-        return created;
-    }
-    if (rename(tempPath, path) != 0) {
-        rename(backupPath, path);
-        remove(tempPath);
-        return false;
-    }
-    remove(backupPath);
-    return true;
+    return file_write_binary(path, data, length) == ERROR_NONE;
 }
 
-void loadOrCreateNodeNum(Backend* backend) {
+/** @return false when the file can't be read. A new number would replace the one that contacts know. */
+bool loadOrCreateNodeNum(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     const bool hasPath = mesh_host_get_data_path(backend->host, "node.bin", path, sizeof(path)) == ERROR_NONE;
     tt::std::vector<uint8_t> data;
-    if (hasPath && readFile(path, data) && data.size() == 4) {
+    const error_t error = hasPath ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
+        return false;
+    }
+    if (error == ERROR_NONE && data.size() == 4) {
         backend->nodeNum = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
-        return;
+        return true;
+    }
+    if (error == ERROR_NONE) {
+        setAside(path);
     }
     // Low numbers are reserved and the broadcast address is not a node
     do {
@@ -297,28 +273,38 @@ void loadOrCreateNodeNum(Backend* backend) {
     if (hasPath) {
         writeFile(path, encoded, sizeof(encoded));
     }
+    return true;
 }
 
-void loadOrCreateKeyPair(Backend* backend) {
+/** @return false when the file can't be read. A new key pair would replace the one that contacts pinned. */
+bool loadOrCreateKeyPair(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     const bool hasPath = mesh_host_get_data_path(backend->host, "pki.bin", path, sizeof(path)) == ERROR_NONE;
     tt::std::vector<uint8_t> data;
-    if (hasPath && readFile(path, data) && data.size() == MESHTASTIC_PUBLIC_KEY_SIZE) {
+    const error_t error = hasPath ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
+        return false;
+    }
+    if (error == ERROR_NONE && data.size() == MESHTASTIC_PUBLIC_KEY_SIZE) {
         memcpy(backend->keyPair.privateKey, data.data(), MESHTASTIC_PUBLIC_KEY_SIZE);
         if (meshtastic_public_key_from_private(backend->keyPair.privateKey, backend->keyPair.publicKey)) {
             backend->keyPersisted = true;
-            return;
+            return true;
         }
+    }
+    if (error == ERROR_NONE) {
+        setAside(path);
     }
     if (!meshtastic_generate_key_pair(&backend->keyPair)) {
         LOG_E(TAG, "Failed to generate a key pair, direct messages are not encrypted with a public key");
         backend->keyPair = {};
-        return;
+        return true;
     }
     backend->keyPersisted = hasPath && writeFile(path, backend->keyPair.privateKey, MESHTASTIC_PUBLIC_KEY_SIZE);
     if (!backend->keyPersisted) {
         LOG_W(TAG, "The key pair couldn't be stored, so it isn't announced or used until it is");
     }
+    return true;
 }
 
 /** A key that isn't stored would change at the next start, which peers that kept it can't follow. It is tried again until it is. */
@@ -352,11 +338,13 @@ bool hasKeyPair(const Backend* backend) {
 // Record: node number (4) + public key (32)
 constexpr size_t KEY_RECORD_SIZE = 4 + MESHTASTIC_PUBLIC_KEY_SIZE;
 
-void loadPublicKeys(Backend* backend) {
+/** @return false when the file can't be read, as a save would then replace the pinned keys in it */
+bool loadPublicKeys(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     tt::std::vector<uint8_t> data;
-    if (mesh_host_get_data_path(backend->host, "keys.bin", path, sizeof(path)) != ERROR_NONE || !readFile(path, data)) {
-        return;
+    const error_t error = (mesh_host_get_data_path(backend->host, "keys.bin", path, sizeof(path)) == ERROR_NONE) ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE) {
+        return error == ERROR_NOT_FOUND;
     }
     for (size_t offset = 0; offset + KEY_RECORD_SIZE <= data.size() && backend->publicKeys.size() < 2 * MAX_KNOWN_KEYS; offset += KEY_RECORD_SIZE) {
         const uint32_t nodeNum = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | ((uint32_t)data[offset + 3] << 24);
@@ -365,6 +353,7 @@ void loadPublicKeys(Backend* backend) {
         backend->publicKeys[nodeNum] = key;
         backend->keyUse.push_back(nodeNum);
     }
+    return true;
 }
 
 /** Writes the keys. When that fails they stay marked as unsaved, and onTick() tries again. */
@@ -394,7 +383,7 @@ constexpr size_t NAME_RECORD_SIZE = 4 + MESH_NAME_MAX_LENGTH + 1;
 void loadNames(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     tt::std::vector<uint8_t> data;
-    if (mesh_host_get_data_path(backend->host, "names.bin", path, sizeof(path)) != ERROR_NONE || !readFile(path, data)) {
+    if (mesh_host_get_data_path(backend->host, "names.bin", path, sizeof(path)) != ERROR_NONE || readFile(path, data) != ERROR_NONE) {
         return;
     }
     for (size_t offset = 0; offset + NAME_RECORD_SIZE <= data.size() && backend->names.size() < MAX_KNOWN_NAMES; offset += NAME_RECORD_SIZE) {
@@ -519,13 +508,18 @@ constexpr size_t CHANNEL_RECORD_SIZE = 1 + MESH_NAME_MAX_LENGTH + 1 + 1 + 32;
 // named that on purpose.
 constexpr auto* CHANNELS_MARKER_FILE = "channels.preset";
 
-void loadChannels(Backend* backend) {
+/** @return false when the file can't be read, as a save would then replace the channels in it */
+bool loadChannels(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     tt::std::vector<uint8_t> data;
-    if (mesh_host_get_data_path(backend->host, "channels.bin", path, sizeof(path)) == ERROR_NONE && readFile(path, data)) {
+    const error_t error = (mesh_host_get_data_path(backend->host, "channels.bin", path, sizeof(path)) == ERROR_NONE) ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
+        return false;
+    }
+    if (error == ERROR_NONE) {
         char markerPath[FILE_MAX_PATH_STRING_LENGTH];
         const bool hasMarker = mesh_host_get_data_path(backend->host, CHANNELS_MARKER_FILE, markerPath, sizeof(markerPath)) == ERROR_NONE &&
-            access(markerPath, F_OK) == 0;
+            file_replace_recover(markerPath) == ERROR_NONE;
         for (size_t offset = 0; offset + CHANNEL_RECORD_SIZE <= data.size(); offset += CHANNEL_RECORD_SIZE) {
             char name[MESH_NAME_MAX_LENGTH + 1];
             memcpy(name, data.data() + offset + 1, sizeof(name));
@@ -545,6 +539,7 @@ void loadChannels(Backend* backend) {
     if (backend->channels.empty()) {
         addChannel(backend, 0, DEFAULT_CHANNEL_NAME, getDefaultKey(), true);
     }
+    return true;
 }
 
 void writeChannels(Backend* backend) {
@@ -1069,11 +1064,12 @@ void* create(MeshHost* host) {
         tt::deleteObject(backend);
         return nullptr;
     }
-    loadOrCreateNodeNum(backend);
-    loadOrCreateKeyPair(backend);
-    loadPublicKeys(backend);
+    if (!loadOrCreateNodeNum(backend) || !loadOrCreateKeyPair(backend) || !loadPublicKeys(backend) || !loadChannels(backend)) {
+        mesh_tx_queue_destroy(backend->txQueue);
+        tt::deleteObject(backend);
+        return nullptr;
+    }
     loadNames(backend);
-    loadChannels(backend);
     LOG_I(TAG, "Node %s", meshtastic_node_id(backend->nodeNum).c_str());
     return backend;
 }
@@ -1187,6 +1183,8 @@ void scheduleRebroadcast(Backend* backend, const MeshtasticHeader& received, con
     memcpy(rebroadcast.frame, frame, length);
     MeshtasticHeader header = received;
     header.hopLimit--;
+    // This node keeps no routes, and other nodes drop a packet with the next hop of another node
+    header.nextHop = 0;
     header.relayNode = (uint8_t)backend->nodeNum;
     meshtastic_write_header(header, rebroadcast.frame);
     const uint32_t delayMs = getRebroadcastDelayMs(backend, snr);

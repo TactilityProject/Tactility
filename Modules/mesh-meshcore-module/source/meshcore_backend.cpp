@@ -17,6 +17,7 @@
 #include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
 #include <tactility/time.h>
@@ -27,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <sys/stat.h>
 
 constexpr auto* TAG = "meshcore";
 
@@ -446,82 +448,71 @@ bool getPath(Backend* backend, const char* name, char* path, size_t size) {
     return mesh_host_get_data_path(backend->host, name, path, size) == ERROR_NONE;
 }
 
-bool readFile(const char* path, tt::std::vector<uint8_t>& data) {
-    FILE* file = fopen(path, "rb");
-    if (file == nullptr) {
-        return false;
+/**
+ * Reads a whole file, and restores it first when its replacement was interrupted.
+ * @retval ERROR_NOT_FOUND the file doesn't exist. Any other error means that it can't be read, so it must not be replaced.
+ */
+error_t readFile(const char* path, tt::std::vector<uint8_t>& data) {
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        if (recovered != ERROR_NOT_FOUND) {
+            LOG_E(TAG, "Failed to read %s", path);
+        }
+        return recovered;
     }
-    uint8_t buffer[256];
-    size_t read;
-    while ((read = fread(buffer, 1, sizeof(buffer), file)) > 0) {
-        data.insert(data.end(), buffer, buffer + read);
+    struct stat info {};
+    if (stat(path, &info) != 0) {
+        return ERROR_RESOURCE;
     }
-    fclose(file);
-    return true;
+    data.resize(static_cast<size_t>(info.st_size));
+    size_t size = data.size();
+    const error_t error = file_read_binary(path, data.data(), &size);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to read %s", path);
+        return ERROR_RESOURCE;
+    }
+    data.resize(size);
+    return ERROR_NONE;
+}
+
+/** Keeps a file with invalid contents under another name, as it is about to be replaced */
+void setAside(const char* path) {
+    char badPath[FILE_MAX_PATH_STRING_LENGTH];
+    if (snprintf(badPath, sizeof(badPath), "%s.bad", path) >= (int)sizeof(badPath)) {
+        return;
+    }
+    LOG_E(TAG, "%s is invalid and is kept as %s", path, badPath);
+    remove(badPath);
+    rename(path, badPath);
 }
 
 bool writeFile(const char* path, const uint8_t* data, size_t length) {
-    FILE* file = fopen(path, "wb");
-    if (file == nullptr) {
-        return false;
-    }
-    const bool ok = fwrite(data, 1, length, file) == length;
-    fclose(file);
-    return ok;
+    return file_write_binary(path, data, length) == ERROR_NONE;
 }
 
 /**
- * Writes the new contents to "<path>.tmp" and checks that they are complete before they replace the file.
- * The previous file is kept until the new one is in place, because some filesystems can't rename over an existing file.
+ * identity.bin holds the public key, then the private key.
+ * @return false when the file can't be read. A new identity would replace the one that contacts know.
  */
-bool writeFileSafely(const char* path, const uint8_t* data, size_t length) {
-    char tempPath[FILE_MAX_PATH_STRING_LENGTH];
-    char backupPath[FILE_MAX_PATH_STRING_LENGTH];
-    if (snprintf(tempPath, sizeof(tempPath), "%s.tmp", path) >= (int)sizeof(tempPath) ||
-        snprintf(backupPath, sizeof(backupPath), "%s.old", path) >= (int)sizeof(backupPath)) {
-        return false;
-    }
-    FILE* file = fopen(tempPath, "wb");
-    if (file == nullptr) {
-        return false;
-    }
-    const bool written = (length == 0 || fwrite(data, 1, length, file) == length) && fflush(file) == 0;
-    const bool closed = fclose(file) == 0;
-    if (!written || !closed) {
-        remove(tempPath);
-        return false;
-    }
-    if (rename(tempPath, path) == 0) {
-        return true;
-    }
-    // The file exists and can't be replaced by a rename: move it aside, so that it can be restored
-    remove(backupPath);
-    if (rename(path, backupPath) != 0) {
-        remove(tempPath);
-        return false;
-    }
-    if (rename(tempPath, path) != 0) {
-        rename(backupPath, path);
-        remove(tempPath);
-        return false;
-    }
-    remove(backupPath);
-    return true;
-}
-
-/** identity.bin holds the public key, then the private key */
-void loadOrCreateIdentity(Backend* backend, mesh::LocalIdentity& identity) {
+bool loadOrCreateIdentity(Backend* backend, mesh::LocalIdentity& identity) {
     constexpr size_t SIZE = PUB_KEY_SIZE + PRV_KEY_SIZE;
     char path[FILE_MAX_PATH_STRING_LENGTH];
     const bool hasPath = getPath(backend, "identity.bin", path, sizeof(path));
     tt::std::vector<uint8_t> data;
-    if (hasPath && readFile(path, data) && data.size() == SIZE) {
+    const error_t error = hasPath ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
+        return false;
+    }
+    if (error == ERROR_NONE && data.size() == SIZE) {
         // The library reads the private key first
         uint8_t keys[SIZE];
         memcpy(keys, data.data() + PUB_KEY_SIZE, PRV_KEY_SIZE);
         memcpy(keys + PRV_KEY_SIZE, data.data(), PUB_KEY_SIZE);
         identity.readFrom(keys, SIZE);
-        return;
+        return true;
+    }
+    if (error == ERROR_NONE) {
+        setAside(path);
     }
     identity = mesh::LocalIdentity(&backend->random);
     uint8_t keys[SIZE];
@@ -532,13 +523,16 @@ void loadOrCreateIdentity(Backend* backend, mesh::LocalIdentity& identity) {
     if (!hasPath || !writeFile(path, file, SIZE)) {
         LOG_E(TAG, "Failed to save the identity");
     }
+    return true;
 }
 
-void loadContacts(Backend* backend) {
+/** @return false when the file can't be read, as a save would then replace the contacts in it */
+bool loadContacts(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     tt::std::vector<uint8_t> data;
-    if (!getPath(backend, "contacts.bin", path, sizeof(path)) || !readFile(path, data)) {
-        return;
+    const error_t error = getPath(backend, "contacts.bin", path, sizeof(path)) ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE) {
+        return error == ERROR_NOT_FOUND;
     }
     for (size_t offset = 0; offset + sizeof(Contact) <= data.size() && backend->contacts.size() < MAX_CONTACTS; offset += sizeof(Contact)) {
         Contact contact;
@@ -546,6 +540,7 @@ void loadContacts(Backend* backend) {
         contact.name[MESH_NAME_MAX_LENGTH] = '\0';
         backend->contacts.push_back(contact);
     }
+    return true;
 }
 
 /** The contacts stay dirty when the write failed, so the next tick tries again */
@@ -559,11 +554,13 @@ void saveContacts(Backend* backend) {
     backend->contactsDirty = !saved;
 }
 
-void loadManualPaths(Backend* backend) {
+/** @return false when the file can't be read, as a save would then replace the paths in it */
+bool loadManualPaths(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     tt::std::vector<uint8_t> data;
-    if (!getPath(backend, "paths.bin", path, sizeof(path)) || !readFile(path, data)) {
-        return;
+    const error_t error = getPath(backend, "paths.bin", path, sizeof(path)) ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE) {
+        return error == ERROR_NOT_FOUND;
     }
     for (size_t offset = 0; offset + sizeof(KnownPath) <= data.size() && backend->manualPaths.size() < MAX_CONTACTS; offset += sizeof(KnownPath)) {
         KnownPath knownPath;
@@ -572,6 +569,7 @@ void loadManualPaths(Backend* backend) {
             backend->manualPaths.push_back(knownPath);
         }
     }
+    return true;
 }
 
 /** Writes the proposed list. The list in use only changes after this succeeded. */
@@ -580,7 +578,7 @@ bool saveManualPaths(Backend* backend, const tt::std::vector<KnownPath>& paths) 
     runFileWork(backend, [backend, &paths, &saved] {
         char path[FILE_MAX_PATH_STRING_LENGTH];
         saved = getPath(backend, "paths.bin", path, sizeof(path)) &&
-            writeFileSafely(path, reinterpret_cast<const uint8_t*>(paths.data()), paths.size() * sizeof(KnownPath));
+            writeFile(path, reinterpret_cast<const uint8_t*>(paths.data()), paths.size() * sizeof(KnownPath));
     });
     return saved;
 }
@@ -590,7 +588,7 @@ void loadLastFloodAdvertTime(Backend* backend) {
     runFileWork(backend, [backend] {
         char path[FILE_MAX_PATH_STRING_LENGTH];
         tt::std::vector<uint8_t> data;
-        if (getPath(backend, "advert_time.bin", path, sizeof(path)) && readFile(path, data) && data.size() == sizeof(uint32_t)) {
+        if (getPath(backend, "advert_time.bin", path, sizeof(path)) && readFile(path, data) == ERROR_NONE && data.size() == sizeof(uint32_t)) {
             memcpy(&backend->lastFloodAdvertTime, data.data(), sizeof(uint32_t));
         }
     });
@@ -638,24 +636,23 @@ bool parseChannels(Backend* backend, const tt::std::vector<uint8_t>& data) {
     return true;
 }
 
-void loadChannels(Backend* backend) {
+/** @return false when the file can't be read, as a save would then replace the channels in it */
+bool loadChannels(Backend* backend) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    char backupPath[FILE_MAX_PATH_STRING_LENGTH];
-    // Only a node without a complete saved list starts with the Public channel, so that it can be removed
-    bool saved = false;
-    if (getPath(backend, "channels.bin", path, sizeof(path)) && snprintf(backupPath, sizeof(backupPath), "%s.old", path) < (int)sizeof(backupPath)) {
-        // The backup is the previous file when a save was interrupted while it replaced the file
-        for (const char* candidate : { static_cast<const char*>(path), static_cast<const char*>(backupPath) }) {
-            tt::std::vector<uint8_t> data;
-            if (readFile(candidate, data) && parseChannels(backend, data)) {
-                saved = true;
-                break;
-            }
+    tt::std::vector<uint8_t> data;
+    const error_t error = getPath(backend, "channels.bin", path, sizeof(path)) ? readFile(path, data) : ERROR_NOT_FOUND;
+    if (error != ERROR_NONE && error != ERROR_NOT_FOUND) {
+        return false;
+    }
+    if (error == ERROR_NONE) {
+        if (parseChannels(backend, data)) {
+            return true;
         }
+        setAside(path);
     }
-    if (!saved) {
-        addChannel(backend, 0, PUBLIC_CHANNEL_NAME, MESHCORE_PUBLIC_CHANNEL_KEY);
-    }
+    // Only a node without a saved list starts with the Public channel, so that it can be removed
+    addChannel(backend, 0, PUBLIC_CHANNEL_NAME, MESHCORE_PUBLIC_CHANNEL_KEY);
+    return true;
 }
 
 void saveChannels(Backend* backend) {
@@ -668,7 +665,7 @@ void saveChannels(Backend* backend) {
     bool saved = false;
     runFileWork(backend, [backend, &data, &saved] {
         char path[FILE_MAX_PATH_STRING_LENGTH];
-        saved = getPath(backend, "channels.bin", path, sizeof(path)) && writeFileSafely(path, data.data(), data.size());
+        saved = getPath(backend, "channels.bin", path, sizeof(path)) && writeFile(path, data.data(), data.size());
     });
     if (!saved) {
         LOG_E(TAG, "Failed to save the channels");
@@ -1275,10 +1272,11 @@ void* create(MeshHost* host) {
         tt::deleteObject(backend);
         return nullptr;
     }
-    loadOrCreateIdentity(backend, backend->node->self_id);
-    loadContacts(backend);
-    loadManualPaths(backend);
-    loadChannels(backend);
+    if (!loadOrCreateIdentity(backend, backend->node->self_id) || !loadContacts(backend) || !loadManualPaths(backend) || !loadChannels(backend)) {
+        tt::deleteObject(backend->node);
+        tt::deleteObject(backend);
+        return nullptr;
+    }
     return backend;
 }
 

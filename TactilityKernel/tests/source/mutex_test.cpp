@@ -46,8 +46,9 @@ TEST_CASE("mutex_lock in another task should block when a lock is active") {
         [](void* input) {
             Mutex* mutex_ptr = static_cast<Mutex*>(input);
             mutex_lock(mutex_ptr);
-            task_lock_counter++;
             mutex_unlock(mutex_ptr);
+            // The mutex can be destructed from here on
+            task_lock_counter++;
             vTaskDelete(nullptr);
         },
         "mutex_test",
@@ -61,7 +62,10 @@ TEST_CASE("mutex_lock in another task should block when a lock is active") {
     CHECK_EQ(task_lock_counter, 0);
 
     mutex_unlock(&mutex);
-    vTaskDelay(2); // 1 is sufficient most of the time, but not always
+    // The task has a low priority, so it can take a while on a busy computer
+    for (int i = 0; i < 2000 && task_lock_counter == 0; i++) {
+        vTaskDelay(1);
+    }
     CHECK_EQ(task_lock_counter, 1);
     mutex_destruct(&mutex);
 }

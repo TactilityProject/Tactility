@@ -597,9 +597,10 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     config.sta.threshold.rssi = -127;
     config.sta.pmf_cfg.capable = true;
-    strncpy(reinterpret_cast<char*>(config.sta.ssid), ssid, sizeof(config.sta.ssid) - 1);
+    // The fields have no terminator when the name has 32 bytes or the key 64
+    memcpy(config.sta.ssid, ssid, strnlen(ssid, sizeof(config.sta.ssid)));
     if (password != nullptr && password[0] != '\0') {
-        strncpy(reinterpret_cast<char*>(config.sta.password), password, sizeof(config.sta.password) - 1);
+        memcpy(config.sta.password, password, strnlen(password, sizeof(config.sta.password)));
         config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
     }
 

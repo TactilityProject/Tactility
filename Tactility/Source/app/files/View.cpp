@@ -1196,9 +1196,16 @@ void View::processPasteQueue() {
         }
 
         // Copying a folder into itself would never end, as the copy is listed while it is being made
-        if (dst.starts_with(src + "/")) {
+        if (path_is_inside(dst.c_str(), src.c_str())) {
             LOG_W(TAG, "Paste: \"%s\" is inside \"%s\"", dst.c_str(), src.c_str());
             addPasteFailure(i18n::format(tr("\"{}\" can't be pasted into itself."), { entry_name }));
+            continue;
+        }
+
+        // Overwriting removes the destination first, and the source with it
+        if (path_is_inside(src.c_str(), dst.c_str())) {
+            LOG_W(TAG, "Paste: \"%s\" contains \"%s\"", dst.c_str(), src.c_str());
+            addPasteFailure(i18n::format(tr("\"{}\" can't be replaced by an item inside it."), { entry_name }));
             continue;
         }
 

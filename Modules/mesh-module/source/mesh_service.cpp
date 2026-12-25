@@ -34,6 +34,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/file_ops.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
@@ -45,7 +46,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <functional>
@@ -400,6 +400,9 @@ struct MeshHost {
     bool contactsLoaded = false;
     /** The contacts changed and are written by the file operations task */
     bool contactsDirty = false;
+    /** The last save of the contacts failed at contactsFailedMs, and is tried again later */
+    bool contactsFailed = false;
+    uint64_t contactsFailedMs = 0;
     /** The message buffer is written by the file operations task */
     bool storeFlushPending = false;
     char activeBackend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
@@ -510,10 +513,14 @@ bool loadContacts(MeshHost* host, const char* backend) {
     if (!getBackendPath(backend, CONTACTS_FILE_NAME, path, sizeof(path), false)) {
         return false;
     }
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        // No contacts were saved yet
+        return recovered == ERROR_NOT_FOUND;
+    }
     FILE* file = fopen(path, "rb");
     if (file == nullptr) {
-        // No contacts were saved yet
-        return errno == ENOENT;
+        return false;
     }
     MeshContact contact;
     while (host->contacts.size() < MAX_CONTACTS && fread(&contact, sizeof(contact), 1, file) == 1) {
@@ -534,15 +541,13 @@ void writeContacts(MeshHost* host) {
     if (host->storageBackend[0] == '\0' || !host->contactsLoaded || !getBackendPath(host->storageBackend, CONTACTS_FILE_NAME, path, sizeof(path), true)) {
         return;
     }
-    FILE* file = fopen(path, "wb");
-    if (file == nullptr) {
+    if (file_write_binary(path, host->contacts.data(), host->contacts.size() * sizeof(MeshContact)) != ERROR_NONE) {
         LOG_E(TAG, "Failed to save the contacts");
-        return;
+        host->contactsFailed = true;
+        host->contactsFailedMs = getMillis();
+    } else {
+        host->contactsFailed = false;
     }
-    if (!host->contacts.empty() && fwrite(host->contacts.data(), sizeof(MeshContact), host->contacts.size(), file) != host->contacts.size()) {
-        LOG_E(TAG, "Failed to save the contacts");
-    }
-    fclose(file);
 }
 
 bool hostWritesQueued = false;
@@ -591,9 +596,10 @@ bool switchStorage(MeshHost* host, const MeshBackendApi* api) {
     if (strncmp(host->storageBackend, id, MESH_BACKEND_ID_MAX_LENGTH) == 0 && (api == nullptr || (host->store.isOpen() && host->contactsLoaded))) {
         return true;
     }
-    if (host->contactsDirty) {
+    if (host->contactsDirty || host->contactsFailed) {
         host->contactsDirty = false;
         writeContacts(host);
+        host->contactsFailed = false;
     }
     host->storeFlushPending = false;
     host->store.close();
@@ -1238,6 +1244,10 @@ void tick(MeshHost* host) {
     lock();
     if (host->store.shouldFlush(getMillis(), FLUSH_MAX_AGE_MS)) {
         host->storeFlushPending = true;
+    }
+    if (host->contactsFailed && getMillis() - host->contactsFailedMs >= FLUSH_MAX_AGE_MS) {
+        host->contactsFailed = false;
+        host->contactsDirty = true;
     }
     // Writes that couldn't be queued are tried again
     queueHostWrites(host);

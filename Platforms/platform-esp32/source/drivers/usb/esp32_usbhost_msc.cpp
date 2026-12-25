@@ -83,8 +83,15 @@ extern "C" Driver esp32_usbhost_msc_driver;
 static const char* const MSC_DEVICE_NAMES[] = { "usb_msc0", "usb_msc1" };
 static_assert(sizeof(MSC_DEVICE_NAMES) / sizeof(MSC_DEVICE_NAMES[0]) == MAX_MSC_DEVICES);
 
-static error_t usb_fs_mount(void* /*data*/) { return ERROR_NONE; }
-static error_t usb_fs_unmount(void* /*data*/) { return ERROR_NONE; }
+// The drive is registered with the VFS before mounting and unregistered after unmounting
+static error_t usb_fs_mount(void* data) {
+    static_cast<msc_dev_entry_t*>(data)->mounted = true;
+    return ERROR_NONE;
+}
+static error_t usb_fs_unmount(void* data) {
+    static_cast<msc_dev_entry_t*>(data)->mounted = false;
+    return ERROR_NONE;
+}
 static bool    usb_fs_is_mounted(void* data) {
     if (!data) return false;
     return static_cast<msc_dev_entry_t*>(data)->mounted;
@@ -147,7 +154,7 @@ static void free_msc_device(UsbMscContext* ctx, int slot) {
     msc_device_destroy(ctx, slot);
     if (!ctx->devs[slot]) return;
     if (ctx->devs[slot]->fs_entry) {
-        ctx->devs[slot]->mounted = false;
+        file_system_unmount(ctx->devs[slot]->fs_entry);
         file_system_remove(ctx->devs[slot]->fs_entry);
         ctx->devs[slot]->fs_entry = nullptr;
     }
@@ -267,7 +274,7 @@ static void msc_proc_task(void* arg) {
                 free_msc_device(ctx, slot);
                 continue;
             }
-            ctx->devs[slot]->mounted = true;
+            file_system_mount(ctx->devs[slot]->fs_entry);
             msc_device_create(ctx, slot);
 
         } else if (msg.id == MscMsgId::Disconnected) {
@@ -309,7 +316,7 @@ static bool api_eject(struct Device* device, const char* mount_path) {
         LOG_I(TAG, "ejecting USB drive at %s (slot %d)", mount_path, found);
         // Free outside the lock; slot is already claimed (nullptr) so msc_proc_task won't touch it.
         if (entry->fs_entry) {
-            entry->mounted = false;
+            file_system_unmount(entry->fs_entry);
             file_system_remove(entry->fs_entry);
             entry->fs_entry = nullptr;
         }

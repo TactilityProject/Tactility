@@ -173,12 +173,7 @@ std::unique_ptr<uint8_t[]> readString(const std::string& filepath) {
 }
 
 bool writeString(const std::string& filepath, const std::string& content) {
-    FILE* file = fopen(filepath.c_str(), "w");
-    if (file == nullptr) {
-        return false;
-    }
-    const bool written = fwrite(content.data(), 1, content.size(), file) == content.size();
-    return fclose(file) == 0 && written;
+    return file_write_binary(filepath.c_str(), content.data(), content.size()) == ERROR_NONE;
 }
 
 static bool findOrCreateDirectoryInternal(const std::string& path, mode_t mode) {

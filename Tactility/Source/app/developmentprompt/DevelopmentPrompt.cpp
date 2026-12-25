@@ -37,7 +37,13 @@ struct Context {
     DevelopmentPromptResult result = DEVELOPMENT_PROMPT_REJECT;
 };
 
-void onAcceptPressed(lv_event_t* event) {
+void onAcceptOncePressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->result = DEVELOPMENT_PROMPT_ACCEPT_ONCE;
+    app_event_emit_close(ctx->appInstanceId);
+}
+
+void onAcceptAlwaysPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     ctx->result = DEVELOPMENT_PROMPT_ACCEPT_ALWAYS;
     app_event_emit_close(ctx->appInstanceId);
@@ -105,10 +111,13 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     createButton(fingerprint_row, "...", onDetailsPressed, ctx);
 
     lv_obj_t* button_row = createRow(parent);
+    lv_obj_set_flex_flow(button_row, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(button_row, 4, LV_STATE_DEFAULT);
     lv_obj_set_flex_align(button_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(button_row, 12, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_ver(button_row, 4, LV_STATE_DEFAULT);
-    createButton(button_row, tr("Accept"), onAcceptPressed, ctx);
+    createButton(button_row, tr("Accept once"), onAcceptOncePressed, ctx);
+    createButton(button_row, tr("Always accept"), onAcceptAlwaysPressed, ctx);
     createButton(button_row, tr("Reject"), onRejectPressed, ctx);
     lvgl_grid_navigation_add(button_row);
 }

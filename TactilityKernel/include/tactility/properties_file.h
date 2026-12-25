@@ -20,6 +20,12 @@ extern "C" {
 typedef struct PropertiesFile PropertiesFile;
 
 /**
+ * True if the file exists. Use it instead of file_exists(), which doesn't find a file whose replacement was interrupted
+ * by a reset. This function restores it first.
+ */
+bool properties_file_exists(const char* path);
+
+/**
  * Open (or create) a properties file at @a path. The file is read into memory now; changes
  * made with properties_file_set() are only written back to disk by properties_file_close().
  * @param[in] path absolute or relative file path (e.g. "/data/settings.properties") - the
@@ -31,19 +37,16 @@ typedef struct PropertiesFile PropertiesFile;
 PropertiesFile* properties_file_open(const char* path);
 
 /**
- * Writes any pending properties_file_set() changes to the backing file (atomically - via a
- * temporary file in the same directory, renamed over the real path - so a write failure leaves
- * the previous on-disk content untouched rather than a truncated/partial file), then releases
- * the instance either way.
- * @retval ERROR_NONE the backing file was fully updated
+ * Writes the changes to the backing file with file_write_binary(), so a failure keeps the previous contents. Without
+ * changes, nothing is written. The instance is released either way.
+ * @retval ERROR_NONE the backing file was fully updated, or nothing changed
  * @retval ERROR_RESOURCE writing failed (full filesystem, I/O error, ...) - the previous
  * on-disk content, if any, is unchanged; the in-memory changes are lost along with the instance
  */
 error_t properties_file_close(PropertiesFile* file);
 
 /**
- * Releases the instance without writing anything. Use it after only reading, as properties_file_close() writes the
- * contents that were read back to the file, which can overwrite a change that another thread made in the meantime.
+ * Releases the instance without writing anything. Changes are lost.
  */
 void properties_file_discard(PropertiesFile* file);
 

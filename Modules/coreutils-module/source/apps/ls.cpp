@@ -109,7 +109,7 @@ static int32_t main(int argc, char* argv[]) {
     const int pathArgIndex = longFormat ? 2 : 1;
 
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!resolvePathArg("ls", argc > pathArgIndex ? argv[pathArgIndex] : "", path, sizeof(path))) {
+    if (!resolvePathArg("ls", argc > pathArgIndex ? argv[pathArgIndex] : ".", path, sizeof(path))) {
         return 1;
     }
 

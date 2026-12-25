@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <tactility/filesystem/directory.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/path.h>
+#include <tactility/MutexGuard.hpp>
+#include <tactility/OwnedMutex.hpp>
+#include <tactility/log.h>
+#include <tactility/paths.h>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -11,7 +17,73 @@
 #include <cstdio>
 #include <cstring>
 
+constexpr auto* TAG = "file";
+
 namespace {
+
+// Distinct names, so that files of the user such as "notes.txt.old" are never touched
+constexpr auto* REPLACE_NEW_SUFFIX = ".tt_new";
+constexpr auto* REPLACE_OLD_SUFFIX = ".tt_old";
+
+// Between two renames of a replacement the file is missing, which another task must not take for an interrupted one
+tt::OwnedMutex replace_mutex;
+
+bool append_suffix(const char* path, const char* suffix, char* out_path, size_t out_size) {
+    const int written = snprintf(out_path, out_size, "%s%s", path, suffix);
+    return written > 0 && static_cast<size_t>(written) < out_size;
+}
+
+error_t recover_locked(const char* path) {
+    struct stat info;
+    if (stat(path, &info) == 0) {
+        return ERROR_NONE;
+    }
+    if (errno != ENOENT) {
+        return ERROR_RESOURCE;
+    }
+    char old_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!append_suffix(path, REPLACE_OLD_SUFFIX, old_path, sizeof(old_path))) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    if (stat(old_path, &info) != 0) {
+        return errno == ENOENT ? ERROR_NOT_FOUND : ERROR_RESOURCE;
+    }
+    if (rename(old_path, path) != 0) {
+        LOG_E(TAG, "Failed to restore %s", path);
+        return ERROR_RESOURCE;
+    }
+    LOG_W(TAG, "Restored %s after an interrupted replacement", path);
+    return ERROR_NONE;
+}
+
+error_t replace_locked(const char* source, const char* path) {
+    char old_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!append_suffix(path, REPLACE_OLD_SUFFIX, old_path, sizeof(old_path))) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    // The backup can be the only copy when an earlier replacement was interrupted
+    const error_t recovered = recover_locked(path);
+    if (recovered != ERROR_NONE && recovered != ERROR_NOT_FOUND) {
+        return recovered;
+    }
+    if (rename(source, path) == 0) {
+        remove(old_path);
+        return ERROR_NONE;
+    }
+    // FAT can't rename over an existing file, so that one is moved aside
+    remove(old_path);
+    if (rename(path, old_path) != 0) {
+        LOG_E(TAG, "Failed to replace %s", path);
+        return ERROR_RESOURCE;
+    }
+    if (rename(source, path) != 0) {
+        LOG_E(TAG, "Failed to replace %s, restoring the previous file", path);
+        rename(old_path, path);
+        return ERROR_RESOURCE;
+    }
+    remove(old_path);
+    return ERROR_NONE;
+}
 
 // Compares paths like a case-insensitive file system does, where repeated separators mean one
 bool paths_match_ignoring_case(const char* left, const char* right) {
@@ -61,7 +133,7 @@ bool file_exists(const char* path) {
 error_t file_read_binary(const char* path, uint8_t* bytes, size_t* out_size) {
     FILE* file = fopen(path, "rb");
     if (file == nullptr) {
-        return ERROR_NOT_FOUND;
+        return errno == ENOENT ? ERROR_NOT_FOUND : ERROR_RESOURCE;
     }
 
     if (fseek(file, 0, SEEK_END) != 0) {
@@ -89,6 +161,86 @@ error_t file_read_binary(const char* path, uint8_t* bytes, size_t* out_size) {
 
     *out_size = read;
     return ERROR_NONE;
+}
+
+error_t file_write_binary(const char* path, const void* bytes, size_t size) {
+    char new_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!append_suffix(path, REPLACE_NEW_SUFFIX, new_path, sizeof(new_path))) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    tt::MutexGuard lock(replace_mutex);
+    FILE* file = fopen(new_path, "wb");
+    if (file == nullptr) {
+        LOG_E(TAG, "Failed to open %s", new_path);
+        return ERROR_RESOURCE;
+    }
+    const bool written = (size == 0 || fwrite(bytes, 1, size, file) == size) && fflush(file) == 0 && fsync(fileno(file)) == 0;
+    const bool closed = fclose(file) == 0;
+    if (!written || !closed) {
+        LOG_E(TAG, "Failed to write %s", new_path);
+        remove(new_path);
+        return ERROR_RESOURCE;
+    }
+    const error_t error = replace_locked(new_path, path);
+    if (error != ERROR_NONE) {
+        remove(new_path);
+    }
+    return error;
+}
+
+error_t file_replace(const char* source, const char* path) {
+    tt::MutexGuard lock(replace_mutex);
+    return replace_locked(source, path);
+}
+
+error_t file_replace_recover(const char* path) {
+    tt::MutexGuard lock(replace_mutex);
+    return recover_locked(path);
+}
+
+void file_replace_recover_directory(const char* directory) {
+    const size_t suffix_length = strlen(REPLACE_OLD_SUFFIX);
+    // A rename while the directory is read can skip entries, so it is read again after each one
+    bool restored = true;
+    while (restored) {
+        restored = false;
+        DIR* dir = opendir(directory);
+        if (dir == nullptr) {
+            return;
+        }
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        const dirent* entry;
+        while (!restored && (entry = readdir(dir)) != nullptr) {
+            const size_t length = strlen(entry->d_name);
+            if (length <= suffix_length || strcmp(entry->d_name + length - suffix_length, REPLACE_OLD_SUFFIX) != 0) {
+                continue;
+            }
+            const int written = snprintf(path, sizeof(path), "%s/%.*s", directory, static_cast<int>(length - suffix_length), entry->d_name);
+            struct stat info;
+            restored = written > 0 && static_cast<size_t>(written) < sizeof(path) && stat(path, &info) != 0;
+        }
+        closedir(dir);
+        if (restored && file_replace_recover(path) != ERROR_NONE) {
+            return;
+        }
+    }
+}
+
+error_t file_replace_remove(const char* path) {
+    char old_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!append_suffix(path, REPLACE_OLD_SUFFIX, old_path, sizeof(old_path))) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    tt::MutexGuard lock(replace_mutex);
+    const error_t recovered = recover_locked(path);
+    if (recovered != ERROR_NONE) {
+        return recovered;
+    }
+    // The backup goes first, as a reset in between must not leave only that one
+    if (remove(old_path) != 0 && errno != ENOENT) {
+        return ERROR_RESOURCE;
+    }
+    return file_remove(path);
 }
 
 error_t file_remove(const char* path) {
@@ -197,7 +349,28 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
     return ERROR_NONE;
 }
 
+bool path_is_inside(const char* path, const char* directory) {
+    char ancestor[FILE_MAX_PATH_STRING_LENGTH];
+    if (!directory_exists(directory) || !append_suffix(path, "", ancestor, sizeof(ancestor))) {
+        return false;
+    }
+    while (!is_same_file(directory, ancestor)) {
+        char* separator = strrchr(ancestor, '/');
+        if (separator == nullptr || strcmp(ancestor, "/") == 0) {
+            return false;
+        }
+        // The parent of "/name" is "/"
+        separator[separator == ancestor ? 1 : 0] = '\0';
+    }
+    return true;
+}
+
 error_t file_move(const char* source, const char* target, bool overwrite) {
+    // FAT doesn't reject this, and the directory can't be reached anymore afterwards
+    if (path_is_inside(target, source) && !is_same_file(source, target)) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
     if (!overwrite && path_exists(target)) {
         return ERROR_ALREADY_EXISTS;
     }

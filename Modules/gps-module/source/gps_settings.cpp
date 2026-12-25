@@ -7,6 +7,7 @@
 
 #include <service/paths.h>
 
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 
 #include <sys/stat.h>
@@ -44,15 +45,22 @@ static bool get_configuration_path(char* out_path, size_t out_path_size) {
     return service_paths_get_user_data_path(GPS_SETTINGS_STORAGE_ID, "config.bin", out_path, out_path_size) == ERROR_NONE;
 }
 
-void gps_settings_for_each_configuration(void* context, void (*on_configuration)(const GpsConfiguration* configuration, size_t index, void* context)) {
+/** @return false when the file can't be read, so it must not be replaced */
+static bool read_configurations(void* context, void (*on_configuration)(const GpsConfiguration* configuration, size_t index, void* context)) {
     char path[224];
     if (!get_configuration_path(path, sizeof(path))) {
-        return;
+        return false;
+    }
+
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        // No configurations saved yet
+        return recovered == ERROR_NOT_FOUND;
     }
 
     FILE* file = fopen(path, "rb");
     if (file == nullptr) {
-        return; // No configurations saved yet
+        return false;
     }
 
     GpsConfiguration configuration;
@@ -62,15 +70,21 @@ void gps_settings_for_each_configuration(void* context, void (*on_configuration)
         index++;
     }
 
+    const bool complete = ferror(file) == 0;
     fclose(file);
+    return complete;
+}
+
+void gps_settings_for_each_configuration(void* context, void (*on_configuration)(const GpsConfiguration* configuration, size_t index, void* context)) {
+    read_configurations(context, on_configuration);
 }
 
 static void collect_configuration(const GpsConfiguration* configuration, size_t, void* context) {
     static_cast<std::vector<GpsConfiguration>*>(context)->push_back(*configuration);
 }
 
-static void load_configurations(std::vector<GpsConfiguration>& out) {
-    gps_settings_for_each_configuration(&out, collect_configuration);
+static bool load_configurations(std::vector<GpsConfiguration>& out) {
+    return read_configurations(&out, collect_configuration);
 }
 
 static error_t write_configurations(const std::vector<GpsConfiguration>& configurations) {
@@ -86,22 +100,8 @@ static error_t write_configurations(const std::vector<GpsConfiguration>& configu
 
     ensure_directory_exists(directory);
 
-    FILE* file = fopen(path, "wb");
-    if (file == nullptr) {
-        LOG_E(TAG, "Failed to open %s for writing", path);
-        return ERROR_RESOURCE;
-    }
-
-    bool ok = true;
-    for (auto& configuration : configurations) {
-        if (fwrite(&configuration, sizeof(configuration), 1, file) != 1) {
-            ok = false;
-            break;
-        }
-    }
-
-    fclose(file);
-    if (!ok) {
+    if (file_write_binary(path, configurations.data(), configurations.size() * sizeof(GpsConfiguration)) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to write %s", path);
         return ERROR_RESOURCE;
     }
 
@@ -114,7 +114,9 @@ static error_t write_configurations(const std::vector<GpsConfiguration>& configu
 
 error_t gps_settings_add_configuration(const GpsConfiguration* configuration) {
     std::vector<GpsConfiguration> configurations;
-    load_configurations(configurations);
+    if (!load_configurations(configurations)) {
+        return ERROR_RESOURCE;
+    }
     for (const auto& existing : configurations) {
         if (strcmp(existing.uart_name, configuration->uart_name) == 0) {
             return ERROR_ALREADY_EXISTS;
@@ -132,7 +134,9 @@ error_t gps_settings_add_configuration(const GpsConfiguration* configuration) {
 
 error_t gps_settings_remove_configuration_at(size_t index) {
     std::vector<GpsConfiguration> configurations;
-    load_configurations(configurations);
+    if (!load_configurations(configurations)) {
+        return ERROR_RESOURCE;
+    }
 
     if (index >= configurations.size()) {
         return ERROR_NOT_FOUND;

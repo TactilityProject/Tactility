@@ -18,7 +18,7 @@
  * reads its cwd, never sets it.
  */
 
-/** Resolves an argument, reporting the failure to the terminal. Returns false if it didn't fit. */
+/** Resolves an argument, reporting the failure to the terminal. Returns false if it is empty or didn't fit. */
 bool resolvePathArg(const char* command, const char* path, char* out, size_t outSize);
 
 /** True if a resolved path refers to the synthetic root, which lists mount points rather than files. */
@@ -50,8 +50,9 @@ const char* color(const char* sequence);
 /**
  * Builds the destination for cp/mv. When the target is an existing directory the source's basename
  * is appended, so `cp file dir/` behaves as expected rather than overwriting the directory entry.
+ * Reports a failure to the terminal and returns false then.
  */
-bool buildTarget(const char* sourcePath, const char* targetArg, char* out, size_t outSize);
+bool buildTarget(const char* command, const char* sourcePath, const char* targetArg, char* out, size_t outSize);
 
 /** Parses an optional `-n <count>` prefix, returning the index of the first non-option argument. */
 int parseLineCount(int argc, char** argv, int* outCount);

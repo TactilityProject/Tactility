@@ -6,6 +6,7 @@
 #include <service/paths.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
 #include <tactility/properties_file.h>
@@ -46,11 +47,6 @@ static Mutex* settings_mutex() {
         return &instance;
     }();
     return mutex;
-}
-
-static bool is_file(const char* path) {
-    struct stat path_stat {};
-    return stat(path, &path_stat) == 0 && S_ISREG(path_stat.st_mode);
 }
 
 error_t wifi_ensure_directory_exists(const char* path) {
@@ -173,7 +169,7 @@ static error_t load_unlocked(const char* ssid, WifiApSettings* settings) {
     if (error != ERROR_NONE) {
         return error;
     }
-    if (!is_file(path)) {
+    if (!properties_file_exists(path)) {
         return ERROR_NOT_FOUND;
     }
 
@@ -265,10 +261,10 @@ static error_t remove_unlocked(const char* ssid) {
     if (error != ERROR_NONE) {
         return error;
     }
-    if (!is_file(path)) {
+    if (!properties_file_exists(path)) {
         return ERROR_NOT_FOUND;
     }
-    return remove(path) == 0 ? ERROR_NONE : ERROR_RESOURCE;
+    return file_replace_remove(path);
 }
 
 struct SsidEntry {
@@ -284,6 +280,7 @@ void wifi_settings_for_each(void* context, bool (*on_ssid)(const char* ssid, voi
             return;
         }
 
+        file_replace_recover_directory(directory);
         DIR* dir = opendir(directory);
         if (dir == nullptr) {
             return; // No settings saved yet
@@ -299,7 +296,7 @@ void wifi_settings_for_each(void* context, bool (*on_ssid)(const char* ssid, voi
 
             char path[FILE_MAX_PATH_STRING_LENGTH];
             int written = snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name);
-            if (written < 0 || static_cast<size_t>(written) >= sizeof(path) || !is_file(path)) {
+            if (written < 0 || static_cast<size_t>(written) >= sizeof(path) || !properties_file_exists(path)) {
                 continue;
             }
 
@@ -334,7 +331,7 @@ bool wifi_settings_contains(const char* ssid) {
             return;
         }
         mutex_lock(settings_mutex());
-        result = is_file(path);
+        result = properties_file_exists(path);
         mutex_unlock(settings_mutex());
     });
     return result;
@@ -421,7 +418,7 @@ bool wifi_settings_get_enable(void) {
 
     wifi_run_on_file_task([] {
         char path[FILE_MAX_PATH_STRING_LENGTH];
-        if (service_paths_get_user_data_path(WIFI_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE || !is_file(path)) {
+        if (service_paths_get_user_data_path(WIFI_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE || !properties_file_exists(path)) {
             return;
         }
 
