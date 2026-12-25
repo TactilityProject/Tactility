@@ -21,11 +21,58 @@ bool file_exists(const char* path);
  * @param[out] bytes buffer to fill
  * @param[in,out] out_size in: @a bytes's capacity. out: the number of bytes read
  * @retval ERROR_NONE on success
- * @retval ERROR_NOT_FOUND the file doesn't exist / couldn't be opened
+ * @retval ERROR_NOT_FOUND the file doesn't exist
  * @retval ERROR_BUFFER_OVERFLOW the file is larger than @a out_size's incoming capacity
- * @retval ERROR_RESOURCE the file could not be read completely
+ * @retval ERROR_RESOURCE the file exists, but could not be opened or read completely
  */
 error_t file_read_binary(const char* path, uint8_t* bytes, size_t* out_size);
+
+/**
+ * @brief Replaces the contents of a file, or creates it. A failure keeps the previous contents.
+ * Some file systems can't replace a file in one step. After a reset during the replacement, @a path can be missing until
+ * file_replace_recover() restores it, so call that before reading a file that this function writes.
+ * @param[in] path the file to write. Its directory must exist.
+ * @param[in] bytes the new contents. Can be NULL when @a size is 0.
+ * @param[in] size the number of bytes to write
+ * @retval ERROR_NONE on success
+ * @retval ERROR_BUFFER_OVERFLOW the path is too long
+ * @retval ERROR_RESOURCE an I/O error occurred
+ */
+error_t file_write_binary(const char* path, const void* bytes, size_t size);
+
+/**
+ * @brief Moves a completely written file over another one, with the guarantees of file_write_binary().
+ * @param[in] source the file with the new contents, in the same directory as @a path. It is kept on failure.
+ * @param[in] path the file to replace or create
+ * @retval ERROR_NONE on success
+ * @retval ERROR_BUFFER_OVERFLOW the path is too long
+ * @retval ERROR_RESOURCE an I/O error occurred
+ */
+error_t file_replace(const char* source, const char* path);
+
+/**
+ * @brief Restores the previous contents of a file, if a reset interrupted its replacement.
+ * @retval ERROR_NONE the file exists
+ * @retval ERROR_NOT_FOUND the file doesn't exist, and there is nothing to restore
+ * @retval ERROR_BUFFER_OVERFLOW the path is too long
+ * @retval ERROR_RESOURCE an I/O error occurred, so it's unknown whether the file exists or it can't be restored
+ */
+error_t file_replace_recover(const char* path);
+
+/**
+ * @brief Calls file_replace_recover() for every file in a directory whose replacement was interrupted.
+ * Use it before listing a directory with files that file_write_binary() or file_replace() wrote.
+ */
+void file_replace_recover_directory(const char* directory);
+
+/**
+ * @brief Deletes a file that file_write_binary() or file_replace() wrote, so that file_replace_recover() can't restore it.
+ * @retval ERROR_NONE on success
+ * @retval ERROR_NOT_FOUND @a path doesn't exist
+ * @retval ERROR_BUFFER_OVERFLOW the path is too long
+ * @retval ERROR_RESOURCE an I/O error occurred
+ */
+error_t file_replace_remove(const char* path);
 
 /**
  * @brief Deletes a file.

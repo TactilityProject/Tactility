@@ -183,7 +183,7 @@ error_t mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t p
         return ERROR_RESOURCE;
     }
     tt::MutexGuard fileLock(fileMutex);
-    if (!file_exists(path)) {
+    if (!properties_file_exists(path)) {
         return ERROR_NONE;
     }
     PropertiesFile* file = properties_file_open(path);

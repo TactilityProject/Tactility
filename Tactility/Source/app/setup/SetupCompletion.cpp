@@ -57,7 +57,7 @@ static bool loadCompletedVersions(int (&completed)[::std::size(STEP_VERSIONS)], 
         LOG_E(TAG, "Setup path not found");
         return false;
     }
-    if (!file_exists(path.c_str())) {
+    if (file_replace_recover(path.c_str()) != ERROR_NONE) {
         return false;
     }
     const auto content = file::readString(path);

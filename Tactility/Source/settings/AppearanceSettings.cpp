@@ -1,4 +1,4 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/settings/AppearanceSettings.h>
 
 #include <Tactility/file/File.h>
@@ -98,7 +98,7 @@ static std::string getSettingsFilePath() {
 
 bool load(AppearanceSettings& settings) {
     const auto settings_path = getSettingsFilePath();
-    if (settings_path.empty() || !file_exists(settings_path.c_str())) {
+    if (settings_path.empty() || !properties_file_exists(settings_path.c_str())) {
         return false;
     }
 
@@ -171,7 +171,7 @@ AppearanceSettings loadOrGetDefault() {
 
 bool loadOrGetDefaultIfMissing(AppearanceSettings& settings) {
     const auto settings_path = getSettingsFilePath();
-    if (!settings_path.empty() && file_exists(settings_path.c_str())) {
+    if (!settings_path.empty() && properties_file_exists(settings_path.c_str())) {
         return load(settings);
     }
     settings = AppearanceSettings();

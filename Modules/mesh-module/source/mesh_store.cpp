@@ -405,9 +405,10 @@ uint64_t MeshStore::hashPeerAddress(const MeshAddress* peer) {
 void MeshStore::applyRecord(uint8_t type, const uint8_t* payload, size_t length, uint32_t segment, uint32_t offset) {
     if (type == RECORD_TYPE_MESSAGE) {
         MeshMessage message;
-        if (deserializeMessage(payload, length, &message)) {
+        // A write that failed halfway is repeated in the next segment, so a message can be stored twice
+        if (deserializeMessage(payload, length, &message) && message.seq >= nextSeq) {
             index.push_back(makeIndexEntry(message, segment, offset));
-            nextSeq = std::max(nextSeq, message.seq + 1);
+            nextSeq = message.seq + 1;
         }
     } else if (type == RECORD_TYPE_DELETE_CONVERSATION) {
         Reader reader(payload, length);
@@ -592,7 +593,7 @@ error_t MeshStore::readEntry(const IndexEntry& entry, MeshMessage* message) cons
         memcpy(payload, record + RECORD_HEADER_SIZE, length);
     }
 
-    if (!deserializeMessage(payload, length, message)) {
+    if (!deserializeMessage(payload, length, message) || message->seq != entry.seq) {
         return ERROR_RESOURCE;
     }
     message->delivery = entry.delivery;
@@ -698,17 +699,20 @@ error_t MeshStore::flush() {
         return ERROR_RESOURCE;
     }
     // A missing segment is recreated empty, so the pending offsets start at the real end of the file
-    if (fseek(file, 0, SEEK_END) == 0) {
-        const long end = ftell(file);
-        if (end >= 0) {
-            currentSegmentSize = (uint32_t)end;
-        }
+    const long end = (fseek(file, 0, SEEK_END) == 0) ? ftell(file) : -1;
+    if (end >= 0) {
+        currentSegmentSize = (uint32_t)end;
     }
     const size_t written = fwrite(buffer, 1, bufferUsed, file);
-    fclose(file);
-    if (written != bufferUsed) {
+    // Buffered data reaches the file at the flush or the close, so these can fail too
+    const bool flushed = fflush(file) == 0;
+    const bool closed = fclose(file) == 0;
+    if (written != bufferUsed || !flushed || !closed) {
         LOG_E(TAG, "Failed to write segment %u", (unsigned)segment);
-        // The segment may end with a partial record now, so the retry goes to a new one
+        // The retry goes to a new segment, as this one ends with a partial record when it can't be truncated
+        if (end < 0 || truncate(getSegmentPath(segment).c_str(), end) != 0) {
+            LOG_W(TAG, "Failed to truncate segment %u", (unsigned)segment);
+        }
         currentSegmentSize = (uint32_t)limits.segmentSize;
         return ERROR_RESOURCE;
     }

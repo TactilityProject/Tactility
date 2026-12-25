@@ -1,4 +1,4 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/Mutex.h>
 #include <Tactility/file/File.h>
 #include <Tactility/file/PropertiesFile.h>
@@ -38,7 +38,7 @@ static CachedSettings& cache() {
 
 static bool hasSystemSettingsFile() {
     auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
-    return file_exists(file_path.c_str());
+    return properties_file_exists(file_path.c_str());
 }
 
 static bool loadSystemSettingsFromFile(SystemSettings& properties) {

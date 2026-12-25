@@ -1198,12 +1198,11 @@ TEST_CASE("sync reports failures and keeps the connection usable") {
     CHECK_EQ(readHostFile(syncPath("after-failures.txt")), "still works");
 }
 
-TEST_CASE("sync removes a partially pushed file when the client disconnects") {
+TEST_CASE("sync keeps the existing file when the client disconnects during a push") {
     ensureFixture();
     const std::string path = syncPath("partial.bin");
     {
         auto client = openSync();
-        // The file exists before the interrupted push, so its removal is observable
         std::string payload;
         REQUIRE_EQ(push(*client, path, makeContent(500), payload), DEVELOPMENT_FRAME_OK);
         client->sendFrame(DEVELOPMENT_FRAME_SYNC_PUSH, path);
@@ -1212,7 +1211,8 @@ TEST_CASE("sync removes a partially pushed file when the client disconnects") {
     }
     // The next session starts once the interrupted one ended
     auto client = openSync();
-    CHECK_FALSE(std::filesystem::exists(path));
+    CHECK_EQ(readHostFile(path), makeContent(500));
+    CHECK_FALSE(std::filesystem::exists(path + ".tt_push"));
 }
 
 TEST_CASE("sync rejects an unexpected frame by closing the connection") {

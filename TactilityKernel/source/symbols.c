@@ -234,6 +234,11 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // filesystem/file.h
     DEFINE_MODULE_SYMBOL(file_exists),
     DEFINE_MODULE_SYMBOL(file_read_binary),
+    DEFINE_MODULE_SYMBOL(file_write_binary),
+    DEFINE_MODULE_SYMBOL(file_replace),
+    DEFINE_MODULE_SYMBOL(file_replace_recover),
+    DEFINE_MODULE_SYMBOL(file_replace_recover_directory),
+    DEFINE_MODULE_SYMBOL(file_replace_remove),
     DEFINE_MODULE_SYMBOL(file_remove),
     DEFINE_MODULE_SYMBOL(file_copy),
     DEFINE_MODULE_SYMBOL(file_move),
@@ -905,6 +910,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(preferences_put_string),
     DEFINE_MODULE_SYMBOL(preferences_remove),
     // properties_file
+    DEFINE_MODULE_SYMBOL(properties_file_exists),
     DEFINE_MODULE_SYMBOL(properties_file_open),
     DEFINE_MODULE_SYMBOL(properties_file_close),
     DEFINE_MODULE_SYMBOL(properties_file_discard),
