@@ -5,6 +5,8 @@
 #include <app/manager.h>
 #include <app/start.h>
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 
@@ -84,11 +86,11 @@ bool handleRun(DevelopmentRequestContext& context, const DevelopmentFrame& frame
         return development_requests_send_fail(context, "not found");
     }
 
-    // Restarts the app when it's already in the foreground. It might close between both calls.
+    // Restarts the app when it's already in the foreground
     AppId topmostId;
     AppInstanceId instanceId;
-    if (app_manager_get_topmost_app_id(topmostId, sizeof(topmostId)) == ERROR_NONE &&
-        app_manager_get_topmost_instance_id(&instanceId) == ERROR_NONE &&
+    if (window_manager_get_topmost_app(&instanceId) == ERROR_NONE &&
+        app_manager_get_app_id(instanceId, topmostId, sizeof(topmostId)) == ERROR_NONE &&
         strcmp(topmostId, id) == 0) {
         app_manager_stop(instanceId);
     }

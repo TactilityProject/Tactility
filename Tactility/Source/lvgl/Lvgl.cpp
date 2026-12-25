@@ -23,7 +23,6 @@
 #endif
 
 #include <app/event.h>
-#include <app/manager.h>
 
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/ui_assets.h>
@@ -59,13 +58,11 @@ namespace service {
 namespace lvgl {
 
 static void stopAppFromToolbar(lv_event_t*) {
-    // Default nav action for any toolbar that doesn't override it itself. Prefer the topmost
-    // new-model app if one is showing; fall back to the old system otherwise (this is what
-    // every not-yet-converted app's toolbar still relies on).
+    // Default nav action for any toolbar that doesn't override it itself.
     AppInstanceId topmost = 0;
-    check(app_manager_get_topmost_instance_id(&topmost) == ERROR_NONE);
-
-    app_event_emit_close(topmost);
+    if (window_manager_get_topmost_app(&topmost) == ERROR_NONE) {
+        app_event_emit_close(topmost);
+    }
 }
 
 // The on-screen keyboard widget itself, constructed when the root layout is created

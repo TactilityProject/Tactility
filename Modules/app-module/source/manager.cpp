@@ -426,25 +426,6 @@ AppInstanceState app_manager_get_state(AppInstanceId app_instance_id) {
     return state;
 }
 
-error_t app_manager_get_topmost_instance_id(AppInstanceId* out_app_instance_id) {
-    auto& ledger = app_ledger();
-    mutex_lock(&ledger.mutex);
-    AppInstanceId topmost_id = 0;
-    for (auto& [instance_id, record] : ledger.instances) {
-        // Ids increase monotonically, so the highest Active id is the most recent.
-        if (record.state == APP_INSTANCE_STATE_ACTIVE && instance_id > topmost_id) {
-            topmost_id = instance_id;
-        }
-    }
-    mutex_unlock(&ledger.mutex);
-
-    if (topmost_id == 0) {
-        return ERROR_NOT_FOUND;
-    }
-    *out_app_instance_id = topmost_id;
-    return ERROR_NONE;
-}
-
 bool app_manager_is_running(const char* app_id) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
@@ -474,37 +455,6 @@ error_t app_manager_find_running_instance(const char* app_id, AppInstanceId* out
     }
     mutex_unlock(&ledger.mutex);
     return result;
-}
-
-error_t app_manager_get_topmost_app_id(char* buffer, size_t buffer_size) {
-    if (buffer_size == 0) {
-        return ERROR_BUFFER_OVERFLOW;
-    }
-    buffer[0] = '\0';
-
-    AppInstanceId topmost_id = 0;
-    error_t result = app_manager_get_topmost_instance_id(&topmost_id);
-    if (result != ERROR_NONE) {
-        return result;
-    }
-
-    // Copied out while still holding the lock, not just the pointer/length: the instance (and its
-    // manifestId string) can be erased by a concurrent app_manager_stop() the moment this unlocks.
-    auto& ledger = app_ledger();
-    mutex_lock(&ledger.mutex);
-    auto iterator = ledger.instances.find(topmost_id);
-    if (iterator == ledger.instances.end() || iterator->second.manifestId.empty()) {
-        mutex_unlock(&ledger.mutex);
-        return ERROR_NOT_FOUND;
-    }
-    const std::string& manifest_id = iterator->second.manifestId;
-    if (manifest_id.size() >= buffer_size) {
-        mutex_unlock(&ledger.mutex);
-        return ERROR_BUFFER_OVERFLOW;
-    }
-    memcpy(buffer, manifest_id.c_str(), manifest_id.size() + 1);
-    mutex_unlock(&ledger.mutex);
-    return ERROR_NONE;
 }
 
 } // extern "C"

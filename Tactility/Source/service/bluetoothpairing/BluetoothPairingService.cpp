@@ -1,9 +1,9 @@
 #include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/i18n/Localisation.h>
 
-#include <app/manager.h>
 #include <bluetooth/bluetooth_service.h>
 #include <localisation/tr.h>
+#include <lvgl_window_manager/window_manager.h>
 #include <service/manifest.h>
 
 #include <tactility/Memory.hpp>
@@ -94,7 +94,7 @@ static std::string getPeerName(const BtAddr addr) {
 }
 
 static bool getTopmostApp(AppInstanceId* outId) {
-    return app_manager_get_topmost_instance_id(outId) == ERROR_NONE;
+    return window_manager_get_topmost_app(outId) == ERROR_NONE;
 }
 
 /** Runs on the task of the dialog. An answer to a prompt that was closed or replaced is dropped. */

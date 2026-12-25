@@ -250,6 +250,31 @@ TEST_CASE("window removal waits past the dialog drain timeout") {
     CHECK_EQ(fixture.callback.observedMarker.load(std::memory_order_acquire), fixture.callback.marker);
 }
 
+TEST_CASE("the topmost app is the app of the topmost window") {
+    Fixture fixture;
+    REQUIRE(fixture.start());
+    AppInstanceId app = 0;
+    CHECK_EQ(window_manager_get_topmost_app(&app), ERROR_NOT_FOUND);
+
+    const WindowId first = fixture.create_window(202);
+    REQUIRE_NE(first, 0);
+    REQUIRE_EQ(window_manager_get_topmost_app(&app), ERROR_NONE);
+    CHECK_EQ(app, 202);
+
+    // The order of the windows counts, not the order in which the apps started
+    const WindowId second = fixture.create_window(201);
+    REQUIRE_NE(second, 0);
+    REQUIRE_EQ(window_manager_get_topmost_app(&app), ERROR_NONE);
+    CHECK_EQ(app, 201);
+
+    window_manager_remove(second);
+    REQUIRE_EQ(window_manager_get_topmost_app(&app), ERROR_NONE);
+    CHECK_EQ(app, 202);
+
+    window_manager_remove(first);
+    CHECK_EQ(window_manager_get_topmost_app(&app), ERROR_NOT_FOUND);
+}
+
 TEST_CASE("removing a buried window drains its app dialog callback") {
     Fixture fixture;
     REQUIRE(fixture.start());

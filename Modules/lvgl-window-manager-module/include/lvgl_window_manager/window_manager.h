@@ -134,6 +134,15 @@ WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWi
  */
 void window_manager_remove(WindowId id);
 
+/**
+ * Finds the app of the topmost window. Apps without a window, such as shell commands, are never the topmost app.
+ * Use app_manager_get_app_id() (app/manager.h) to get its manifest id.
+ * @param[out] out_app_instance_id untouched on failure
+ * @retval ERROR_NOT_FOUND there is no window
+ * @retval ERROR_NONE on success
+ */
+error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id);
+
 /** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried or doesn't exist. */
 enum WindowState window_manager_get_state(WindowId id);
 

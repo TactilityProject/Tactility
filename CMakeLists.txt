@@ -303,6 +303,8 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Libraries/lvgl) # Added as idf component for ESP and as library for other targets
     # PUBLIC: lvgl.h includes the SDL driver headers when LV_USE_PRIVATE_API is set
     target_link_libraries(lvgl PUBLIC SDL2-static)
+    # lvgl calls the memory functions of lvgl-module, so the linker must scan lvgl-module again after lvgl
+    target_link_libraries(lvgl INTERFACE $<LINK_ONLY:lvgl-module>)
 
     # Tests
     add_subdirectory(Tests)
