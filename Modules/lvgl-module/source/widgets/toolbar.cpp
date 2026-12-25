@@ -113,6 +113,18 @@ extern "C" const lv_obj_class_t lvgl_toolbar_class = {
     .theme_inheritable = false
 };
 
+static lv_event_cb_t nav_action_callback = nullptr;
+
+void lvgl_toolbar_configure(const ToolbarConfig* config) {
+    nav_action_callback = config->nav_action_callback;
+}
+
+static void default_nav_action(lv_event_t* event) {
+    if (nav_action_callback != nullptr) {
+        nav_action_callback(event);
+    }
+}
+
 static void toolbar_constructor(const lv_obj_class_t* class_p, lv_obj_t* obj) {
     LV_UNUSED(class_p);
     lv_obj_set_scrollable(obj, false);
@@ -126,7 +138,7 @@ static lv_obj_t* create_action_button(lv_obj_t* parent, uint8_t size) {
     return button;
 }
 
-lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title) {
+lv_obj_t* lvgl_toolbar_create_base(lv_obj_t* parent, const char* title) {
     const uint8_t size = lvgl_theme_get_size();
     lv_obj_t* obj = lv_obj_class_create_obj(&lvgl_toolbar_class, parent);
     lv_obj_class_init_obj(obj);
@@ -174,6 +186,12 @@ lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title) {
         lv_gridnav_set_focused(obj, toolbar->close_button, LV_ANIM_OFF);
     }
 
+    return obj;
+}
+
+lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title) {
+    lv_obj_t* obj = lvgl_toolbar_create_base(parent, title);
+    lvgl_toolbar_set_nav_action(obj, LV_SYMBOL_CLOSE, &default_nav_action, nullptr);
     return obj;
 }
 

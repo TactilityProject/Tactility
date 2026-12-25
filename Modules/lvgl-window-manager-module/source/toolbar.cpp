@@ -12,7 +12,7 @@ static void on_close_pressed(lv_event_t* event) {
 }
 
 extern "C" lv_obj_t* window_manager_toolbar_create(lv_obj_t* parent, AppInstanceId app_instance_id, const char* title) {
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, title);
+    lv_obj_t* toolbar = lvgl_toolbar_create_base(parent, title);
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, on_close_pressed, reinterpret_cast<void*>(static_cast<uintptr_t>(app_instance_id)));
     return toolbar;
 }

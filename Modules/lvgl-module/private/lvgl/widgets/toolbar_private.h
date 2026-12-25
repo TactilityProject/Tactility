@@ -8,10 +8,10 @@ extern "C" {
 #endif
 
 /**
- * Creates a toolbar for lvgl-window-manager-module.
+ * Creates a toolbar without a navigation action.
  * Its close button does nothing until lvgl_toolbar_set_nav_action() is called.
  */
-lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title);
+lv_obj_t* lvgl_toolbar_create_base(lv_obj_t* parent, const char* title);
 
 #ifdef __cplusplus
 }

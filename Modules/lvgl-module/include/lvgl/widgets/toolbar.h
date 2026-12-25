@@ -9,8 +9,30 @@ extern "C" {
 
 #define TOOLBAR_ACTION_LIMIT 5
 
+/** Configuration for toolbar-wide defaults */
+typedef struct {
+    /** Callback invoked when the navigation (top-left) button of a toolbar from lvgl_toolbar_create() is pressed */
+    lv_event_cb_t nav_action_callback;
+} ToolbarConfig;
+
 /**
- * Sets the title of a toolbar, which is created with window_manager_toolbar_create() (lvgl_window_manager/window_manager.h). It takes the room that the buttons leave: when it doesn't fit in the large font of a large theme,
+ * @brief Configure toolbar-wide defaults. Must be called before any toolbar is created (e.g. during LVGL startup).
+ * @param[in] config the configuration to apply
+ */
+void lvgl_toolbar_configure(const ToolbarConfig* config);
+
+/**
+ * @brief Create a toolbar widget with the given title. Its close button closes the topmost app.
+ * @param[in] parent the parent object for the new toolbar
+ * @param[in] title the toolbar title
+ * @return the created toolbar
+ * @deprecated Use window_manager_toolbar_create() (lvgl_window_manager/window_manager.h).
+ */
+__attribute__((deprecated("Use window_manager_toolbar_create()")))
+lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title);
+
+/**
+ * Sets the toolbar title. It takes the room that the buttons leave: when it doesn't fit in the large font of a large theme,
  * it is shown in the regular font, and when it doesn't fit in that either, it is cut off with an ellipsis.
  */
 void lvgl_toolbar_set_title(lv_obj_t* obj, const char* title);

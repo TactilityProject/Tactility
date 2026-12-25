@@ -234,6 +234,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     // lvgl_spinner
     DEFINE_MODULE_SYMBOL(lvgl_spinner_create),
     // lvgl_toolbar
+    DEFINE_MODULE_SYMBOL(lvgl_toolbar_configure),
     DEFINE_MODULE_SYMBOL(lvgl_statusbar_set_menu_callback),
     DEFINE_MODULE_SYMBOL(lvgl_statusbar_set_time_format_24h),
     DEFINE_MODULE_SYMBOL(lvgl_statusbar_create),
@@ -246,6 +247,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_statusbar_set_side),
     DEFINE_MODULE_SYMBOL(lvgl_statusbar_set_side_right),
     DEFINE_MODULE_SYMBOL(lvgl_statusbar_get_action_container),
+    DEFINE_MODULE_SYMBOL(lvgl_toolbar_create),
     DEFINE_MODULE_SYMBOL(lvgl_toolbar_set_title),
     DEFINE_MODULE_SYMBOL(lvgl_toolbar_set_nav_action),
     DEFINE_MODULE_SYMBOL(lvgl_toolbar_add_image_button_action),

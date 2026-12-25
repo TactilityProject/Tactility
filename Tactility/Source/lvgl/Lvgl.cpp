@@ -22,6 +22,7 @@
 #include <Tactility/settings/TouchCalibrationSettings.h>
 #endif
 
+#include <app/event.h>
 
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/ui_assets.h>
@@ -30,6 +31,7 @@
 #include <lvgl/widgets/statusbar.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
+#include <lvgl/widgets/toolbar.h>
 
 #include <lvgl_window_manager/module.h>
 #include <lvgl_window_manager/system_bars.h>
@@ -54,6 +56,14 @@ namespace service {
 }
 
 namespace lvgl {
+
+static void stopAppFromToolbar(lv_event_t*) {
+    // The action of toolbars from lvgl_toolbar_create(), which don't know their app
+    AppInstanceId topmost = 0;
+    if (window_manager_get_topmost_app(&topmost) == ERROR_NONE) {
+        app_event_emit_close(topmost);
+    }
+}
 
 // The on-screen keyboard widget itself, constructed when the root layout is created
 static LvglSoftwareKeyboard softwareKeyboard { .object = nullptr };
@@ -141,6 +151,9 @@ static void onLvglStarted() {
     };
     system_bars_configure(&systemBarsConfig);
     check(module_ensure_started(&lvgl_window_manager_module) == ERROR_NONE);
+
+    ToolbarConfig toolbar_config = { .nav_action_callback = stopAppFromToolbar };
+    lvgl_toolbar_configure(&toolbar_config);
 
     addService(service::statusbar::manifest);
     addService(service::memorychecker::manifest);

@@ -151,7 +151,7 @@ public:
     void build(void* dialogHandle, lv_obj_t* card, lv_group_t* group) override {
         handle = dialogHandle;
 
-        lv_obj_t* toolbar = lvgl_toolbar_create(card, tr("Emoji"));
+        lv_obj_t* toolbar = lvgl_toolbar_create_base(card, tr("Emoji"));
         // The card doesn't clip its corners, as that takes much LVGL stack. A transparent toolbar keeps them round.
         lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, LV_STATE_DEFAULT);
         lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, this);
