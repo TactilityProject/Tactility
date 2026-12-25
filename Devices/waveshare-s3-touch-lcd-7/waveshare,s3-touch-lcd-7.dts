@@ -1,0 +1,132 @@
+/dts-v1/;
+
+/include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/esp32_usbhost.h>
+#include <tactility/bindings/esp32_i2c_master.h>
+#include <tactility/bindings/esp32_spi.h>
+#include <tactility/bindings/esp32_uart.h>
+#include <tactility/bindings/esp32_sdspi.h>
+#include <tactility/bindings/gpio_hog.h>
+#include <tactility/bindings/gpio_backlight.h>
+#include <bindings/ch422g.h>
+#include <bindings/gt911.h>
+#include <bindings/rgb_display.h>
+
+/ {
+	compatible = "root";
+	model = "Waveshare ESP32-S3-Touch-LCD-7";
+
+	i2c0 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_0>;
+		clock-frequency = <400000>;
+		pin-sda = <&gpio0 8 GPIO_FLAG_PULL_UP>;
+		pin-scl = <&gpio0 9 GPIO_FLAG_PULL_UP>;
+
+		ch422g {
+			compatible = "wch,ch422g";
+			reg = <0x24>;
+
+			// Only EXIO3 (LCD_RST) is hogged: the other expander outputs are owned
+			// by their drivers (EXIO1 = TP_RST via touch0's pin-reset, EXIO2 = DISP
+			// via display_backlight) or deliberately left at the ch422g driver's
+			// all-outputs-low start state (EXIO4 = SD_CS held low for the whole SD
+			// session, like the factory sample; EXIO5 low keeps the native USB port
+			// selected). Hogs keep pin ownership, so they would block those drivers.
+			lcd_rst_hog {
+				compatible = "gpio-hog";
+				pin = <&ch422g 3 GPIO_FLAG_NONE>;
+				mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
+			};
+		};
+
+		touch0 {
+			compatible = "goodix,gt911";
+			reg = <0x5D>;
+			x-max = <800>;
+			y-max = <480>;
+			// TP_RST is on the CH422G. The driver holds TP_INT (GPIO4) low while
+			// pulsing it through the expander, which straps the GT911 to 0x5D,
+			// matching the vendor demo's reset dance.
+			pin-reset = <&ch422g 1 GPIO_FLAG_ACTIVE_LOW>;
+			pin-interrupt = <&gpio0 4 GPIO_FLAG_NONE>;
+		};
+	};
+
+	spi0 {
+		compatible = "espressif,esp32-spi";
+		host = <SPI2_HOST>;
+		// SD_CS is on the CH422G (EXIO4) and held low for the whole session by the
+		// ch422g driver's start, so the sdspi driver gets no native chip select
+		// (-1 = GPIO_UNUSED), exactly like the factory sample's CONFIG_EXAMPLE_PIN_CS=-1.
+		cs-gpios = <&gpio0 -1 GPIO_FLAG_NONE>;
+		pin-mosi = <&gpio0 11 GPIO_FLAG_NONE>;
+		pin-miso = <&gpio0 13 GPIO_FLAG_NONE>;
+		pin-sclk = <&gpio0 12 GPIO_FLAG_NONE>;
+
+		sdcard@0 {
+			compatible = "espressif,esp32-sdspi";
+			frequency-khz = <20000>;
+		};
+	};
+
+	display_backlight {
+		compatible = "gpio-backlight";
+		pin = <&ch422g 2 GPIO_FLAG_NONE>;
+		enabled;
+	};
+
+	display0 {
+		compatible = "espressif,esp32-rgb-display";
+		horizontal-resolution = <800>;
+		vertical-resolution = <480>;
+		pixel-clock-hz = <16000000>;
+		hsync-pulse-width = <4>;
+		hsync-back-porch = <8>;
+		hsync-front-porch = <8>;
+		vsync-pulse-width = <4>;
+		vsync-back-porch = <8>;
+		vsync-front-porch = <8>;
+		pclk-active-neg;
+		num-fbs = <1>;
+		bounce-buffer-size-px = <4000>;
+		pin-hsync = <&gpio0 46 GPIO_FLAG_NONE>;
+		pin-vsync = <&gpio0 3 GPIO_FLAG_NONE>;
+		pin-de = <&gpio0 5 GPIO_FLAG_NONE>;
+		pin-pclk = <&gpio0 7 GPIO_FLAG_NONE>;
+		pin-data0 = <&gpio0 14 GPIO_FLAG_NONE>; // B3
+		pin-data1 = <&gpio0 38 GPIO_FLAG_NONE>; // B4
+		pin-data2 = <&gpio0 18 GPIO_FLAG_NONE>; // B5
+		pin-data3 = <&gpio0 17 GPIO_FLAG_NONE>; // B6
+		pin-data4 = <&gpio0 10 GPIO_FLAG_NONE>; // B7
+		pin-data5 = <&gpio0 39 GPIO_FLAG_NONE>; // G2
+		pin-data6 = <&gpio0 0 GPIO_FLAG_NONE>; // G3
+		pin-data7 = <&gpio0 45 GPIO_FLAG_NONE>; // G4
+		pin-data8 = <&gpio0 48 GPIO_FLAG_NONE>; // G5
+		pin-data9 = <&gpio0 47 GPIO_FLAG_NONE>; // G6
+		pin-data10 = <&gpio0 21 GPIO_FLAG_NONE>; // G7
+		pin-data11 = <&gpio0 1 GPIO_FLAG_NONE>; // R3
+		pin-data12 = <&gpio0 2 GPIO_FLAG_NONE>; // R4
+		pin-data13 = <&gpio0 42 GPIO_FLAG_NONE>; // R5
+		pin-data14 = <&gpio0 41 GPIO_FLAG_NONE>; // R6
+		pin-data15 = <&gpio0 40 GPIO_FLAG_NONE>; // R7
+		backlight = <&display_backlight>;
+	};
+
+	// The USB-to-UART bridge (Type-C port) is wired to GPIO43/44, the same pins the
+	// console uses by default; UART_NUM_0 keeps the console output intact.
+	uart0 {
+		compatible = "espressif,esp32-uart";
+		port = <UART_NUM_0>;
+		pin-tx = <&gpio0 43 GPIO_FLAG_NONE>;
+		pin-rx = <&gpio0 44 GPIO_FLAG_NONE>;
+	};
+
+	usbhost0 {
+		compatible = "espressif,esp32-usbhost";
+		status = "disabled";
+	};
+};
