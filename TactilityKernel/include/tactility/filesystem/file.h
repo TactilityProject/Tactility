@@ -93,9 +93,18 @@ error_t file_remove(const char* path);
 error_t file_copy(const char* source, const char* target, bool overwrite);
 
 /**
+ * @brief Tells whether a path is a directory itself or anything below it, at any depth.
+ * Differently cased names match on file systems that ignore case.
+ * @param[in] path the absolute path to look at, which doesn't have to exist
+ * @param[in] directory the absolute path of the directory
+ */
+bool path_is_inside(const char* path, const char* directory);
+
+/**
  * @brief Renames or moves a file. Falls back to copy-then-delete when crossing mount points.
  * @param[in] overwrite when false, fails with ERROR_ALREADY_EXISTS instead of overwriting @a target
  * @retval ERROR_NONE on success
+ * @retval ERROR_INVALID_ARGUMENT @a target is inside @a source
  * @retval ERROR_NOT_FOUND @a source doesn't exist
  * @retval ERROR_ALREADY_EXISTS @a target exists and @a overwrite is false
  * @retval ERROR_RESOURCE an I/O error occurred

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <tactility/filesystem/directory.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/path.h>
 #include <tactility/MutexGuard.hpp>
@@ -348,7 +349,28 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
     return ERROR_NONE;
 }
 
+bool path_is_inside(const char* path, const char* directory) {
+    char ancestor[FILE_MAX_PATH_STRING_LENGTH];
+    if (!directory_exists(directory) || !append_suffix(path, "", ancestor, sizeof(ancestor))) {
+        return false;
+    }
+    while (!is_same_file(directory, ancestor)) {
+        char* separator = strrchr(ancestor, '/');
+        if (separator == nullptr || strcmp(ancestor, "/") == 0) {
+            return false;
+        }
+        // The parent of "/name" is "/"
+        separator[separator == ancestor ? 1 : 0] = '\0';
+    }
+    return true;
+}
+
 error_t file_move(const char* source, const char* target, bool overwrite) {
+    // FAT doesn't reject this, and the directory can't be reached anymore afterwards
+    if (path_is_inside(target, source) && !is_same_file(source, target)) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
     if (!overwrite && path_exists(target)) {
         return ERROR_ALREADY_EXISTS;
     }

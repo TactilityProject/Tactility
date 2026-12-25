@@ -246,6 +246,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // filesystem/directory.h
     DEFINE_MODULE_SYMBOL(directory_list),
     DEFINE_MODULE_SYMBOL(directory_make),
+    DEFINE_MODULE_SYMBOL(path_is_inside),
     DEFINE_MODULE_SYMBOL(directory_remove),
     DEFINE_MODULE_SYMBOL(directory_remove_tree),
     // filesystem/path.h

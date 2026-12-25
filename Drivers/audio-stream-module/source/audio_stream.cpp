@@ -685,8 +685,9 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
 
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     Device* bound_codec = is_input ? data->input_codec : data->output_codec;
-    if (bound_codec != codec) {
-        // A codec device event re-bound this direction to another codec while we were
+    const bool enabled = is_input ? data->input_enabled : data->output_enabled;
+    if (bound_codec != codec || !enabled) {
+        // The direction was disabled, or a codec device event re-bound this direction to another codec while we were
         // opening this one (e.g. USB headphones attached mid-open). Undo the open instead
         // of committing a handle whose codec no longer matches the slot: the app's retry
         // picks up the new codec.
@@ -700,7 +701,7 @@ error_t open_stream(Device* device, const struct AudioStreamConfig* config, Audi
         put_codec(codec);
         vSemaphoreDelete(handle->drain_semaphore);
         delete handle;
-        return ERROR_RESOURCE;
+        return enabled ? ERROR_RESOURCE : ERROR_NOT_ALLOWED;
     }
     *slot = handle;
     *reservation_codec = nullptr;
@@ -947,7 +948,7 @@ error_t close_stream(AudioStreamHandle handle_base) {
 
     xSemaphoreTake(data->mutex, portMAX_DELAY);
     if (handle->closing) {
-        // Already being closed by another caller (e.g. concurrent set_enabled + app close).
+        // Already being closed by another caller
         xSemaphoreGive(data->mutex);
         return ERROR_NONE;
     }
@@ -1110,6 +1111,47 @@ error_t get_mute(Device* device, AudioCodecDirection direction, bool* muted) {
     return ERROR_NONE;
 }
 
+/**
+ * Ends the open stream of a direction and closes its codec. The handle stays valid until its owner closes it, as the
+ * owner can use it at any time.
+ */
+void end_open_stream(AudioStreamData* data, bool is_input) {
+    auto* reservation = reinterpret_cast<AudioStreamHandleImpl*>(1);
+    AudioStreamHandleImpl** slot = is_input ? &data->open_input : &data->open_output;
+
+    xSemaphoreTake(data->mutex, portMAX_DELAY);
+    AudioStreamHandleImpl* handle = *slot;
+    // An open that only reserved the slot finds out itself that the direction is disabled
+    if (handle == nullptr || handle == reservation) {
+        xSemaphoreGive(data->mutex);
+        return;
+    }
+    *slot = nullptr;
+    handle->listener_closed = true;
+    Device* codec = handle->codec;
+    handle->codec = nullptr;
+    const bool must_drain = handle->busy_count > 0;
+    if (must_drain) {
+        handle->listener_drain_semaphore = xSemaphoreCreateBinary();
+        // Keeps the handle when its owner closes it during the wait
+        handle->lifetime_refs++;
+    }
+    xSemaphoreGive(data->mutex);
+
+    if (must_drain) {
+        if (handle->listener_drain_semaphore != nullptr) {
+            xSemaphoreTake(handle->listener_drain_semaphore, portMAX_DELAY);
+        }
+        if (release_lifetime_ref(data, handle)) {
+            delete handle;
+        }
+    }
+    if (codec != nullptr) {
+        audio_codec_close(codec);
+    }
+    put_codec(codec);
+}
+
 error_t set_enabled(Device* device, AudioCodecDirection direction, bool enabled) {
     auto* data = GET_DATA(device);
     if (data == nullptr) {
@@ -1134,19 +1176,10 @@ error_t set_enabled(Device* device, AudioCodecDirection direction, bool enabled)
         notify_change(data, device, direction, AUDIO_STREAM_CHANGE_ENABLED);
         return ERROR_NOT_SUPPORTED;
     }
-
-    // Capture and clear the slot under the lock so we hand close_stream() a pointer that
-    // can't simultaneously be torn down by a racing close from the owning app (close_stream
-    // re-checks `*slot == handle` and no-ops if it's already been cleared/replaced).
-    AudioStreamHandleImpl* to_close = nullptr;
-    if (!enabled) {
-        AudioStreamHandleImpl** slot = is_input ? &data->open_input : &data->open_output;
-        to_close = *slot;
-    }
     xSemaphoreGive(data->mutex);
 
-    if (to_close != nullptr) {
-        close_stream(to_close);
+    if (!enabled) {
+        end_open_stream(data, is_input);
     }
 
     notify_change(data, device, direction, AUDIO_STREAM_CHANGE_ENABLED);

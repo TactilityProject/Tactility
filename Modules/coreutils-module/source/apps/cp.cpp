@@ -25,8 +25,7 @@ static int32_t main(int argc, char* argv[]) {
     }
 
     char target[FILE_MAX_PATH_STRING_LENGTH];
-    if (!buildTarget(source, argv[2], target, sizeof(target))) {
-        fprintf(stderr, "cp: path too long\n");
+    if (!buildTarget("cp", source, argv[2], target, sizeof(target))) {
         return 1;
     }
 
