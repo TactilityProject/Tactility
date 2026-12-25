@@ -84,10 +84,13 @@ error_t file_remove(const char* path);
 
 /**
  * @brief Copies a file, streaming rather than buffering the whole thing.
+ * An existing target keeps its contents until the copy is complete, so there must be space for both.
  * @param[in] overwrite when false, fails with ERROR_ALREADY_EXISTS instead of overwriting @a target
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND @a source doesn't exist
  * @retval ERROR_ALREADY_EXISTS @a target exists and @a overwrite is false
+ * @retval ERROR_BUFFER_OVERFLOW the target path is too long
+ * @retval ERROR_OUT_OF_MEMORY there is no memory for the copy buffer
  * @retval ERROR_RESOURCE an I/O error occurred
  */
 error_t file_copy(const char* source, const char* target, bool overwrite);

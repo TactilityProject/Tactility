@@ -39,6 +39,12 @@ struct Context {
     BtAddr addr = {};
     BtProfileId profile = BT_PROFILE_CENTRAL;
 
+    // Shown by the widgets, guarded by the LVGL lock
+    std::string title;
+    bool autoConnect = false;
+    bool connected = false;
+
+    // Only set while the window has widgets
     lv_obj_t* connectButton = nullptr;
     lv_obj_t* disconnectButton = nullptr;
 
@@ -66,7 +72,10 @@ bool isCurrentlyConnected(const Context* ctx) {
 }
 
 void updateViews(const Context* ctx) {
-    if (isCurrentlyConnected(ctx)) {
+    if (ctx->connectButton == nullptr) {
+        return;
+    }
+    if (ctx->connected) {
         lv_obj_set_hidden(ctx->disconnectButton, false);
         lv_obj_set_hidden(ctx->connectButton, true);
         lv_obj_remove_state(ctx->disconnectButton, LV_STATE_DISABLED);
@@ -78,7 +87,10 @@ void updateViews(const Context* ctx) {
 }
 
 void onBtEvent(Context* ctx) {
+    // Waits for a file operation, so not with the LVGL lock
+    const bool connected = isCurrentlyConnected(ctx);
     lvgl_lock();
+    ctx->connected = connected;
     updateViews(ctx);
     lvgl_unlock();
 }
@@ -107,20 +119,17 @@ void onPressForget(lv_event_t* event) {
 void onToggleAutoConnect(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     bool is_on = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
+    ctx->autoConnect = is_on;
     bluetooth_service_set_auto_connect(ctx->addr, is_on);
 }
 
 void createWidgets(lv_obj_t* parent, void* userData) {
     auto* ctx = static_cast<Context*>(userData);
 
-    BluetoothPairedDevice device;
-    bool deviceLoaded = bluetooth_paired_device_load(ctx->addr, &device) == ERROR_NONE;
-    std::string title = (deviceLoaded && device.name[0] != '\0') ? device.name : ctx->addrHex;
-
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    window_manager_toolbar_create(parent, ctx->appInstanceId, title.c_str());
+    window_manager_toolbar_create(parent, ctx->appInstanceId, ctx->title.c_str());
 
     auto* wrapper = lv_obj_create(parent);
     lv_obj_set_width(wrapper, LV_PCT(100));
@@ -171,13 +180,19 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     auto* auto_connect_switch = lv_switch_create(auto_connect_wrapper);
     lv_obj_add_event_cb(auto_connect_switch, onToggleAutoConnect, LV_EVENT_VALUE_CHANGED, ctx);
 
-    if (deviceLoaded && device.auto_connect) {
+    if (ctx->autoConnect) {
         lv_obj_add_state(auto_connect_switch, LV_STATE_CHECKED);
     } else {
         lv_obj_remove_state(auto_connect_switch, LV_STATE_CHECKED);
     }
 
     updateViews(ctx);
+}
+
+void destroyWidgets(void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    ctx->connectButton = nullptr;
+    ctx->disconnectButton = nullptr;
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -187,11 +202,16 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.appInstanceId = appInstanceId;
     ctx.addrHex = (argc > 0) ? argv[0] : std::string();
 
+    ctx.title = ctx.addrHex;
+
     BluetoothPairedDevice device;
     if (bluetooth_hex_to_addr(ctx.addrHex.c_str(), ctx.addr) && bluetooth_paired_device_load(ctx.addr, &device) == ERROR_NONE) {
         ctx.profile = static_cast<BtProfileId>(device.profile);
+        ctx.autoConnect = device.auto_connect;
+        if (device.name[0] != '\0') {
+            ctx.title = device.name;
+        }
     }
-
 
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
@@ -210,7 +230,9 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
+    ctx.connected = isCurrentlyConnected(&ctx);
+
+    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
 
     bool shouldClose = false;
     while (!shouldClose) {

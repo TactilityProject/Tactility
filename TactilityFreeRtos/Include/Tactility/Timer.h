@@ -91,8 +91,12 @@ public:
         assert(handle != nullptr);
     }
 
+    /**
+     * Stops the timer and waits for its callback, with the restrictions of stop()
+     */
     ~Timer() {
         assert(xPortInIsrContext() == pdFALSE);
+        stop();
     }
 
     /**

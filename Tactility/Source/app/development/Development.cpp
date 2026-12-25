@@ -299,10 +299,8 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    // Equivalent of the old model's onHide(): ensure the periodic update isn't already happening.
-    lvgl_lock();
+    // Waits for the callback, which takes the LVGL lock
     ctx.timer->stop();
-    lvgl_unlock();
 
     window_manager_remove(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

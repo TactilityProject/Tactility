@@ -51,6 +51,20 @@ TEST_CASE("TimerType::Periodic calls the callback periodically") {
     CHECK_GE(counter.load(), ticks_to_run / 2);
 }
 
+TEST_CASE("destroying a timer waits for its callback") {
+    Semaphore started(1, 0);
+    std::atomic<bool> finished{false};
+    auto* timer = new Timer(Timer::Type::Once, 1, [&started, &finished] {
+        started.release();
+        kernel::delayTicks(50);
+        finished = true;
+    });
+    CHECK_EQ(timer->start(), true);
+    REQUIRE(started.acquire(pdMS_TO_TICKS(2000)));
+    delete timer;
+    CHECK(finished.load());
+}
+
 TEST_CASE("restarting TimerType::Once timers calls the callback again") {
     std::atomic<int> counter{0};
     auto* timer = new Timer(Timer::Type::Once, 1, [&counter] { counter++; });

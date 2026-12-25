@@ -125,7 +125,7 @@ void View::createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool i
         const auto label = tt::string::format("%s %s%u%%", record.ssid, auth_info.c_str(), static_cast<unsigned>(percentage));
         auto* button = lvgl_list_add_button(list, nullptr, label.c_str());
         lv_obj_set_user_data(button, reinterpret_cast<void*>(index));
-        if (wifi_settings_contains(record.ssid)) {
+        if (state->isSaved(record.ssid)) {
             lv_obj_add_event_cb(button, showDetails, LV_EVENT_SHORT_CLICKED, this);
         } else {
             lv_obj_add_event_cb(button, connect, LV_EVENT_SHORT_CLICKED, this);

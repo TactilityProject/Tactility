@@ -4,6 +4,7 @@
 
 #include <tactility/drivers/wifi.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@ class State final {
     WifiStationState stationState = WIFI_STATION_STATE_DISCONNECTED;
     std::string connectionTarget;
     std::vector<WifiApRecord> apRecords;
+    std::set<std::string> savedSsids;
     std::string connectSsid;
 
 public:
@@ -55,6 +57,10 @@ public:
 
     /** @param[in] keepIfEmpty keeps the current records when the scan found nothing, e.g. because it was aborted by a connection */
     void updateApRecords(Device* device, bool keepIfEmpty = false);
+
+    /** Finds out which of the AP records have saved settings. This reads files, so don't call it with the LVGL lock. */
+    void updateSavedSsids();
+    bool isSaved(const std::string& ssid) const;
 
     template <std::invocable<const std::vector<WifiApRecord>&> Func>
     void withApRecords(Func&& onApRecords) const {

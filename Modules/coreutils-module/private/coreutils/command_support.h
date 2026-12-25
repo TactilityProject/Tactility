@@ -24,6 +24,9 @@ bool resolvePathArg(const char* command, const char* path, char* out, size_t out
 /** True if a resolved path refers to the synthetic root, which lists mount points rather than files. */
 bool isRoot(const char* resolved);
 
+/** True if a resolved path is the root, or a directory that is or contains the current directory or a mounted file system. */
+bool isProtectedDirectory(const char* resolved);
+
 /** Reports an error_t if it isn't ERROR_NONE. Returns the shell exit code. */
 int reportResult(const char* command, const char* subject, error_t result);
 

@@ -16,6 +16,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 
 constexpr auto* TAG = "file";
 
@@ -24,13 +26,21 @@ namespace {
 // Distinct names, so that files of the user such as "notes.txt.old" are never touched
 constexpr auto* REPLACE_NEW_SUFFIX = ".tt_new";
 constexpr auto* REPLACE_OLD_SUFFIX = ".tt_old";
+constexpr auto* COPY_SUFFIX = ".tt_copy";
 
 // Between two renames of a replacement the file is missing, which another task must not take for an interrupted one
 tt::OwnedMutex replace_mutex;
 
-bool append_suffix(const char* path, const char* suffix, char* out_path, size_t out_size) {
-    const int written = snprintf(out_path, out_size, "%s%s", path, suffix);
-    return written > 0 && static_cast<size_t>(written) < out_size;
+bool append_suffix(const char* path, const char* suffix, char* out, size_t out_size) {
+    // Not with snprintf(), which needs much of the stack of a small task
+    const size_t path_length = strlen(path);
+    const size_t suffix_length = strlen(suffix);
+    if (path_length + suffix_length >= out_size) {
+        return false;
+    }
+    memcpy(out, path, path_length);
+    memcpy(out + path_length, suffix, suffix_length + 1);
+    return true;
 }
 
 error_t recover_locked(const char* path) {
@@ -261,8 +271,25 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
         return ERROR_INVALID_ARGUMENT;
     }
 
+    // An existing file stays in place until the copy is complete. Devices and pipes are written directly.
+    struct stat target_info;
+    const bool replace = overwrite && stat(target, &target_info) == 0 && S_ISREG(target_info.st_mode);
+    // On the heap, because apps such as cp have small stacks
+    struct Buffers {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        char chunk[512];
+    };
+    const std::unique_ptr<Buffers> buffers(new (std::nothrow) Buffers);
+    if (buffers == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+    const char* copy_path = buffers->path;
+    if (!append_suffix(target, replace ? COPY_SUFFIX : "", buffers->path, sizeof(buffers->path))) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+
     // Created exclusively when not overwriting, so a target that another task creates meanwhile is never truncated
-    bool created = false;
+    bool created = replace;
     if (!overwrite) {
         FILE* probe = fopen(source, "rb");
         if (probe == nullptr) {
@@ -281,7 +308,7 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
     // A target that this call created is removed again when the copy fails
     const auto fail = [&](error_t error) {
         if (created) {
-            unlink(target);
+            unlink(copy_path);
         }
         return error;
     };
@@ -290,7 +317,6 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
     // on different mounts.
     long offset = 0;
     for (;;) {
-        char chunk[512];
         size_t read = 0;
 
         {
@@ -302,7 +328,7 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
                 fclose(source_file);
                 return fail(ERROR_RESOURCE);
             }
-            read = fread(chunk, 1, sizeof(chunk), source_file);
+            read = fread(buffers->chunk, 1, sizeof(buffers->chunk), source_file);
             // A read error ends the read like the end of the file does
             const bool failed = ferror(source_file) != 0;
             fclose(source_file);
@@ -317,11 +343,11 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
 
         {
             // "wb" for the first chunk so an overwrite truncates; "ab" to extend after that.
-            FILE* target_file = fopen(target, (offset == 0) ? "wb" : "ab");
+            FILE* target_file = fopen(copy_path, (offset == 0) ? "wb" : "ab");
             if (target_file == nullptr) {
                 return fail(ERROR_RESOURCE);
             }
-            const size_t written = fwrite(chunk, 1, read, target_file);
+            const size_t written = fwrite(buffers->chunk, 1, read, target_file);
             // Buffered output reaches the file at close, so a failure there is a failed copy
             const int close_result = fclose(target_file);
             if (written != read || close_result != 0) {
@@ -331,19 +357,26 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
 
         offset += static_cast<long>(read);
 
-        if (read < sizeof(chunk)) {
+        if (read < sizeof(buffers->chunk)) {
             break;
         }
     }
 
     // A zero-length source never entered the write branch above, so create or truncate the target explicitly.
     if (offset == 0) {
-        FILE* target_file = fopen(target, "wb");
+        FILE* target_file = fopen(copy_path, "wb");
         if (target_file == nullptr) {
             return fail(ERROR_RESOURCE);
         }
         if (fclose(target_file) != 0) {
             return fail(ERROR_RESOURCE);
+        }
+    }
+
+    if (replace) {
+        const error_t replaced = file_replace(copy_path, target);
+        if (replaced != ERROR_NONE) {
+            return fail(replaced);
         }
     }
     return ERROR_NONE;
@@ -377,6 +410,11 @@ error_t file_move(const char* source, const char* target, bool overwrite) {
 
     if (rename(source, target) == 0) {
         return ERROR_NONE;
+    }
+
+    // FAT can't rename over an existing file
+    if (errno == EEXIST && file_exists(source) && file_exists(target) && !is_same_file(source, target)) {
+        return file_replace(source, target);
     }
 
     // rename() only works within a filesystem; across mounts it fails with EXDEV and the move has

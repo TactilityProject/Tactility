@@ -172,6 +172,9 @@ void processRequests(Context* ctx) {
 }
 
 void updateView(Context* ctx, bool rebuildList) {
+    if (rebuildList) {
+        ctx->state.updateSavedSsids();
+    }
     // Same lock order as createWidgets() (called with the LVGL lock already held, per the
     // window-manager's WindowCreateWidgetsFn contract, then acquiring ctx->mutex) - acquiring
     // these in the opposite order here would deadlock against a concurrent createWidgets() call.

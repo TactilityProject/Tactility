@@ -3,6 +3,7 @@
 #include <app/dir.h>
 #include <app/io.h>
 
+#include <tactility/filesystem/file_system.h>
 #include <tactility/memory.h>
 #include <tactility/paths.h>
 
@@ -132,6 +133,24 @@ bool isRoot(const char* resolved) {
     return resolved != nullptr && strcmp(resolved, "/") == 0;
 }
 
+bool isProtectedDirectory(const char* resolved) {
+    DirectoryBuffer currentBuffer;
+    if (isRoot(resolved) || path_is_inside(currentDirectory(currentBuffer), resolved)) {
+        return true;
+    }
+    struct Search {
+        const char* directory;
+        bool found;
+    } search { resolved, false };
+    file_system_for_each_mounted(&search, [](FileSystem* fs, void* context) {
+        auto* search = static_cast<Search*>(context);
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        search->found = file_system_get_path(fs, path, sizeof(path)) == ERROR_NONE && path_is_inside(path, search->directory);
+        return !search->found;
+    });
+    return search.found;
+}
+
 bool resolvePathArg(const char* command, const char* path, char* out, size_t outSize) {
     if (path[0] == '\0') {
         printf("%s: '': empty path\n", command);
@@ -216,6 +235,7 @@ bool streamFile(const char* resolvedPath, void* context, bool (*callback)(const 
         }
     }
 
+    const bool failed = ferror(file) != 0;
     fclose(file);
-    return true;
+    return !failed;
 }
