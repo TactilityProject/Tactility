@@ -3,8 +3,11 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh-TW\n"
 
-msgid "Accept"
-msgstr "接受"
+msgid "Accept once"
+msgstr "接受一次"
+
+msgid "Always accept"
+msgstr "一律接受"
 
 msgid "Fingerprint"
 msgstr "指紋"

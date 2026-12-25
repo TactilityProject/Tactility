@@ -60,6 +60,7 @@ static const ModuleSymbol SYMBOLS[] = {
     // app/install
     DEFINE_MODULE_SYMBOL(app_get_install_path),
     DEFINE_MODULE_SYMBOL(app_install),
+    DEFINE_MODULE_SYMBOL(app_install_package),
     DEFINE_MODULE_SYMBOL(app_uninstall),
     DEFINE_MODULE_SYMBOL(app_module_for_each),
     DEFINE_MODULE_SYMBOL(app_module_for_each_failure),

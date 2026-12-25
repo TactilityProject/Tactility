@@ -1183,6 +1183,8 @@ void scheduleRebroadcast(Backend* backend, const MeshtasticHeader& received, con
     memcpy(rebroadcast.frame, frame, length);
     MeshtasticHeader header = received;
     header.hopLimit--;
+    // This node keeps no routes, and other nodes drop a packet with the next hop of another node
+    header.nextHop = 0;
     header.relayNode = (uint8_t)backend->nodeNum;
     meshtastic_write_header(header, rebroadcast.frame);
     const uint32_t delayMs = getRebroadcastDelayMs(backend, snr);

@@ -3,8 +3,11 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: ko-KR\n"
 
-msgid "Accept"
-msgstr "수락"
+msgid "Accept once"
+msgstr "한 번만 수락"
+
+msgid "Always accept"
+msgstr "항상 수락"
 
 msgid "Fingerprint"
 msgstr "지문"

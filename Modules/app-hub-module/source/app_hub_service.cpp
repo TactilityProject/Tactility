@@ -739,7 +739,7 @@ error_t executeInstall(const char* id) {
 
     error = download(app_hub_catalog_get_download_url(source.url.c_str(), file).c_str(), getCertificate(source.official), tempPath.c_str(), &state->workerEvents, state->stopBit);
     if (error == ERROR_NONE) {
-        error = app_install(tempPath.c_str());
+        error = app_install_package(tempPath.c_str(), id);
         if (error != ERROR_NONE) {
             LOG_E(TAG, "Install of %s failed: %s", id, error_to_string(error));
         }

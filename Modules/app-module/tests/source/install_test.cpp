@@ -140,3 +140,18 @@ TEST_CASE("app_install refuses a package with modules for another SDK version an
 
     CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
 }
+
+TEST_CASE("app_install_package refuses a package with another id and keeps the installed one") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/download.app";
+    const std::string installed_manifest = root.path + "/tactility/app/test.platform/manifest.properties";
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST } }));
+    CHECK_EQ(app_install_package(package_path.c_str(), "test.other"), ERROR_INVALID_ARGUMENT);
+    CHECK_FALSE(std::filesystem::exists(installed_manifest));
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/download.app"));
+
+    REQUIRE_EQ(app_install_package(package_path.c_str(), "test.platform"), ERROR_NONE);
+    CHECK_EQ(app_install_package(package_path.c_str(), "test.other"), ERROR_INVALID_ARGUMENT);
+    CHECK(std::filesystem::exists(installed_manifest));
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+}

@@ -186,6 +186,21 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     CHECK_EQ(event.length, sizeof(frame));
     CHECK_EQ(memcmp(event.data + MESHTASTIC_HEADER_SIZE, frame + MESHTASTIC_HEADER_SIZE, 8), 0);
 
+    // A packet that is routed through this node is sent on for every node, as this node doesn't know the next one
+    const uint8_t ownRelayNode = rebroadcast.relayNode;
+    header.to = 0x99887766;
+    header.id = 0x5566778B;
+    header.nextHop = ownRelayNode;
+    meshtastic_write_header(header, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, sizeof(frame), nullptr), ERROR_NONE);
+    REQUIRE(waitFor([&] {
+        return event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE && meshtastic_read_header(event.data, event.length, &rebroadcast) && rebroadcast.id == header.id;
+    }));
+    CHECK_EQ(rebroadcast.nextHop, 0);
+    CHECK_EQ(rebroadcast.relayNode, ownRelayNode);
+    header.to = MESHTASTIC_BROADCAST;
+    header.nextHop = 0;
+
     // A packet without hops left, or that was heard before, isn't sent on
     header.id = 0x55667789;
     header.hopLimit = 0;
