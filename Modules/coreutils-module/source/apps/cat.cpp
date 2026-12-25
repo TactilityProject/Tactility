@@ -17,7 +17,7 @@ namespace {
  * Line endings are left alone either way: the terminal app translates LF to CRLF itself, at the
  * point where output actually reaches its screen.
  */
-bool emitTextChunk(const char* data, size_t length, void* context) {
+bool emitChunk(const char* data, size_t length, void* context) {
     const bool isTerminal = *static_cast<const bool*>(context);
 
     char out[512];
@@ -27,7 +27,9 @@ bool emitTextChunk(const char* data, size_t length, void* context) {
         const char c = data[i];
 
         if (used >= sizeof(out)) {
-            printf("%.*s", static_cast<int>(used), reinterpret_cast<const char*>(out));
+            if (fwrite(out, 1, used, stdout) != used) {
+                return false;
+            }
             used = 0;
         }
 
@@ -36,10 +38,16 @@ bool emitTextChunk(const char* data, size_t length, void* context) {
         out[used++] = (isTerminal && !printable) ? '.' : c;
     }
 
-    if (used > 0) {
-        printf("%.*s", static_cast<int>(used), reinterpret_cast<const char*>(out));
+    return fwrite(out, 1, used, stdout) == used;
+}
+
+/** @return the exit status: 1 when a part of the output couldn't be written, e.g. to a full disk */
+int finishOutput() {
+    if (fflush(stdout) == 0 && ferror(stdout) == 0) {
+        return 0;
     }
-    return true;
+    fprintf(stderr, "cat: write error\n");
+    return 1;
 }
 
 } // namespace
@@ -54,9 +62,11 @@ static int32_t main(int argc, char* argv[]) {
         char chunk[256];
         size_t read;
         while ((read = fread(chunk, 1, sizeof(chunk), stdin)) > 0) {
-            emitTextChunk(chunk, read, &isTerminal);
+            if (!emitChunk(chunk, read, &isTerminal)) {
+                break;
+            }
         }
-        return 0;
+        return finishOutput();
     }
 
     int status = 0;
@@ -69,13 +79,13 @@ static int32_t main(int argc, char* argv[]) {
 
         // Streamed rather than read whole: a large file would otherwise have to fit in the heap
         // all at once just to be printed.
-        if (!streamFile(path, &isTerminal, emitTextChunk)) {
+        if (!streamFile(path, &isTerminal, emitChunk)) {
             fprintf(stderr, "cat: %s: cannot read\n", argv[i]);
             status = 1;
             continue;
         }
     }
-    return status;
+    return finishOutput() == 0 ? status : 1;
 }
 
 extern const ::AppManifest manifest = {

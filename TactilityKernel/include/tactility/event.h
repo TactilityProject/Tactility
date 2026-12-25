@@ -70,6 +70,12 @@ error_t event_subscribe_queue(struct EventChannel* channel, const void* source, 
 uint32_t event_subscription_get_bit(const struct EventSubscription* subscription);
 
 /**
+ * Makes a queue subscription stop using its event group, which isn't accessed anymore, not even to release its bit.
+ * For an event group whose memory is already gone. The subscription can still be polled.
+ */
+void event_subscription_detach_group(struct EventSubscription* subscription);
+
+/**
  * Takes the oldest event from a queue subscription. Call it until it returns ERROR_TIMEOUT after the bit was signalled.
  * Only one task polls a subscription.
  * @param[in] subscription a queue subscription

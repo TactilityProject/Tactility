@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <tactility/error.h>
 
+struct CodeRange;
 struct Module;
 
 #ifdef __cplusplus
@@ -64,6 +65,14 @@ struct AppLoaderApi {
      * @retval ERROR_NOT_FOUND the binary has no main() or it returned NULL
      */
     error_t (*get_module)(AppRuntime runtime, struct Module** out_module);
+
+    /**
+     * Optional. For loaders whose unload() removes the code of the app from memory: what the code registered with
+     * the system is removed before that.
+     * @param[in] runtime handle produced by load()
+     * @param[out] out_range the addresses of the code
+     */
+    void (*get_code_range)(AppRuntime runtime, struct CodeRange* out_range);
 };
 
 #ifdef __cplusplus

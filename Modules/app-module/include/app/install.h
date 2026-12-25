@@ -32,9 +32,9 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size);
  * Binaries listed as "module.N.binary" in the manifest are kernel modules instead: their main() takes
  * no arguments and returns the `struct Module*` to start, and they stay loaded until the package is uninstalled.
  * If a module fails to load, the whole install is undone.
- * If a package with the same id is already installed (via a previous app_install() call), it is
- * uninstalled first: every one of its apps stopped if running, then its old install directory
- * removed, before the new one takes its place.
+ * If a package with the same id is already installed, its apps are stopped and the new version takes its place.
+ * The previous version is deleted once the new one is registered and its modules are loaded. It is restored when
+ * that fails, or at the next boot after a reset.
  * @param[in] source_path path to a tar file containing the package (must have
  * manifest.properties at its root)
  * @retval ERROR_NONE on success

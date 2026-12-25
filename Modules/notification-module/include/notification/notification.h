@@ -36,6 +36,7 @@ enum NotificationSeverity {
 #define NOTIFICATION_SOURCE_ID_MAX_LENGTH 32
 #define NOTIFICATION_TITLE_MAX_LENGTH 47
 #define NOTIFICATION_MESSAGE_MAX_LENGTH 159
+#define NOTIFICATION_ARGUMENT_MAX_LENGTH 127
 /** The number of notifications that are kept. The oldest one is removed when a new one doesn't fit. */
 #define NOTIFICATION_HISTORY_CAPACITY 16
 
@@ -74,6 +75,10 @@ struct Notification {
     /** NULL when there is none. Call it with notification_invoke_action() and don't call it directly. */
     NotificationAction action;
     void* action_data;
+    /** The app that the action starts, empty when there is none. See notification_context_set_app_action(). */
+    char action_app_id[NOTIFICATION_SOURCE_ID_MAX_LENGTH + 1];
+    /** Empty when the app is started without an argument */
+    char action_argument[NOTIFICATION_ARGUMENT_MAX_LENGTH + 1];
     /** See notification_context_set_sticky() */
     bool sticky;
 };
@@ -97,6 +102,8 @@ struct NotificationContext {
     Bundle* data;
     NotificationAction action;
     void* action_data;
+    char action_app_id[NOTIFICATION_SOURCE_ID_MAX_LENGTH + 1];
+    char action_argument[NOTIFICATION_ARGUMENT_MAX_LENGTH + 1];
     bool sticky;
 };
 
@@ -131,13 +138,22 @@ void notification_context_set_severity(struct NotificationContext* context, enum
 Bundle* notification_context_get_data(struct NotificationContext* context);
 
 /**
+ * Starts an app when the user acts on the notification. This also works when the sender isn't running anymore.
+ * It starts a new instance, also when the app is running. Replaces the function of notification_context_set_action().
+ * @param[in] app_id the app to start, e.g. the sender itself, or NULL for none
+ * @param[in] argument passed to the app as its only argument, or NULL for none
+ * @retval ERROR_INVALID_ARGUMENT when @a app_id or @a argument is too long, in which case the context is unchanged
+ */
+error_t notification_context_set_app_action(struct NotificationContext* context, const char* app_id, const char* argument);
+
+/**
+ * Only for code of the firmware, because the function must stay valid. Other code uses notification_context_set_app_action().
  * Sets the function that runs when the user acts on the notification. A UI that lists notifications calls it
  * through notification_invoke_action(), for example when the notification is tapped.
  *
  * @warning The function runs on the caller's task, which is usually the UI task with a small call stack, so it
  * must only forward the request to a task of its own and return. See NotificationAction.
- * @warning The function must stay valid for as long as the notification can be listed. An app that is unloaded
- * must dismiss its notifications first, because the module can't tell that the function is gone.
+ * @warning The function must stay valid for as long as the notification can be listed.
  * @param[in] action the function, or NULL for none
  * @param[in] user_data passed to @a action. It must stay valid like the function does.
  */
@@ -223,7 +239,7 @@ size_t notification_get_count(void);
 error_t notification_dismiss(uint32_t id);
 
 /**
- * Runs the action of a notification, without holding any lock of the module. The notification stays in the history,
+ * Runs the action of a notification, without holding any lock of the module. An app is started on a task of the module. The notification stays in the history,
  * so the caller decides whether to dismiss it.
  * @warning The action must only forward the request to a task, see NotificationAction.
  * @retval ERROR_NOT_FOUND when the notification was dismissed or removed

@@ -9,6 +9,7 @@
 #include <app/private/fd_table.h>
 
 #include <tactility/Allocator.hpp>
+#include <tactility/code_range.h>
 #include <tactility/std/string.hpp>
 
 #include <tactility/concurrent/mutex.h>
@@ -24,23 +25,17 @@
 #include <vector>
 
 /**
- * A dedicated completion signal(1) for one app instance's task, given as the
- * literal last action app_task_main() takes before vTaskDelete().
- * Heap-allocated with its own refcount (protected by app_ledger().mutex, not atomic)
- * rather than owned by the ledger entry, since app_task_main() always erases that entry -
- * and may run its exit path entirely - before app_scheduler_stop() ever looks for it:
- * Whichever side(2) finishes with it last is the one that deletes `semaphore` and frees this struct.
+ * A dedicated completion signal(1) for one app instance, given by app_instance_finish().
+ * It exists as long as the ledger entry, and longer while an app_scheduler_stop() waits for it.
+ * The refcount is protected by app_ledger().mutex. Whoever releases the last reference deletes it.
  *
  * (1) Not the task's shared default FreeRTOS notification, which app_event.cpp's
  * AppEventSubscription also uses - an unrelated event delivered to the same task could
  * otherwise unblock a waiter early.
- * (2) The exiting task, or a concurrent app_scheduler_stop() that found the entry in time and is waiting on `semaphore`
  */
 struct AppCompletionSignal {
     SemaphoreHandle_t semaphore;
-    /** Starts at 1, owned by app_task_main() until its own exit. app_scheduler_stop() takes an
-     * additional reference for as long as it's waiting on `semaphore`, if it finds the instance
-     * still running. Reaching 0 means deletion. */
+    /** Starts at 1, owned by the ledger entry */
     int refcount = 1;
 };
 
@@ -63,7 +58,13 @@ struct AppInstanceRecord {
      * APP_EVENT_RESULT (see app_start_for_result()). */
     uint32_t parent_id = 0;
 
-    /** See AppCompletionSignal. Set once by app_scheduler_start(), never reassigned. */
+    /** The app returned or exited, and what it left behind is being removed. Blocking stream operations of its tasks return EINTR. */
+    bool ending = false;
+
+    /** The code that is unloaded when the instance ends, empty for an app that is part of the firmware */
+    struct CodeRange code {};
+
+    /** Set before the record is added to the ledger, never reassigned. */
     AppCompletionSignal* completion = nullptr;
 
     /** Constructed before insertion into AppLedger::instances, torn down on task exit. */

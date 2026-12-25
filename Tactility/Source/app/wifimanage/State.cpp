@@ -1,5 +1,7 @@
 #include <Tactility/app/wifimanage/WifiManagePrivate.h>
 
+#include <wifi/wifi_settings.h>
+
 namespace tt::app::wifimanage {
 
 constexpr size_t SCAN_RECORD_LIMIT = 16;
@@ -120,6 +122,26 @@ void State::updateApRecords(Device* device, bool keepIfEmpty) {
     mutex.lock();
     apRecords = std::move(records);
     mutex.unlock();
+}
+
+void State::updateSavedSsids() {
+    std::set<std::string> saved;
+    for (const auto& record : getApRecords()) {
+        if (!saved.contains(record.ssid) && wifi_settings_contains(record.ssid)) {
+            saved.insert(record.ssid);
+        }
+    }
+
+    mutex.lock();
+    savedSsids = std::move(saved);
+    mutex.unlock();
+}
+
+bool State::isSaved(const std::string& ssid) const {
+    mutex.lock();
+    bool result = savedSsids.contains(ssid);
+    mutex.unlock();
+    return result;
 }
 
 void State::setConnectSsid(const std::string& ssid) {

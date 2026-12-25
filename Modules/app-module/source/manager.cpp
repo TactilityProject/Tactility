@@ -321,6 +321,11 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
     }
     mutex_unlock(&ledger.mutex);
 
+    AppCompletionSignal* completion = app_completion_create();
+    if (completion == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+
     mutex_lock(&ledger.mutex);
     AppInstanceId target_id = ledger.next_instance_id++;
     AppInstanceRecord record {
@@ -330,6 +335,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         .task = nullptr,
     };
     record.parent_id = parent_instance_id;
+    record.completion = completion;
 
     // Inherit the parent's environment and working directory
     if (parent_instance_id != 0) {
@@ -365,10 +371,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
             for (size_t j = 0; j < i; j++) {
                 app_stream_unsubscribe(bindings[j].stream);
             }
-            mutex_lock(&ledger.mutex);
-            app_fd_table_teardown(&ledger.instances[target_id].fd_table);
-            ledger.instances.erase(target_id);
-            mutex_unlock(&ledger.mutex);
+            app_instance_finish(target_id);
             return bind_result;
         }
     }
@@ -378,10 +381,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         for (size_t j = 0; j < binding_count; j++) {
             app_stream_unsubscribe(bindings[j].stream);
         }
-        mutex_lock(&ledger.mutex);
-        app_fd_table_teardown(&ledger.instances[target_id].fd_table);
-        ledger.instances.erase(target_id);
-        mutex_unlock(&ledger.mutex);
+        app_instance_finish(target_id);
         LOG_I(TAG, "[instance %d] Failed to start: %s", target_id, error_to_string(error));
         return error;
     }
@@ -500,6 +500,8 @@ error_t app_manager_install_path_add(const char* path) {
 }
 
 void app_manager_install_path_scan(void) {
+    app_install_recover();
+
     auto& registry = install_path_registry();
 
     mutex_lock(&registry.mutex);
@@ -715,8 +717,9 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
     return ERROR_NONE;
 }
 
-error_t app_manager_install_path_release(const char* package_id) {
-    std::string path;
+} // extern "C"
+
+error_t app_manager_install_path_release(const char* package_id, std::string& path) {
     const error_t error = unregister_scanned_package(package_id, path);
     if (error == ERROR_NONE) {
         auto& registry = install_path_registry();
@@ -726,6 +729,8 @@ error_t app_manager_install_path_release(const char* package_id) {
     }
     return error;
 }
+
+extern "C" {
 
 error_t app_manager_install_path_uninstall(const char* app_id) {
     std::string path;

@@ -10,6 +10,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "timers.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -22,6 +23,7 @@ namespace {
 
 // Far above any id the ledger hands out during these tests
 constexpr AppInstanceId TRACKED_ID = 0x7FFF0001;
+constexpr uint32_t GRACE_MS = 200;
 
 std::atomic<int> deleted_tasks { 0 };
 
@@ -69,15 +71,15 @@ TEST_CASE("app resources: nothing is tracked without a registered instance") {
     app_resources_track_fd(fd);
     app_scheduler_set_current_app_id(0);
 
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
-    app_resources_release_tasks(TRACKED_ID);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK(is_open(fd));
     close(fd);
 }
 
 TEST_CASE("app resources: release closes and frees what is still tracked") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     CHECK_EQ(app_resources_current_app(), TRACKED_ID);
 
@@ -102,7 +104,7 @@ TEST_CASE("app resources: release closes and frees what is still tracked") {
     app_resources_track_alloc(malloc(16));
 
     app_scheduler_set_current_app_id(0);
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
 
     CHECK_FALSE(is_open(leaked_fd));
@@ -115,33 +117,33 @@ TEST_CASE("app resources: release closes and frees what is still tracked") {
 }
 
 TEST_CASE("app resources: a task that ends within the grace period is not deleted") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     deleted_tasks = 0;
     TaskParameters parameters { TRACKED_ID, true };
-    CHECK(app_resources_create_task(create_task, &parameters, delete_task, nullptr));
+    CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_task, nullptr));
     app_scheduler_set_current_app_id(0);
 
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK_EQ(deleted_tasks.load(), 0);
 }
 
 TEST_CASE("app resources: a task still running after the grace period is deleted") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     deleted_tasks = 0;
     TaskParameters parameters { TRACKED_ID, false };
-    CHECK(app_resources_create_task(create_task, &parameters, delete_task, nullptr));
+    CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_task, nullptr));
     app_scheduler_set_current_app_id(0);
 
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK_EQ(deleted_tasks.load(), 1);
 }
 
 TEST_CASE("app resources: what is freed and closed between the two phases is not released again") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     void* memory = malloc(16);
     app_resources_track_alloc(memory);
@@ -149,7 +151,7 @@ TEST_CASE("app resources: what is freed and closed between the two phases is not
     app_resources_track_fd(fd);
     app_scheduler_set_current_app_id(0);
 
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     CHECK_FALSE(app_resources_enter_task(TRACKED_ID));
 
     // As the binary's static destructors do while it's unloaded
@@ -163,4 +165,79 @@ TEST_CASE("app resources: what is freed and closed between the two phases is not
     app_resources_release(TRACKED_ID);
     CHECK(is_open(reused_fd));
     close(reused_fd);
+}
+
+TEST_CASE("app resources: stopped timers can't be started again, and stay valid until the release") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, false), ERROR_NONE);
+    std::atomic<int> calls { 0 };
+    const auto count = [](TimerHandle_t timer) { ++*static_cast<std::atomic<int>*>(pvTimerGetTimerID(timer)); };
+    TimerHandle_t deleted = xTimerCreate("deleted", 1, pdTRUE, &calls, count);
+    TimerHandle_t timer = xTimerCreate("timer", 1, pdTRUE, &calls, count);
+    app_resources_track_timer(TRACKED_ID, deleted);
+    app_resources_track_timer(TRACKED_ID, timer);
+    CHECK_EQ(app_resources_send_timer_command(deleted, tmrCOMMAND_DELETE, 0, portMAX_DELAY), pdPASS);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_START, xTaskGetTickCount(), portMAX_DELAY), pdPASS);
+    delay_millis(20);
+    CHECK_GT(calls, 0);
+
+    app_resources_stop_timers(TRACKED_ID);
+    const int calls_before = calls;
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_RESET, xTaskGetTickCount(), portMAX_DELAY), pdFAIL);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_CHANGE_PERIOD, 1, portMAX_DELAY), pdFAIL);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_DELETE, 0, portMAX_DELAY), pdPASS);
+    delay_millis(20);
+    CHECK_EQ(calls, calls_before);
+    CHECK_EQ(xTimerIsTimerActive(timer), pdFALSE);
+
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
+}
+
+TEST_CASE("app resources: stopping the timers waits for a callback that deleted its timer") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, false), ERROR_NONE);
+    static std::atomic<bool> deleted;
+    static std::atomic<bool> finished;
+    deleted = false;
+    finished = false;
+    TimerHandle_t timer = xTimerCreate("timer", 1, pdFALSE, nullptr, [](TimerHandle_t handle) {
+        deleted = app_resources_send_timer_command(handle, tmrCOMMAND_DELETE, 0, portMAX_DELAY) == pdPASS;
+        delay_millis(50);
+        finished = true;
+    });
+    app_resources_track_timer(TRACKED_ID, timer);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_START, xTaskGetTickCount(), portMAX_DELAY), pdPASS);
+    for (int waited = 0; !deleted && waited < 2000; waited++) {
+        delay_millis(1);
+    }
+    app_resources_stop_timers(TRACKED_ID);
+    CHECK(finished);
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
+}
+
+TEST_CASE("app resources: a timer whose deletion failed stays tracked") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, false), ERROR_NONE);
+    static std::atomic<int> calls;
+    static std::atomic<int> result;
+    calls = 0;
+    result = -1;
+    TimerHandle_t timer = xTimerCreate("timer", 2, pdTRUE, nullptr, [](TimerHandle_t) { calls++; });
+    app_resources_track_timer(TRACKED_ID, timer);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_START, xTaskGetTickCount(), portMAX_DELAY), pdPASS);
+    // On the timer task, which fills its own queue
+    xTimerPendFunctionCall([](void* handle, uint32_t) {
+        while (xTimerPendFunctionCall([](void*, uint32_t) {}, nullptr, 0, 0) == pdPASS) {
+        }
+        result = app_resources_send_timer_command(handle, tmrCOMMAND_DELETE, 0, portMAX_DELAY);
+    }, timer, 0, portMAX_DELAY);
+    for (int waited = 0; result < 0 && waited < 2000; waited++) {
+        delay_millis(1);
+    }
+    CHECK_EQ(result, pdFAIL);
+    app_resources_stop_timers(TRACKED_ID);
+    const int calls_before = calls;
+    delay_millis(20);
+    CHECK_EQ(calls, calls_before);
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
 }

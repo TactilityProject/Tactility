@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/concurrent/thread.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/check.h>
+#include <tactility/code_range.h>
 #include <tactility/delay.h>
 #include <tactility/log.h>
 #include <tactility/time.h>
@@ -32,6 +34,8 @@ struct Thread {
     // Whether the task was created with xTaskCreatePinnedToCoreWithCaps()
     bool createdWithCaps = false;
     portBASE_TYPE affinity = -1;
+    // The next one in `running_threads`, guarded by running_threads_mutex
+    Thread* next = nullptr;
 
     Thread() {
         mutex_construct(&mutex);
@@ -45,6 +49,35 @@ struct Thread {
 
     void unlock() { mutex_unlock(&mutex); }
 };
+
+// The threads between thread_start() and their end, for code_range_end_threads()
+static tt::OwnedMutex running_threads_mutex;
+static Thread* running_threads = nullptr;
+
+static void remove_running_thread(Thread* thread) {
+    mutex_lock(&running_threads_mutex.handle);
+    Thread** link = &running_threads;
+    while (*link != thread) {
+        check(*link != nullptr);
+        link = &(*link)->next;
+    }
+    *link = thread->next;
+    mutex_unlock(&running_threads_mutex.handle);
+}
+
+static bool is_in_range(const Thread* thread, const CodeRange* range) {
+    return code_range_contains(range, reinterpret_cast<const void*>(thread->mainFunction));
+}
+
+static bool has_running_thread(const CodeRange* range) {
+    mutex_lock(&running_threads_mutex.handle);
+    const Thread* thread = running_threads;
+    while (thread != nullptr && !is_in_range(thread, range)) {
+        thread = thread->next;
+    }
+    mutex_unlock(&running_threads_mutex.handle);
+    return thread != nullptr;
+}
 
 static void thread_set_state_internal(Thread* thread, ThreadState newState) {
     thread->lock();
@@ -79,6 +112,8 @@ static void thread_main_body(void* context) {
     LOG_I(TAG, "Stopped %s", thread->name.c_str()); // No need to lock as we don't allow mutation after thread start
 
     vTaskSetThreadLocalStoragePointer(nullptr, LOCAL_STORAGE_SELF_POINTER_INDEX, nullptr);
+
+    remove_running_thread(thread);
 
     // The thread can be freed once taskHandle is cleared
     thread->lock();
@@ -208,6 +243,9 @@ error_t thread_start(Thread* thread) {
     thread->createdWithCaps = false;
     thread->unlock();
 
+    // Held until taskHandle is set, as code_range_end_threads() deletes the task of every thread in the list.
+    // The new task takes it before it ends.
+    mutex_lock(&running_threads_mutex.handle);
     BaseType_t result = pdFAIL;
 #ifdef ESP_PLATFORM
     if (stackExternal) {
@@ -262,6 +300,12 @@ error_t thread_start(Thread* thread) {
         );
     }
 
+    if (result == pdPASS) {
+        thread->next = running_threads;
+        running_threads = thread;
+    }
+    mutex_unlock(&running_threads_mutex.handle);
+
     if (result != pdPASS) {
         thread_set_state_internal(thread, THREAD_STATE_STOPPED);
         thread->lock();
@@ -311,6 +355,41 @@ uint32_t thread_get_stack_space(Thread* thread) {
     auto result = uxTaskGetStackHighWaterMark(thread->taskHandle) * sizeof(StackType_t);
     thread->unlock();
     return result;
+}
+
+size_t code_range_end_threads(const CodeRange* range, uint32_t grace_ms) {
+    const TickType_t start_ticks = get_ticks();
+    while (has_running_thread(range) && get_ticks() - start_ticks < millis_to_ticks(grace_ms)) {
+        delay_millis(10);
+    }
+
+    size_t count = 0;
+    mutex_lock(&running_threads_mutex.handle);
+    Thread** link = &running_threads;
+    while (*link != nullptr) {
+        Thread* thread = *link;
+        if (!is_in_range(thread, range)) {
+            link = &thread->next;
+            continue;
+        }
+        *link = thread->next;
+        // With both locks held, so the thread isn't deleted while it holds one of them
+        thread->lock();
+#ifdef ESP_PLATFORM
+        if (thread->createdWithCaps) {
+            vTaskDeleteWithCaps(thread->taskHandle);
+        } else
+#endif
+        {
+            vTaskDelete(thread->taskHandle);
+        }
+        thread->taskHandle = nullptr;
+        thread->state = THREAD_STATE_STOPPED;
+        thread->unlock();
+        count++;
+    }
+    mutex_unlock(&running_threads_mutex.handle);
+    return count;
 }
 
 Thread* thread_get_current(void) {

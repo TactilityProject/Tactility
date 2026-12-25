@@ -50,6 +50,24 @@ void app_fd_table_construct(AppFdTable* table) {
     mutex_construct(&table->mutex);
 }
 
+int app_fd_table_take_all(AppFdTable* table, AppFile* out_files) {
+    int count = 0;
+    mutex_lock(&table->mutex);
+    check(!table->shutting_down);
+    for (auto& slot : table->slots) {
+        if (!slot.in_use) {
+            continue;
+        }
+        slot.in_use = false;
+        if (slot.file.ops->retain != nullptr) {
+            slot.file.ops->retain(slot.file.object);
+        }
+        out_files[count++] = slot.file;
+    }
+    mutex_unlock(&table->mutex);
+    return count;
+}
+
 void app_fd_table_teardown(AppFdTable* table) {
     AppFile closing[APP_MAX_FDS];
     int closing_count = 0;

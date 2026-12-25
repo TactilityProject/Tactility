@@ -4,6 +4,9 @@
 #include <app/io.h>
 #include <app/loader.h>
 #include <app/manager.h>
+#include <app/private/resources.h>
+#include <app/private/scheduler.h>
+#include <app/resources.h>
 #include <app/start.h>
 #include <app/scheduler.h>
 #include <app/stream.h>
@@ -456,4 +459,61 @@ TEST_CASE("closing an already-closed app fd reports EBADF instead of falling thr
     CHECK_EQ(g_write_after_close_result.load(std::memory_order_acquire), -1);
 
     app_manager_remove("test.io.double_close");
+}
+
+namespace {
+
+void keep_using_stdio(void* context) {
+    app_scheduler_set_current_app_id(static_cast<AppInstanceId>(reinterpret_cast<uintptr_t>(context)));
+    while (true) {
+        app_io_write(STDOUT_FILENO, "x", 1);
+        app_io_await(STDIN_FILENO, APP_FILE_WAIT_READABLE, portMAX_DELAY);
+    }
+}
+
+std::atomic<bool> stdio_task_created { false };
+
+// Ends while its task still uses the streams
+int32_t app_with_stdio_task(int, char*[]) {
+    const AppInstanceId id = app_scheduler_current_app_id();
+    const auto create = [](void* context, void** out_handle) {
+        return xTaskCreate(keep_using_stdio, "stdio", 4096, context, 1, reinterpret_cast<TaskHandle_t*>(out_handle)) == pdPASS;
+    };
+    const auto end = [](void* handle) { vTaskDelete(static_cast<TaskHandle_t>(handle)); };
+    stdio_task_created = app_resources_register(id, {}, false) == ERROR_NONE
+        && app_resources_create_task(id, create, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), end, nullptr);
+    delay_millis(20);
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("a task that is deleted when its app ends doesn't keep the streams in use") {
+    ensure_memory_loader_registered();
+    AppManifest manifest { "test.io.task", "Task", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(app_with_stdio_task) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+    uint8_t in_storage[4];
+    uint8_t out_storage[64];
+    AppStream child_stdin {};
+    AppStream child_stdout {};
+    const AppStreamBinding bindings[] = {
+        { STDIN_FILENO, &child_stdin, in_storage, sizeof(in_storage), &event_group, {}, -1 },
+        { STDOUT_FILENO, &child_stdout, out_storage, sizeof(out_storage), &event_group, {}, -1 },
+    };
+    AppInstanceId child_id = 0;
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.io.task", &context), ERROR_NONE);
+    app_start_context_set_streams(&context, bindings, 2);
+    REQUIRE_EQ(app_start_with_context(&context, &child_id), ERROR_NONE);
+    REQUIRE(wait_for_state(child_id, APP_INSTANCE_STATE_STOPPED, 5000));
+
+    CHECK(stdio_task_created);
+    CHECK_EQ(child_stdin.active_operations, 0);
+    CHECK_EQ(child_stdout.active_operations, 0);
+    app_stream_unsubscribe(&child_stdin);
+    app_stream_unsubscribe(&child_stdout);
+    task_event_group_destruct(&event_group);
+    app_manager_remove("test.io.task");
 }

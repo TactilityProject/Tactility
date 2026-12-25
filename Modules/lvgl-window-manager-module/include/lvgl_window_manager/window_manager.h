@@ -6,8 +6,10 @@
 #include <lvgl.h>
 
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/freertos/freertos.h>
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -133,6 +135,70 @@ WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWi
  * lock needed by one; removal waits for the callback to finish.
  */
 void window_manager_remove(WindowId id);
+
+enum WindowEventType {
+    /** The window became the topmost one. It has no widgets yet, or was built already by window_manager_create(). */
+    WINDOW_EVENT_SHOWN,
+    /** The window isn't the topmost one anymore, or was removed. Its widgets are deleted. */
+    WINDOW_EVENT_HIDDEN,
+};
+
+struct WindowEvent {
+    enum WindowEventType type;
+    WindowId window;
+};
+
+/**
+ * The events of all windows, with a WindowEvent as data. Their source is the WindowId as a pointer.
+ * Apps get the events of their own window from window_manager_open().
+ */
+struct EventChannel* window_event_channel(void);
+
+/** What window_manager_begin() gives access to. Only valid until window_manager_end(). */
+struct WindowContent {
+    /** A full-size container without padding */
+    lv_obj_t* root;
+    /** True the first time after the window was shown: the container is empty and must be filled */
+    bool is_new;
+};
+
+/**
+ * Creates a window on top of the others, whose widgets the app builds on its own task.
+ * Whenever @a event_group is signaled, the app calls window_manager_begin(). When that returns true, it builds the
+ * widgets if they're new, updates them, and calls window_manager_end().
+ * The display keeps its old contents until the first window_manager_end(), for at most 200 ms.
+ * @param[in] app_instance_id the app that the window belongs to
+ * @param[in] event_group signaled when the window is shown or hidden, starting with the first time that it's shown.
+ * It must outlive the window.
+ * @param[out] out_window the window, which is closed with window_manager_close()
+ * @param[out] out_events a queue that keeps the latest WindowEvent, or NULL when not needed. The window owns it.
+ * Reading it isn't needed, as window_manager_begin() has the current state.
+ * @warning Don't call it with the LVGL lock held, such as from an LVGL event callback.
+ * @retval ERROR_NONE on success
+ * @retval ERROR_INVALID_ARGUMENT @a app_instance_id is 0
+ * @retval ERROR_INVALID_STATE the window manager isn't started
+ * @retval ERROR_RESOURCE @a event_group has no free bit
+ * @retval ERROR_OUT_OF_MEMORY the subscription couldn't be allocated
+ */
+error_t window_manager_open(AppInstanceId app_instance_id, struct TaskEventGroup* event_group, WindowId* out_window, struct EventSubscription** out_events);
+
+/**
+ * Starts working with the widgets of a window, which exist until window_manager_end(). Takes the LVGL lock.
+ * exit() and abort() end only the app here.
+ * @param[in] id the window
+ * @param[out] out_content the contents of the window
+ * @return false when the window isn't shown, in which case the lock isn't held and window_manager_end() must not be called
+ */
+bool window_manager_begin(WindowId id, struct WindowContent* out_content);
+
+/** Ends what a successful window_manager_begin() started, on the same task */
+void window_manager_end(WindowId id);
+
+/**
+ * Closes a window of window_manager_open() and frees its event queue. Waits like window_manager_remove() does.
+ * @warning Don't call it between window_manager_begin() and window_manager_end().
+ */
+void window_manager_close(WindowId id);
 
 /**
  * Finds the app of the topmost window. Apps without a window, such as shell commands, are never the topmost app.
