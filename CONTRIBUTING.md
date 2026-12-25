@@ -35,6 +35,13 @@ Please [contact me](https://tactilityproject.org/#/support) first!
 Pull requests should only contain a single set of changes that are related to each other.
 That way, an approved set of changes will not be blocked by an unapproved set of changes.
 
+## Use of AI
+
+You may use AI tools for development, but commits must only be authored by people.
+Don't list an AI tool as author or co-author of a commit (e.g. with a `Co-Authored-By` line).
+
+The person who offers the changes is responsible for all code and content in their commits, however it was made.
+
 ## Licensing
 
 All contributions to a Tactility (sub)project will be licensed under the license(s) of that project.
