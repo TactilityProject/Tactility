@@ -121,9 +121,7 @@ lv_obj_t* createSliderRow(lv_obj_t* parent, const char* label, int32_t min, int3
     return sliderBox;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -190,12 +188,13 @@ int32_t appMain(int, char**) {
     check(task_event_group_claim_bit(&event_group, &ctx.saveBit) == ERROR_NONE);
     ctx.eventGroup = &event_group;
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
@@ -211,11 +210,19 @@ int32_t appMain(int, char**) {
                 break;
             }
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     // Remove the window first: it waits for and destroys the widgets, so no LVGL callback can
     // signal the event group after it has been destroyed.
-    window_manager_remove(window);
+    window_manager_close(window);
 
     task_event_group_release_bit(&event_group, ctx.saveBit);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);

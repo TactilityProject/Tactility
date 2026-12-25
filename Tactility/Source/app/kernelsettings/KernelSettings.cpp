@@ -52,14 +52,12 @@ struct Context {
     std::atomic<int32_t> toggleIndex { -1 };
     // Set by the action dialog and applied by appMain, because starting an app does file operations
     std::atomic<int32_t> infoIndex { -1 };
-    // Set when the window is shown again, because the package can be uninstalled in the meantime
-    std::atomic<bool> reloadRequested { false };
-    bool created = false;
 
-    // Only appMain writes this, and only with the LVGL lock held
+    // Only appMain writes this, together with the rows that refer to it
     std::vector<Entry> entries;
 
-    // nullptr while the widgets don't exist
+    WindowId window = 0;
+    // Only valid while the window is shown
     lv_obj_t* list = nullptr;
 };
 
@@ -155,12 +153,8 @@ void createRow(lv_obj_t* list, Context* ctx, size_t index) {
     lv_label_set_long_mode(statusLabel, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
 }
 
-// Must be called with the LVGL lock held
+// Must be called while the widgets exist
 void populate(Context* ctx) {
-    if (ctx->list == nullptr) {
-        return;
-    }
-
     // The rows are replaced, so the keys continue from the row that had the focus
     int32_t focusedIndex = -1;
     bool focusedByKey = false;
@@ -191,9 +185,7 @@ void populate(Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -220,17 +212,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_border_width(ctx->list, 0, LV_STATE_DEFAULT);
 
     populate(ctx);
-
-    if (ctx->created) {
-        ctx->reloadRequested = true;
-        task_event_group_signal(ctx->eventGroup, ctx->actionBit);
-    }
-    ctx->created = true;
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->list = nullptr;
 }
 
 // Reads the installed modules again and keeps the failures of the entries that are still there
@@ -257,10 +238,18 @@ void reload(Context* ctx, const Entry* failedEntry) {
     }
     app_module_for_each_failure(collectFailure, &entries);
 
-    lvgl_lock();
+    // Without a window no row uses the entries
+    WindowContent content {};
+    const bool shown = window_manager_begin(ctx->window, &content);
     ctx->entries = std::move(entries);
-    populate(ctx);
-    lvgl_unlock();
+    if (shown) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
+            populate(ctx);
+        }
+        window_manager_end(ctx->window);
+    }
 }
 
 void toggle(Context* ctx, int32_t index) {
@@ -324,17 +313,14 @@ int32_t appMain(int argc, char* argv[]) {
     app_module_for_each(collectEntry, &ctx.entries);
     app_module_for_each_failure(collectFailure, &ctx.entries);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &event_group, &ctx.window, nullptr) != ERROR_NONE;
+    bool built = false;
     while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
         toggle(&ctx, ctx.toggleIndex.exchange(-1));
         showPackage(ctx, ctx.infoIndex.exchange(-1));
-        if (ctx.reloadRequested.exchange(false)) {
-            reload(&ctx, nullptr);
-        }
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -343,9 +329,24 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
+
+        bool resurfaced = false;
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(ctx.window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+                resurfaced = built;
+                built = true;
+            }
+            window_manager_end(ctx.window);
+        }
+        if (resurfaced) {
+            // A package can be uninstalled while the window is covered
+            reload(&ctx, nullptr);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.actionBit);
     task_event_group_destruct(&event_group);

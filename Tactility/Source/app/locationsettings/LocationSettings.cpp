@@ -133,7 +133,7 @@ void readSubscribers(Context* ctx) {
 }
 
 void updateSubscribers(Context* ctx) {
-    if (ctx->subscribersSection == nullptr || ctx->subscribers == ctx->shownSubscribers) {
+    if (ctx->subscribers == ctx->shownSubscribers) {
         return;
     }
     ctx->shownSubscribers = ctx->subscribers;
@@ -151,9 +151,6 @@ void updateSubscribers(Context* ctx) {
 }
 
 void updateWidgets(Context* ctx) {
-    if (ctx->statusLabel == nullptr) {
-        return;
-    }
     lv_obj_set_state(ctx->enableSwitch, LV_STATE_CHECKED, location_is_enabled());
 
     const LocationPrecision precision = location_get_precision();
@@ -290,9 +287,6 @@ void createGpsDeviceRow(Context* ctx, Device* device) {
 
 void rebuildGpsDeviceList(Context* ctx) {
     ctx->gpsConfigurationRows.clear();
-    if (ctx->gpsDeviceList == nullptr) {
-        return;
-    }
     lv_obj_clean(ctx->gpsDeviceList);
 
     ::std::vector<Device*> devices;
@@ -368,9 +362,7 @@ void createSubscribers(Context* ctx, lv_obj_t* parent) {
     ctx->shownSubscribers.clear();
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -430,19 +422,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         createGpsDevices(ctx, wrapper);
     }
     createSubscribers(ctx, wrapper);
-
-    updateWidgets(ctx);
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->enableSwitch = nullptr;
-    ctx->precisionChips = nullptr;
-    ctx->statusLabel = nullptr;
-    ctx->gpsDeviceList = nullptr;
-    ctx->gpsConfigurationRows.clear();
-    ctx->subscribersSection = nullptr;
-    ctx->subscribersList = nullptr;
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -463,9 +442,10 @@ int32_t appMain(int argc, char* argv[]) {
     check(location_subscribe_with_precision(&ctx.locationEvents, &eventGroup, "Location settings", LOCATION_PRECISION_APPROXIMATE) == ERROR_NONE);
 
     readSubscribers(&ctx);
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
+    bool gpsDevicesChanged = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         // Subscribers come and go without signaling, so the list is refreshed regularly
@@ -483,9 +463,7 @@ int32_t appMain(int argc, char* argv[]) {
             // The first button is "Yes"
             if (ctx.deleteResult == 0) {
                 gps_settings_remove_configuration_at(ctx.pendingDeleteIndex);
-                lvgl_lock();
-                rebuildGpsDeviceList(&ctx);
-                lvgl_unlock();
+                gpsDevicesChanged = true;
             }
         }
 
@@ -497,13 +475,22 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
 
-        lvgl_lock();
         readSubscribers(&ctx);
-        updateWidgets(&ctx);
-        lvgl_unlock();
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else if (gpsDevicesChanged) {
+                rebuildGpsDeviceList(&ctx);
+            }
+            gpsDevicesChanged = false;
+            updateWidgets(&ctx);
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(location_unsubscribe(&ctx.locationEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

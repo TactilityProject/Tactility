@@ -90,7 +90,7 @@ struct Context {
     /** What the widgets show. Written by the app's task with the LVGL lock held. */
     firmwareupdate::Snapshot snapshot {};
     size_t repositoryCount = 0;
-    /** nullptr while the widgets don't exist */
+    /** Only valid while the window is shown */
     lv_obj_t* statusLabel = nullptr;
     lv_obj_t* detailLabel = nullptr;
     lv_obj_t* progressBar = nullptr;
@@ -259,11 +259,8 @@ std::string formatDate(int64_t timestamp) {
     return text;
 }
 
-/** Requires the LVGL lock */
+/** Must be called while the widgets exist */
 void updateFirmwareWidgets(Context* ctx) {
-    if (ctx->statusLabel == nullptr) {
-        return;
-    }
     const auto& snapshot = ctx->snapshot;
     const char* status = tr("Up to date");
     const char* action = tr("Check");
@@ -327,11 +324,8 @@ void updateFirmwareWidgets(Context* ctx) {
     lv_obj_set_state(ctx->channelButton, LV_STATE_DISABLED, installing);
 }
 
-/** Requires the LVGL lock */
+/** Must be called while the widgets exist */
 void updateRepositoriesWidgets(Context* ctx) {
-    if (ctx->repositoriesLabel == nullptr) {
-        return;
-    }
     const char* pattern = ctx->repositoryCount == 1 ? tr("{} repository") : tr("{} repositories");
     lv_label_set_text(ctx->repositoriesLabel, i18n::format(pattern, { std::to_string(ctx->repositoryCount) }).c_str());
 }
@@ -367,8 +361,6 @@ void createFirmwareCard(lv_obj_t* parent, Context* ctx) {
     lv_label_set_text(createLabel(channelTexts, false), tr("Update channel"));
     ctx->channelLabel = createLabel(channelTexts, true);
     ctx->channelButton = createTextButton(createButtonGroup(channelRow), LV_SYMBOL_LIST, onChannelPressed, ctx);
-
-    updateFirmwareWidgets(ctx);
 }
 
 void createRepositoriesCard(lv_obj_t* parent, Context* ctx) {
@@ -381,13 +373,9 @@ void createRepositoriesCard(lv_obj_t* parent, Context* ctx) {
     ctx->repositoriesLabel = createLabel(texts, true);
 
     createTextButton(createButtonGroup(row), LV_SYMBOL_RIGHT, onRepositoriesPressed, ctx);
-
-    updateRepositoriesWidgets(ctx);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -407,19 +395,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     createRepositoriesCard(wrapper, ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->statusLabel = nullptr;
-    ctx->detailLabel = nullptr;
-    ctx->progressBar = nullptr;
-    ctx->progressSpinner = nullptr;
-    ctx->actionButton = nullptr;
-    ctx->actionLabel = nullptr;
-    ctx->channelLabel = nullptr;
-    ctx->channelButton = nullptr;
-    ctx->repositoriesLabel = nullptr;
-}
-
 /** Reads storage, so it is called without the LVGL lock */
 void loadRepositoryCount(Context* ctx) {
     size_t count = 0;
@@ -427,17 +402,13 @@ void loadRepositoryCount(Context* ctx) {
         (*static_cast<size_t*>(context))++;
         return true;
     }, &count);
-    lvgl_lock();
     ctx->repositoryCount = count;
-    updateRepositoriesWidgets(ctx);
-    lvgl_unlock();
 }
 
 void loadSnapshot(Context* ctx) {
     const firmwareupdate::Snapshot snapshot = firmwareupdate::getSnapshot();
     lvgl_lock();
     ctx->snapshot = snapshot;
-    updateFirmwareWidgets(ctx);
     lvgl_unlock();
 }
 
@@ -589,8 +560,8 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.snapshot = firmwareupdate::getSnapshot();
     loadRepositoryCount(&ctx);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    if (window == 0) {
+    WindowId window = 0;
+    if (window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE) {
         // Without a window the app has no way to close, so it ends here
         app_event_unsubscribe(&appEvents);
         if (firmwareSubscribed) {
@@ -633,7 +604,6 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.forceDialogBit) {
             lvgl_lock();
             ctx.forceUpdateUnlocked = false;
-            updateFirmwareWidgets(&ctx);
             lvgl_unlock();
             // The second button updates
             if (ctx.dialogResult == 1) {
@@ -677,10 +647,22 @@ int32_t appMain(int argc, char* argv[]) {
                 loadRepositoryCount(&ctx);
             }
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            if (ctx.snapshot.installSupported) {
+                updateFirmwareWidgets(&ctx);
+            }
+            updateRepositoriesWidgets(&ctx);
+            window_manager_end(window);
+        }
     }
 
     // Removing the window waits for its widgets, so no widget can signal the destroyed event group
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     if (firmwareSubscribed) {
         firmwareupdate::unsubscribe(&eventGroup, ctx.firmwareBit);

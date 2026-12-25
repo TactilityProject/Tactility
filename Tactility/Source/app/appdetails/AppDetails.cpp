@@ -187,14 +187,13 @@ struct Context {
     uint32_t actionBit = 0;
     ::std::atomic<Action> requestedAction { Action::None };
 
-    // Written with the LVGL lock held
+    // Written by the app's task and the widgets with the LVGL lock held
     State state;
     lv_draw_buf_t* icon = nullptr;
     bool iconRecolor = false;
     bool busy = false;
 
-    // The parent of the widgets, null while the window is buried
-    lv_obj_t* root = nullptr;
+    WindowId window = 0;
 };
 
 bool isIconShown() {
@@ -450,9 +449,7 @@ lv_obj_t* createSection(lv_obj_t* parent, const char* title, const ::std::vector
     return card;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->root = parent;
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     const auto& state = ctx->state;
     const auto spacing = lvgl_theme_lerp(LV_DPX(2), LV_DPX(8), lvgl_theme_get_spacing());
 
@@ -575,33 +572,30 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     createSection(content, tr("About"), state.about);
 }
 
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->root = nullptr;
-}
-
-/** Builds the widgets again, as the rows and actions change with the state. Call with the LVGL lock held. */
-void rebuildWidgets(Context* ctx) {
-    if (ctx->root != nullptr) {
-        lv_obj_t* root = ctx->root;
-        lv_obj_clean(root);
-        createWidgets(root, ctx);
+/** Changes the state and builds the widgets again, as the rows and actions change with it */
+template<typename Change>
+void changeState(Context* ctx, Change change) {
+    // Without a window no widget uses the state
+    WindowContent content {};
+    const bool shown = window_manager_begin(ctx->window, &content);
+    change();
+    if (shown) {
+        lv_obj_clean(content.root);
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
     }
 }
 
 void refresh(Context* ctx) {
     State state = loadState(ctx->appId);
-    lvgl_lock();
-    ctx->state = ::std::move(state);
-    ctx->busy = false;
-    rebuildWidgets(ctx);
-    lvgl_unlock();
+    changeState(ctx, [&] {
+        ctx->state = ::std::move(state);
+        ctx->busy = false;
+    });
 }
 
 void setBusy(Context* ctx, bool busy) {
-    lvgl_lock();
-    ctx->busy = busy;
-    rebuildWidgets(ctx);
-    lvgl_unlock();
+    changeState(ctx, [&] { ctx->busy = busy; });
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -623,9 +617,8 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &eventGroup) == ERROR_NONE);
 
-    const WindowId window = window_manager_create_ext(ctx->appInstanceId, createWidgets, destroyWidgets, ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx->appInstanceId, &eventGroup, &ctx->window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
 
@@ -636,6 +629,19 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
         if (shouldClose) break;
+
+        WindowContent content {};
+        const bool shown = window_manager_begin(ctx->window, &content);
+        if (shown) {
+            if (content.is_new) {
+                createWidgets(content.root, ctx);
+            }
+            window_manager_end(ctx->window);
+        }
+
+        // These take long, so they wait until the window is back after its confirmation dialog
+        const auto requested = ctx->requestedAction.load();
+        if (!shown && (requested == Action::ClearData || requested == Action::Uninstall)) continue;
 
         switch (ctx->requestedAction.exchange(Action::None)) {
             case Action::Open: {
@@ -683,7 +689,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx->window);
     if (ctx->icon != nullptr) {
         lv_draw_buf_destroy(ctx->icon);
     }

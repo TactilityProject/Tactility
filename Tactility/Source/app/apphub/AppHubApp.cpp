@@ -132,7 +132,7 @@ struct Context {
     lv_draw_buf_t* defaultIcon = nullptr;
     uint32_t iconRequestedBit = 0;
     ::std::atomic<bool> iconRequested {false};
-    /** App events cancel icon downloads, so the app closes without waiting for one */
+    /** App and window events cancel icon downloads, so that the app closes or builds its window without waiting for one */
     AppHubInterrupt interrupt {};
 
     AppHubEventSubscription appHubSub {};
@@ -778,9 +778,24 @@ void onOperationEvent(Context* ctx, const AppHubEvent& event) {
     lvgl_unlock();
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Runs before the widgets in the window are deleted */
+void onWindowDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->scrollY = lv_obj_get_scroll_y(ctx->contentWrapper);
+    ctx->contentWrapper = nullptr;
+    ctx->list = nullptr;
+    ctx->refreshButton = nullptr;
+    ctx->updateAllButton = nullptr;
+    ctx->updateAllSpinner = nullptr;
+    ctx->tabs = nullptr;
+    ctx->header = nullptr;
+    ctx->searchRow = nullptr;
+    ctx->searchTextarea = nullptr;
+    ctx->errorStatusline = nullptr;
+}
 
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -849,21 +864,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->scrollY = lv_obj_get_scroll_y(ctx->contentWrapper);
-    ctx->contentWrapper = nullptr;
-    ctx->list = nullptr;
-    ctx->refreshButton = nullptr;
-    ctx->updateAllButton = nullptr;
-    ctx->updateAllSpinner = nullptr;
-    ctx->tabs = nullptr;
-    ctx->header = nullptr;
-    ctx->searchRow = nullptr;
-    ctx->searchTextarea = nullptr;
-    ctx->errorStatusline = nullptr;
-}
-
 /** Tracks the update of all apps, and shows which apps failed when it's done */
 void onUpdateAllEvent(Context* ctx, const AppHubEvent& event) {
     if (event.type == APP_HUB_EVENT_UPDATING) {
@@ -905,15 +905,17 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
     check(app_hub_event_subscribe(&ctx.appHubSub, &event_group) == ERROR_NONE);
-    ctx.interrupt = { &event_group, sub.bit };
 
     if (areIconsShown()) {
         ctx.defaultIcon = loadDefaultIcon(getIconSize());
     }
     loadApps(&ctx);
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    WindowId window = 0;
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, &windowEvents) != ERROR_NONE;
+    ctx.interrupt = { &event_group, sub.bit | event_subscription_get_bit(windowEvents) };
 
-    bool shouldClose = false;
     while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
@@ -932,6 +934,15 @@ int32_t appMain(int argc, char* argv[]) {
         while (app_hub_event_poll(&ctx.appHubSub, &app_hub_event) == ERROR_NONE) {
             onUpdateAllEvent(&ctx, app_hub_event);
             onOperationEvent(&ctx, app_hub_event);
+        }
+
+        // Before the downloads, as the window stays empty until it's built
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
         }
 
         if (!shouldClose && ctx.reloadRequested.exchange(false)) {
@@ -963,7 +974,7 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.mutex.unlock();
         lvgl_unlock();
     }
-    window_manager_remove(window);
+    window_manager_close(window);
     if (!freeBeforeRemove) {
         destroyIcons(&ctx);
     }

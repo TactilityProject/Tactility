@@ -15,6 +15,7 @@
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/drivers/display.h>
 #include <tactility/log.h>
@@ -34,6 +35,7 @@ extern const ::AppManifest manifest;
 namespace {
 
 constexpr auto* TAG = "TerminalSettings";
+constexpr size_t WORKER_STACK_SIZE = 8192;
 
 using settings::terminal::CursorStyle;
 using settings::terminal::TerminalSettings;
@@ -75,9 +77,17 @@ struct Context {
     bool fontChangeSupported = false;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t saveBit = 0;
-    bool downloading = false;
     uint16_t systemFontSize = 0;
-    // Cleared when the widgets are deleted, e.g. while a dialog covers the window
+    /** Downloads the font, so the app task can keep the window up to date */
+    Thread* worker = nullptr;
+    uint32_t workerDoneBit = 0;
+    uint32_t cancelBit = 0;
+    /** Set before the worker starts */
+    const RemoteAsset* workerAsset = nullptr;
+    /** Read after the worker is joined */
+    error_t workerError = ERROR_NONE;
+
+    // Valid while the window is shown. NULL when the font can't be changed.
     lv_obj_t* fontSizeSpinbox = nullptr;
     lv_obj_t* fontStatus = nullptr;
 };
@@ -223,7 +233,7 @@ lv_obj_t* createHint(lv_obj_t* card, const char* text) {
 }
 
 const char* getFontStatusText(const Context* ctx) {
-    return ctx->downloading ? tr("Downloading the font...") : tr("Applies when the Terminal restarts");
+    return ctx->worker != nullptr ? tr("Downloading the font...") : tr("Applies when the Terminal restarts");
 }
 
 void onFontSizeDecrementPressed(lv_event_t* event) {
@@ -298,9 +308,7 @@ std::string getScrollbackOptions() {
     return options;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -336,57 +344,71 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     createHint(history, tr("Applies when the Terminal restarts"));
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->fontSizeSpinbox = nullptr;
-    ctx->fontStatus = nullptr;
-}
-
+/** Requires the LVGL lock */
 void updateFontWidgets(Context* ctx) {
-    lvgl_lock();
-    if (ctx->fontSizeSpinbox != nullptr) {
+    if (ctx->fontSizeSpinbox == nullptr) {
+        return;
+    }
+    if (lv_spinbox_get_value(ctx->fontSizeSpinbox) != getShownFontSize(ctx)) {
         lv_spinbox_set_value(ctx->fontSizeSpinbox, getShownFontSize(ctx));
     }
-    if (ctx->fontStatus != nullptr) {
-        lv_label_set_text(ctx->fontStatus, getFontStatusText(ctx));
-    }
-    lvgl_unlock();
+    lv_label_set_text(ctx->fontStatus, getFontStatusText(ctx));
 }
 
 /**
  * Fonts of other sizes are made from the TTF of the system's monospace font, which isn't part of the firmware.
- * Downloads it when needed. Without it, the font size goes back to the system size.
- * @param[in] stopBits bits of the event group that cancel the download
+ * @return the font that has to be downloaded for the current settings, or NULL
  */
-void ensureMonoFontFile(Context* ctx, uint32_t stopBits) {
-    lvgl_lock();
-    const uint16_t fontSize = ctx->settings.fontSize;
-    lvgl_unlock();
-    if (fontSize == 0 || !lvgl::getFontConfiguration().monoFontPath.empty()) {
-        return;
+const RemoteAsset* findMissingFont() {
+    if (!lvgl::getFontConfiguration().monoFontPath.empty()) {
+        return nullptr;
     }
     const RemoteAsset* asset = lvgl::findSystemFontFile(lvgl::SYSTEM_FONT_MONO);
-    if (asset == nullptr || lvgl::isSystemFontFileAvailable(*asset)) {
-        return;
-    }
+    return asset != nullptr && !lvgl::isSystemFontFileAvailable(*asset) ? asset : nullptr;
+}
 
+int32_t workerMain(void* context) {
+    auto* ctx = static_cast<Context*>(context);
+    ctx->workerError = lvgl::downloadSystemFontFile(*ctx->workerAsset, ctx->eventGroup, ctx->cancelBit);
+    task_event_group_signal(ctx->eventGroup, ctx->workerDoneBit);
+    return 0;
+}
+
+/** Without the font, the font size goes back to the system size */
+void onDownloadFailed(Context* ctx) {
     lvgl_lock();
-    ctx->downloading = true;
+    ctx->settings.fontSize = 0;
     lvgl_unlock();
-    updateFontWidgets(ctx);
-    const error_t error = lvgl::downloadSystemFontFile(*asset, ctx->eventGroup, stopBits);
-    lvgl_lock();
-    ctx->downloading = false;
-    if (error != ERROR_NONE) {
-        ctx->settings.fontSize = 0;
+    const char* buttons[] = { tr("OK") };
+    window_manager_alert_dialog(ctx->appInstanceId, tr("Font size"), tr("The font couldn't be downloaded. Check the internet connection."), buttons, 1, nullptr, nullptr);
+}
+
+void startDownload(Context* ctx, const RemoteAsset* asset) {
+    ctx->workerAsset = asset;
+    ctx->worker = thread_alloc();
+    if (ctx->worker != nullptr) {
+        thread_set_name(ctx->worker, "term_settings");
+        thread_set_stack_size(ctx->worker, WORKER_STACK_SIZE);
+        thread_set_main_function(ctx->worker, workerMain, ctx);
+        if (thread_start(ctx->worker) == ERROR_NONE) {
+            return;
+        }
+        thread_free(ctx->worker);
+        ctx->worker = nullptr;
     }
-    lvgl_unlock();
-    // Canceled means that the app closes, so there's nothing to tell
-    if (error != ERROR_NONE && error != ERROR_INVALID_STATE) {
-        const char* buttons[] = { tr("OK") };
-        window_manager_alert_dialog(ctx->appInstanceId, tr("Font size"), tr("The font couldn't be downloaded. Check the internet connection."), buttons, 1, nullptr, nullptr);
+    LOG_E(TAG, "Failed to start the download task");
+    onDownloadFailed(ctx);
+}
+
+/** Waits for the download when there is one. @return its error */
+error_t joinWorker(Context* ctx) {
+    if (ctx->worker == nullptr) {
+        return ERROR_NONE;
     }
-    updateFontWidgets(ctx);
+    thread_join(ctx->worker, portMAX_DELAY, pdMS_TO_TICKS(10));
+    thread_free(ctx->worker);
+    ctx->worker = nullptr;
+    return ctx->workerError;
 }
 
 /** Saves the settings when they changed since the last save. A failed save is tried again with the next one. */
@@ -437,36 +459,69 @@ int32_t appMain(int, char**) {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
     check(task_event_group_claim_bit(&event_group, &ctx.saveBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.workerDoneBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.cancelBit) == ERROR_NONE);
     ctx.eventGroup = &event_group;
 
     // Taken before the widgets exist, as their callbacks change the settings
     TerminalSettings saved = ctx.settings;
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    bool shouldClose = false;
+    WindowId window = 0;
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &event_group, &window, &windowEvents) != ERROR_NONE;
+
+    // The download uses other bits of the event group
+    const uint32_t waitBits = ctx.saveBit | ctx.workerDoneBit | sub.bit | event_subscription_get_bit(windowEvents);
     while (!shouldClose) {
         uint32_t flags = 0;
-        task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
+        task_event_group_wait(&event_group, waitBits, false, &flags, portMAX_DELAY);
+
+        if ((flags & ctx.workerDoneBit) != 0 && joinWorker(&ctx) != ERROR_NONE) {
+            onDownloadFailed(&ctx);
+        }
 
         // A close that arrived with the change skips the download
         shouldClose = closeRequested(&sub);
-        if ((flags & ctx.saveBit) != 0 && !shouldClose) {
-            // Closing the app cancels the download
-            ensureMonoFontFile(&ctx, sub.bit);
-            shouldClose = closeRequested(&sub);
-            saveChanges(&ctx, saved);
+        // Changes during a download are saved after it, as the font size depends on its result
+        if ((flags & (ctx.saveBit | ctx.workerDoneBit)) != 0 && !shouldClose && ctx.worker == nullptr) {
+            lvgl_lock();
+            const bool needsFont = ctx.settings.fontSize != 0;
+            lvgl_unlock();
+            if (const auto* font = needsFont ? findMissingFont() : nullptr; font != nullptr) {
+                startDownload(&ctx, font);
+            }
+            if (ctx.worker == nullptr) {
+                saveChanges(&ctx, saved);
+            }
+        }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateFontWidgets(&ctx);
+            }
+            window_manager_end(window);
         }
     }
 
-    // Remove the window first: it waits for and destroys the widgets, so no LVGL callback can
+    // Close the window first: it waits for and destroys the widgets, so no LVGL callback can
     // signal the event group after it has been destroyed.
-    window_manager_remove(window);
+    window_manager_close(window);
+    task_event_group_signal(&event_group, ctx.cancelBit);
+    if (joinWorker(&ctx) != ERROR_NONE) {
+        ctx.settings.fontSize = 0;
+    }
     saveChanges(&ctx, saved);
 
     task_event_group_release_bit(&event_group, ctx.saveBit);
+    task_event_group_release_bit(&event_group, ctx.workerDoneBit);
+    task_event_group_release_bit(&event_group, ctx.cancelBit);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

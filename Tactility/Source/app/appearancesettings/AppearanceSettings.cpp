@@ -56,6 +56,7 @@ struct ColorRowWidgets {
 
 struct Context {
     uint32_t appInstanceId = 0;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t selectColorBit = 0;
     uint32_t applyBit = 0;
@@ -78,7 +79,6 @@ struct Context {
     int32_t contentScrollY = 0;
 
     // Valid while the window is shown
-    lv_obj_t* content = nullptr;
     lv_obj_t* applyButton = nullptr;
     lv_obj_t* spinner = nullptr;
     lv_obj_t* lightChip = nullptr;
@@ -191,9 +191,6 @@ void updateThemeWidgets(Context* ctx) {
 
 /** Updates the widgets to the pending settings. Requires the LVGL lock. */
 void updateWidgets(Context* ctx) {
-    if (ctx->applyButton == nullptr) {
-        return;
-    }
     const bool applying = ctx->applying;
     setHidden(ctx->applyButton, applying || ctx->pendingSettings == ctx->savedSettings);
     setHidden(ctx->spinner, !applying);
@@ -519,8 +516,13 @@ void createColorsCard(lv_obj_t* parent, Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Keeps the scroll position for when the window is shown again */
+void onContentDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->contentScrollY = lv_obj_get_scroll_y(lv_event_get_current_target_obj(event));
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -529,7 +531,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     ctx->applyButton = lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_OK, onApplyPressed, ctx);
 
     auto* content = lv_obj_create(parent);
-    ctx->content = content;
+    lv_obj_add_event_cb(content, onContentDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_width(content, LV_PCT(100));
     lv_obj_set_flex_grow(content, 1);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
@@ -560,36 +562,17 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_scroll_to_y(content, ctx->contentScrollY, LV_ANIM_OFF);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    // The LVGL lock is already held, so the content can still be read
-    ctx->contentScrollY = lv_obj_get_scroll_y(ctx->content);
-    ctx->content = nullptr;
-    ctx->applyButton = nullptr;
-    ctx->spinner = nullptr;
-    ctx->lightChip = nullptr;
-    ctx->darkChip = nullptr;
-    ctx->spacingSlider = nullptr;
-    ctx->sizeSlider = nullptr;
-    ctx->regularThemeChip = nullptr;
-    ctx->monoThemeChip = nullptr;
-    ctx->colorsTitle = nullptr;
-    ctx->colorsCard = nullptr;
-    for (auto& row : ctx->colorRows) {
-        row = {};
+/** Shows the current state, when the window is shown */
+void showWindow(Context* ctx) {
+    WindowContent content {};
+    if (window_manager_begin(ctx->window, &content)) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
+            updateWidgets(ctx);
+        }
+        window_manager_end(ctx->window);
     }
-    ctx->surfaceTintRow = nullptr;
-    for (auto& chip : ctx->surfaceTintChips) {
-        chip = nullptr;
-    }
-}
-
-/** Ends an apply, keeping the changes pending */
-void cancelApply(Context* ctx) {
-    lvgl_lock();
-    ctx->applying = false;
-    updateWidgets(ctx);
-    lvgl_unlock();
 }
 
 void startApply(Context* ctx) {
@@ -607,9 +590,9 @@ void startApply(Context* ctx) {
     }
     lvgl_lock();
     ctx->applying = true;
-    updateWidgets(ctx);
     auto applied_settings = ctx->pendingSettings;
     lvgl_unlock();
+    showWindow(ctx);
     applied_settings.fontSize = persisted.fontSize;
     applied_settings.regularFontPath = persisted.regularFontPath;
     applied_settings.monoFontPath = persisted.monoFontPath;
@@ -617,7 +600,7 @@ void startApply(Context* ctx) {
     if (!settings::appearance::save(applied_settings)) {
         // Settings that aren't saved would revert on the next boot: keep the changes pending for a retry
         LOG_E(TAG, "Failed to save settings");
-        cancelApply(ctx);
+        ctx->applying = false;
         return;
     }
     lvgl_lock();
@@ -665,7 +648,6 @@ void onColorSelectionResult(Context* ctx) {
     } else {
         color = ctx->colorPicked;
     }
-    updateWidgets(ctx);
     lvgl_unlock();
 }
 
@@ -688,9 +670,8 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool should_close = false;
+    // Without a window the app has no way to close, so it ends
+    bool should_close = window_manager_open(ctx.appInstanceId, &event_group, &ctx.window, nullptr) != ERROR_NONE;
     while (!should_close) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
@@ -737,9 +718,13 @@ int32_t appMain(int argc, char* argv[]) {
                 lvgl_unlock();
             }
         }
+
+        if (!should_close) {
+            showWindow(&ctx);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
     return 0;

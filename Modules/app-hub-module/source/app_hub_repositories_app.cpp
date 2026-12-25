@@ -54,7 +54,7 @@ struct Context {
     AppInstanceId appInstanceId;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t requestBit = 0;
-    /** What the widgets show. Filled by the app's task, with the LVGL lock held while the widgets use it. */
+    /** What the widgets show. Filled by the app's task, together with the rows that refer to it. */
     tt::std::vector<RepositoryItem> repositories;
     /** Queued by the widgets with the LVGL lock held, handled by the app's task because the repositories are stored in files */
     tt::std::deque<Action> actions;
@@ -62,7 +62,8 @@ struct Context {
     uint32_t addressBit = 0;
     bool addressConfirmed = false;
     tt::std::string addressText;
-    /** nullptr while the widgets don't exist */
+    WindowId window = 0;
+    /** Only valid while the window is shown */
     lv_obj_t* list = nullptr;
 };
 
@@ -161,9 +162,7 @@ void populateList(Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -184,10 +183,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     populateList(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->list = nullptr;
-}
-
 /** Reads the repositories. It reads storage, so it is called without the LVGL lock. */
 void loadRepositories(Context* ctx) {
     tt::std::vector<RepositoryItem> repositories;
@@ -195,12 +190,18 @@ void loadRepositories(Context* ctx) {
         static_cast<tt::std::vector<RepositoryItem>*>(context)->push_back({ repository->url, repository->enabled, repository->official });
         return true;
     }, &repositories);
-    lvgl_lock();
+    // Without a window no row uses the repositories
+    WindowContent content {};
+    const bool shown = window_manager_begin(ctx->window, &content);
     ctx->repositories = std::move(repositories);
-    if (ctx->list != nullptr) {
-        populateList(ctx);
+    if (shown) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
+            populateList(ctx);
+        }
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void showError(Context* ctx, error_t error) {
@@ -314,8 +315,7 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
 
     loadRepositories(&ctx);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    if (window == 0) {
+    if (window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE) {
         // Without a window the app has no way to close, so it ends here
         app_event_unsubscribe(&appEvents);
         task_event_group_destruct(&eventGroup);
@@ -349,10 +349,18 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
         if (changed && !shouldClose) {
             loadRepositories(&ctx);
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(ctx.window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(ctx.window);
+        }
     }
 
     // Removing the window waits for its widgets, so no widget can signal the destroyed event group
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);
     return 0;

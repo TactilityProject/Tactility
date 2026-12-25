@@ -5,10 +5,12 @@
 
 #include <lvgl_window_manager/dialog.h>
 #include <tactility/concurrent/task_event_group.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/file_ops.h>
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <lvgl.h>
 #include <memory>
 #include <string>
@@ -34,7 +36,7 @@ class View final {
     /** Signalled on the event group when a dialog was closed, after its result was stored in dialogResult and dialogText */
     uint32_t dialogBit = 0;
     /**
-     * What the dialog that is shown is for. Set before it is shown, and reset on the app task when its result was read.
+     * What the dialog that is shown is for. Set under the LVGL lock before it is shown, and reset on the app task when its result was read.
      * The pending action and its paths belong to that dialog, so no other action is started meanwhile.
      */
     enum class DialogOwner { None, Install, Action, Paste, Menu };
@@ -44,14 +46,31 @@ class View final {
     ::std::string dialogText;
     /** The entry that the rename dialog is for, chosen when it was opened */
     ::std::string renameTargetPath;
-    /** Whether the overwrite confirmation waits for an answer. Only used on the app task. */
-    bool pasteDialogShown = false;
+    /** The menu dialog was closed, and its result wasn't handled yet. Only used on the app task. */
+    bool menuClosed = false;
 
-    /** The sources of a paste that still have to be handled, with its destination folder and mode. Only used on the app task. */
+    /** File operations that wait for the worker. Only used on the app task. */
+    tt::std::vector<::std::function<void()>> jobs;
+    /** What the worker does. Set before it starts. */
+    ::std::function<void()> job;
+    /** Runs one job at a time, so the app task can keep the window up to date. Only used on the app task. */
+    Thread* worker = nullptr;
+    /** Signalled on the event group when the worker is done */
+    uint32_t workerBit = 0;
+    /** The app closes when the jobs are done, so they show no dialogs */
+    ::std::atomic<bool> closing = false;
+
+    // The state of a paste is only used by jobs, and by the app task while there is no worker
+
+    /** Whether the overwrite confirmation waits for an answer */
+    bool pasteDialogShown = false;
+    /** The paste goes on when the dialog that is shown was closed */
+    bool pasteWaiting = false;
+    /** The sources of a paste that still have to be handled, with its destination folder and mode */
     tt::std::vector<tt::std::string> pasteQueue;
     tt::std::string pasteFolder;
     bool pasteIsCut = false;
-    /** A line per source of the current paste that failed. Only used on the app task. */
+    /** A line per source of the current paste that failed */
     tt::std::vector<tt::std::string> pasteFailures;
 
     /** Rasterized file type icons, indexed by FileIcon. Freed after the widgets are gone. */
@@ -122,12 +141,8 @@ class View final {
     void endOperation();
     void updateBusySpinner();
 
-    /** Marks an operation as pending for the lifetime of the object */
-    struct OperationScope {
-        View& view;
-        explicit OperationScope(View& view) : view(view) { view.beginOperation(); }
-        ~OperationScope() { view.endOperation(); }
-    };
+    /** Lets another dialog be shown, when this one could not be started */
+    void releaseDialog();
 
     void viewFile(const ::std::string&path, const ::std::string&filename);
     void runFile(const ::std::string& file_path);
@@ -149,14 +164,23 @@ public:
     View(const ::std::shared_ptr<State>& state, TaskEventGroup* eventGroup);
     ~View();
 
-    /** The event group bit that is signalled when the app task has to call onPasteRequested() */
-    uint32_t getPasteBit() const { return pasteBit; }
+    /** Handles the event group bits of the view. Runs on the app task. */
+    void onEvents(uint32_t flags);
+    /**
+     * Handles the result of the menu dialog when it was closed. Runs on the app task.
+     * @param[in] isShown whether the widgets exist, which requires the LVGL lock. Without them the result is ignored.
+     */
+    void onMenuResult(bool isShown);
+    /** Starts the next file operation when none is running. Runs on the app task, without the LVGL lock. */
+    void startJobs();
+    /** Whether file operations are running. Runs on the app task. */
+    bool isBusy() const { return worker != nullptr; }
+    /** The app closes when it isn't busy anymore */
+    void setClosing() { closing = true; }
     /** Rasterizes the file type icons. Call before the widgets are created. */
     void loadIcons();
 
     void init(uint32_t appInstanceId, lv_obj_t* parent);
-    /** Forgets the widgets, which are deleted when another window covers this one. Runs on the LVGL task with the lock held. */
-    void destroyWidgets();
     void onOverflowPressed();
     void onDirEntryPressed(const ::std::string& name);
     void onDirEntryLongPressed(const ::std::string& name);
@@ -167,19 +191,37 @@ public:
     void onNewFolderPressed();
     void onCopyPressed();
     void onCutPressed();
-    /** Requests a paste, which the app task performs. Runs on the LVGL thread. */
+    /** Requests a paste, which a job performs. Runs on any task. */
     void onPastePressed();
-    /** Does the file system work of a requested paste. Runs on the app task. */
-    void onPasteRequested();
+    /** Queues the eject. Runs on the app task. */
     void onEjectPressed();
-    /** The event group bit that is signalled when the app task has to call onDialogResult() */
-    uint32_t getDialogBit() const { return dialogBit; }
     /** Stores the result of a dialog and signals the app task. Runs on the task of the dialog. */
     void onDialogClosed(int32_t result, const char* text);
-    /** Handles the result of the dialog that was closed. Runs on the app task. */
-    void onDialogResult();
 
 private:
+
+    /** Queues the work for the result of the dialog that was closed. Runs on the app task. */
+    void onDialogResult();
+    static void onWidgetsDeleted(lv_event_t* event);
+    /** Runs when another window covers this one, before the widgets are deleted, with the LVGL lock held */
+    void forgetWidgets();
+
+    static int32_t workerMain(void* context);
+    bool startWorker();
+    void joinWorker();
+    void runJob();
+
+    // Jobs
+
+    void deletePaths(const ::std::vector<::std::string>& paths);
+    void renameEntry(const ::std::string& path, const ::std::string& folder, const ::std::string& name);
+    void createFile(const ::std::string& path);
+    void createFolder(const ::std::string& path);
+    void eject(const ::std::string& mount_path);
+    void startPaste(const State::PasteRequest& request);
+    void onOverwriteAnswered(bool overwrite);
+    /** @return false when another dialog is shown */
+    bool claimDialogForPaste();
 
     bool findDirent(const ::std::string& name, dirent& out_entry) const;
     /** Handles the queued paste sources until one needs an overwrite confirmation, or all are done */
