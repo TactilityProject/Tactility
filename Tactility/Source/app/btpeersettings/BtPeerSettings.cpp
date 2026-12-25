@@ -4,7 +4,6 @@
 
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/lvgl/Style.h>
@@ -105,11 +104,6 @@ void onPressForget(lv_event_t* event) {
     }, ctx);
 }
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 void onToggleAutoConnect(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     bool is_on = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
@@ -126,9 +120,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, title.c_str());
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, title.c_str());
 
     auto* wrapper = lv_obj_create(parent);
     lv_obj_set_width(wrapper, LV_PCT(100));

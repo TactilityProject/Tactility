@@ -28,7 +28,6 @@
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/focus_container.h>
 #include <lvgl/widgets/spinner.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <atomic>
 #include <cstring>
@@ -102,11 +101,6 @@ struct Context {
     lv_obj_t* channelButton = nullptr;
     lv_obj_t* repositoriesLabel = nullptr;
 };
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
 
 void signal(Context* ctx, Request request) {
     ctx->request = request;
@@ -397,8 +391,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Software"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Software"));
 
     auto* wrapper = lv_obj_create(parent);
     lv_obj_set_style_border_width(wrapper, 0, LV_STATE_DEFAULT);

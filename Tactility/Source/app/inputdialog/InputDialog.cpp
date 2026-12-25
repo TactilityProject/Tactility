@@ -9,7 +9,6 @@
 
 #include <lvgl_window_manager/window_manager.h>
 
-#include <lvgl/widgets/toolbar.h>
 
 #include <tactility/check.h>
 #include <tactility/error.h>
@@ -101,7 +100,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     // argv layout: [0]=title, [1]=message, [2]=prefilled.
     char** argv = ctx->argv;
 
-    auto* toolbar = lvgl_toolbar_create(parent, argv[0]);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, argv[0]);
     lv_obj_align(toolbar, LV_ALIGN_TOP_MID, 0, 0);
 
     auto* message_label = lv_label_create(parent);

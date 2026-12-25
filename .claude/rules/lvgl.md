@@ -30,12 +30,17 @@ See ADR 0010.
 - Never make checkable widgets (switches, checkable buttons) direct input group members: LVGL toggles them on arrow keys. Grid navigation forwards only Enter to them.
 - Move the focus automatically to where the user is likely to go next. E.g. in a form with only selection buttons (pills), focus the Next, Submit or OK button once a selection is made.
 
+## Toolbars
+
+Create the toolbar of an app with `window_manager_toolbar_create()` (`lvgl_window_manager/window_manager.h`): its close button closes the app.
+Change the action and the icon of that button, e.g. to go back, with `lvgl_toolbar_set_nav_action()`.
+
 ## Headers with a close button
 
 Apps that replace the toolbar with a custom header (close button, tabs, actions) must make every group of the header reachable with the arrow keys:
 
 - A plain button ignores left and right. Put the close button in its own container with `lvgl_grid_navigation_add()`, next to the tabs and the actions, which are grid navigation groups too. Moving past the edge of a group moves the focus to the previous or next group.
-- Call `lvgl_grid_navigation_focus_without_touch(container, closeButton)` after that. Without a touchscreen the close button is selected when the app starts, as `lvgl_toolbar_create()` does, so the user doesn't have to move the focus there first.
+- Call `lvgl_grid_navigation_focus_without_touch(container, closeButton)` after that. Without a touchscreen the close button is selected when the app starts, as `window_manager_toolbar_create()` does, so the user doesn't have to move the focus there first.
 - Cards and other content that don't take input but are taller than the display (e.g. the usage cards of System Info) must be focusable (clickable and click-focusable, in a grid navigation container), so the keys can scroll to them on small displays.
 - The focus group only holds the content of the shown tab: remove the containers of hidden tabs from the group.
 

@@ -13,6 +13,7 @@
 #include <lvgl/widgets/files.h>
 #include <lvgl/widgets/path_bar.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl/widgets/toolbar_private.h>
 
 #include <tactility/Memory.hpp>
 #include <tactility/std/string.hpp>

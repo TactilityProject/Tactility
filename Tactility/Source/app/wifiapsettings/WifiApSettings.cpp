@@ -123,11 +123,6 @@ bool isConnectedToSsid(Context* ctx) {
         ctx->ssid == ssid;
 }
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 void onPressForget(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     dialog::alert(ctx->appInstanceId, tr("Confirmation"), tr("Forget the Wi-Fi access point?"), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
@@ -275,9 +270,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, ctx->ssid.c_str());
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, ctx->ssid.c_str());
     ctx->busySpinner = lvgl_toolbar_add_spinner_action(toolbar);
 
     auto* wrapper = lv_obj_create(parent);

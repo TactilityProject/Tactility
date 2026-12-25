@@ -2,6 +2,7 @@
 #define LV_USE_PRIVATE_API 1 // For actual lv_obj_t declaration
 
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl/widgets/toolbar_private.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
@@ -112,18 +113,6 @@ extern "C" const lv_obj_class_t lvgl_toolbar_class = {
     .theme_inheritable = false
 };
 
-static lv_event_cb_t nav_action_callback = nullptr;
-
-void lvgl_toolbar_configure(const ToolbarConfig* config) {
-    nav_action_callback = config->nav_action_callback;
-}
-
-static void default_nav_action(lv_event_t* event) {
-    if (nav_action_callback != nullptr) {
-        nav_action_callback(event);
-    }
-}
-
 static void toolbar_constructor(const lv_obj_class_t* class_p, lv_obj_t* obj) {
     LV_UNUSED(class_p);
     lv_obj_set_scrollable(obj, false);
@@ -174,7 +163,7 @@ lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title) {
     lv_obj_set_flex_grow(toolbar->title_label, 1);
     lv_obj_add_event_cb(toolbar->title_label, onTitleSizeChanged, LV_EVENT_SIZE_CHANGED, toolbar);
 
-    lvgl_toolbar_set_nav_action(obj, LV_SYMBOL_CLOSE, &default_nav_action, nullptr);
+    lvgl_toolbar_set_nav_action(obj, LV_SYMBOL_CLOSE, nullptr, nullptr);
 
     // If we don't have a touch device, we assume there's some other kind of input like a keyboard, an encoder or button control
     // In that scenario we want to automatically have the close button selected so the user doesn't have to press the widget selection

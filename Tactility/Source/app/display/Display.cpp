@@ -31,7 +31,6 @@
 #include <lvgl/widgets/chip.h>
 #include <lvgl/widgets/sliderbox.h>
 #include <lvgl/widgets/statusline.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <lvgl.h>
 
@@ -64,11 +63,6 @@ struct Context {
     lv_obj_t* autoRotateSwitch = nullptr;
 };
 
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
 
 constexpr int32_t BRIGHTNESS_STEP = settings::display::BACKLIGHT_STEP_PERCENT;
 
@@ -202,9 +196,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         }
     }
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Display"));
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Display"));
 
     auto* main_wrapper = lv_obj_create(parent);
     lv_obj_set_style_border_width(main_wrapper, 0, LV_STATE_DEFAULT);

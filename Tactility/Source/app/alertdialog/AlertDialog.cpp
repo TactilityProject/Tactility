@@ -16,7 +16,6 @@
 #include <lvgl.h>
 #include <lvgl/devices/indev.h>
 #include <lvgl/grid_navigation.h>
-#include <lvgl/widgets/toolbar.h>
 #include <localisation/tr.h>
 
 namespace tt::app::alertdialog {
@@ -91,7 +90,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    lvgl_toolbar_create(parent, argv[0]);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, argv[0]);
 
     // The message scrolls when it doesn't fit. The spacers center a short message and collapse for a long one.
     lv_obj_t* message_wrapper = lv_obj_create(parent);

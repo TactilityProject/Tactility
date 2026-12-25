@@ -18,7 +18,6 @@
 
 #include <lvgl.h>
 #include <lvgl/grid_navigation.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <string>
 
@@ -81,7 +80,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    lvgl_toolbar_create(parent, tr("Remote access"));
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Remote access"));
 
     lv_obj_t* content = lv_obj_create(parent);
     lv_obj_set_width(content, LV_PCT(100));

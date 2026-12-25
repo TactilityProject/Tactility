@@ -9,6 +9,7 @@
 #include <lvgl/lvgl.h>
 #include <lvgl/theme.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl/widgets/toolbar_private.h>
 
 #include <tactility/Memory.hpp>
 
