@@ -90,6 +90,13 @@ menu "Tactility App"
         config TT_LVGL_PREFER_INTERNAL_RAM
             bool "DMA-capable internal RAM"
     endchoice
+    config TT_LVGL_DIRECT_DOUBLE_BUFFER
+        bool "Direct double-buffered LVGL rendering on hardware frame buffers"
+        default n
+        help
+            When enabled via lvgl.directDoubleBuffer in device.properties, displays with at least two
+            hardware frame buffers render at 0 degrees directly into them in DIRECT mode for tear-free
+            zero-copy page flips, and switch to a partial draw buffer when rotated in software.
     config TT_AUTO_START_APP_ID
         string "Auto Start App ID"
         default ""
