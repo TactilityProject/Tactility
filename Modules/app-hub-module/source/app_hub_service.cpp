@@ -16,6 +16,7 @@
 #include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
@@ -400,17 +401,22 @@ const char* getCertificate(bool official) {
 /**
  * Requires the global lock. The official repository is first, followed by the others in the order of the file.
  * A line of the file is "<1 or 0 for enabled>\t<url>", the official repository has an empty url.
+ * @return false when the file can't be read, so it must not be replaced. The list then holds what could be read.
  */
-RepositoryList loadRepositories() {
-    RepositoryList repositories;
+bool loadRepositories(RepositoryList& repositories) {
+    repositories.clear();
     repositories.push_back({ tt::std::string(app_hub_catalog_get_official_url()), true, true });
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (!getCatalogPath(REPOSITORIES_FILE_NAME, path, sizeof(path))) {
-        return repositories;
+        return false;
+    }
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        return recovered == ERROR_NOT_FOUND;
     }
     FILE* file = fopen(path, "rb");
     if (file == nullptr) {
-        return repositories;
+        return false;
     }
     char line[APP_HUB_REPOSITORY_URL_MAX_LENGTH + 8];
     while (fgets(line, sizeof(line), file) != nullptr) {
@@ -426,8 +432,9 @@ RepositoryList loadRepositories() {
             repositories.push_back({ tt::std::string(url), enabled, false });
         }
     }
+    const bool complete = ferror(file) == 0;
     fclose(file);
-    return repositories;
+    return complete;
 }
 
 /** Requires the global lock */
@@ -439,15 +446,13 @@ bool saveRepositories(const RepositoryList& repositories) {
         ensureDirectory(directory) != ERROR_NONE) {
         return false;
     }
-    FILE* file = fopen(path, "wb");
-    if (file == nullptr) {
-        return false;
-    }
-    bool success = true;
+    tt::std::string content;
     for (const auto& repository : repositories) {
-        success &= fprintf(file, "%c\t%s\n", repository.enabled ? '1' : '0', repository.official ? "" : repository.url.c_str()) > 0;
+        content += repository.enabled ? "1\t" : "0\t";
+        content += repository.official ? "" : repository.url.c_str();
+        content += '\n';
     }
-    return (fclose(file) == 0) && success;
+    return file_write_binary(path, content.data(), content.size()) == ERROR_NONE;
 }
 
 /**
@@ -465,7 +470,8 @@ void discardCatalog() {
 /** @return false when the app's repository doesn't exist anymore */
 bool getSource(int32_t repositoryIndex, Source& source) {
     lock();
-    const RepositoryList repositories = loadRepositories();
+    RepositoryList repositories;
+    loadRepositories(repositories);
     unlock();
     if (repositoryIndex < 0 || static_cast<size_t>(repositoryIndex) >= repositories.size()) {
         return false;
@@ -507,7 +513,11 @@ error_t changeRepositories(Change change) {
     if (!lockState()) {
         return ERROR_INVALID_STATE;
     }
-    RepositoryList repositories = loadRepositories();
+    RepositoryList repositories;
+    if (!loadRepositories(repositories)) {
+        unlock();
+        return ERROR_RESOURCE;
+    }
     bool changed = false;
     error_t error = change(repositories, changed);
     if (error == ERROR_NONE && changed) {
@@ -623,7 +633,8 @@ error_t executeRefresh() {
     while (true) {
         lock();
         const uint32_t generation = state->repositoriesGeneration;
-        const RepositoryList repositories = loadRepositories();
+        RepositoryList repositories;
+        loadRepositories(repositories);
         unlock();
 
         // The catalog file is only replaced by a complete download of the lists of all enabled repositories
@@ -1137,7 +1148,8 @@ error_t app_hub_repository_for_each(AppHubRepositoryVisitorFn visitor, void* con
     if (!lockState()) {
         return ERROR_INVALID_STATE;
     }
-    const RepositoryList repositories = loadRepositories();
+    RepositoryList repositories;
+    loadRepositories(repositories);
     unlock();
     for (const auto& repository : repositories) {
         AppHubRepository result {};
