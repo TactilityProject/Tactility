@@ -307,13 +307,15 @@ TEST_CASE("a scan doesn't remove the package that replaced a scanned one") {
     PackageSummary package;
     REQUIRE_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NONE);
 
-    CHECK_EQ(app_manager_install_path_release("test.module.replaced"), ERROR_NONE);
+    std::string path;
+    CHECK_EQ(app_manager_install_path_release("test.module.replaced", path), ERROR_NONE);
+    CHECK_EQ(path, package_path);
     AppManifest manifest;
     CHECK_EQ(app_manager_find_manifest("test.module.replaced.old", &manifest), ERROR_NOT_FOUND);
     CHECK_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NOT_FOUND);
     CHECK_EQ(count_failures("test.module.replaced"), 0);
     CHECK(std::filesystem::exists(package_path));
-    CHECK_EQ(app_manager_install_path_release("test.module.replaced"), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_install_path_release("test.module.replaced", path), ERROR_NOT_FOUND);
 
     PackageManifest replacement {};
     strcpy(replacement.id, "test.module.replaced");

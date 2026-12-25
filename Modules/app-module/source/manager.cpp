@@ -500,6 +500,8 @@ error_t app_manager_install_path_add(const char* path) {
 }
 
 void app_manager_install_path_scan(void) {
+    app_install_recover();
+
     auto& registry = install_path_registry();
 
     mutex_lock(&registry.mutex);
@@ -715,8 +717,9 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
     return ERROR_NONE;
 }
 
-error_t app_manager_install_path_release(const char* package_id) {
-    std::string path;
+} // extern "C"
+
+error_t app_manager_install_path_release(const char* package_id, std::string& path) {
     const error_t error = unregister_scanned_package(package_id, path);
     if (error == ERROR_NONE) {
         auto& registry = install_path_registry();
@@ -726,6 +729,8 @@ error_t app_manager_install_path_release(const char* package_id) {
     }
     return error;
 }
+
+extern "C" {
 
 error_t app_manager_install_path_uninstall(const char* app_id) {
     std::string path;

@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <app/install.h>
+#include <app/manager.h>
 
 #include <tactility/paths.h>
 
@@ -102,7 +103,7 @@ TEST_CASE("app_install refuses a package without binaries for this platform") {
 
     CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
     // The extracted package is removed again
-    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app_install/staging/test.platform.app"));
 }
 
 TEST_CASE("app_install refuses a package with an empty directory for this platform") {
@@ -115,7 +116,7 @@ TEST_CASE("app_install refuses a package with an empty directory for this platfo
     }));
 
     CHECK_EQ(app_install(package_path.c_str()), ERROR_NOT_SUPPORTED);
-    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform.app"));
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app_install/staging/test.platform.app"));
 }
 
 TEST_CASE("app_install refuses a package with modules for another SDK version and keeps the installed one") {
@@ -148,10 +149,78 @@ TEST_CASE("app_install_package refuses a package with another id and keeps the i
     write_package(package_path, make_tar({ { "manifest.properties", MANIFEST } }));
     CHECK_EQ(app_install_package(package_path.c_str(), "test.other"), ERROR_INVALID_ARGUMENT);
     CHECK_FALSE(std::filesystem::exists(installed_manifest));
-    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/download.app"));
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app_install/staging/download.app"));
 
     REQUIRE_EQ(app_install_package(package_path.c_str(), "test.platform"), ERROR_NONE);
     CHECK_EQ(app_install_package(package_path.c_str(), "test.other"), ERROR_INVALID_ARGUMENT);
+    CHECK(std::filesystem::exists(installed_manifest));
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+}
+
+TEST_CASE("app_install keeps the installed package when the modules of its update don't load") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    const std::string data_path = root.path + "/tactility";
+    const std::string installed_path = data_path + "/app/test.platform";
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST }, { "old", "old" } }));
+    REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+
+    std::string update = MANIFEST;
+    update.replace(update.find("target.sdk=0.8.0"), strlen("target.sdk=0.8.0"), "target.sdk=" TT_VERSION);
+    write_package(package_path, make_tar({
+        { "manifest.properties", update + "module.0.binary=driver\n" },
+        { "bin/" TACTILITY_POSIX_PLATFORM "/driver.so", "not a module" },
+    }));
+    CHECK_NE(app_install(package_path.c_str()), ERROR_NONE);
+
+    CHECK(std::filesystem::exists(installed_path + "/old"));
+    CHECK_FALSE(std::filesystem::exists(installed_path + "/bin"));
+    AppManifest manifest {};
+    CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
+    CHECK(std::filesystem::is_empty(data_path + "/app_install/backup"));
+    CHECK(std::filesystem::is_empty(data_path + "/app_install/staging"));
+
+    // The restored package can be updated and uninstalled
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST }, { "new", "new" } }));
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    CHECK(std::filesystem::exists(installed_path + "/new"));
+    CHECK_FALSE(std::filesystem::exists(installed_path + "/old"));
+    CHECK(std::filesystem::is_empty(data_path + "/app_install/backup"));
+    CHECK(std::filesystem::is_empty(data_path + "/app_install/staging"));
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+    CHECK_FALSE(std::filesystem::exists(installed_path));
+}
+
+TEST_CASE("a scan restores packages whose update was interrupted") {
+    ScratchRoot root;
+    const std::string app_path = root.path + "/tactility/app";
+    const std::string work_path = root.path + "/tactility/app_install";
+    for (const char* directory : { "/backup/test.moved", "/backup/test.replaced", "/staging/test.moved.app" }) {
+        std::filesystem::create_directories(work_path + directory);
+        write_package(work_path + directory + "/old", "old");
+    }
+    // Reset after the new version was moved into place, and before it was known to work
+    std::filesystem::create_directories(app_path + "/test.replaced");
+    write_package(app_path + "/test.replaced/new", "new");
+
+    app_manager_install_path_scan();
+
+    CHECK(std::filesystem::exists(app_path + "/test.moved/old"));
+    CHECK(std::filesystem::exists(app_path + "/test.replaced/old"));
+    CHECK_FALSE(std::filesystem::exists(app_path + "/test.replaced/new"));
+    CHECK(std::filesystem::is_empty(work_path + "/backup"));
+    CHECK(std::filesystem::is_empty(work_path + "/staging"));
+}
+
+TEST_CASE("app_install doesn't delete an installed package that has the name of the source file") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform";
+    const std::string installed_manifest = root.path + "/tactility/app/test.platform/manifest.properties";
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST } }));
+    REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+
+    write_package(package_path, "not a package");
+    CHECK_NE(app_install(package_path.c_str()), ERROR_NONE);
     CHECK(std::filesystem::exists(installed_manifest));
     CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
 }
