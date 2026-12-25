@@ -157,7 +157,6 @@ public:
     void init(uint32_t appInstanceId, lv_obj_t* parent);
     /** Forgets the widgets, which are deleted when another window covers this one. Runs on the LVGL task with the lock held. */
     void destroyWidgets();
-    void onBackPressed();
     void onOverflowPressed();
     void onDirEntryPressed(const ::std::string& name);
     void onDirEntryLongPressed(const ::std::string& name);

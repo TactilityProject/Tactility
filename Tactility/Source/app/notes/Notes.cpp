@@ -24,7 +24,6 @@
 #include <tactility/log.h>
 
 #include <atomic>
-#include <new>
 #include <vector>
 
 // Included last, as it makes std:: resolve to tt::std
@@ -83,7 +82,7 @@ void resetFileContent(Context* ctx) {
     updateTitle(ctx);
 }
 
-void openFile(Context* ctx, const ::std::string& path) {
+bool openFile(Context* ctx, const ::std::string& path) {
     auto data = file::readString(path);
     if (data != nullptr) {
         lvgl_lock();
@@ -96,6 +95,7 @@ void openFile(Context* ctx, const ::std::string& path) {
         lvgl_unlock();
         LOG_I(TAG, "Loaded from %s", path.c_str());
     }
+    return data != nullptr;
 }
 
 bool saveFile(Context* ctx, const ::std::string& path) {
@@ -108,20 +108,8 @@ bool saveFile(Context* ctx, const ::std::string& path) {
     return result;
 }
 
-struct SaveJob {
-    ::std::string path;
-    ::std::string content;
-};
-
-/** File operation: it runs on the file operations task, which frees the job */
-void saveInBackground(void* context) {
-    auto* job = static_cast<SaveJob*>(context);
-    if (file::writeString(job->path, job->content.c_str())) {
-        LOG_I(TAG, "Saved to %s", job->path.c_str());
-    } else {
-        LOG_E(TAG, "Failed to save to %s", job->path.c_str());
-    }
-    delete job;
+void showSaveError(Context* ctx) {
+    dialog::alert(ctx->appInstanceId, tr("Error"), tr("The note couldn't be saved."));
 }
 
 enum MenuAction { MENU_NEW, MENU_SAVE, MENU_SAVE_AS, MENU_OPEN };
@@ -135,17 +123,26 @@ void newFile(Context* ctx) {
 }
 
 void save(Context* ctx) {
-    // The file operations task writes it
     lvgl_lock();
     if (ctx->uiNoteText == nullptr) {
         lvgl_unlock();
         return;
     }
-    auto* job = new (::std::nothrow) SaveJob { ctx->filePath.c_str(), lv_textarea_get_text(ctx->uiNoteText) };
+    struct Job {
+        const ::std::string path;
+        const ::std::string content;
+        bool saved;
+    } job { ctx->filePath.c_str(), lv_textarea_get_text(ctx->uiNoteText), false };
     lvgl_unlock();
-    if (job == nullptr || file_ops_queue(saveInBackground, job, nullptr) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to queue saving %s", ctx->filePath.c_str());
-        delete job;
+    const error_t error = file_ops_run([](void* context) {
+        auto* job = static_cast<Job*>(context);
+        job->saved = file::writeString(job->path, job->content);
+    }, &job);
+    if (error == ERROR_NONE && job.saved) {
+        LOG_I(TAG, "Saved to %s", job.path.c_str());
+    } else {
+        LOG_E(TAG, "Failed to save to %s", job.path.c_str());
+        showSaveError(ctx);
     }
 }
 
@@ -201,11 +198,16 @@ void onFileResult(Context* ctx) {
     }
     LOG_I(TAG, "Path: '%s'", path.c_str());
     if (!ctx->fileSaving) {
-        openFile(ctx, path);
+        if (!openFile(ctx, path)) {
+            dialog::alert(ctx->appInstanceId, tr("Error"), tr("The note couldn't be opened."));
+        }
     } else if (saveFile(ctx, path)) {
         lvgl_lock();
         updateTitle(ctx);
         lvgl_unlock();
+    } else {
+        LOG_E(TAG, "Failed to save to %s", path.c_str());
+        showSaveError(ctx);
     }
 }
 
@@ -274,7 +276,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    ctx->uiToolbar = lvgl_toolbar_create(parent, "");
+    ctx->uiToolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, "");
     updateTitle(ctx);
     lv_obj_align(ctx->uiToolbar, LV_ALIGN_TOP_MID, 0, 0);
     lv_obj_t* overflow_button = lvgl_toolbar_add_text_button_action(ctx->uiToolbar, LVGL_ICON_SHARED_MORE_VERT, onOverflowPressed, ctx);
@@ -286,8 +288,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_textarea_set_password_mode(ctx->uiNoteText, false);
     lv_textarea_set_placeholder_text(ctx->uiNoteText, tr("Notes..."));
 
-    if (!ctx->filePath.empty()) {
-        openFile(ctx, ctx->filePath.c_str());
+    // Without the file name, "Save" can't replace a file that wasn't read with an empty note
+    if (!ctx->filePath.empty() && !openFile(ctx, ctx->filePath.c_str())) {
+        ctx->filePath = "";
+        updateTitle(ctx);
     }
 }
 

@@ -113,7 +113,9 @@ struct AudioStreamApi {
     error_t (*write)(AudioStreamHandle handle, const void* data, size_t data_size, size_t* bytes_written, TickType_t timeout);
 
     /**
-     * @brief Closes a stream opened with open_input or open_output.
+     * @brief Closes a stream opened with open_input or open_output, and frees the handle.
+     * The owner always calls this, also after read or write failed because the codec was disconnected or the
+     * direction was disabled.
      * @param[in] handle the stream handle to close
      * @retval ERROR_NONE on success
      */
@@ -142,7 +144,8 @@ struct AudioStreamApi {
     /**
      * @brief Enables or disables the given direction. A disabled direction cannot be
      * opened (open_input/open_output return ERROR_NOT_ALLOWED) and any open stream in
-     * that direction is closed. Used by Settings UI / SoundService to govern access.
+     * that direction ends: its read or write return ERROR_INVALID_STATE, and its owner still has to close it.
+     * Used by Settings UI / SoundService to govern access.
      * @param[in] device the audio stream device
      * @param[in] direction AUDIO_CODEC_DIR_INPUT or AUDIO_CODEC_DIR_OUTPUT
      * @param[in] enabled true to enable, false to disable

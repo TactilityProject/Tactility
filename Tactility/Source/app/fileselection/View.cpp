@@ -3,7 +3,6 @@
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/file/File.h>
 
-#include <app/event.h>
 
 #include <tactility/log.h>
 
@@ -13,6 +12,7 @@
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/path_bar.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <cstring>
 
@@ -235,19 +235,12 @@ void View::onNameTextChanged(lv_event_t* event) {
 
 // endregion
 
-void View::onBackPressedCallback(lv_event_t* event) {
-    auto* view = static_cast<View*>(lv_event_get_user_data(event));
-    app_event_emit_close(view->appInstanceId);
-}
-
 void View::init(lv_obj_t* parent) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
     // The path bar takes the place of the title, and the select button is at its right
-    toolbar = lvgl_toolbar_create(parent, "");
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, &onBackPressedCallback, this);
+    toolbar = window_manager_toolbar_create(parent, appInstanceId, "");
     select_button = lvgl_toolbar_add_text_button_action(toolbar, LVGL_ICON_SHARED_CHECK, onSelectButtonPressed, this);
     lv_obj_set_style_text_font(select_button, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
     lv_obj_set_hidden(select_button, true);

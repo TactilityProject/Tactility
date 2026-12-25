@@ -31,7 +31,7 @@ typedef void (*LvglPathBarRebuiltFn)(lv_obj_t* bar, void* user_data);
  * When the path doesn't fit, the leftmost segments are replaced by "..", and then the name of the current directory is shortened.
  * The segments are buttons of the toolbar itself, so the arrow keys move between them and the toolbar's other buttons.
  * They are rebuilt when the toolbar changes size.
- * @param[in] toolbar a toolbar created with lvgl_toolbar_create()
+ * @param[in] toolbar a toolbar created with window_manager_toolbar_create() (lvgl_window_manager/window_manager.h)
  * @param[in] on_pressed called when a segment is pressed, may be NULL
  * @param[in] on_rebuilt called after the segments were rebuilt, may be NULL
  * @param[in] user_data passed to the callbacks

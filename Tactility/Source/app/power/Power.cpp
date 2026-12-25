@@ -18,7 +18,6 @@
 
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <vector>
 
@@ -136,11 +135,6 @@ void updateUi(Context* ctx) {
     lvgl_unlock();
 }
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 void onPowerEnabledChanged(lv_event_t* event) {
     lv_event_code_t code = lv_event_get_code(event);
     auto* enable_switch = lv_event_get_target_obj(event);
@@ -181,9 +175,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Power"));
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Power"));
 
     std::vector<::Device*> devices;
     device_for_each_of_type(&POWER_SUPPLY_TYPE, &devices, collectDevice);

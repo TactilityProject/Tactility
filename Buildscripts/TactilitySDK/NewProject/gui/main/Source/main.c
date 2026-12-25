@@ -6,12 +6,11 @@
 #include <tactility/check.h>
 
 #include <lvgl.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <stdbool.h>
 
 static void create_widgets(lv_obj_t* parent, void* user_data) {
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, "Hello World");
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, *(AppInstanceId*)user_data, "Hello World");
     lv_obj_align(toolbar, LV_ALIGN_TOP_MID, 0, 0);
 
     lv_obj_t* label = lv_label_create(parent);
@@ -28,7 +27,7 @@ int main(int argc, char* argv[]) {
     struct AppEventSubscription sub = {0};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create(app_instance_id, create_widgets, NULL);
+    WindowId window = window_manager_create(app_instance_id, create_widgets, &app_instance_id);
 
     bool should_close = false;
     while (!should_close) {

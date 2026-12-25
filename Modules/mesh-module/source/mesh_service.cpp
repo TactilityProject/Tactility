@@ -11,6 +11,8 @@
 
 #include <app/start.h>
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <notification/notification.h>
 
 #include <service/manager.h>
@@ -32,6 +34,7 @@
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/file_ops.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
@@ -43,7 +46,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <functional>
@@ -398,6 +400,9 @@ struct MeshHost {
     bool contactsLoaded = false;
     /** The contacts changed and are written by the file operations task */
     bool contactsDirty = false;
+    /** The last save of the contacts failed at contactsFailedMs, and is tried again later */
+    bool contactsFailed = false;
+    uint64_t contactsFailedMs = 0;
     /** The message buffer is written by the file operations task */
     bool storeFlushPending = false;
     char activeBackend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
@@ -508,10 +513,14 @@ bool loadContacts(MeshHost* host, const char* backend) {
     if (!getBackendPath(backend, CONTACTS_FILE_NAME, path, sizeof(path), false)) {
         return false;
     }
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        // No contacts were saved yet
+        return recovered == ERROR_NOT_FOUND;
+    }
     FILE* file = fopen(path, "rb");
     if (file == nullptr) {
-        // No contacts were saved yet
-        return errno == ENOENT;
+        return false;
     }
     MeshContact contact;
     while (host->contacts.size() < MAX_CONTACTS && fread(&contact, sizeof(contact), 1, file) == 1) {
@@ -532,15 +541,13 @@ void writeContacts(MeshHost* host) {
     if (host->storageBackend[0] == '\0' || !host->contactsLoaded || !getBackendPath(host->storageBackend, CONTACTS_FILE_NAME, path, sizeof(path), true)) {
         return;
     }
-    FILE* file = fopen(path, "wb");
-    if (file == nullptr) {
+    if (file_write_binary(path, host->contacts.data(), host->contacts.size() * sizeof(MeshContact)) != ERROR_NONE) {
         LOG_E(TAG, "Failed to save the contacts");
-        return;
+        host->contactsFailed = true;
+        host->contactsFailedMs = getMillis();
+    } else {
+        host->contactsFailed = false;
     }
-    if (!host->contacts.empty() && fwrite(host->contacts.data(), sizeof(MeshContact), host->contacts.size(), file) != host->contacts.size()) {
-        LOG_E(TAG, "Failed to save the contacts");
-    }
-    fclose(file);
 }
 
 bool hostWritesQueued = false;
@@ -589,9 +596,10 @@ bool switchStorage(MeshHost* host, const MeshBackendApi* api) {
     if (strncmp(host->storageBackend, id, MESH_BACKEND_ID_MAX_LENGTH) == 0 && (api == nullptr || (host->store.isOpen() && host->contactsLoaded))) {
         return true;
     }
-    if (host->contactsDirty) {
+    if (host->contactsDirty || host->contactsFailed) {
         host->contactsDirty = false;
         writeContacts(host);
+        host->contactsFailed = false;
     }
     host->storeFlushPending = false;
     host->store.close();
@@ -1236,6 +1244,10 @@ void tick(MeshHost* host) {
     lock();
     if (host->store.shouldFlush(getMillis(), FLUSH_MAX_AGE_MS)) {
         host->storeFlushPending = true;
+    }
+    if (host->contactsFailed && getMillis() - host->contactsFailedMs >= FLUSH_MAX_AGE_MS) {
+        host->contactsFailed = false;
+        host->contactsDirty = true;
     }
     // Writes that couldn't be queued are tried again
     queueHostWrites(host);
@@ -1913,7 +1925,10 @@ static std::string formatCount(const char* text, uint32_t count) {
 static void openAppTask(void*) {
     // An app that is the topmost one already is what the user wants to see
     char topmost[APP_MANIFEST_ID_LENGTH + 1] = {};
-    const bool alreadyTopmost = app_manager_get_topmost_app_id(topmost, sizeof(topmost)) == ERROR_NONE && strcmp(topmost, MESH_APP_ID) == 0;
+    AppInstanceId topmostInstance = 0;
+    const bool alreadyTopmost = window_manager_get_topmost_app(&topmostInstance) == ERROR_NONE &&
+        app_manager_get_app_id(topmostInstance, topmost, sizeof(topmost)) == ERROR_NONE &&
+        strcmp(topmost, MESH_APP_ID) == 0;
     if (!alreadyTopmost) {
         // One in the background can't be brought forward, so it is replaced by a new one that shows the chats
         AppInstanceId running = 0;
@@ -2904,9 +2919,11 @@ error_t mesh_send_text(const MeshAddress* to, uint8_t channel, const char* text,
     }
 
     MeshMessage message {};
-    strncpy(message.backend, host->activeBackend, MESH_BACKEND_ID_MAX_LENGTH);
+    // The state stays on while the backend restarts. A blocked message is sent when its backend has started.
+    const bool restarting = host->activeBackend[0] == '\0';
+    strncpy(message.backend, host->storageBackend, MESH_BACKEND_ID_MAX_LENGTH);
     message.outgoing = true;
-    message.delivery = MESH_DELIVERY_QUEUED;
+    message.delivery = restarting ? MESH_DELIVERY_BLOCKED : MESH_DELIVERY_QUEUED;
     if (to != nullptr) {
         message.peer = *to;
     }
@@ -2921,9 +2938,11 @@ error_t mesh_send_text(const MeshAddress* to, uint8_t channel, const char* text,
 
     const error_t result = host->store.isOpen() ? host->store.add(&message) : ERROR_INVALID_STATE;
     if (result == ERROR_NONE) {
-        emitEvent(MESH_EVENT_MESSAGE, host->state, message.seq, MESH_DELIVERY_QUEUED);
-        const uint32_t messageSeq = message.seq;
-        post(host, [host, messageSeq] { sendStored(host, messageSeq); });
+        emitEvent(MESH_EVENT_MESSAGE, host->state, message.seq, message.delivery);
+        if (!restarting) {
+            const uint32_t messageSeq = message.seq;
+            post(host, [host, messageSeq] { sendStored(host, messageSeq); });
+        }
         if (seq != nullptr) {
             *seq = message.seq;
         }

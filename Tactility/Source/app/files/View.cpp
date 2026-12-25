@@ -20,6 +20,7 @@
 #include <lvgl/widgets/icon_button.h>
 #include <lvgl/widgets/path_bar.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <generated_assets.h>
 
@@ -54,11 +55,6 @@ namespace tt::app::files {
 constexpr auto* TAG = "Files";
 
 // region Callbacks
-
-static void onBackPressedCallback(lv_event_t* event) {
-    auto* view = static_cast<files::View*>(lv_event_get_user_data(event));
-    view->onBackPressed();
-}
 
 static void onOverflowPressedCallback(lv_event_t* event) {
     auto* view = static_cast<View*>(lv_event_get_user_data(event));
@@ -773,10 +769,6 @@ void View::onDirEntryKeyPressed(const ::std::string& name, uint32_t key) {
     }
 }
 
-void View::onBackPressed() {
-    app_event_emit_close(appInstanceId);
-}
-
 void View::onOverflowPressed() {
     ::std::vector<MenuAction> actions = { MenuAction::NewFile, MenuAction::NewFolder };
     if (state->hasClipboard()) {
@@ -917,9 +909,7 @@ void View::init(uint32_t appInstanceId, lv_obj_t* parent) {
 
     const bool is_root = (state->getCurrentPath() == "/");
     // The path bar takes the place of the title
-    toolbar = lvgl_toolbar_create(parent, "");
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressedCallback, this);
+    toolbar = window_manager_toolbar_create(parent, appInstanceId, "");
     busy_spinner = lvgl_toolbar_add_spinner_action(toolbar);
     lv_obj_set_hidden(busy_spinner, pendingOperations == 0);
     overflow_button = lvgl_toolbar_add_text_button_action(toolbar, LVGL_ICON_SHARED_MORE_VERT, onOverflowPressedCallback, this);
@@ -1206,9 +1196,16 @@ void View::processPasteQueue() {
         }
 
         // Copying a folder into itself would never end, as the copy is listed while it is being made
-        if (dst.starts_with(src + "/")) {
+        if (path_is_inside(dst.c_str(), src.c_str())) {
             LOG_W(TAG, "Paste: \"%s\" is inside \"%s\"", dst.c_str(), src.c_str());
             addPasteFailure(i18n::format(tr("\"{}\" can't be pasted into itself."), { entry_name }));
+            continue;
+        }
+
+        // Overwriting removes the destination first, and the source with it
+        if (path_is_inside(src.c_str(), dst.c_str())) {
+            LOG_W(TAG, "Paste: \"%s\" contains \"%s\"", dst.c_str(), src.c_str());
+            addPasteFailure(i18n::format(tr("\"{}\" can't be replaced by an item inside it."), { entry_name }));
             continue;
         }
 

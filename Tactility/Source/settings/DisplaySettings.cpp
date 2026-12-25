@@ -1,4 +1,4 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/settings/DisplaySettings.h>
 
 #include <Tactility/file/File.h>
@@ -108,7 +108,7 @@ enum class LoadResult {
 /** Must be called with file_mutex held */
 static LoadResult loadUnlocked(DisplaySettings& settings) {
     auto settings_path = getSettingsFilePath();
-    if (!file_exists(settings_path.c_str())) {
+    if (!properties_file_exists(settings_path.c_str())) {
         return LoadResult::Missing;
     }
 

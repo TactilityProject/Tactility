@@ -134,6 +134,27 @@ WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWi
  */
 void window_manager_remove(WindowId id);
 
+/**
+ * Finds the app of the topmost window. Apps without a window, such as shell commands, are never the topmost app.
+ * Use app_manager_get_app_id() (app/manager.h) to get its manifest id.
+ * @param[out] out_app_instance_id untouched on failure
+ * @retval ERROR_NOT_FOUND there is no window
+ * @retval ERROR_NONE on success
+ */
+error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id);
+
+/**
+ * Creates a toolbar with a close button that sends a close event to an app.
+ * Change what the button does with lvgl_toolbar_set_nav_action() (lvgl/widgets/toolbar.h), which also has the
+ * functions for the title and the actions.
+ * @param[in] parent the parent object for the new toolbar
+ * @param[in] app_instance_id the app that the close button closes
+ * @param[in] title the toolbar title
+ * @return the created toolbar
+ * @warning The LVGL lock must be held. May be called from WindowCreateWidgetsFn.
+ */
+lv_obj_t* window_manager_toolbar_create(lv_obj_t* parent, AppInstanceId app_instance_id, const char* title);
+
 /** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried or doesn't exist. */
 enum WindowState window_manager_get_state(WindowId id);
 

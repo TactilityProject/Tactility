@@ -17,7 +17,6 @@
 #include <lvgl.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/list.h>
-#include <lvgl/widgets/toolbar.h>
 
 namespace tt::app::selectiondialog {
 
@@ -81,7 +80,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
     const char* title = (argv[0][0] != '\0') ? argv[0] : tr(DEFAULT_TITLE);
-    lvgl_toolbar_create(parent, title);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, title);
 
     // Scrolls the card when the items don't fit
     auto* wrapper = lv_obj_create(parent);

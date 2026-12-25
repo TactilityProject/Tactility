@@ -5,6 +5,7 @@
 
 #include <psa/crypto.h>
 
+#include <tactility/filesystem/file.h>
 #include <tactility/memory.h>
 
 #include <algorithm>
@@ -12,8 +13,6 @@
 #include <memory>
 #include <new>
 #include <string>
-
-#include <sys/stat.h>
 
 namespace {
 
@@ -51,34 +50,10 @@ public:
             remove(tempPath.c_str());
             return false;
         }
-        if (rename(tempPath.c_str(), targetPath.c_str()) == 0) {
-            return true;
-        }
-        // FAT doesn't replace an existing file on rename. The current file is moved aside, so a failure can put it back.
-        // The backup gets a path that isn't in use, so no other file is replaced.
-        std::string backupPath;
-        struct stat backupStat;
-        for (int i = 0; i < 100; i++) {
-            const std::string candidate = targetPath + ".old" + (i == 0 ? "" : std::to_string(i));
-            if (stat(candidate.c_str(), &backupStat) != 0) {
-                backupPath = candidate;
-                break;
-            }
-        }
-        if (backupPath.empty()) {
+        if (file_replace(tempPath.c_str(), targetPath.c_str()) != ERROR_NONE) {
             remove(tempPath.c_str());
             return false;
         }
-        if (rename(targetPath.c_str(), backupPath.c_str()) != 0) {
-            remove(tempPath.c_str());
-            return false;
-        }
-        if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
-            rename(backupPath.c_str(), targetPath.c_str());
-            remove(tempPath.c_str());
-            return false;
-        }
-        remove(backupPath.c_str());
         return true;
     }
 };

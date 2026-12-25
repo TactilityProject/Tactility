@@ -8,8 +8,6 @@
 #include <tactility/paths.h>
 #include <tactility/properties_file.h>
 
-#include <sys/stat.h>
-
 #include <cstring>
 
 constexpr auto* TAG = "bluetooth_settings";
@@ -43,8 +41,7 @@ static const Settings& get_cached() {
     }
 
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    struct stat path_stat {};
-    if (get_settings_path(path, sizeof(path)) && stat(path, &path_stat) == 0 && S_ISREG(path_stat.st_mode)) {
+    if (get_settings_path(path, sizeof(path)) && properties_file_exists(path)) {
         if (PropertiesFile* file = properties_file_open(path)) {
             cached.enable_on_boot = read_flag(file, KEY_ENABLE_ON_BOOT);
             cached.spp_auto_start = read_flag(file, KEY_SPP_AUTO_START);

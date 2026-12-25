@@ -9,6 +9,9 @@ msgstr "\"{}\" zaten var."
 msgid "\"{}\" can't be pasted into itself."
 msgstr "\"{}\" kendi içine yapıştırılamaz."
 
+msgid "\"{}\" can't be replaced by an item inside it."
+msgstr "\"{}\", içindeki bir öğeyle değiştirilemez."
+
 msgid "\"{}\" changed while the dialog was open."
 msgstr "İletişim kutusu açıkken \"{}\" değiştirildi."
 

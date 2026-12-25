@@ -352,7 +352,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
     if (ctx->mode == ViewMode::Inspect) {
-        auto* toolbar = lvgl_toolbar_create(parent, tr("Inspect"));
+        auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Inspect"));
         lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBackPressed, ctx);
     } else {
         createTabsHeader(parent, ctx);

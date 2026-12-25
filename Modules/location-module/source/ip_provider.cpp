@@ -6,6 +6,7 @@
 
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/file_ops.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
@@ -91,6 +92,48 @@ uint64_t getUptimeMs() {
     return get_micros_since_boot() / 1000;
 }
 
+/** The file operations of a lookup. They run on the file operations task, as the provider thread can have its stack in external RAM. */
+struct ResponseFile {
+    const char* name;
+    char path[FILE_MAX_PATH_STRING_LENGTH] = "";
+    tt::std::string content;
+    bool success = false;
+};
+
+/** Creates the temp folder and sets the path of the file */
+void prepareResponseFile(void* context) {
+    auto* file = static_cast<ResponseFile*>(context);
+    char temp_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_temp_path(temp_path, sizeof(temp_path)) != ERROR_NONE) {
+        return;
+    }
+    if (!directory_exists(temp_path)) {
+        const error_t error = directory_make(temp_path, true);
+        if (error != ERROR_NONE && error != ERROR_ALREADY_EXISTS) {
+            return;
+        }
+    }
+    const int written = snprintf(file->path, sizeof(file->path), "%s/%s", temp_path, file->name);
+    file->success = written > 0 && static_cast<size_t>(written) < sizeof(file->path);
+}
+
+void takeResponseFile(void* context) {
+    auto* file = static_cast<ResponseFile*>(context);
+    file->content.resize(RESPONSE_MAX_LENGTH);
+    size_t size = file->content.size() - 1;
+    file->success = file_read_binary(file->path, reinterpret_cast<uint8_t*>(file->content.data()), &size) == ERROR_NONE;
+    remove(file->path);
+    if (file->success) {
+        file->content.resize(size);
+    }
+}
+
+/** @return false when the operation failed or couldn't run */
+bool runFileOperation(file_ops_work_fn_t operation, ResponseFile& file) {
+    file.success = false;
+    return file_ops_run(operation, &file) == ERROR_NONE && file.success;
+}
+
 /**
  * Downloads the lookup result into a temp file named @a file_name and parses it
  * @param[in] group the event group to wait on, with a free bit for the download
@@ -98,19 +141,8 @@ uint64_t getUptimeMs() {
  * @return false when the lookup failed or was cancelled
  */
 bool fetchLookup(const char* file_name, TaskEventGroup* group, const std::atomic<bool>& running, IpLookupResponse* out) {
-    char temp_path[FILE_MAX_PATH_STRING_LENGTH];
-    char target_path[FILE_MAX_PATH_STRING_LENGTH];
-    if (paths_get_temp_path(temp_path, sizeof(temp_path)) != ERROR_NONE) {
-        return false;
-    }
-    if (!directory_exists(temp_path)) {
-        const error_t error = directory_make(temp_path, true);
-        if (error != ERROR_NONE && error != ERROR_ALREADY_EXISTS) {
-            return false;
-        }
-    }
-    const int written = snprintf(target_path, sizeof(target_path), "%s/%s", temp_path, file_name);
-    if (written <= 0 || static_cast<size_t>(written) >= sizeof(target_path)) {
+    ResponseFile file { .name = file_name, .content = {} };
+    if (!runFileOperation(prepareResponseFile, file)) {
         return false;
     }
 
@@ -118,7 +150,7 @@ bool fetchLookup(const char* file_name, TaskEventGroup* group, const std::atomic
     if (http_download_subscribe(&subscription, group) != ERROR_NONE) {
         return false;
     }
-    if (http_download_start(API_URL, certificate_pem, target_path, &subscription) != ERROR_NONE) {
+    if (http_download_start(API_URL, certificate_pem, file.path, &subscription) != ERROR_NONE) {
         http_download_unsubscribe(&subscription);
         return false;
     }
@@ -143,15 +175,10 @@ bool fetchLookup(const char* file_name, TaskEventGroup* group, const std::atomic
         return false;
     }
 
-    tt::std::string response(RESPONSE_MAX_LENGTH, '\0');
-    size_t size = response.size() - 1;
-    const error_t error = file_read_binary(target_path, reinterpret_cast<uint8_t*>(response.data()), &size);
-    remove(target_path);
-    if (error != ERROR_NONE) {
+    if (!runFileOperation(takeResponseFile, file)) {
         return false;
     }
-    response[size] = '\0';
-    if (!ip_lookup_parse_response(response.c_str(), out)) {
+    if (!ip_lookup_parse_response(file.content.c_str(), out)) {
         LOG_W(TAG, "Malformed response");
         return false;
     }
@@ -278,7 +305,7 @@ void* create(LocationHost* host) {
 
     provider->thread = thread_alloc_full("location_ip", 4608,threadMain, provider, -1);
     if (provider->thread != nullptr) {
-        // Settings are loaded before providers start, so the thread doesn't access flash
+        // Settings are loaded before providers start, and lookups access files on the file operations task
         thread_set_stack_external(provider->thread, true);
     }
     if (provider->thread == nullptr || thread_start(provider->thread) != ERROR_NONE) {

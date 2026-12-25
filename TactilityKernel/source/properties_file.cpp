@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/properties_file.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 
 #include <cerrno>
@@ -40,6 +41,7 @@ bool split_key_value(const std::string& line, std::string& key, std::string& val
 struct PropertiesFile {
     std::string path;
     std::unordered_map<std::string, std::string> entries;
+    bool changed = false;
 };
 
 namespace {
@@ -52,6 +54,15 @@ namespace {
 // (fgetc()'s EOF return doesn't by itself distinguish clean end-of-file from a read error -
 // ferror() after the loop does); true otherwise, including for a missing file (ENOENT).
 bool load_from_file(PropertiesFile* file) {
+    const error_t recovered = file_replace_recover(file->path.c_str());
+    if (recovered != ERROR_NONE) {
+        if (recovered == ERROR_NOT_FOUND) {
+            return true;
+        }
+        LOG_E(TAG, "Failed to open %s", file->path.c_str());
+        return false;
+    }
+
     FILE* handle = std::fopen(file->path.c_str(), "r");
     if (handle == nullptr) {
         const int open_error = errno;
@@ -106,64 +117,21 @@ bool load_from_file(PropertiesFile* file) {
     return read_ok;
 }
 
-// Writes to a temporary file in the same directory, then atomically replaces the real path -
-// opening the real path directly with "w" would truncate it immediately, so any failure
-// partway through (full filesystem, I/O error, a reset before close) would discard the
-// previously-good content instead of leaving it intact. Same directory so rename() stays on one
-// filesystem, which is what makes it atomic.
-// @return true if the backing file was fully replaced with the current entries; false (leaving
-// the previous on-disk content untouched) if any step failed.
 bool save_to_file(const PropertiesFile* file) {
-    std::string temp_path = file->path + ".tmp";
-
-    FILE* handle = std::fopen(temp_path.c_str(), "w");
-    if (handle == nullptr) {
-        LOG_E(TAG, "Failed to open %s", temp_path.c_str());
-        return false;
-    }
-
+    std::string contents;
     for (const auto& [key, value] : file->entries) {
-        std::fprintf(handle, "%s=%s\n", key.c_str(), value.c_str());
+        contents.append(key).append("=").append(value).append("\n");
     }
-
-    // Order matters: ferror()/fflush() need the still-open handle, fclose() consumes it.
-    bool write_ok = std::ferror(handle) == 0;
-    bool flush_ok = std::fflush(handle) == 0;
-    bool close_ok = std::fclose(handle) == 0;
-
-    if (!write_ok || !flush_ok || !close_ok) {
-        LOG_E(TAG, "Failed to write %s", temp_path.c_str());
-        std::remove(temp_path.c_str());
-        return false;
-    }
-
-    // Most filesystems replace the destination by a rename
-    if (std::rename(temp_path.c_str(), file->path.c_str()) == 0) {
-        return true;
-    }
-
-    // rename() may not overwrite an existing destination on some filesystems (e.g. FAT on ESP32). The current file is
-    // moved aside instead of removed, so a failure after this point can put it back.
-    std::string backup_path = file->path + ".old";
-    std::remove(backup_path.c_str());
-    if (std::rename(file->path.c_str(), backup_path.c_str()) != 0) {
-        LOG_E(TAG, "Failed to replace %s", file->path.c_str());
-        std::remove(temp_path.c_str());
-        return false;
-    }
-    if (std::rename(temp_path.c_str(), file->path.c_str()) != 0) {
-        LOG_E(TAG, "Failed to replace %s, restoring the previous file", file->path.c_str());
-        std::rename(backup_path.c_str(), file->path.c_str());
-        std::remove(temp_path.c_str());
-        return false;
-    }
-    std::remove(backup_path.c_str());
-    return true;
+    return file_write_binary(file->path.c_str(), contents.data(), contents.size()) == ERROR_NONE;
 }
 
 } // namespace
 
 extern "C" {
+
+bool properties_file_exists(const char* path) {
+    return file_replace_recover(path) == ERROR_NONE && file_exists(path);
+}
 
 PropertiesFile* properties_file_open(const char* path) {
     auto* file = new (std::nothrow) PropertiesFile();
@@ -179,7 +147,7 @@ PropertiesFile* properties_file_open(const char* path) {
 }
 
 error_t properties_file_close(PropertiesFile* file) {
-    bool saved = save_to_file(file);
+    const bool saved = !file->changed || save_to_file(file);
     delete file;
     return saved ? ERROR_NONE : ERROR_RESOURCE;
 }
@@ -206,11 +174,19 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
 }
 
 void properties_file_set(PropertiesFile* file, const char* key, const char* value) {
-    file->entries[key] = value;
+    const auto [entry, added] = file->entries.try_emplace(key, value);
+    if (added) {
+        file->changed = true;
+    } else if (entry->second != value) {
+        entry->second = value;
+        file->changed = true;
+    }
 }
 
 void properties_file_remove(PropertiesFile* file, const char* key) {
-    file->entries.erase(key);
+    if (file->entries.erase(key) > 0) {
+        file->changed = true;
+    }
 }
 
 void properties_file_for_each(const PropertiesFile* file, PropertiesFileVisitorFn visitor, void* context) {

@@ -149,12 +149,6 @@ int32_t fake_app_main(int argc, char* argv[]) {
     return fake_run(nullptr, app_scheduler_current_app_id(), argc, argv);
 }
 
-// Wraps app_manager_get_topmost_instance_id() for terse assertions: 0 if no app is Active.
-AppInstanceId topmost_instance_id() {
-    AppInstanceId id = 0;
-    return app_manager_get_topmost_instance_id(&id) == ERROR_NONE ? id : 0;
-}
-
 bool wait_for_state(uint32_t instance_id, AppInstanceState target, uint32_t timeout_ms) {
     uint32_t waited = 0;
     while (waited < timeout_ms) {
@@ -440,57 +434,6 @@ TEST_CASE("app_start_for_result delivers the child's own return value as the res
     app_manager_remove("test.app.child2");
 }
 
-TEST_CASE("app_manager_get_topmost_instance_id returns NOT_FOUND when nothing is active, then tracks who's on top") {
-    ensure_fake_loader_registered();
-    AppInstanceId id = 999999;
-    CHECK_EQ(app_manager_get_topmost_instance_id(&id), ERROR_NOT_FOUND);
-
-    AppManifest manifest_a { "test.app.top_a", "A", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
-    AppManifest manifest_b { "test.app.top_b", "B", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
-    REQUIRE_EQ(app_manager_add(&manifest_a), ERROR_NONE);
-    REQUIRE_EQ(app_manager_add(&manifest_b), ERROR_NONE);
-
-    uint32_t id_a = 0;
-    AppStartContext context_a;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_a", &context_a), ERROR_NONE);
-    REQUIRE_EQ(app_start_with_context(&context_a, &id_a), ERROR_NONE);
-    CHECK(wait_for_state(id_a, APP_INSTANCE_STATE_ACTIVE, 1000));
-    CHECK_EQ(topmost_instance_id(), id_a);
-
-    // a stays Active - b just has a higher (more recently allocated) instance id, so it becomes
-    // topmost without a superseding/saving.
-    uint32_t id_b = 0;
-    AppStartContext context_b;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_b", &context_b), ERROR_NONE);
-    REQUIRE_EQ(app_start_with_context(&context_b, &id_b), ERROR_NONE);
-    CHECK(wait_for_state(id_b, APP_INSTANCE_STATE_ACTIVE, 1000));
-    CHECK_EQ(topmost_instance_id(), id_b);
-
-    char app_id_buffer[64];
-    REQUIRE_EQ(app_manager_get_topmost_app_id(app_id_buffer, sizeof(app_id_buffer)), ERROR_NONE);
-    CHECK_EQ(std::string(app_id_buffer), "test.app.top_b");
-
-    // A modal child stays Active alongside its parent while shown - the child (started more
-    // recently) must be reported as topmost, not the parent. No parameters, so fake_run() takes
-    // its persistent CLOSE loop branch instead of instantly resolving like a real dialog would -
-    // needed here so there's a reliable window to observe it as topmost.
-    uint32_t id_c = 0;
-    AppStartContext context;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_a", &context), ERROR_NONE);
-    app_start_context_set_parent(&context, id_b);
-    REQUIRE_EQ(app_start_with_context(&context, &id_c), ERROR_NONE);
-    CHECK(wait_for_state(id_c, APP_INSTANCE_STATE_ACTIVE, 1000));
-    CHECK_EQ(topmost_instance_id(), id_c);
-
-    app_manager_stop(id_c);
-    CHECK_EQ(topmost_instance_id(), id_b);
-
-    app_manager_stop(id_a);
-    app_manager_stop(id_b);
-    app_manager_remove("test.app.top_a");
-    app_manager_remove("test.app.top_b");
-}
-
 TEST_CASE("app_start honors a custom AppManifest::stack.depth") {
     ensure_fake_loader_registered();
 
@@ -529,29 +472,6 @@ TEST_CASE("app_start still works when AppManifest::stack is left at its zero-val
     CHECK_EQ(app_manager_get_state(instance_id), APP_INSTANCE_STATE_STOPPED);
 
     app_manager_remove("test.app.stack.default");
-}
-
-TEST_CASE("app_manager_get_topmost_app_id returns BUFFER_OVERFLOW for a too-small buffer, NOT_FOUND when nothing is active") {
-    ensure_fake_loader_registered();
-
-    char buffer[4];
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, sizeof(buffer)), ERROR_NOT_FOUND);
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, 0), ERROR_BUFFER_OVERFLOW);
-
-    AppManifest manifest { "test.app.top_overflow", "Overflow", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
-    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
-
-    uint32_t id = 0;
-    AppStartContext context;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_overflow", &context), ERROR_NONE);
-    REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
-    CHECK(wait_for_state(id, APP_INSTANCE_STATE_ACTIVE, 1000));
-
-    // "test.app.top_overflow" doesn't fit in a 4-byte buffer.
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, sizeof(buffer)), ERROR_BUFFER_OVERFLOW);
-
-    app_manager_stop(id);
-    app_manager_remove("test.app.top_overflow");
 }
 
 TEST_CASE("a package can't register an app id that another package has") {

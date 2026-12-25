@@ -110,7 +110,9 @@ public:
      * task at the time of the call has finished running, so it is safe to
      * destroy state the callback reads or writes as soon as this returns.
      * @warning Do not call this from within the timer's own callback - it
-     *          would deadlock waiting on itself.
+     *          would deadlock waiting on itself. Do not call it while holding
+     *          a lock that the callback of any software timer waits for, such
+     *          as the LVGL lock. Use reset() to restart a timer there.
      * @return success result
      */
     bool stop() const {

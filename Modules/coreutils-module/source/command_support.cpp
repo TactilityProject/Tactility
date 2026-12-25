@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <memory>
 
 namespace {
@@ -102,11 +103,6 @@ bool resolvePath(const char* path, char* out, size_t outSize) {
     DirectoryBuffer currentBuffer;
     const char* current = currentDirectory(currentBuffer);
 
-    if (path == nullptr || path[0] == '\0') {
-        snprintf(out, outSize, "%s", current);
-        return true;
-    }
-
     int written;
     if (path[0] == '/') {
         written = snprintf(out, outSize, "%s", path);
@@ -137,6 +133,10 @@ bool isRoot(const char* resolved) {
 }
 
 bool resolvePathArg(const char* command, const char* path, char* out, size_t outSize) {
+    if (path[0] == '\0') {
+        printf("%s: '': empty path\n", command);
+        return false;
+    }
     if (!resolvePath(path, out, outSize)) {
         printf("%s: %s: path too long\n", command, path);
         return false;
@@ -167,13 +167,15 @@ const char* color(const char* sequence) {
     return stdoutIsTerminal() ? sequence : "";
 }
 
-bool buildTarget(const char* sourcePath, const char* targetArg, char* out, size_t outSize) {
+bool buildTarget(const char* command, const char* sourcePath, const char* targetArg, char* out, size_t outSize) {
     char resolvedTarget[FILE_MAX_PATH_STRING_LENGTH];
-    if (!resolvePath(targetArg, resolvedTarget, sizeof(resolvedTarget))) {
+    if (!resolvePathArg(command, targetArg, resolvedTarget, sizeof(resolvedTarget))) {
         return false;
     }
 
-    if (!directory_exists(resolvedTarget)) {
+    // The target can be the source directory itself with another case, which renames it
+    const bool isSource = strcasecmp(sourcePath, resolvedTarget) == 0 && path_is_inside(resolvedTarget, sourcePath);
+    if (isSource || !directory_exists(resolvedTarget)) {
         snprintf(out, outSize, "%s", resolvedTarget);
         return true;
     }
@@ -182,7 +184,11 @@ bool buildTarget(const char* sourcePath, const char* targetArg, char* out, size_
     base = (base != nullptr) ? base + 1 : sourcePath;
 
     const int written = snprintf(out, outSize, "%s/%s", resolvedTarget, base);
-    return written > 0 && static_cast<size_t>(written) < outSize;
+    if (written < 0 || static_cast<size_t>(written) >= outSize) {
+        printf("%s: %s: path too long\n", command, targetArg);
+        return false;
+    }
+    return true;
 }
 
 int parseLineCount(int argc, char** argv, int* outCount) {

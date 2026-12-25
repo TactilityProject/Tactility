@@ -11,7 +11,7 @@ extern "C" {
 
 /** Configuration for toolbar-wide defaults */
 typedef struct {
-    /** Callback invoked when a toolbar's default navigation (top-left) button is pressed */
+    /** Callback invoked when the navigation (top-left) button of a toolbar from lvgl_toolbar_create() is pressed */
     lv_event_cb_t nav_action_callback;
 } ToolbarConfig;
 
@@ -22,11 +22,13 @@ typedef struct {
 void lvgl_toolbar_configure(const ToolbarConfig* config);
 
 /**
- * @brief Create a toolbar widget with the given title.
+ * @brief Create a toolbar widget with the given title. Its close button closes the topmost app.
  * @param[in] parent the parent object for the new toolbar
  * @param[in] title the toolbar title
  * @return the created toolbar
+ * @deprecated Use window_manager_toolbar_create() (lvgl_window_manager/window_manager.h).
  */
+__attribute__((deprecated("Use window_manager_toolbar_create()")))
 lv_obj_t* lvgl_toolbar_create(lv_obj_t* parent, const char* title);
 
 /**

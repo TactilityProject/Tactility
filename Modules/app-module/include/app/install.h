@@ -45,6 +45,13 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size);
  */
 error_t app_install(const char* source_path);
 
+/**
+ * Installs a package like app_install(), but only when its manifest has the id @a package_id.
+ * Use it for packages from a source that offers them by id, so one package can't replace another.
+ * @retval ERROR_INVALID_ARGUMENT the package has another id, or no valid manifest. Nothing was changed.
+ */
+error_t app_install_package(const char* source_path, const char* package_id);
+
 /** @return true while an app_install() call is running on any task */
 bool app_install_is_active(void);
 

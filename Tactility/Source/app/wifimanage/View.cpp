@@ -10,24 +10,19 @@
 #include <Tactility/lvgl/Style.h>
 #include <Tactility/Tactility.h>
 
-#include <app/event.h>
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/toolbar.h>
 
 #include <tactility/log.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <wifi/wifi_settings.h>
 
 namespace tt::app::wifimanage {
 
 constexpr auto* TAG = "WifiManageView";
-
-static void onBackPressed(lv_event_t* event) {
-    auto* appInstanceId = static_cast<uint32_t*>(lv_event_get_user_data(event));
-    app_event_emit_close(*appInstanceId);
-}
 
 static uint8_t mapRssiToPercentage(int rssi) {
     auto abs_rssi = std::abs(rssi);
@@ -279,8 +274,7 @@ void View::init(uint32_t newAppInstanceId, lv_obj_t* parent) {
 
     // Toolbar
 
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, tr("Wi-Fi"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, &appInstanceId);
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, appInstanceId, tr("Wi-Fi"));
 
     scanning_spinner = lvgl_toolbar_add_spinner_action(toolbar);
 

@@ -55,7 +55,7 @@ std::unique_ptr<uint8_t[]> readBinary(const std::string& filepath, size_t& outSi
  */
 std::unique_ptr<uint8_t[]> readString(const std::string& filepath);
 
-/** Write text to a file
+/** Write text to a file. A failure keeps the previous contents of the file.
  * @param[in] path file path to write to
  * @param[in] content file content to write
  * @return true when operation is successful

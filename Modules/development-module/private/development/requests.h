@@ -35,6 +35,8 @@ struct DevelopmentRequestContext {
     FILE* pushFile = nullptr;
     const char* pushError = nullptr;
     char pushPath[FILE_MAX_PATH_STRING_LENGTH] = {};
+    /** Receives the data, and replaces pushPath when the push is complete */
+    char pushPartialPath[FILE_MAX_PATH_STRING_LENGTH] = {};
     DevelopmentPushCompleteFn pushComplete = nullptr;
     bool pushIsTemporary = false;
 };
@@ -46,7 +48,8 @@ struct DevelopmentRequestContext {
 void development_requests_run(DevelopmentSession* session, TaskEventGroup* event_group, AppEventSubscription* subscription, bool* close_requested, DevelopmentRequestMode mode);
 
 /**
- * Starts receiving a file into @a path. The result is sent when the client sends DONE.
+ * Starts receiving a file into @a path. The result is sent when the client sends DONE. An existing file is only replaced
+ * when the push is complete.
  * @param[in] error when not nullptr, the push fails with this message
  * @param[in] complete optional, see DevelopmentPushCompleteFn
  * @param[in] temporary removes the file after @a complete, also on success
