@@ -148,7 +148,7 @@
 		compatible = "espressif,esp32-rgb-display";
 		horizontal-resolution = <1024>;
 		vertical-resolution = <600>;
-		pixel-clock-hz = <34000000>;
+		pixel-clock-hz = <51200000>;
 		hsync-pulse-width = <24>;
 		hsync-back-porch = <160>;
 		hsync-front-porch = <136>;
