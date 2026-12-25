@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <strings.h>
+#include <sys/stat.h>
 #include <memory>
 
 namespace {
@@ -134,6 +135,13 @@ bool isRoot(const char* resolved) {
 }
 
 bool isProtectedDirectory(const char* resolved) {
+#ifndef ESP_PLATFORM
+    // Removing a link leaves the directory that it refers to
+    struct stat info;
+    if (lstat(resolved, &info) == 0 && S_ISLNK(info.st_mode)) {
+        return false;
+    }
+#endif
     DirectoryBuffer currentBuffer;
     if (isRoot(resolved) || path_is_inside(currentDirectory(currentBuffer), resolved)) {
         return true;

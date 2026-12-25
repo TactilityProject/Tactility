@@ -30,9 +30,16 @@ namespace {
 std::vector<AppInstancePhase> phases;
 std::atomic<AppInstanceId> observed_id { 0 };
 bool code_was_loaded_when_ended = false;
+std::atomic<AppInstanceId> delayed_id { 0 };
 
 void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
     if (std::string(info->app_id) != "test.posix.leftovers") {
+        return;
+    }
+    if (delayed_id != 0) {
+        if (info->id == delayed_id && phase == APP_INSTANCE_PHASE_ENDED) {
+            delay_millis(300);
+        }
         return;
     }
     phases.push_back(phase);
@@ -62,6 +69,7 @@ AppInstanceId run_fixture(const char* end, const char* tasks) {
     AppManifest manifest { "test.posix.leftovers", "Leftovers", APP_CATEGORY_USER, { APP_LOCATION_PATH, const_cast<char*>(LEFTOVERS_FIXTURE_APP_PATH) } };
     REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
     phases.clear();
+    code_was_loaded_when_ended = false;
     leftovers_ready = false;
     leftovers_calls = 0;
 
@@ -117,4 +125,33 @@ TEST_CASE("an app that calls exit() has what it left behind removed before it's 
     check_nothing_left(id);
     // The next start finishes it
     check_nothing_left(run_fixture("return", ""));
+}
+
+TEST_CASE("the last instance of a binary releases what its static destructors use after the other ones unloaded it") {
+    // Also adds the listener and the loader
+    run_fixture("return", "");
+    AppManifest manifest { "test.posix.leftovers", "Leftovers", APP_CATEGORY_USER, { APP_LOCATION_PATH, const_cast<char*>(LEFTOVERS_FIXTURE_APP_PATH) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+    const char* argv[] = { LEFTOVERS_FIXTURE_APP_PATH, "return", "" };
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.posix.leftovers", &context), ERROR_NONE);
+    app_start_context_set_arguments_ext(&context, 3, argv);
+
+    // Both run at the same time, and the first one still has the binary loaded when the last one ends
+    AppInstanceId first = 0;
+    AppInstanceId last = 0;
+    delayed_id = UINT32_MAX;
+    REQUIRE_EQ(app_start_with_context(&context, &first), ERROR_NONE);
+    delayed_id = first;
+    delay_millis(10);
+    REQUIRE_EQ(app_start_with_context(&context, &last), ERROR_NONE);
+    for (const AppInstanceId id : { first, last }) {
+        for (int waited = 0; waited < 5000 && app_manager_get_state(id) != APP_INSTANCE_STATE_STOPPED; waited++) {
+            delay_millis(1);
+        }
+        CHECK_EQ(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
+    }
+    delayed_id = 0;
+    CHECK_FALSE(is_loaded());
+    app_manager_remove("test.posix.leftovers");
 }

@@ -9,7 +9,9 @@
 #include <tactility/check.h>
 #include <tactility/delay.h>
 #include <tactility/freertos/timers.h>
+#include <tactility/freertos/task.h>
 #include <tactility/log.h>
+#include <tactility/time.h>
 
 #include <unistd.h>
 
@@ -27,6 +29,12 @@ namespace {
 
 constexpr uint32_t TASK_POLL_INTERVAL_MS = 10;
 
+#if tskKERNEL_VERSION_MAJOR >= 11
+#define SEND_TIMER_COMMAND xTimerGenericCommandFromTask
+#else
+#define SEND_TIMER_COMMAND xTimerGenericCommand
+#endif
+
 struct Tracker {
     CodeRange code;
     // Whether allocations, files and directories are tracked
@@ -41,6 +49,8 @@ struct Tracker {
     };
     std::unordered_map<void*, Task> tasks;
     std::unordered_set<TimerHandle_t> timers;
+    // Set by app_resources_stop_timers(): no timer can start anymore, and the handles stay valid until app_resources_release()
+    bool timers_stopped = false;
     // Set by app_resources_release_tasks(): no task can start or be created anymore
     bool tasks_released = false;
     size_t deleted_task_count = 0;
@@ -104,6 +114,16 @@ void untrack(Action action) {
     if (const AppInstanceId app_instance_id = thread_app(); app_instance_id != 0) {
         with_cleanup_tracker(app_instance_id, action);
     }
+}
+
+/** Requires registry_mutex */
+Tracker* find_tracker_of_timer(TimerHandle_t timer) {
+    for (auto& [app_instance_id, tracker] : registry) {
+        if (tracker->timers.contains(timer)) {
+            return tracker;
+        }
+    }
+    return nullptr;
 }
 
 size_t task_count(AppInstanceId app_instance_id) {
@@ -174,17 +194,21 @@ void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_m
 }
 
 void app_resources_stop_timers(AppInstanceId app_instance_id) {
+    std::vector<TimerHandle_t> timers;
     {
         std::lock_guard lock(registry_mutex);
         auto iterator = registry.find(app_instance_id);
-        if (iterator == registry.end() || iterator->second->timers.empty()) {
+        if (iterator == registry.end()) {
             return;
         }
-        for (TimerHandle_t timer : iterator->second->timers) {
-            xTimerStop(timer, portMAX_DELAY);
-        }
+        iterator->second->timers_stopped = true;
+        timers.assign(iterator->second->timers.begin(), iterator->second->timers.end());
     }
-    // The timer task runs this after the commands above, and after a callback that is running
+    // Without the lock, as the timer task only makes space in its queue after a callback that can wait for it
+    for (TimerHandle_t timer : timers) {
+        xTimerStop(timer, portMAX_DELAY);
+    }
+    // The timer task runs this after the commands above, and after a callback that is running, such as one that deleted its timer
     std::atomic<bool> reached { false };
     check(xTimerPendFunctionCall([](void* context, uint32_t) { static_cast<std::atomic<bool>*>(context)->store(true); }, &reached, 0, portMAX_DELAY) == pdPASS);
     while (!reached) {
@@ -352,10 +376,31 @@ void app_resources_track_timer(AppInstanceId app_instance_id, void* handle) {
     }
 }
 
-void app_resources_untrack_timer(void* handle) {
-    std::lock_guard lock(registry_mutex);
-    for (auto& [app_instance_id, tracker] : registry) {
-        tracker->timers.erase(static_cast<TimerHandle_t>(handle));
+int32_t app_resources_send_timer_command(void* handle, int32_t command, uint32_t value, uint32_t timeout) {
+    const auto timer = static_cast<TimerHandle_t>(handle);
+    // The timer task can't wait for space in its own queue
+    const bool can_wait = xTaskGetCurrentTaskHandle() != xTimerGetTimerDaemonTaskHandle();
+    const TickType_t start = get_ticks();
+    while (true) {
+        {
+            std::lock_guard lock(registry_mutex);
+            Tracker* tracker = find_tracker_of_timer(timer);
+            if (tracker != nullptr && tracker->timers_stopped && command != tmrCOMMAND_STOP) {
+                // app_resources_release() deletes it
+                return command == tmrCOMMAND_DELETE ? pdPASS : pdFAIL;
+            }
+            // Doesn't wait, as the callback that is running can need the lock
+            if (SEND_TIMER_COMMAND(timer, command, value, nullptr, 0) == pdPASS) {
+                if (tracker != nullptr && command == tmrCOMMAND_DELETE) {
+                    tracker->timers.erase(timer);
+                }
+                return pdPASS;
+            }
+        }
+        if (!can_wait || get_timeout_remaining_ticks(timeout, start) == 0) {
+            return pdFAIL;
+        }
+        delay_ticks(1);
     }
 }
 

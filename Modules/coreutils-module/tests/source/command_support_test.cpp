@@ -48,3 +48,12 @@ TEST_CASE("isProtectedDirectory protects the root and the current directory") {
     CHECK(isProtectedDirectory("/"));
     CHECK_FALSE(isProtectedDirectory("/tmp/coreutils_test_missing"));
 }
+
+TEST_CASE("isProtectedDirectory doesn't protect a link to a protected directory") {
+    char pattern[] = "/tmp/coreutils_test_XXXXXX";
+    const std::string root = mkdtemp(pattern);
+    const std::string link = root + "/link";
+    std::filesystem::create_directory_symlink("/", link);
+    CHECK_FALSE(isProtectedDirectory(link.c_str()));
+    std::filesystem::remove_all(root);
+}

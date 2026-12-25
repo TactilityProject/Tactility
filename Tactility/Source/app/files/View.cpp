@@ -161,10 +161,19 @@ static bool copyFileContents(const ::std::string& src, const ::std::string& dst)
     return success;
 }
 
-/** Keeps the destination of an overwrite until the new item is in place. A backup of an earlier, interrupted overwrite is deleted. */
-static bool moveAside(const ::std::string& path, const ::std::string& backup) {
-    if (path_exists(backup.c_str()) && !file::deleteRecursively(backup)) {
-        return false;
+/**
+ * Keeps the destination of an overwrite until the new item is in place.
+ * An item that has the name of the backup already is left alone, as it can be the only complete copy after an interrupted overwrite.
+ * @param[out] backup the new path of the item
+ */
+static bool moveAside(const ::std::string& path, ::std::string& backup) {
+    constexpr int NAME_LIMIT = 100;
+    backup = path + ".tt_old";
+    for (int i = 1; path_exists(backup.c_str()); i++) {
+        if (i == NAME_LIMIT) {
+            return false;
+        }
+        backup = path + ".tt_old" + ::std::to_string(i);
     }
     return rename(path.c_str(), backup.c_str()) == 0;
 }
@@ -1128,7 +1137,7 @@ void View::onDialogResult() {
                 if (!dst_unchanged) {
                     LOG_W(TAG, "Overwrite: destination \"%s\" changed since confirmation, aborting", dst.c_str());
                     addPasteFailure(i18n::format(tr("\"{}\" changed while the dialog was open."), { entry_name }));
-                } else if (const ::std::string backup = dst + ".tt_old"; moveAside(dst, backup)) {
+                } else if (::std::string backup; moveAside(dst, backup)) {
                     if (doPaste(paste_source, paste_is_cut, dst)) {
                         if (!file::deleteRecursively(backup)) {
                             LOG_W(TAG, "Overwrite: failed to delete %s", backup.c_str());

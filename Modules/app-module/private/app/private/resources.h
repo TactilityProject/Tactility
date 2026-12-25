@@ -27,7 +27,7 @@ error_t app_resources_register(AppInstanceId app_instance_id, const CodeRange& c
  */
 void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_ms);
 
-/** Stops the FreeRTOS timers of @a app_instance_id, and waits for a callback that is running. Must run before the app's binary is unloaded. */
+/** Stops the FreeRTOS timers of @a app_instance_id for good, and waits for a callback that is running. Must run before the app's binary is unloaded. */
 void app_resources_stop_timers(AppInstanceId app_instance_id);
 
 /**

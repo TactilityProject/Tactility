@@ -10,6 +10,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "timers.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -164,4 +165,79 @@ TEST_CASE("app resources: what is freed and closed between the two phases is not
     app_resources_release(TRACKED_ID);
     CHECK(is_open(reused_fd));
     close(reused_fd);
+}
+
+TEST_CASE("app resources: stopped timers can't be started again, and stay valid until the release") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, false), ERROR_NONE);
+    std::atomic<int> calls { 0 };
+    const auto count = [](TimerHandle_t timer) { ++*static_cast<std::atomic<int>*>(pvTimerGetTimerID(timer)); };
+    TimerHandle_t deleted = xTimerCreate("deleted", 1, pdTRUE, &calls, count);
+    TimerHandle_t timer = xTimerCreate("timer", 1, pdTRUE, &calls, count);
+    app_resources_track_timer(TRACKED_ID, deleted);
+    app_resources_track_timer(TRACKED_ID, timer);
+    CHECK_EQ(app_resources_send_timer_command(deleted, tmrCOMMAND_DELETE, 0, portMAX_DELAY), pdPASS);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_START, xTaskGetTickCount(), portMAX_DELAY), pdPASS);
+    delay_millis(20);
+    CHECK_GT(calls, 0);
+
+    app_resources_stop_timers(TRACKED_ID);
+    const int calls_before = calls;
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_RESET, xTaskGetTickCount(), portMAX_DELAY), pdFAIL);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_CHANGE_PERIOD, 1, portMAX_DELAY), pdFAIL);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_DELETE, 0, portMAX_DELAY), pdPASS);
+    delay_millis(20);
+    CHECK_EQ(calls, calls_before);
+    CHECK_EQ(xTimerIsTimerActive(timer), pdFALSE);
+
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
+}
+
+TEST_CASE("app resources: stopping the timers waits for a callback that deleted its timer") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, false), ERROR_NONE);
+    static std::atomic<bool> deleted;
+    static std::atomic<bool> finished;
+    deleted = false;
+    finished = false;
+    TimerHandle_t timer = xTimerCreate("timer", 1, pdFALSE, nullptr, [](TimerHandle_t handle) {
+        deleted = app_resources_send_timer_command(handle, tmrCOMMAND_DELETE, 0, portMAX_DELAY) == pdPASS;
+        delay_millis(50);
+        finished = true;
+    });
+    app_resources_track_timer(TRACKED_ID, timer);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_START, xTaskGetTickCount(), portMAX_DELAY), pdPASS);
+    for (int waited = 0; !deleted && waited < 2000; waited++) {
+        delay_millis(1);
+    }
+    app_resources_stop_timers(TRACKED_ID);
+    CHECK(finished);
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
+}
+
+TEST_CASE("app resources: a timer whose deletion failed stays tracked") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, false), ERROR_NONE);
+    static std::atomic<int> calls;
+    static std::atomic<int> result;
+    calls = 0;
+    result = -1;
+    TimerHandle_t timer = xTimerCreate("timer", 2, pdTRUE, nullptr, [](TimerHandle_t) { calls++; });
+    app_resources_track_timer(TRACKED_ID, timer);
+    CHECK_EQ(app_resources_send_timer_command(timer, tmrCOMMAND_START, xTaskGetTickCount(), portMAX_DELAY), pdPASS);
+    // On the timer task, which fills its own queue
+    xTimerPendFunctionCall([](void* handle, uint32_t) {
+        while (xTimerPendFunctionCall([](void*, uint32_t) {}, nullptr, 0, 0) == pdPASS) {
+        }
+        result = app_resources_send_timer_command(handle, tmrCOMMAND_DELETE, 0, portMAX_DELAY);
+    }, timer, 0, portMAX_DELAY);
+    for (int waited = 0; result < 0 && waited < 2000; waited++) {
+        delay_millis(1);
+    }
+    CHECK_EQ(result, pdFAIL);
+    app_resources_stop_timers(TRACKED_ID);
+    const int calls_before = calls;
+    delay_millis(20);
+    CHECK_EQ(calls, calls_before);
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
 }

@@ -3,7 +3,11 @@
 
 #include <app/private/fd_table.h>
 #include <app/private/ledger.h>
+#include <app/private/signal.h>
 #include <app/scheduler.h>
+
+#include <tactility/delay.h>
+#include <tactility/time.h>
 
 #include <cerrno>
 
@@ -47,6 +51,23 @@ int real_close(int fd) { return ::close(fd); }
 #endif
 
 namespace {
+
+// Upper bound on how long a file stays retained by a task that waits for it. Has to be shorter than APP_CLEANUP_TASK_GRACE_MS.
+constexpr TickType_t AWAIT_INTERVAL_TICKS = pdMS_TO_TICKS(100);
+
+/**
+ * Checked before a file is retained: the tasks of an ending app are deleted, and a file that one of them retained
+ * would never be released.
+ */
+bool is_app_ending() {
+    if (!app_is_ending()) {
+        return false;
+    }
+    // Keeps a task that tries again from using all processor time
+    delay_ticks(1);
+    errno = EINTR;
+    return true;
+}
 
 // Whether the calling app instance has ICRNL set (see AppInstanceRecord::termios_iflag).
 bool current_app_translates_cr() {
@@ -122,6 +143,9 @@ error_t app_io_set_cr_translation(AppInstanceId app_instance_id, bool enabled) {
 
 ssize_t app_io_read(int fd, void* buffer, size_t size) {
     AppFdTable* table = current_app_fd_table();
+    if (table != nullptr && app_fd_table_is_app_owned(table, fd) && is_app_ending()) {
+        return -1;
+    }
     AppFile file {};
     if (table != nullptr && app_fd_table_get_and_retain(table, fd, &file)) {
         ssize_t result = file.ops->read(file.object, buffer, size);
@@ -152,6 +176,9 @@ ssize_t app_io_read(int fd, void* buffer, size_t size) {
 
 ssize_t app_io_write(int fd, const void* buffer, size_t size) {
     AppFdTable* table = current_app_fd_table();
+    if (table != nullptr && app_fd_table_is_app_owned(table, fd) && is_app_ending()) {
+        return -1;
+    }
     AppFile file {};
     if (table != nullptr && app_fd_table_get_and_retain(table, fd, &file)) {
         ssize_t result = file.ops->write(file.object, buffer, size);
@@ -187,15 +214,23 @@ error_t app_io_await(int fd, AppFileWait wait, TickType_t timeout) {
     if (table == nullptr) {
         return ERROR_NOT_FOUND;
     }
-    AppFile file {};
-    if (!app_fd_table_get_and_retain(table, fd, &file)) {
-        return ERROR_NOT_FOUND;
+    const TickType_t start = get_ticks();
+    while (!is_app_ending()) {
+        AppFile file {};
+        if (!app_fd_table_get_and_retain(table, fd, &file)) {
+            return ERROR_NOT_FOUND;
+        }
+        const TickType_t remaining = timeout == portMAX_DELAY ? portMAX_DELAY : get_timeout_remaining_ticks(timeout, start);
+        const bool is_last = remaining <= AWAIT_INTERVAL_TICKS;
+        const error_t result = file.ops->await(file.object, wait, is_last ? remaining : AWAIT_INTERVAL_TICKS);
+        if (file.ops->release != nullptr) {
+            file.ops->release(file.object);
+        }
+        if (result != ERROR_TIMEOUT || is_last) {
+            return result;
+        }
     }
-    error_t result = file.ops->await(file.object, wait, timeout);
-    if (file.ops->release != nullptr) {
-        file.ops->release(file.object);
-    }
-    return result;
+    return ERROR_TIMEOUT;
 }
 
 error_t app_io_poll(int fd, uint32_t* out_bits) {

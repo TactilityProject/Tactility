@@ -65,6 +65,26 @@ int32_t waiting_thread(void*) {
     return 7;
 }
 
+void slow_unsubscribe_event(const void*, const void*, size_t, void* context) {
+    callback_entered = true;
+    delay_millis(50);
+    event_unsubscribe(*static_cast<EventSubscription**>(context));
+    callback_finished = true;
+}
+
+struct FullQueue {
+    Timer* freed_timer = nullptr;
+    std::atomic<bool> finished { false };
+};
+
+void free_other_timer_with_full_queue(void* context) {
+    auto* test = static_cast<FullQueue*>(context);
+    while (timer_set_pending_callback(nullptr, [](void*, uint32_t) {}, nullptr, 0, 0) == ERROR_NONE) {
+    }
+    timer_free(test->freed_timer);
+    test->finished = true;
+}
+
 void free_own_timer(void* context) {
     auto* timer = static_cast<std::atomic<Timer*>*>(context);
     timer_free(timer->exchange(nullptr));
@@ -208,4 +228,59 @@ TEST_CASE("code_range_end_threads deletes threads that don't end") {
     CHECK_EQ(thread_get_state(thread), THREAD_STATE_STOPPED);
     CHECK_EQ(thread_join(thread, 1, 1), ERROR_NONE);
     thread_free(thread);
+}
+
+TEST_CASE("a callback can end its subscription while code_range_disarm waits for it") {
+    EventSubscription* subscription = nullptr;
+    REQUIRE_EQ(event_subscribe_callback(&channel, nullptr, slow_unsubscribe_event, &subscription, &subscription), ERROR_NONE);
+    callback_entered = false;
+    callback_finished = false;
+    Thread* emitter = thread_alloc_full("emitter", 8192, [](void*) -> int32_t {
+        return static_cast<int32_t>(event_emit(&channel, nullptr, nullptr, 0));
+    }, nullptr, -1);
+    REQUIRE_EQ(thread_start(emitter), ERROR_NONE);
+    while (!callback_entered) {
+        delay_millis(1);
+    }
+    const CodeRange range = range_of_function(slow_unsubscribe_event);
+    CHECK_EQ(code_range_disarm(&range, 6).subscriptions, 1);
+    CHECK(callback_finished);
+    CHECK_EQ(thread_join(emitter, pdMS_TO_TICKS(1000), 1), ERROR_NONE);
+    thread_free(emitter);
+    code_range_release(6);
+}
+
+TEST_CASE("a timer callback can free another timer while the queue of the timer task is full") {
+    std::atomic<int> calls { 0 };
+    FullQueue test;
+    test.freed_timer = timer_alloc(TIMER_TYPE_PERIODIC, 5, count_call, &calls);
+    REQUIRE_EQ(timer_start(test.freed_timer), ERROR_NONE);
+    Timer* timer = timer_alloc(TIMER_TYPE_ONCE, 1, free_other_timer_with_full_queue, &test);
+    REQUIRE_EQ(timer_start(timer), ERROR_NONE);
+    for (int waited = 0; !test.finished && waited < 2000; waited++) {
+        delay_millis(1);
+    }
+    REQUIRE(test.finished);
+    const int calls_before = calls;
+    // Allocating a timer deletes it
+    timer_free(timer_alloc(TIMER_TYPE_ONCE, 1, count_call, &calls));
+    delay_millis(30);
+    CHECK_EQ(calls, calls_before);
+    timer_free(timer);
+}
+
+TEST_CASE("event_subscription_detach_group makes a subscription stop using its event group") {
+    EventSubscription* subscription = nullptr;
+    {
+        TaskEventGroup group {};
+        task_event_group_construct(&group);
+        REQUIRE_EQ(event_subscribe_queue(&channel, nullptr, &group, 1, &subscription), ERROR_NONE);
+        event_subscription_detach_group(subscription);
+        CHECK_EQ(event_emit(&channel, nullptr, nullptr, 0), ERROR_NONE);
+        CHECK_EQ(task_event_group_wait_any(&group, nullptr, 0), ERROR_TIMEOUT);
+        task_event_group_destruct(&group);
+    }
+    int value = 0;
+    CHECK_EQ(event_poll(subscription, nullptr, &value, sizeof(value), nullptr), ERROR_NONE);
+    CHECK_EQ(event_unsubscribe(subscription), ERROR_NONE);
 }

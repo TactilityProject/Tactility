@@ -224,3 +224,33 @@ TEST_CASE("app_install doesn't delete an installed package that has the name of 
     CHECK(std::filesystem::exists(installed_manifest));
     CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
 }
+
+TEST_CASE("app_install restores the backup of an earlier update that failed before it installs") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    const std::string installed_path = root.path + "/tactility/app/test.platform";
+    const std::string backup_path = root.path + "/tactility/app_install/backup/test.platform";
+    std::filesystem::create_directories(installed_path);
+    write_package(installed_path + "/incomplete", "incomplete");
+    std::filesystem::create_directories(backup_path);
+    write_package(backup_path + "/manifest.properties", MANIFEST);
+    write_package(backup_path + "/old", "old");
+
+    std::string update = MANIFEST;
+    update.replace(update.find("target.sdk=0.8.0"), strlen("target.sdk=0.8.0"), "target.sdk=" TT_VERSION);
+    write_package(package_path, make_tar({
+        { "manifest.properties", update + "module.0.binary=driver\n" },
+        { "bin/" TACTILITY_POSIX_PLATFORM "/driver.so", "not a module" },
+    }));
+    CHECK_NE(app_install(package_path.c_str()), ERROR_NONE);
+    CHECK(std::filesystem::exists(installed_path + "/old"));
+    CHECK_FALSE(std::filesystem::exists(installed_path + "/incomplete"));
+    CHECK_FALSE(std::filesystem::exists(backup_path));
+
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST }, { "new", "new" } }));
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    CHECK(std::filesystem::exists(installed_path + "/new"));
+    CHECK_FALSE(std::filesystem::exists(installed_path + "/old"));
+    CHECK_FALSE(std::filesystem::exists(backup_path));
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+}

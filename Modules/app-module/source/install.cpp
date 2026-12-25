@@ -469,10 +469,14 @@ bool restore_backup_locked(const std::string& backup_path, const std::string& fi
     return true;
 }
 
-/** Deletes the previous version. It is moved first, because a backup that exists is restored at boot and must be complete. */
+/** Deletes the previous version. It is moved first, because a backup that exists is restored and must be complete. */
 void discard_backup(const std::string& backup_path, const std::string& discarded_path) {
     delete_recursively(discarded_path);
-    delete_recursively(rename(backup_path.c_str(), discarded_path.c_str()) == 0 ? discarded_path : backup_path);
+    if (rename(backup_path.c_str(), discarded_path.c_str()) != 0) {
+        LOG_E(TAG, "Failed to discard %s, it will be restored at the next boot", backup_path.c_str());
+        return;
+    }
+    delete_recursively(discarded_path);
 }
 
 // endregion
@@ -615,13 +619,14 @@ static error_t install_package(const char* source_path, const char* expected_pac
 
     const auto final_path = app_parent_path + "/" + package.id;
     const auto backup_path = backup_parent_path + "/" + package.id;
-    // Both exist when an earlier restore failed. The installed version is the newer one then.
-    if (app_fs_is_directory(backup_path) && app_fs_is_directory(final_path)) {
-        delete_recursively(backup_path);
-    }
 
     error_t install_result = ERROR_NONE;
-    if (app_fs_is_directory(final_path) && rename(final_path.c_str(), backup_path.c_str()) != 0) {
+    bool is_registered = false;
+    // From an earlier restore that failed. The backup is complete, while the installed version might not be.
+    if (app_fs_is_directory(backup_path) && !restore_backup_locked(backup_path, final_path)) {
+        delete_recursively(staging_path);
+        install_result = ERROR_RESOURCE;
+    } else if (app_fs_is_directory(final_path) && rename(final_path.c_str(), backup_path.c_str()) != 0) {
         LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", final_path.c_str(), backup_path.c_str());
         delete_recursively(staging_path);
         install_result = ERROR_RESOURCE;
@@ -639,7 +644,7 @@ static error_t install_package(const char* source_path, const char* expected_pac
                 if (install_result != ERROR_NONE) {
                     LOG_E(TAG, "Install failed: modules of %s did not load", package.id);
                     std::string failed_path;
-                    unregister_locked(package.id, failed_path);
+                    is_registered = unregister_locked(package.id, failed_path) != ERROR_NONE;
                 }
             }
         }
@@ -648,6 +653,8 @@ static error_t install_package(const char* source_path, const char* expected_pac
             if (has_backup) {
                 discard_backup(backup_path, staging_path);
             }
+        } else if (is_registered) {
+            LOG_E(TAG, "%s is still in use. The previous version is restored at the next boot.", package.id);
         } else if (has_backup) {
             restore_backup_locked(backup_path, final_path);
         } else {
@@ -655,7 +662,7 @@ static error_t install_package(const char* source_path, const char* expected_pac
         }
     }
 
-    if (install_result != ERROR_NONE && !previous_path.empty()) {
+    if (install_result != ERROR_NONE && !is_registered && !previous_path.empty()) {
         register_again_locked(previous_path);
     }
     release_staging_lock(staging_path);

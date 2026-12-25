@@ -27,6 +27,7 @@ namespace {
 constexpr auto* REPLACE_NEW_SUFFIX = ".tt_new";
 constexpr auto* REPLACE_OLD_SUFFIX = ".tt_old";
 constexpr auto* COPY_SUFFIX = ".tt_copy";
+constexpr int COPY_PATH_LIMIT = 10;
 
 // Between two renames of a replacement the file is missing, which another task must not take for an interrupted one
 tt::OwnedMutex replace_mutex;
@@ -93,6 +94,30 @@ error_t replace_locked(const char* source, const char* path) {
     }
     remove(old_path);
     return ERROR_NONE;
+}
+
+/** Creates a file next to @a target that didn't exist, so a copy never writes to a file of the user or to its own source */
+error_t create_copy_file(const char* target, char* out, size_t out_size) {
+    // Room for the number
+    if (!append_suffix(target, COPY_SUFFIX, out, out_size - 1)) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    const size_t length = strlen(out);
+    for (int i = 0; i < COPY_PATH_LIMIT; i++) {
+        if (i > 0) {
+            out[length] = static_cast<char>('0' + i);
+            out[length + 1] = '\0';
+        }
+        const int fd = open(out, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0) {
+            close(fd);
+            return ERROR_NONE;
+        }
+        if (errno != EEXIST) {
+            return ERROR_RESOURCE;
+        }
+    }
+    return ERROR_RESOURCE;
 }
 
 // Compares paths like a case-insensitive file system does, where repeated separators mean one
@@ -284,13 +309,19 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
         return ERROR_OUT_OF_MEMORY;
     }
     const char* copy_path = buffers->path;
-    if (!append_suffix(target, replace ? COPY_SUFFIX : "", buffers->path, sizeof(buffers->path))) {
+    if (!append_suffix(target, "", buffers->path, sizeof(buffers->path))) {
         return ERROR_BUFFER_OVERFLOW;
     }
 
     // Created exclusively when not overwriting, so a target that another task creates meanwhile is never truncated
-    bool created = replace;
-    if (!overwrite) {
+    bool created = false;
+    if (replace) {
+        const error_t error = create_copy_file(target, buffers->path, sizeof(buffers->path));
+        if (error != ERROR_NONE) {
+            return error;
+        }
+        created = true;
+    } else if (!overwrite) {
         FILE* probe = fopen(source, "rb");
         if (probe == nullptr) {
             return ERROR_NOT_FOUND;
@@ -413,7 +444,7 @@ error_t file_move(const char* source, const char* target, bool overwrite) {
     }
 
     // FAT can't rename over an existing file
-    if (errno == EEXIST && file_exists(source) && file_exists(target) && !is_same_file(source, target)) {
+    if (overwrite && errno == EEXIST && file_exists(source) && file_exists(target) && !is_same_file(source, target)) {
         return file_replace(source, target);
     }
 

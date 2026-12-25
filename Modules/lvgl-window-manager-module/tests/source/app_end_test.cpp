@@ -334,7 +334,9 @@ TEST_CASE("the display keeps its contents until the window is built") {
     // A window that isn't built in time is shown empty
     OpenWindow slow;
     CHECK(is_display_held());
-    delay_millis(400);
+    for (int waited = 0; is_display_held() && waited < 5000; waited++) {
+        delay_millis(1);
+    }
     CHECK_FALSE(is_display_held());
 
     // A window that the window manager builds ends it too
@@ -385,6 +387,26 @@ TEST_CASE("opening a window reports errors") {
     WindowContent content {};
     CHECK_FALSE(window_manager_begin(id, &content));
     task_event_group_destruct(&group);
+}
+
+TEST_CASE("an app that ends while LVGL is stopped has its windows removed") {
+    Fixture fixture;
+    fixture.run([](int, char*[]) -> int32_t {
+        TaskEventGroup event_group {};
+        task_event_group_construct(&event_group);
+        WindowId window = 0;
+        CHECK_EQ(window_manager_open(app_scheduler_current_app_id(), &event_group, &window, nullptr), ERROR_NONE);
+        CHECK_NE(window_manager_create(app_scheduler_current_app_id(), create_app_widgets, nullptr), 0);
+        CHECK_EQ(window_manager_stop(), ERROR_NONE);
+        CHECK_EQ(lvgl_module.stop(), ERROR_NONE);
+        return 0;
+    });
+    app_ended = true;
+    REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
+    REQUIRE_EQ(window_manager_start(), ERROR_NONE);
+    AppInstanceId topmost = 0;
+    CHECK_EQ(window_manager_get_topmost_app(&topmost), ERROR_NOT_FOUND);
+    CHECK_EQ(calls_after_end, 0);
 }
 
 // endregion

@@ -34,9 +34,18 @@ public:
 
 private:
 
+    static bool isTimerTask() {
+        return xTaskGetCurrentTaskHandle() == xTimerGetTimerDaemonTaskHandle();
+    }
+
+    /** The timer task can't wait for space in its own queue */
+    static TickType_t getCommandTimeout() {
+        return isTimerTask() ? 0 : kernel::FREERTOS_MAX_TICKS;
+    }
+
     struct TimerHandleDeleter {
         void operator()(TimerHandle_t handleToDelete) const {
-            xTimerDelete(handleToDelete, kernel::FREERTOS_MAX_TICKS);
+            xTimerDelete(handleToDelete, getCommandTimeout());
         }
     };
 
@@ -66,6 +75,9 @@ private:
             timer->callbackRunning.store(true, std::memory_order_release);
             timer->callback();
             timer->callbackRunning.store(false, std::memory_order_release);
+        } else {
+            // Destroyed by the callback of another timer, while the queue was full
+            xTimerDelete(hTimer, 0);
         }
     }
 
@@ -93,10 +105,15 @@ public:
 
     /**
      * Stops the timer and waits for its callback, with the restrictions of stop()
+     * @warning Don't destroy a timer in its own callback. The callback of another timer can destroy it.
      */
     ~Timer() {
         assert(xPortInIsrContext() == pdFALSE);
         stop();
+        if (isTimerTask()) {
+            // Commands that are still in the queue can expire the timer
+            vTimerSetTimerID(handle.get(), nullptr);
+        }
     }
 
     /**
@@ -113,15 +130,18 @@ public:
      * callback invocation already queued or dispatched by the timer daemon
      * task at the time of the call has finished running, so it is safe to
      * destroy state the callback reads or writes as soon as this returns.
-     * @warning Do not call this from within the timer's own callback - it
-     *          would deadlock waiting on itself. Do not call it while holding
-     *          a lock that the callback of any software timer waits for, such
-     *          as the LVGL lock. Use reset() to restart a timer there.
+     * In the callback of a timer it doesn't wait, because callbacks run one
+     * after the other.
+     * @warning Do not call it while holding a lock that the callback of any
+     *          software timer waits for, such as the LVGL lock.
      * @return success result
      */
     bool stop() const {
         assert(xPortInIsrContext() == pdFALSE);
-        bool result = xTimerStop(handle.get(), kernel::FREERTOS_MAX_TICKS) == pdPASS;
+        bool result = xTimerStop(handle.get(), getCommandTimeout()) == pdPASS;
+        if (isTimerTask()) {
+            return result;
+        }
         if (result) {
             // xTimerStop() only queues tmrCOMMAND_STOP - the daemon may not have processed it yet,
             // and an expiry command already ahead of it in the queue can still dispatch a callback

@@ -52,15 +52,9 @@ private:
     AppStream* stream_;
 };
 
-/**
- * Checked before a StreamOperationGuard exists, so a task of an ending app that keeps trying isn't deleted while it has one.
- * @return true with errno EINTR when a signal is pending for the calling app, or the app is ending
- */
+/** @return true with errno EINTR when a signal is pending for the calling app, or the app is ending */
 bool is_interrupted() {
-    if (app_is_ending()) {
-        // Keeps a task that tries again from using all processor time
-        delay_ticks(1);
-    } else if (!app_signal_is_pending()) {
+    if (!app_is_ending() && !app_signal_is_pending()) {
         return false;
     }
     errno = EINTR;

@@ -406,9 +406,9 @@ TimerHandle_t app_xTimerCreate(const char* name, TickType_t period, BaseType_t a
 #endif
 
 BaseType_t app_timer_command(TimerHandle_t handle, BaseType_t command, TickType_t value, BaseType_t* higher_priority_task_woken, TickType_t timeout) {
-    // The only command that isn't also sent from an interrupt, where nothing can be locked
-    if (command == tmrCOMMAND_DELETE) {
-        app_resources_untrack_timer(handle);
+    // Nothing can be locked in an interrupt
+    if (command < tmrFIRST_FROM_ISR_COMMAND) {
+        return app_resources_send_timer_command(handle, command, value, timeout);
     }
     return TIMER_COMMAND_FUNCTION(handle, command, value, higher_priority_task_woken, timeout);
 }

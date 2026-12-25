@@ -90,7 +90,7 @@ __attribute__((noinline)) bool leave_behind(bool with_tasks) {
 
 extern "C" int32_t main(int argc, char* argv[]) {
     const bool success = leave_behind(argc > 2 && strcmp(argv[2], "tasks") == 0);
-    leftovers_ready = true;
+    leftovers_ready = success;
     if (argc > 1 && strcmp(argv[1], "exit") == 0) {
         exit(success ? 0 : 1);
     }

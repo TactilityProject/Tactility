@@ -41,7 +41,7 @@ struct EventSubscription {
     // The code that the subscription belongs to, see code_range_disarm()
     const void* code = nullptr;
     // Guarded by disarmed_mutex, like `next` once the subscription is disarmed
-    std::atomic<uint32_t> disarmed_by { 0 };
+    uint32_t disarmed_by = 0;
 
     EventSubscription(EventChannel* channel, const void* source) : channel(channel), source(source) {
         mutex_construct(&queue_mutex);
@@ -357,6 +357,14 @@ uint32_t event_subscription_get_bit(const EventSubscription* subscription) {
     return subscription->bit;
 }
 
+void event_subscription_detach_group(EventSubscription* subscription) {
+    auto* internal = get_internal(subscription->channel);
+    check(internal != nullptr);
+    mutex_lock(&internal->mutex);
+    subscription->group = nullptr;
+    mutex_unlock(&internal->mutex);
+}
+
 error_t event_poll(EventSubscription* subscription, const void** out_source, void* data, size_t size, size_t* out_size) {
     return event_poll_with_timestamp(subscription, out_source, data, size, out_size, nullptr);
 }
@@ -370,13 +378,15 @@ bool event_take_lost(EventSubscription* subscription) {
 }
 
 error_t event_unsubscribe(EventSubscription* subscription) {
-    // code_range_release() frees it
-    if (subscription->disarmed_by != 0) {
-        return ERROR_NONE;
-    }
     auto* internal = get_internal(subscription->channel);
     check(internal != nullptr);
     mutex_lock(&internal->mutex);
+    if (subscription->removed) {
+        // By code_range_disarm(), and code_range_release() frees it
+        mutex_unlock(&internal->mutex);
+        wait_for_callback(subscription);
+        return ERROR_NONE;
+    }
     EventSubscription** link = &internal->subscriptions;
     while (*link != subscription) {
         check(*link != nullptr);

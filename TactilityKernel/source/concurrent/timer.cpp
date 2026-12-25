@@ -20,12 +20,20 @@ struct Timer {
     // See code_range_disarm(). Guarded by timers_mutex, like `next`.
     uint32_t disarmed_by = 0;
     Timer* next = nullptr;
+    // Whether the timer task got the command that deletes `handle`
+    bool handle_deleted = false;
 };
 
 namespace {
 
 tt::OwnedMutex timers_mutex;
 Timer* timers = nullptr;
+// Freed by a callback while the queue of the timer task was full. Guarded by timers_mutex.
+Timer* undeleted_timers = nullptr;
+
+bool is_timer_task() {
+    return xTaskGetCurrentTaskHandle() == xTimerGetTimerDaemonTaskHandle();
+}
 
 void timer_callback_internal(TimerHandle_t handle) {
     auto* timer = static_cast<Timer*>(pvTimerGetTimerID(handle));
@@ -39,7 +47,7 @@ void timer_callback_internal(TimerHandle_t handle) {
 /** Makes sure that the callback isn't running and doesn't run anymore. A callback can end its own timer. */
 void end_callback(Timer* timer) {
     timer->ended = true;
-    if (xTaskGetCurrentTaskHandle() == xTimerGetTimerDaemonTaskHandle()) {
+    if (is_timer_task()) {
         return;
     }
     while (timer->running) {
@@ -51,12 +59,40 @@ void delete_timer(void* context, uint32_t) {
     delete static_cast<Timer*>(context);
 }
 
+/** @return false when the queue of the timer task stayed full */
+bool try_delete(Timer* timer, TickType_t timeout) {
+    if (!timer->handle_deleted && xTimerDelete(timer->handle, timeout) != pdPASS) {
+        return false;
+    }
+    timer->handle_deleted = true;
+    // The timer task uses the memory until it has handled the deletion, so it frees it after that
+    return xTimerPendFunctionCall(delete_timer, timer, 0, timeout) == pdPASS;
+}
+
+/** Never waits, as the caller can hold a lock that a callback needs */
+void delete_undeleted_timers() {
+    mutex_lock(&timers_mutex.handle);
+    while (undeleted_timers != nullptr) {
+        Timer* timer = undeleted_timers;
+        Timer* next = timer->next;
+        if (!try_delete(timer, 0)) {
+            break;
+        }
+        undeleted_timers = next;
+    }
+    mutex_unlock(&timers_mutex.handle);
+}
+
 /** Frees a timer that isn't in the list anymore */
 void destroy(Timer* timer) {
     end_callback(timer);
-    xTimerDelete(timer->handle, portMAX_DELAY);
-    // The timer task uses the memory until it has handled the deletion, so it frees it after that
-    check(xTimerPendFunctionCall(delete_timer, timer, 0, portMAX_DELAY) == pdPASS);
+    // The timer task can't wait for space in its own queue
+    if (!try_delete(timer, is_timer_task() ? 0 : portMAX_DELAY)) {
+        mutex_lock(&timers_mutex.handle);
+        timer->next = undeleted_timers;
+        undeleted_timers = timer;
+        mutex_unlock(&timers_mutex.handle);
+    }
 }
 
 /** Requires timers_mutex */
@@ -115,6 +151,7 @@ extern "C" {
 struct Timer* timer_alloc(enum TimerType type, TickType_t ticks, timer_callback_t callback, void* context) {
     check(xPortInIsrContext() == pdFALSE);
     check(callback != NULL);
+    delete_undeleted_timers();
 
     auto* timer = new (std::nothrow) Timer { .callback = callback, .context = context };
     if (timer == nullptr) {
@@ -145,8 +182,10 @@ void timer_free(struct Timer* timer) {
         unlink(timer);
     }
     mutex_unlock(&timers_mutex.handle);
-    // code_range_release() frees a disarmed one
-    if (!disarmed) {
+    if (disarmed) {
+        // code_range_release() frees it
+        end_callback(timer);
+    } else {
         destroy(timer);
     }
 }

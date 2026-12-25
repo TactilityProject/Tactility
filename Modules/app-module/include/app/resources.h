@@ -80,7 +80,18 @@ void app_resources_untrack_task(void* handle);
 
 /** @param[in] handle the TimerHandle_t of a FreeRTOS timer */
 void app_resources_track_timer(AppInstanceId app_instance_id, void* handle);
-void app_resources_untrack_timer(void* handle);
+
+/**
+ * Sends a command to a FreeRTOS timer for an app, and stops tracking the timer when its deletion was accepted.
+ * After app_resources_stop_timers(), a tracked timer can't be started, and is deleted by app_resources_release().
+ * Don't call it from an interrupt.
+ * @param[in] handle the TimerHandle_t of a tracked or other timer
+ * @param[in] command one of the tmrCOMMAND_ constants for tasks
+ * @param[in] value the argument of the command
+ * @param[in] timeout how many ticks to wait for space in the queue of the timer task
+ * @return pdPASS or pdFAIL
+ */
+int32_t app_resources_send_timer_command(void* handle, int32_t command, uint32_t value, uint32_t timeout);
 
 #ifdef __cplusplus
 }

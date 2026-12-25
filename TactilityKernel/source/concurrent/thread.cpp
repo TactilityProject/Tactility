@@ -54,13 +54,6 @@ struct Thread {
 static tt::OwnedMutex running_threads_mutex;
 static Thread* running_threads = nullptr;
 
-static void add_running_thread(Thread* thread) {
-    mutex_lock(&running_threads_mutex.handle);
-    thread->next = running_threads;
-    running_threads = thread;
-    mutex_unlock(&running_threads_mutex.handle);
-}
-
 static void remove_running_thread(Thread* thread) {
     mutex_lock(&running_threads_mutex.handle);
     Thread** link = &running_threads;
@@ -250,8 +243,9 @@ error_t thread_start(Thread* thread) {
     thread->createdWithCaps = false;
     thread->unlock();
 
-    add_running_thread(thread);
-
+    // Held until taskHandle is set, as code_range_end_threads() deletes the task of every thread in the list.
+    // The new task takes it before it ends.
+    mutex_lock(&running_threads_mutex.handle);
     BaseType_t result = pdFAIL;
 #ifdef ESP_PLATFORM
     if (stackExternal) {
@@ -306,8 +300,13 @@ error_t thread_start(Thread* thread) {
         );
     }
 
+    if (result == pdPASS) {
+        thread->next = running_threads;
+        running_threads = thread;
+    }
+    mutex_unlock(&running_threads_mutex.handle);
+
     if (result != pdPASS) {
-        remove_running_thread(thread);
         thread_set_state_internal(thread, THREAD_STATE_STOPPED);
         thread->lock();
         thread->taskHandle = nullptr;

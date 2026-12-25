@@ -421,14 +421,13 @@ void unsubscribe_windows_of(AppInstanceId app_instance_id) {
         if (events == nullptr) {
             return;
         }
+        event_subscription_detach_group(events);
         event_unsubscribe(events);
     }
 }
 
+// The windows are also kept while LVGL is stopped, and built again when it starts
 void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
-    if (!lvgl_is_running()) {
-        return;
-    }
     switch (phase) {
         case APP_INSTANCE_PHASE_STARTING:
             break;
@@ -453,14 +452,16 @@ void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
                 window_manager_remove(window);
                 windows++;
             }
-            const size_t timers = info->code.end != 0 ? stop_timers(*info) : 0;
+            const size_t timers = info->code.end != 0 && lvgl_is_running() ? stop_timers(*info) : 0;
             if (windows != 0 || timers != 0) {
                 LOG_W(TAG, "Removed %u windows and %u LVGL timers that %s left behind", static_cast<unsigned>(windows), static_cast<unsigned>(timers), info->app_id);
             }
             break;
         }
         case APP_INSTANCE_PHASE_UNLOADED:
-            delete_stopped_timers(info->id);
+            if (lvgl_is_running()) {
+                delete_stopped_timers(info->id);
+            }
             break;
     }
 }

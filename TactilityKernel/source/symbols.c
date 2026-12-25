@@ -674,6 +674,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(driver_event_channel),
     DEFINE_MODULE_SYMBOL(event_subscribe_callback),
     DEFINE_MODULE_SYMBOL(event_subscribe_queue),
+    DEFINE_MODULE_SYMBOL(event_subscription_detach_group),
     DEFINE_MODULE_SYMBOL(event_subscription_get_bit),
     DEFINE_MODULE_SYMBOL(event_poll),
     DEFINE_MODULE_SYMBOL(event_take_lost),
