@@ -218,8 +218,15 @@ TEST_CASE("device_stop waits for a probe() that is in progress") {
 
     CHECK_EQ(driver_construct_add(&blocking_probe_driver), ERROR_NONE);
     CHECK_EQ(device_construct_add(&device, "hotplug_test,blocking_probe"), ERROR_NONE);
-    device_hotplug_register(&device);
-    CHECK_EQ(device_start(&device), ERROR_NONE);
+    {
+        const NoTimerPolls no_timer_polls;
+        device_hotplug_register(&device);
+        CHECK_EQ(device_start(&device), ERROR_NONE);
+        // The poller knows that the device is present, so it doesn't start it again after device_stop()
+        for (int i = 0; i < DEVICE_HOTPLUG_DEBOUNCE_COUNT; i++) {
+            CHECK_EQ(device_hotplug_poll_once(), ERROR_NONE);
+        }
+    }
 
     blocking_probe_block = true;
     auto* poller = thread_alloc_full("hotplug_poller", 4096, [](void*) -> int32_t {

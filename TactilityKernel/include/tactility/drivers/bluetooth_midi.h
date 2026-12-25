@@ -18,6 +18,7 @@ struct DeviceType;
 /**
  * BLE MIDI profile API (MIDI over Bluetooth Low Energy specification).
  * This API is exposed by a child device of the Bluetooth device.
+ * While a central is connected, that device has a MIDI_TYPE child to send and receive with (tactility/drivers/midi.h).
  */
 struct BtMidiApi {
     /**
@@ -62,6 +63,8 @@ struct Device* bluetooth_midi_get(void);
 
 error_t bluetooth_midi_start(struct Device* device);
 error_t bluetooth_midi_stop(struct Device* device);
+/** @deprecated Use midi_send() with the MIDI_TYPE child device that exists while connected */
+__attribute__((deprecated("Use midi_send() with the MIDI_TYPE child device")))
 error_t bluetooth_midi_send(struct Device* device, const uint8_t* msg, size_t len);
 bool    bluetooth_midi_is_connected(struct Device* device);
 

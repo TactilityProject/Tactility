@@ -21,6 +21,7 @@ struct DeviceType;
  * This API is exposed by a child device of the USB device controller. Mirrors
  * bluetooth_midi.h's shape (no mode enum - unlike HID, MIDI has exactly one device profile) so
  * the two transports stay symmetric for callers that want to support both.
+ * While a host is connected, the device has a MIDI_TYPE child to send and receive with (tactility/drivers/midi.h).
  */
 struct UsbMidiDeviceApi {
     /**
@@ -77,6 +78,8 @@ struct Device* usb_midi_device_get(void);
 error_t usb_midi_device_start(struct Device* device);
 error_t usb_midi_device_stop(struct Device* device);
 error_t usb_midi_device_set_name(struct Device* device, const char* name);
+/** @deprecated Use midi_send() with the MIDI_TYPE child device that exists while connected */
+__attribute__((deprecated("Use midi_send() with the MIDI_TYPE child device")))
 error_t usb_midi_device_send(struct Device* device, const uint8_t* msg, size_t len);
 bool    usb_midi_device_is_connected(struct Device* device);
 

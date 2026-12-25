@@ -130,7 +130,7 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
             bool was_midi = (ctx->midi_conn_handle.load() == hdl);
             bool was_hid  = (ble_hid_get_conn_handle(ctx->hid_device_child) == hdl);
             if (was_spp)  ctx->spp_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
-            if (was_midi) { ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE); ctx->midi_use_indicate.store(false); }
+            if (was_midi) { ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE); ctx->midi_use_indicate.store(false); ble_midi_connection_changed(); }
             if (was_hid)  ble_hid_set_conn_handle(ctx->hid_device_child, BLE_HS_CONN_HANDLE_NONE);
             ctx->link_encrypted.store(false);
             // If HID was stopped while connected, switch profile to None now that the
@@ -202,6 +202,7 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                 if (event->subscribe.cur_notify || event->subscribe.cur_indicate) {
                     ctx->midi_conn_handle.store(event->subscribe.conn_handle);
                     ctx->midi_use_indicate.store(event->subscribe.cur_indicate != 0);
+                    ble_midi_connection_changed();
                     LOG_I(TAG, "MIDI client subscribed (midi_io=%u indicate=%d)",
                              midi_io_handle, (int)ctx->midi_use_indicate.load());
                     // Fire PROFILE_STATE_CHANGED so Tactility bridge persists the profile.
@@ -228,6 +229,7 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                 } else {
                     ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
                     ctx->midi_use_indicate.store(false);
+                    ble_midi_connection_changed();
                     LOG_I(TAG, "MIDI client unsubscribed");
                 }
             } else if (event->subscribe.cur_notify &&

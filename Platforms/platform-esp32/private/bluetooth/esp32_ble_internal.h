@@ -279,7 +279,6 @@ error_t ble_spp_start_internal(struct Device* serial_child);
 
 // ---- MIDI GATT (defined in esp32_ble_midi.cpp) ----
 // device must be the midi child Device*.
-void    ble_midi_init_gatt_handles(struct Device* midi_child);
 error_t ble_midi_start_internal(struct Device* midi_child);
 
 // ---- Cross-module GATT char / service arrays ----

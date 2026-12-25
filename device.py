@@ -195,10 +195,12 @@ def write_core_variables(output_file, device_properties: dict):
     # Exposes termios.h and tcgetattr()/tcsetattr() to firmware and side-loaded apps.
     output_file.write("CONFIG_VFS_SUPPORT_TERMIOS=y\n")
     output_file.write("# CPU\n")
-    output_file.write("CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y\n")
-    output_file.write("CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240\n")
-    output_file.write(f"CONFIG_{idf_target.upper()}_DEFAULT_CPU_FREQ_240=y\n")
-    output_file.write(f"CONFIG_{idf_target.upper()}_DEFAULT_CPU_FREQ_MHZ=240\n")
+    # ESP-IDF defaults to 160 MHz for these targets, and to the highest stable frequency for the ESP32-P4 and ESP32-S31
+    if idf_target in ("esp32", "esp32s3"):
+        output_file.write("CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y\n")
+        output_file.write("CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240\n")
+        output_file.write(f"CONFIG_{idf_target.upper()}_DEFAULT_CPU_FREQ_240=y\n")
+        output_file.write(f"CONFIG_{idf_target.upper()}_DEFAULT_CPU_FREQ_MHZ=240\n")
     if idf_target != "esp32": # Not available on original ESP32
         output_file.write("# Enable usage of MALLOC_CAP_EXEC on IRAM:\n")
         output_file.write("CONFIG_ESP_SYSTEM_MEMPROT=n\n")
