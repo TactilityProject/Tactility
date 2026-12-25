@@ -321,6 +321,11 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
     }
     mutex_unlock(&ledger.mutex);
 
+    AppCompletionSignal* completion = app_completion_create();
+    if (completion == nullptr) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+
     mutex_lock(&ledger.mutex);
     AppInstanceId target_id = ledger.next_instance_id++;
     AppInstanceRecord record {
@@ -330,6 +335,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         .task = nullptr,
     };
     record.parent_id = parent_instance_id;
+    record.completion = completion;
 
     // Inherit the parent's environment and working directory
     if (parent_instance_id != 0) {
@@ -365,10 +371,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
             for (size_t j = 0; j < i; j++) {
                 app_stream_unsubscribe(bindings[j].stream);
             }
-            mutex_lock(&ledger.mutex);
-            app_fd_table_teardown(&ledger.instances[target_id].fd_table);
-            ledger.instances.erase(target_id);
-            mutex_unlock(&ledger.mutex);
+            app_instance_finish(target_id);
             return bind_result;
         }
     }
@@ -378,10 +381,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         for (size_t j = 0; j < binding_count; j++) {
             app_stream_unsubscribe(bindings[j].stream);
         }
-        mutex_lock(&ledger.mutex);
-        app_fd_table_teardown(&ledger.instances[target_id].fd_table);
-        ledger.instances.erase(target_id);
-        mutex_unlock(&ledger.mutex);
+        app_instance_finish(target_id);
         LOG_I(TAG, "[instance %d] Failed to start: %s", target_id, error_to_string(error));
         return error;
     }

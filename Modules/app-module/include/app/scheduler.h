@@ -3,6 +3,9 @@
 
 #include <app/instance.h>
 
+#include <tactility/code_range.h>
+#include <tactility/error.h>
+
 #include <stdbool.h>
 #include <stdio.h>
 
@@ -23,25 +26,51 @@ AppInstanceId app_scheduler_current_app_id(void);
  * Ends the calling app instance as if its main() returned @a status, by ending its task in place.
  * The calling frames are never resumed. Like std::exit(), automatic objects are not destroyed
  * (the simulator's thread exit may still destroy them). Memory the app allocated is not freed.
- * Returns only when not called from an app instance's own main task.
+ * Returns only when not called from an app instance's own main task, or while app_scheduler_block_exit() applies.
  */
 void app_scheduler_exit_current(int32_t status);
 
 /** @return true when @a file is the stdin that the calling app instance started with, which is closed when the instance ends */
 bool app_scheduler_owns_file(const FILE* file);
 
-/**
- * Called on the task of an app instance: right before the app runs, and after it ended (returned or exited).
- * @param[in] app_id the id of the app's manifest, empty for an app that was started from a location without a manifest
- * @param[in] starting true before the app runs, false after it ended
- */
-typedef void (*AppTaskHook)(const char* app_id, bool starting);
+enum AppInstancePhase {
+    /** Right before the app runs */
+    APP_INSTANCE_PHASE_STARTING,
+    /** The app returned or exited. Tasks that it created can still be running. */
+    APP_INSTANCE_PHASE_ENDING,
+    /** The tasks of the app ended, and its code is still loaded. Remove everything that refers to the app here. */
+    APP_INSTANCE_PHASE_ENDED,
+    /** The code of the app was unloaded */
+    APP_INSTANCE_PHASE_UNLOADED,
+};
+
+struct AppInstanceInfo {
+    AppInstanceId id;
+    /** The id of the app's manifest, empty for an app that was started from a location without a manifest */
+    const char* app_id;
+    /** The code that is unloaded when this instance ends, empty when no code is unloaded */
+    struct CodeRange code;
+};
+
+/** Called on the task of the app instance. Pass it to app_scheduler_add_listener(). */
+typedef void (*AppInstanceListener)(const struct AppInstanceInfo* info, enum AppInstancePhase phase);
+
+#define APP_INSTANCE_LISTENER_LIMIT 4
 
 /**
- * Sets the function that is called when the task of an app instance starts and ends, e.g. to load the resources it needs.
- * Set it before apps start. NULL removes it.
+ * Adds a function that is called when an app instance starts and ends, e.g. to load the resources it needs.
+ * Listeners are called in the order in which they were added, and are never removed. Adding one again does nothing.
+ * @retval ERROR_RESOURCE there are APP_INSTANCE_LISTENER_LIMIT listeners already
  */
-void app_scheduler_set_task_hook(AppTaskHook hook);
+error_t app_scheduler_add_listener(AppInstanceListener listener);
+
+/**
+ * Until app_scheduler_allow_exit(), the calling task can't end its app: app_scheduler_exit_current() returns.
+ * For code that calls functions of apps while it holds locks. Calls can be nested.
+ */
+void app_scheduler_block_exit(void);
+
+void app_scheduler_allow_exit(void);
 
 #ifdef __cplusplus
 }

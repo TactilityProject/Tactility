@@ -22,6 +22,7 @@ namespace {
 
 // Far above any id the ledger hands out during these tests
 constexpr AppInstanceId TRACKED_ID = 0x7FFF0001;
+constexpr uint32_t GRACE_MS = 200;
 
 std::atomic<int> deleted_tasks { 0 };
 
@@ -69,15 +70,15 @@ TEST_CASE("app resources: nothing is tracked without a registered instance") {
     app_resources_track_fd(fd);
     app_scheduler_set_current_app_id(0);
 
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
-    app_resources_release_tasks(TRACKED_ID);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK(is_open(fd));
     close(fd);
 }
 
 TEST_CASE("app resources: release closes and frees what is still tracked") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     CHECK_EQ(app_resources_current_app(), TRACKED_ID);
 
@@ -102,7 +103,7 @@ TEST_CASE("app resources: release closes and frees what is still tracked") {
     app_resources_track_alloc(malloc(16));
 
     app_scheduler_set_current_app_id(0);
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
 
     CHECK_FALSE(is_open(leaked_fd));
@@ -115,33 +116,33 @@ TEST_CASE("app resources: release closes and frees what is still tracked") {
 }
 
 TEST_CASE("app resources: a task that ends within the grace period is not deleted") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     deleted_tasks = 0;
     TaskParameters parameters { TRACKED_ID, true };
-    CHECK(app_resources_create_task(create_task, &parameters, delete_task, nullptr));
+    CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_task, nullptr));
     app_scheduler_set_current_app_id(0);
 
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK_EQ(deleted_tasks.load(), 0);
 }
 
 TEST_CASE("app resources: a task still running after the grace period is deleted") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     deleted_tasks = 0;
     TaskParameters parameters { TRACKED_ID, false };
-    CHECK(app_resources_create_task(create_task, &parameters, delete_task, nullptr));
+    CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_task, nullptr));
     app_scheduler_set_current_app_id(0);
 
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK_EQ(deleted_tasks.load(), 1);
 }
 
 TEST_CASE("app resources: what is freed and closed between the two phases is not released again") {
-    REQUIRE_EQ(app_resources_register(TRACKED_ID), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
     void* memory = malloc(16);
     app_resources_track_alloc(memory);
@@ -149,7 +150,7 @@ TEST_CASE("app resources: what is freed and closed between the two phases is not
     app_resources_track_fd(fd);
     app_scheduler_set_current_app_id(0);
 
-    app_resources_release_tasks(TRACKED_ID);
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     CHECK_FALSE(app_resources_enter_task(TRACKED_ID));
 
     // As the binary's static destructors do while it's unloaded

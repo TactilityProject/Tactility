@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "doctest.h"
+
+#include <app/loader.h>
+#include <app/manager.h>
+#include <app/scheduler.h>
+#include <app/start.h>
+
+#include <lvgl/lvgl.h>
+#include <lvgl/module.h>
+#include <lvgl_window_manager/window_manager.h>
+
+#include <service/manager.h>
+
+#include <tactility/delay.h>
+#include <tactility/module.h>
+
+#include <atomic>
+
+extern Module lvgl_module;
+
+namespace {
+
+// Far above any id the ledger hands out during these tests
+constexpr AppInstanceId OTHER_APP = 0x7FFF0001;
+
+std::atomic<bool> display_ready { false };
+std::atomic<bool> app_ended { false };
+std::atomic<int> calls_after_end { 0 };
+std::atomic<int> timer_calls { 0 };
+std::atomic<int> other_builds { 0 };
+std::atomic<bool> exit_was_blocked { false };
+
+void create_app_widgets(lv_obj_t*, void*) {
+    calls_after_end += app_ended ? 1 : 0;
+}
+
+void destroy_app_widgets(void*) {
+    calls_after_end += app_ended ? 1 : 0;
+}
+
+void create_other_widgets(lv_obj_t*, void*) {
+    other_builds++;
+}
+
+void on_app_timer(lv_timer_t*) {
+    timer_calls++;
+}
+
+void exit_from_window(lv_obj_t*, void*) {
+    app_scheduler_exit_current(1);
+    exit_was_blocked = true;
+}
+
+// A loader that says that only the timer callback is code of the app
+error_t fake_load(AppLocation location, void** out_runtime) {
+    *out_runtime = location.location;
+    return ERROR_NONE;
+}
+
+int32_t fake_run(void* runtime, uint32_t, int argc, char* argv[]) {
+    return reinterpret_cast<AppMainFn>(runtime)(argc, argv);
+}
+
+void fake_unload(void*) {
+}
+
+void fake_get_code_range(void*, CodeRange* out_range) {
+    const auto start = reinterpret_cast<uintptr_t>(on_app_timer);
+    *out_range = { start, start + 1 };
+}
+
+AppLoaderApi fake_loader_api = {
+    .load = fake_load,
+    .run = fake_run,
+    .unload = fake_unload,
+    .is_executable = nullptr,
+    .get_module = nullptr,
+    .get_code_range = fake_get_code_range,
+};
+
+ServiceManifest fake_loader_manifest = {
+    .id = APP_LOADER_PATH_SERVICE_ID,
+    .create_service = [](const ServiceManifest*) -> void* { return &fake_loader_api; },
+    .destroy_service = [](const ServiceManifest*, void*) {},
+    .on_start = nullptr,
+    .on_stop = nullptr,
+};
+
+/** The timers of an app that ended have its instance id as user data until they are deleted */
+size_t count_stopped_timers(AppInstanceId id) {
+    size_t count = 0;
+    lvgl_lock();
+    for (lv_timer_t* timer = lv_timer_get_next(nullptr); timer != nullptr; timer = lv_timer_get_next(timer)) {
+        count += lv_timer_get_user_data(timer) == reinterpret_cast<void*>(static_cast<uintptr_t>(id)) ? 1 : 0;
+    }
+    lvgl_unlock();
+    return count;
+}
+
+struct Fixture {
+    Fixture() {
+        display_ready = false;
+        lvgl_module_configure({
+            .on_start = [] { display_ready = lv_display_create(320, 240) != nullptr; },
+            .on_stop = nullptr,
+            .task_priority = 1,
+            .task_stack_size = 8192,
+        });
+        REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
+        for (int waited = 0; !display_ready && waited < 5000; waited++) {
+            delay_millis(1);
+        }
+        REQUIRE_EQ(window_manager_start(), ERROR_NONE);
+        if (service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID) == nullptr) {
+            service_manager_add(&fake_loader_manifest, /*auto_start=*/true);
+        }
+        app_ended = false;
+        calls_after_end = 0;
+        timer_calls = 0;
+        other_builds = 0;
+    }
+
+    ~Fixture() {
+        window_manager_stop();
+        delay_millis(20);
+        lvgl_module.stop();
+    }
+
+    AppInstanceId run(AppMainFn main) {
+        AppManifest manifest { "test.wm.end", "End", APP_CATEGORY_USER, { APP_LOCATION_PATH, reinterpret_cast<void*>(main) } };
+        REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+        AppStartContext context;
+        REQUIRE_EQ(app_start_context_from_id("test.wm.end", &context), ERROR_NONE);
+        AppInstanceId id = 0;
+        REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
+        for (int waited = 0; app_manager_get_state(id) != APP_INSTANCE_STATE_STOPPED && waited < 5000; waited++) {
+            delay_millis(1);
+        }
+        CHECK_EQ(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
+        app_manager_remove("test.wm.end");
+        return id;
+    }
+};
+
+bool can_lock_lvgl() {
+    if (!lvgl_try_lock(pdMS_TO_TICKS(1000))) {
+        return false;
+    }
+    lvgl_unlock();
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("the windows, overlay and LVGL timers of an app that exits are removed") {
+    Fixture fixture;
+    static WindowId other_window;
+    const AppInstanceId id = fixture.run([](int, char*[]) -> int32_t {
+        const AppInstanceId id = app_scheduler_current_app_id();
+        window_manager_create_ext(id, create_app_widgets, destroy_app_widgets, nullptr);
+        other_window = window_manager_create(OTHER_APP, create_other_widgets, nullptr);
+        window_manager_create_ext(id, create_app_widgets, destroy_app_widgets, nullptr);
+        window_manager_overlay_show(create_app_widgets, destroy_app_widgets, nullptr);
+        lvgl_lock();
+        lv_timer_create(on_app_timer, 1, nullptr);
+        lvgl_unlock();
+        while (timer_calls == 0) {
+            delay_millis(1);
+        }
+        app_ended = true;
+        app_scheduler_exit_current(0);
+        return 0;
+    });
+
+    // Neither built nor destroyed again, and the window of the other app is back
+    CHECK_EQ(calls_after_end, 0);
+    CHECK_EQ(other_builds, 2);
+    AppInstanceId topmost = 0;
+    CHECK_EQ(window_manager_get_topmost_app(&topmost), ERROR_NONE);
+    CHECK_EQ(topmost, OTHER_APP);
+    CHECK_EQ(window_manager_get_active_layer(), WINDOW_LAYER_APP);
+    const int calls = timer_calls;
+    delay_millis(30);
+    CHECK_EQ(timer_calls, calls);
+    window_manager_remove(other_window);
+
+    // On the simulator, the next start finishes an app that exited
+    fixture.run([](int, char*[]) -> int32_t { return 0; });
+    CHECK_EQ(count_stopped_timers(id), 0);
+}
+
+TEST_CASE("the LVGL timers of an app that returns are deleted") {
+    Fixture fixture;
+    const AppInstanceId id = fixture.run([](int, char*[]) -> int32_t {
+        lvgl_lock();
+        lv_timer_create(on_app_timer, 1, nullptr);
+        lvgl_unlock();
+        return 0;
+    });
+    CHECK_EQ(count_stopped_timers(id), 0);
+    const int calls = timer_calls;
+    delay_millis(30);
+    CHECK_EQ(timer_calls, calls);
+}
+
+TEST_CASE("an app that ends while it holds the LVGL lock releases it") {
+    Fixture fixture;
+    fixture.run([](int, char*[]) -> int32_t {
+        lvgl_lock();
+        lvgl_lock();
+        CHECK(lvgl_try_lock(1));
+        app_scheduler_exit_current(0);
+        return 0;
+    });
+    CHECK(can_lock_lvgl());
+    CHECK_FALSE(lvgl_unlock_all());
+}
+
+TEST_CASE("an app can't exit from a function that the window manager calls") {
+    Fixture fixture;
+    exit_was_blocked = false;
+    fixture.run([](int, char*[]) -> int32_t {
+        const WindowId window = window_manager_create(app_scheduler_current_app_id(), exit_from_window, nullptr);
+        window_manager_remove(window);
+        return 0;
+    });
+    CHECK(exit_was_blocked);
+    CHECK(can_lock_lvgl());
+    const WindowId window = window_manager_create(OTHER_APP, create_other_widgets, nullptr);
+    CHECK_NE(window, 0);
+    window_manager_remove(window);
+}

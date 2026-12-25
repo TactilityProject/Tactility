@@ -5,13 +5,16 @@
 #include "window_manager_internal.h"
 
 #include <app/instance.h>
+#include <app/scheduler.h>
 
 #include <lvgl/devices/indev.h>
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
+#include <lvgl_private.h>
 
 #include <tactility/check.h>
+#include <tactility/code_range.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/freertos/semphr.h>
 
@@ -98,6 +101,8 @@ WindowManagerState& state() {
  * and hidden from LVGL event callbacks. */
 struct OverlayState {
     lv_obj_t* widget = nullptr;
+    /** The app that shows it, 0 for the system */
+    AppInstanceId app_instance_id = 0;
     lv_group_t* group = nullptr;
     /** The group that was active before the overlay, which is active again after it */
     lv_group_t* previous_group = nullptr;
@@ -231,6 +236,122 @@ void give_and_release(WindowWaitSignal* signal) {
     }
 }
 
+/** The functions of apps that are called under the locks of the window manager must not end their task */
+class ExitBlock {
+public:
+    ExitBlock() { app_scheduler_block_exit(); }
+    ~ExitBlock() { app_scheduler_allow_exit(); }
+    ExitBlock(const ExitBlock&) = delete;
+    ExitBlock& operator=(const ExitBlock&) = delete;
+};
+
+// region Apps that end
+
+// Only its address matters: it marks the LVGL timers of an app that ended, with the instance id as user data
+void ended_app_timer(lv_timer_t*) {
+}
+
+bool is_code_of(const CodeRange& code, lv_timer_cb_t callback) {
+    return code_range_contains(&code, reinterpret_cast<const void*>(callback));
+}
+
+void* get_timer_tag(AppInstanceId app_instance_id) {
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(app_instance_id));
+}
+
+/** Stops the LVGL timers, which are deleted after unloading, as static destructors of the app can still delete them. */
+size_t stop_timers(const AppInstanceInfo& info) {
+    size_t count = 0;
+    lvgl_lock();
+    for (lv_timer_t* timer = lv_timer_get_next(nullptr); timer != nullptr; timer = lv_timer_get_next(timer)) {
+        if (is_code_of(info.code, timer->timer_cb)) {
+            lv_timer_pause(timer);
+            lv_timer_set_cb(timer, ended_app_timer);
+            lv_timer_set_user_data(timer, get_timer_tag(info.id));
+            count++;
+        }
+    }
+    lvgl_unlock();
+    return count;
+}
+
+void delete_stopped_timers(AppInstanceId app_instance_id) {
+    lvgl_lock();
+    lv_timer_t* timer = lv_timer_get_next(nullptr);
+    while (timer != nullptr) {
+        lv_timer_t* next = lv_timer_get_next(timer);
+        if (timer->timer_cb == ended_app_timer && lv_timer_get_user_data(timer) == get_timer_tag(app_instance_id)) {
+            lv_timer_delete(timer);
+        }
+        timer = next;
+    }
+    lvgl_unlock();
+}
+
+/** The functions and user data of the app aren't used, as the user data can be on the part of the stack that the app returned from. */
+void hide_overlay_of(AppInstanceId app_instance_id) {
+    lvgl_lock();
+    if (overlay.widget != nullptr && overlay.app_instance_id == app_instance_id) {
+        overlay.destroy_widgets = nullptr;
+        hide_overlay_locked();
+    }
+    lvgl_unlock();
+}
+
+/** @return the lowest window of the app, or 0. Takes the functions out of all its windows, like hide_overlay_of(). */
+WindowId prepare_window_removal(AppInstanceId app_instance_id) {
+    auto& s = state();
+    WindowId lowest = 0;
+    mutex_lock(&s.mutex);
+    for (auto& window : s.windows) {
+        if (window.app_instance_id != app_instance_id) {
+            continue;
+        }
+        window.create_widgets = nullptr;
+        window.destroy_widgets = nullptr;
+        if (lowest == 0) {
+            lowest = window.id;
+        }
+    }
+    mutex_unlock(&s.mutex);
+    return lowest;
+}
+
+void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
+    if (!lvgl_is_running()) {
+        return;
+    }
+    switch (phase) {
+        case APP_INSTANCE_PHASE_STARTING:
+            break;
+        case APP_INSTANCE_PHASE_ENDING:
+            // The app's own tasks could be waiting for it
+            if (lvgl_unlock_all()) {
+                LOG_W(TAG, "%s ended while it held the LVGL lock", info->app_id);
+            }
+            break;
+        case APP_INSTANCE_PHASE_ENDED: {
+            hide_overlay_of(info->id);
+            size_t windows = 0;
+            // From the bottom up, so none of them resurfaces when the one above it is removed
+            while (const WindowId window = prepare_window_removal(info->id)) {
+                window_manager_remove(window);
+                windows++;
+            }
+            const size_t timers = info->code.end != 0 ? stop_timers(*info) : 0;
+            if (windows != 0 || timers != 0) {
+                LOG_W(TAG, "Removed %u windows and %u LVGL timers that %s left behind", static_cast<unsigned>(windows), static_cast<unsigned>(timers), info->app_id);
+            }
+            break;
+        }
+        case APP_INSTANCE_PHASE_UNLOADED:
+            delete_stopped_timers(info->id);
+            break;
+    }
+}
+
+// endregion
+
 } // namespace
 
 lv_obj_t* window_manager_get_app_widget_locked(AppInstanceId app_instance_id) {
@@ -270,6 +391,11 @@ void window_manager_configure(WindowManagerScreenInitFn screen_init) {
 
 error_t window_manager_start(void) {
     auto& s = state();
+    const ExitBlock exit_block;
+
+    if (app_scheduler_add_listener(on_app_instance) != ERROR_NONE) {
+        return ERROR_RESOURCE;
+    }
 
     // Held for the whole transition, including the LVGL work below done with `mutex`
     // released. Blocks a concurrent start() from also passing the `started` check and
@@ -370,6 +496,7 @@ error_t window_manager_start(void) {
 
 error_t window_manager_stop(void) {
     auto& s = state();
+    const ExitBlock exit_block;
 
     // See window_manager_start(): blocks until any in-flight start() has finished, or failed,
     // before this stop observes or tears down state.
@@ -439,6 +566,7 @@ WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWi
     }
 
     auto& s = state();
+    const ExitBlock exit_block;
 
     // See lifecycle_mutex's comment: blocks a concurrent window_manager_stop() (or another
     // create()/remove()) from touching real_root_widget/content_root_widget/top_widget while
@@ -505,6 +633,7 @@ WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWi
 
 void window_manager_remove(WindowId id) {
     auto& s = state();
+    const ExitBlock exit_block;
 
     // See lifecycle_mutex's comment: blocks a concurrent window_manager_stop() (or another
     // create()/remove()) from touching real_root_widget/content_root_widget/top_widget while
@@ -707,7 +836,7 @@ error_t window_manager_overlay_show(WindowCreateWidgetsFn create_widgets, Window
     lv_obj_add_event_cb(widget, on_overlay_backdrop_clicked, LV_EVENT_CLICKED, nullptr);
     lv_obj_add_event_cb(widget, on_overlay_widget_deleted, LV_EVENT_DELETE, nullptr);
 
-    overlay = OverlayState { widget, group, const_cast<lv_group_t*>(previous_group), destroy_widgets, user_data };
+    overlay = OverlayState { widget, app_scheduler_current_app_id(), group, const_cast<lv_group_t*>(previous_group), destroy_widgets, user_data };
 
     if (create_widgets != nullptr) {
         create_widgets(widget, user_data);

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/event_internal.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/check.h>
+#include <tactility/code_range_internal.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/delay.h>
@@ -36,6 +38,11 @@ struct EventSubscription {
     // The calls of the callback that are in progress
     std::atomic<int> active { 0 };
 
+    // The code that the subscription belongs to, see code_range_disarm()
+    const void* code = nullptr;
+    // Guarded by disarmed_mutex, like `next` once the subscription is disarmed
+    std::atomic<uint32_t> disarmed_by { 0 };
+
     EventSubscription(EventChannel* channel, const void* source) : channel(channel), source(source) {
         mutex_construct(&queue_mutex);
     }
@@ -49,11 +56,19 @@ struct EventChannelInternal {
     Mutex mutex {};
     // A list in the order of subscribing
     EventSubscription* subscriptions = nullptr;
+    // The next one in `channels`, never changes once it is in there
+    EventChannelInternal* next = nullptr;
 
     EventChannelInternal() { mutex_construct(&mutex); }
 };
 
 namespace {
+
+// All channels that were used. Channels are never removed.
+std::atomic<EventChannelInternal*> channels { nullptr };
+
+tt::OwnedMutex disarmed_mutex;
+EventSubscription* disarmed_subscriptions = nullptr;
 
 struct SlotHeader {
     uint64_t timestamp;
@@ -82,6 +97,9 @@ EventChannelInternal* get_internal(EventChannel* channel) {
         return nullptr;
     }
     if (__atomic_compare_exchange_n(&channel->internal, &internal, created, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        created->next = channels;
+        while (!channels.compare_exchange_weak(created->next, created)) {
+        }
         return created;
     }
     // Another task created it first
@@ -160,7 +178,81 @@ int running_here(const EventSubscription* subscription) {
     return count;
 }
 
+/** The address of the code that called the current function, from __builtin_return_address(0) */
+const void* get_caller(void* return_address) {
+#ifdef __XTENSA__
+    // The top bits hold the window size of the call
+    return reinterpret_cast<const void*>((reinterpret_cast<uintptr_t>(return_address) & 0x3fffffff) | 0x40000000);
+#else
+    return return_address;
+#endif
+}
+
+/** Waits for the callback, except for calls that run on this task: they finish after this returns */
+void wait_for_callback(const EventSubscription* subscription) {
+    const int here = running_here(subscription);
+    while (subscription->active > here) {
+        delay_millis(1);
+    }
+}
+
+template<typename Action>
+void for_each_channel(Action action) {
+    for (auto* internal = channels.load(); internal != nullptr; internal = internal->next) {
+        action(internal);
+    }
+}
+
+/** Removes one subscription of the range from the channel. @return nullptr when there is none */
+EventSubscription* take_from_range(EventChannelInternal* internal, const CodeRange* range) {
+    mutex_lock(&internal->mutex);
+    EventSubscription** link = &internal->subscriptions;
+    while (*link != nullptr && !code_range_contains(range, (*link)->code)) {
+        link = &(*link)->next;
+    }
+    EventSubscription* subscription = *link;
+    if (subscription != nullptr) {
+        *link = subscription->next;
+        subscription->removed = true;
+        // Can be gone already
+        subscription->group = nullptr;
+    }
+    mutex_unlock(&internal->mutex);
+    return subscription;
+}
+
 } // namespace
+
+size_t event_disarm_range(const CodeRange* range, uint32_t owner) {
+    size_t count = 0;
+    for_each_channel([&](EventChannelInternal* internal) {
+        while (auto* subscription = take_from_range(internal, range)) {
+            wait_for_callback(subscription);
+            mutex_lock(&disarmed_mutex.handle);
+            subscription->disarmed_by = owner;
+            subscription->next = disarmed_subscriptions;
+            disarmed_subscriptions = subscription;
+            mutex_unlock(&disarmed_mutex.handle);
+            count++;
+        }
+    });
+    return count;
+}
+
+void event_release_disarmed(uint32_t owner) {
+    mutex_lock(&disarmed_mutex.handle);
+    EventSubscription** link = &disarmed_subscriptions;
+    while (*link != nullptr) {
+        EventSubscription* subscription = *link;
+        if (subscription->disarmed_by == owner) {
+            *link = subscription->next;
+            put(subscription);
+        } else {
+            link = &subscription->next;
+        }
+    }
+    mutex_unlock(&disarmed_mutex.handle);
+}
 
 uint64_t event_get_running_timestamp() {
     return running_callbacks->timestamp;
@@ -215,6 +307,18 @@ error_t event_poll_with_timestamp(EventSubscription* subscription, const void** 
 
 extern "C" {
 
+void code_range_detach_event_groups(const CodeRange* range) {
+    for_each_channel([range](EventChannelInternal* internal) {
+        mutex_lock(&internal->mutex);
+        for (auto* subscription = internal->subscriptions; subscription != nullptr; subscription = subscription->next) {
+            if (code_range_contains(range, subscription->code)) {
+                subscription->group = nullptr;
+            }
+        }
+        mutex_unlock(&internal->mutex);
+    });
+}
+
 error_t event_subscribe_callback(EventChannel* channel, const void* source, event_callback_t callback, void* context, EventSubscription** out_subscription) {
     auto* subscription = tt::newObject<EventSubscription>(channel, source);
     if (subscription == nullptr) {
@@ -222,6 +326,7 @@ error_t event_subscribe_callback(EventChannel* channel, const void* source, even
     }
     subscription->callback = callback;
     subscription->context = context;
+    subscription->code = reinterpret_cast<const void*>(callback);
     return add(channel, subscription, out_subscription);
 }
 
@@ -244,6 +349,7 @@ error_t event_subscribe_queue(EventChannel* channel, const void* source, TaskEve
         return ERROR_RESOURCE;
     }
     subscription->group = group;
+    subscription->code = get_caller(__builtin_return_address(0));
     return add(channel, subscription, out_subscription);
 }
 
@@ -264,6 +370,10 @@ bool event_take_lost(EventSubscription* subscription) {
 }
 
 error_t event_unsubscribe(EventSubscription* subscription) {
+    // code_range_release() frees it
+    if (subscription->disarmed_by != 0) {
+        return ERROR_NONE;
+    }
     auto* internal = get_internal(subscription->channel);
     check(internal != nullptr);
     mutex_lock(&internal->mutex);
@@ -276,11 +386,8 @@ error_t event_unsubscribe(EventSubscription* subscription) {
     subscription->removed = true;
     mutex_unlock(&internal->mutex);
 
-    // The callbacks that run on this task finish after this returns. An emit that hasn't called the callback yet skips it.
-    const int here = running_here(subscription);
-    while (subscription->active > here) {
-        delay_millis(1);
-    }
+    // An emit that hasn't called the callback yet skips it
+    wait_for_callback(subscription);
     put(subscription);
     return ERROR_NONE;
 }

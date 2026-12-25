@@ -12,9 +12,10 @@ extern "C" {
 #endif
 
 /**
- * Resource tracking for apps whose manifest sets APP_MANIFEST_FLAG_CLEANUP.
+ * Resource tracking for apps with a binary. Their tasks and timers are always tracked, their memory, files and directories
+ * only when their manifest sets APP_MANIFEST_FLAG_CLEANUP.
  * The platform's hooks for an app binary's own calls report what it acquires and releases here.
- * Every function does nothing when the calling task's app instance doesn't track its resources.
+ * Every function does nothing when the calling task's app instance doesn't track the resource.
  */
 
 /** Ends a task that was still running when its app's main task ended. */
@@ -33,6 +34,12 @@ typedef bool (*AppResourceTaskCreate)(void* context, void** out_handle);
 
 /** @return the calling task's app instance if it tracks its resources, 0 otherwise */
 AppInstanceId app_resources_current_app(void);
+
+/**
+ * @return the app instance that @a code belongs to, 0 when it isn't the code of an app.
+ * Use this for functions that the system calls: an app can also register them from a task that isn't its own, such as the LVGL task.
+ */
+AppInstanceId app_resources_owner_of(const void* code);
 
 /**
  * Makes the calling task part of @a app_instance_id, so its own calls are tracked for that instance too.
@@ -61,14 +68,19 @@ void app_resources_untrack_dir(DIR* dir);
 
 /**
  * Calls @a create and tracks the task it created, before that task can untrack itself.
+ * @param[in] app_instance_id the app instance that the task belongs to
  * @param[in] delete_task ends the task if it's still running after the grace period
  * @param[in] join_task nullable, called after @a delete_task, when the task deletion is asynchronous
  * @return the result of @a create
  */
-bool app_resources_create_task(AppResourceTaskCreate create, void* context, AppResourceTaskDelete delete_task, AppResourceTaskJoin join_task);
+bool app_resources_create_task(AppInstanceId app_instance_id, AppResourceTaskCreate create, void* context, AppResourceTaskDelete delete_task, AppResourceTaskJoin join_task);
 
 /** Called by a task that is ending by itself, or by whoever ends it. */
 void app_resources_untrack_task(void* handle);
+
+/** @param[in] handle the TimerHandle_t of a FreeRTOS timer */
+void app_resources_track_timer(AppInstanceId app_instance_id, void* handle);
+void app_resources_untrack_timer(void* handle);
 
 #ifdef __cplusplus
 }

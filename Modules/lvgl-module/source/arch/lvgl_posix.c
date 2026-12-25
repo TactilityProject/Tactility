@@ -10,6 +10,8 @@
 
 #include <lvgl.h>
 
+#include "../lock_owner.h"
+
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
 #include <lvgl/devices/keyboard_private.h>
@@ -55,15 +57,19 @@ static void task_unlock(void) {
 void lvgl_lock(void) {
     if (!lvgl_mutex_initialised) return;
     recursive_mutex_lock(&lvgl_mutex);
+    lvgl_lock_taken();
 }
 
 bool lvgl_try_lock(uint32_t timeout) {
     if (!lvgl_mutex_initialised) return false;
-    return recursive_mutex_try_lock(&lvgl_mutex, millis_to_ticks(timeout));
+    if (!recursive_mutex_try_lock(&lvgl_mutex, millis_to_ticks(timeout))) return false;
+    lvgl_lock_taken();
+    return true;
 }
 
 void lvgl_unlock(void) {
     if (!lvgl_mutex_initialised) return;
+    lvgl_lock_releasing();
     recursive_mutex_unlock(&lvgl_mutex);
 }
 

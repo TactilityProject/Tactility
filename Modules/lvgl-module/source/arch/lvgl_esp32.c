@@ -5,6 +5,8 @@
 #include <esp_memory_utils.h>
 #include <esp_lvgl_port.h>
 
+#include "../lock_owner.h"
+
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
 #include <lvgl/devices/keyboard_private.h>
@@ -52,17 +54,22 @@ FILE* __wrap_fopen(const char* path, const char* mode) {
 
 void lvgl_lock(void) {
     if (!initialized) { return; }
-    lvgl_port_lock(portMAX_DELAY);
+    if (lvgl_port_lock(portMAX_DELAY)) {
+        lvgl_lock_taken();
+    }
 }
 
 bool lvgl_try_lock(uint32_t timeoutTicks) {
     if (!initialized) { return false; }
     // lvgl_port_lock expects milliseconds
-    return lvgl_port_lock(timeoutTicks * portTICK_PERIOD_MS);
+    if (!lvgl_port_lock(timeoutTicks * portTICK_PERIOD_MS)) { return false; }
+    lvgl_lock_taken();
+    return true;
 }
 
 void lvgl_unlock(void) {
     if (!initialized) { return; }
+    lvgl_lock_releasing();
     lvgl_port_unlock();
 }
 

@@ -19,6 +19,14 @@ Apps can build optional UI via the LVGL window-manager module (see `lvgl.md`).
 Ctrl+C in the shell follows the app's `ISIG` termios flag (ADR 0031). It is set by default: the shell sends `SIGINT` and drops the key. Apps that read Ctrl+C as a key clear `ISIG` with `tcsetattr()` on stdin.
 Programs that forward keys to an app they run send `SIGINT` for Ctrl+C when `app_signal_is_isig_set()` (`<app/signal.h>`) is true. `raise()` signals only the calling app instance.
 
+## Ending
+
+The system removes what an app leaves behind (ADR 0045): tasks, timers, event subscriptions, windows, the overlay and LVGL timers. It finds them by the address of their callback, not by the task that made them.
+
+- A new API that keeps a callback of an app must be covered by `<tactility/code_range.h>` or by a listener that is added with `app_scheduler_add_listener()` (`<app/scheduler.h>`). Listeners don't call functions of the app.
+- Call functions of an app under a lock only between `app_scheduler_block_exit()` and `app_scheduler_allow_exit()`.
+- Give notifications that apps send an action with `notification_context_set_app_action()`. `notification_context_set_action()` is for firmware code only.
+
 ## Safe mode
 
 The boot menu (shown after a crash in the code of an app or kernel module, a boot loop, or input during the first second of the boot logo) can start safe mode (ADR 0026). Code that enables a radio, imports provisioning files or loads external code when the system starts must check `safe_mode_is_active()` (`<tactility/safe_mode.h>`) and skip that work.

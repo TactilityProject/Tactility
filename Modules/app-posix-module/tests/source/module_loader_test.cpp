@@ -329,7 +329,7 @@ TEST_CASE("a scan doesn't remove the package that replaced a scanned one") {
 TEST_CASE("what a module acquires while an app starts or stops it isn't attributed to the app") {
     path_loader();
     constexpr AppInstanceId app_id = 987654;
-    REQUIRE_EQ(app_resources_register(app_id), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(app_id, {}, true), ERROR_NONE);
 
     app_scheduler_set_current_app_id(app_id);
     CHECK_EQ(app_resources_current_app(), app_id);

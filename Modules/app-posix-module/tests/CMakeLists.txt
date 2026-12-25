@@ -8,7 +8,7 @@ enable_language(C CXX ASM)
 # AppPosixModuleTests's own copy, exactly like a real Tactility-embedded app would resolve
 # against the running Tactility binary.
 add_library(app_posix_module_test_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/fixture_app.cpp)
-target_include_directories(app_posix_module_test_fixture PRIVATE ${CMAKE_SOURCE_DIR}/Modules/app-module/include)
+target_include_directories(app_posix_module_test_fixture PRIVATE ${CMAKE_SOURCE_DIR}/Modules/app-module/include ${CMAKE_SOURCE_DIR}/TactilityKernel/include)
 set_target_properties(app_posix_module_test_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Fixture: calls printf() with no app-module linkage of its own, so its call must resolve against
@@ -25,6 +25,15 @@ set_target_properties(exit_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Fixture: leaks files, memory and optionally a thread, for APP_MANIFEST_FLAG_CLEANUP tests.
 add_library(leak_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/leak_fixture.cpp)
 set_target_properties(leak_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Fixture: ends with timers, event subscriptions and tasks that still refer to its code and its stack.
+add_library(leftovers_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/leftovers_fixture.cpp)
+target_include_directories(leftovers_fixture PRIVATE
+    ${CMAKE_SOURCE_DIR}/Modules/app-module/include
+    ${CMAKE_SOURCE_DIR}/TactilityKernel/include
+    $<TARGET_PROPERTY:freertos_kernel,INTERFACE_INCLUDE_DIRECTORIES>
+)
+set_target_properties(leftovers_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Fixture: static objects whose destructors free and close what the app acquired, when it's unloaded.
 add_library(static_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/static_fixture.cpp)
@@ -71,7 +80,7 @@ add_custom_target(module_install_dir_fixture DEPENDS "${MODULE_INSTALL_DIR_BIN_D
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/source/*.cpp)
 add_executable(AppPosixModuleTests EXCLUDE_FROM_ALL ${TEST_SOURCES})
-add_dependencies(AppPosixModuleTests app_posix_module_test_fixture printf_fixture exit_fixture leak_fixture paths_fixture static_fixture install_dir_fixture module_install_dir_fixture)
+add_dependencies(AppPosixModuleTests app_posix_module_test_fixture printf_fixture exit_fixture leak_fixture leftovers_fixture paths_fixture static_fixture install_dir_fixture module_install_dir_fixture)
 
 target_include_directories(AppPosixModuleTests PRIVATE ${DOCTESTINC} ${CMAKE_SOURCE_DIR}/Modules/app-module/private)
 target_compile_definitions(AppPosixModuleTests PRIVATE
@@ -79,6 +88,7 @@ target_compile_definitions(AppPosixModuleTests PRIVATE
     PRINTF_FIXTURE_APP_PATH="$<TARGET_FILE:printf_fixture>"
     EXIT_FIXTURE_APP_PATH="$<TARGET_FILE:exit_fixture>"
     LEAK_FIXTURE_APP_PATH="$<TARGET_FILE:leak_fixture>"
+    LEFTOVERS_FIXTURE_APP_PATH="$<TARGET_FILE:leftovers_fixture>"
     PATHS_FIXTURE_APP_PATH="$<TARGET_FILE:paths_fixture>"
     STATIC_FIXTURE_APP_PATH="$<TARGET_FILE:static_fixture>"
     FIXTURE_NON_ELF_PATH="${NON_ELF_FIXTURE_PATH}"

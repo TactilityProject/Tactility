@@ -110,7 +110,7 @@ BaseType_t create_hook(const void* caller, TaskFunction_t function, const char* 
     start->function = function;
     start->parameter = parameter;
     FreeRtosTaskCreate create { start, name, stack_depth, priority, nullptr };
-    if (!app_resources_create_task(freertos_task_create, &create, freertos_task_delete, nullptr)) {
+    if (!app_resources_create_task(start->task.app_instance_id, freertos_task_create, &create, freertos_task_delete, nullptr)) {
         start_free(start);
         return errCOULD_NOT_ALLOCATE_REQUIRED_MEMORY;
     }
@@ -217,7 +217,7 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*
     start->function = function;
     start->argument = argument;
     ThreadCreate create { thread, attributes, start };
-    if (!app_resources_create_task(thread_create, &create, thread_delete, thread_join)) {
+    if (!app_resources_create_task(start->task.app_instance_id, thread_create, &create, thread_delete, thread_join)) {
         start_free(start);
         return EAGAIN;
     }

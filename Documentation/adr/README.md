@@ -57,3 +57,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0042](0042-full-frame-displays-render-in-direct-mode.md) | Full frame displays render in direct mode | Proposed |
 | [0043](0043-midi-device-type-for-ports-of-every-transport.md) | MIDI device type for the ports of every transport | Proposed |
 | [0044](0044-replace-files-through-the-kernel.md) | Files are replaced through the kernel | Proposed |
+| [0045](0045-apps-end-in-a-fixed-order.md) | Apps end in a fixed order that removes what they leave behind | Proposed |

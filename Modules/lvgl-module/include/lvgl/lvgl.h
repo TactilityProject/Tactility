@@ -42,6 +42,13 @@ bool lvgl_try_lock(uint32_t timeout);
 void lvgl_unlock(void);
 
 /**
+ * @brief Unlocks the LVGL mutex as often as the calling task locked it, for a task that was interrupted while it held the lock.
+ *
+ * @return true if the calling task held the lock, false otherwise.
+ */
+bool lvgl_unlock_all(void);
+
+/**
  * @brief Runs a function with the LVGL lock held, on the calling task.
  *
  * The function must not read files. The LVGL task can have its stack in external RAM.

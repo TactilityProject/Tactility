@@ -5,7 +5,7 @@
 // Pending signals are delivered here, at the entry and again when a call was interrupted by one,
 // since the app holds no lock of the system itself there.
 // Allocations are counted per app instance (see app/memory.h).
-// Memory, files and tasks are tracked for apps that request cleanup (see app/resources.h).
+// Tasks and timers are tracked, and memory and files for apps that request cleanup (see app/resources.h).
 #include <app/libc.h>
 #include <app/memory.h>
 #include <app/resources.h>
@@ -17,6 +17,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/task.h>
+#include <freertos/timers.h>
 
 #include <tactility/check.h>
 #include <tactility/log.h>
@@ -262,7 +263,7 @@ struct TaskStart {
 TaskStart* task_start_create(TaskFunction_t function, void* parameter) {
     auto* start = static_cast<TaskStart*>(malloc(sizeof(TaskStart)));
     if (start != nullptr) {
-        *start = { function, parameter, app_resources_current_app() };
+        *start = { function, parameter, app_resources_owner_of(reinterpret_cast<const void*>(function)) };
         app_resources_track_alloc(start);
     }
     return start;
@@ -326,7 +327,7 @@ TaskHandle_t create_tracked_task(TaskFunction_t function, void* parameter, TaskC
     if (create.start == nullptr) {
         return nullptr;
     }
-    if (!app_resources_create_task(create_task, &create, create.with_caps ? delete_task_with_caps : delete_task, nullptr)) {
+    if (!app_resources_create_task(create.start->app_instance_id, create_task, &create, create.with_caps ? delete_task_with_caps : delete_task, nullptr)) {
         app_resources_untrack_alloc(create.start);
         free(create.start);
         return nullptr;
@@ -335,7 +336,7 @@ TaskHandle_t create_tracked_task(TaskFunction_t function, void* parameter, TaskC
 }
 
 BaseType_t app_xTaskCreatePinnedToCore(TaskFunction_t function, const char* name, uint32_t stack_depth, void* parameter, UBaseType_t priority, TaskHandle_t* out_handle, BaseType_t core) {
-    if (app_resources_current_app() == 0) {
+    if (app_resources_owner_of(reinterpret_cast<const void*>(function)) == 0) {
         return xTaskCreatePinnedToCore(function, name, stack_depth, parameter, priority, out_handle, core);
     }
     TaskHandle_t handle = create_tracked_task(function, parameter, { nullptr, name, stack_depth, priority, core, nullptr, nullptr, false, 0, nullptr });
@@ -350,7 +351,7 @@ BaseType_t app_xTaskCreate(TaskFunction_t function, const char* name, configSTAC
 }
 
 TaskHandle_t app_xTaskCreateStaticPinnedToCore(TaskFunction_t function, const char* name, uint32_t stack_depth, void* parameter, UBaseType_t priority, StackType_t* stack_buffer, StaticTask_t* task_buffer, BaseType_t core) {
-    if (app_resources_current_app() == 0) {
+    if (app_resources_owner_of(reinterpret_cast<const void*>(function)) == 0) {
         return xTaskCreateStaticPinnedToCore(function, name, stack_depth, parameter, priority, stack_buffer, task_buffer, core);
     }
     return create_tracked_task(function, parameter, { nullptr, name, stack_depth, priority, core, stack_buffer, task_buffer, false, 0, nullptr });
@@ -361,7 +362,7 @@ TaskHandle_t app_xTaskCreateStatic(TaskFunction_t function, const char* name, ui
 }
 
 BaseType_t app_xTaskCreatePinnedToCoreWithCaps(TaskFunction_t function, const char* name, configSTACK_DEPTH_TYPE stack_depth, void* parameter, UBaseType_t priority, TaskHandle_t* out_handle, BaseType_t core, UBaseType_t memory_caps) {
-    if (app_resources_current_app() == 0) {
+    if (app_resources_owner_of(reinterpret_cast<const void*>(function)) == 0) {
         return xTaskCreatePinnedToCoreWithCaps(function, name, stack_depth, parameter, priority, out_handle, core, memory_caps);
     }
     TaskHandle_t handle = create_tracked_task(function, parameter, { nullptr, name, stack_depth, priority, core, nullptr, nullptr, true, memory_caps, nullptr });
@@ -383,6 +384,33 @@ void app_vTaskDelete(TaskHandle_t handle) {
 void app_vTaskDeleteWithCaps(TaskHandle_t handle) {
     app_resources_untrack_task(handle != nullptr ? handle : xTaskGetCurrentTaskHandle());
     vTaskDeleteWithCaps(handle);
+}
+
+// endregion
+
+// region FreeRTOS timers
+
+TimerHandle_t app_xTimerCreate(const char* name, TickType_t period, BaseType_t auto_reload, void* id, TimerCallbackFunction_t callback) {
+    const TimerHandle_t handle = xTimerCreate(name, period, auto_reload, id, callback);
+    const AppInstanceId app_instance_id = app_resources_owner_of(reinterpret_cast<const void*>(callback));
+    if (handle != nullptr && app_instance_id != 0) {
+        app_resources_track_timer(app_instance_id, handle);
+    }
+    return handle;
+}
+
+#if tskKERNEL_VERSION_MAJOR >= 11
+#define TIMER_COMMAND_FUNCTION xTimerGenericCommandFromTask
+#else
+#define TIMER_COMMAND_FUNCTION xTimerGenericCommand
+#endif
+
+BaseType_t app_timer_command(TimerHandle_t handle, BaseType_t command, TickType_t value, BaseType_t* higher_priority_task_woken, TickType_t timeout) {
+    // The only command that isn't also sent from an interrupt, where nothing can be locked
+    if (command == tmrCOMMAND_DELETE) {
+        app_resources_untrack_timer(handle);
+    }
+    return TIMER_COMMAND_FUNCTION(handle, command, value, higher_priority_task_woken, timeout);
 }
 
 // endregion
@@ -453,17 +481,18 @@ bool create_thread(void* context, void** out_handle) {
 }
 
 int app_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*function)(void*), void* argument) {
-    if (app_resources_current_app() == 0) {
+    const AppInstanceId app_instance_id = app_resources_owner_of(reinterpret_cast<const void*>(function));
+    if (app_instance_id == 0) {
         return pthread_create(thread, attributes, function, argument);
     }
     auto* start = static_cast<ThreadStart*>(malloc(sizeof(ThreadStart)));
     if (start == nullptr) {
         return ENOMEM;
     }
-    *start = { function, argument, app_resources_current_app() };
+    *start = { function, argument, app_instance_id };
     app_resources_track_alloc(start);
     ThreadCreate create { thread, attributes, start };
-    if (!app_resources_create_task(create_thread, &create, delete_thread, nullptr)) {
+    if (!app_resources_create_task(app_instance_id, create_thread, &create, delete_thread, nullptr)) {
         app_resources_untrack_alloc(start);
         free(start);
         return EAGAIN;
@@ -549,6 +578,12 @@ extern const ModuleSymbol app_esp32_symbols[] = {
     { "xTaskCreatePinnedToCoreWithCaps", reinterpret_cast<void*>(app_xTaskCreatePinnedToCoreWithCaps) },
     { "vTaskDelete", reinterpret_cast<void*>(app_vTaskDelete) },
     { "vTaskDeleteWithCaps", reinterpret_cast<void*>(app_vTaskDeleteWithCaps) },
+    { "xTimerCreate", reinterpret_cast<void*>(app_xTimerCreate) },
+#if tskKERNEL_VERSION_MAJOR >= 11
+    { "xTimerGenericCommandFromTask", reinterpret_cast<void*>(app_timer_command) },
+#else
+    { "xTimerGenericCommand", reinterpret_cast<void*>(app_timer_command) },
+#endif
     { "pthread_create", reinterpret_cast<void*>(app_pthread_create) },
     { "pthread_exit", reinterpret_cast<void*>(app_pthread_exit) },
     { "abort", reinterpret_cast<void*>(app_abort) },

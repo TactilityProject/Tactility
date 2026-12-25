@@ -6,6 +6,7 @@
 #include <app/loader.h>
 #include <app/location.h>
 
+#include <tactility/code_range.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
@@ -254,12 +255,18 @@ bool api_is_executable(AppLocation location) {
     return is_executable_file(app_path);
 }
 
+void api_get_code_range(AppRuntime runtime_ptr, CodeRange* out_range) {
+    const auto* runtime = static_cast<PosixAppRuntime*>(runtime_ptr);
+    *out_range = { runtime->image_start, runtime->image_end };
+}
+
 AppLoaderApi loader_api = {
     .load = api_load,
     .run = api_run,
     .unload = api_unload,
     .is_executable = api_is_executable,
     .get_module = api_get_module,
+    .get_code_range = api_get_code_range,
 };
 
 void* create_service(const ServiceManifest*) {

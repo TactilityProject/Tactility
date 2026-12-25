@@ -3,10 +3,12 @@
 
 #include <app/private/fd_table.h>
 #include <app/private/ledger.h>
+#include <app/private/signal.h>
 #include <app/private/stream_internal.h>
 #include <app/signal.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/delay.h>
 #include <tactility/error.h>
 
 #include <cerrno>
@@ -51,13 +53,27 @@ private:
 };
 
 /**
+ * Checked before a StreamOperationGuard exists, so a task of an ending app that keeps trying isn't deleted while it has one.
+ * @return true with errno EINTR when a signal is pending for the calling app, or the app is ending
+ */
+bool is_interrupted() {
+    if (app_is_ending()) {
+        // Keeps a task that tries again from using all processor time
+        delay_ticks(1);
+    } else if (!app_signal_is_pending()) {
+        return false;
+    }
+    errno = EINTR;
+    return true;
+}
+
+/**
  * Waits until @a stream is ready, or a signal is pending for the calling app (see app/signal.h).
  * @return false when the wait failed, with errno EINTR when interrupted by a signal
  */
 bool await_unless_signalled(AppStream* stream, AppFileWait wait) {
     while (true) {
-        if (app_signal_is_pending()) {
-            errno = EINTR;
+        if (is_interrupted()) {
             return false;
         }
         const error_t result = app_stream_await(stream, wait, SIGNAL_CHECK_INTERVAL_TICKS);
@@ -69,6 +85,9 @@ bool await_unless_signalled(AppStream* stream, AppFileWait wait) {
 
 ssize_t stream_file_read(void* object, void* buffer, size_t size) {
     auto* stream = static_cast<AppStream*>(object);
+    if (is_interrupted()) {
+        return -1;
+    }
     StreamOperationGuard guard(stream);
     while (true) {
         if (!await_unless_signalled(stream, APP_FILE_WAIT_READABLE)) {
@@ -91,10 +110,13 @@ ssize_t stream_file_read(void* object, void* buffer, size_t size) {
 
 ssize_t stream_file_write(void* object, const void* buffer, size_t size) {
     auto* stream = static_cast<AppStream*>(object);
-    StreamOperationGuard guard(stream);
     if (size == 0) {
         return 0;
     }
+    if (is_interrupted()) {
+        return -1;
+    }
+    StreamOperationGuard guard(stream);
     while (true) {
         if (!await_unless_signalled(stream, APP_FILE_WAIT_WRITABLE)) {
             return -1;
@@ -310,7 +332,8 @@ error_t app_stream_unsubscribe(AppStream* stream) {
         if (active_operations == 0) {
             break;
         }
-        taskYIELD();
+        // Not a yield, which would starve tasks with a lower priority
+        delay_ticks(1);
     }
 
     task_event_group_release_bit(stream->event_group, stream->readable_bit);
