@@ -66,11 +66,6 @@ struct Context {
     lv_obj_t* list = nullptr;
 };
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 /** Requires the LVGL lock, which widget callbacks hold. The URL is taken now, while the row matches the list. */
 void signal(Context* ctx, Request request, size_t index, bool enabled) {
     tt::std::string url;
@@ -172,8 +167,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("App Hub Repositories"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("App Hub Repositories"));
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_PLUS, onAddPressed, ctx);
 
     auto* wrapper = lv_obj_create(parent);

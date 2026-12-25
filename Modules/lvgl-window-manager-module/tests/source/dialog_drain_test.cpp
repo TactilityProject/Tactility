@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <app/event.h>
 #include <lvgl/module.h>
 #include <lvgl/lvgl.h>
 #include <lvgl_window_manager/dialog.h>
@@ -248,6 +249,61 @@ TEST_CASE("window removal waits past the dialog drain timeout") {
     CHECK_EQ(fixture.join_removal(), ERROR_NONE);
     CHECK(fixture.callback.finished.load(std::memory_order_acquire));
     CHECK_EQ(fixture.callback.observedMarker.load(std::memory_order_acquire), fixture.callback.marker);
+}
+
+TEST_CASE("the topmost app is the app of the topmost window") {
+    Fixture fixture;
+    REQUIRE(fixture.start());
+    AppInstanceId app = 0;
+    CHECK_EQ(window_manager_get_topmost_app(&app), ERROR_NOT_FOUND);
+
+    const WindowId first = fixture.create_window(202);
+    REQUIRE_NE(first, 0);
+    REQUIRE_EQ(window_manager_get_topmost_app(&app), ERROR_NONE);
+    CHECK_EQ(app, 202);
+
+    // The order of the windows counts, not the order in which the apps started
+    const WindowId second = fixture.create_window(201);
+    REQUIRE_NE(second, 0);
+    REQUIRE_EQ(window_manager_get_topmost_app(&app), ERROR_NONE);
+    CHECK_EQ(app, 201);
+
+    window_manager_remove(second);
+    REQUIRE_EQ(window_manager_get_topmost_app(&app), ERROR_NONE);
+    CHECK_EQ(app, 202);
+
+    window_manager_remove(first);
+    CHECK_EQ(window_manager_get_topmost_app(&app), ERROR_NOT_FOUND);
+}
+
+TEST_CASE("the close button of a toolbar closes the app that the toolbar was created for") {
+    Fixture fixture;
+    REQUIRE(fixture.start());
+    // Another app has the topmost window
+    REQUIRE_NE(fixture.create_window(202), 0);
+
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+    AppEventSubscription owner {};
+    AppEventSubscription other {};
+    REQUIRE_EQ(app_event_subscribe_with_app_id(&owner, &event_group, 201), ERROR_NONE);
+    REQUIRE_EQ(app_event_subscribe_with_app_id(&other, &event_group, 202), ERROR_NONE);
+
+    lvgl_lock();
+    lv_obj_t* toolbar = window_manager_toolbar_create(lv_screen_active(), 201, "Title");
+    lv_obj_send_event(lv_obj_get_child(toolbar, 0), LV_EVENT_SHORT_CLICKED, nullptr);
+    lv_obj_delete(toolbar);
+    lvgl_unlock();
+
+    AppEvent event {};
+    REQUIRE_EQ(app_event_poll(&owner, &event), ERROR_NONE);
+    CHECK_EQ(event.type, APP_EVENT_CLOSE);
+    CHECK_EQ(app_event_poll(&owner, &event), ERROR_TIMEOUT);
+    CHECK_EQ(app_event_poll(&other, &event), ERROR_TIMEOUT);
+
+    CHECK_EQ(app_event_unsubscribe(&owner), ERROR_NONE);
+    CHECK_EQ(app_event_unsubscribe(&other), ERROR_NONE);
+    task_event_group_destruct(&event_group);
 }
 
 TEST_CASE("removing a buried window drains its app dialog callback") {

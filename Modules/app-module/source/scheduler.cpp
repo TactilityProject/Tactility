@@ -625,7 +625,7 @@ error_t app_scheduler_stop(AppInstanceId app_instance_id, TickType_t join_timeou
         app_signal_send(app_instance_id, SIGTERM);
 
         // Marked as soon as the app has been told to close, not once its task has actually
-        // unwound - so app_manager_get_state()/app_manager_get_topmost_instance_id() reflect the
+        // unwound - so app_manager_get_state() reflects the
         // closure immediately, without waiting on whatever teardown the app still has left to do.
         set_state(app_instance_id, APP_INSTANCE_STATE_STOPPING);
 

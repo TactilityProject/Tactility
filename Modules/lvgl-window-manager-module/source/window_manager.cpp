@@ -596,6 +596,17 @@ void window_manager_remove(WindowId id) {
     mutex_unlock(&s.lifecycle_mutex);
 }
 
+error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id) {
+    auto& s = state();
+    mutex_lock(&s.mutex);
+    const bool found = !s.windows.empty();
+    if (found) {
+        *out_app_instance_id = s.windows.back().app_instance_id;
+    }
+    mutex_unlock(&s.mutex);
+    return found ? ERROR_NONE : ERROR_NOT_FOUND;
+}
+
 WindowState window_manager_get_state(WindowId id) {
     auto& s = state();
     mutex_lock(&s.mutex);

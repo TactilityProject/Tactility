@@ -11,7 +11,6 @@
 
 #include <tactility/log.h>
 
-#include <app/event.h>
 #include <app/manager.h>
 #include <app/manifest.h>
 #include <app/scheduler.h>
@@ -61,11 +60,6 @@ struct WindowContext {
 };
 
 // The toolbar's default action closes the topmost app instance, which is the shell app rather than this one.
-void onClosePressed(lv_event_t* event) {
-    auto* ctx = static_cast<WindowContext*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 void onSettingsPressed(lv_event_t*) {
     terminalsettings::start();
 }
@@ -185,8 +179,7 @@ void createWidgets(lv_obj_t* root, void* userData) {
     lv_obj_set_style_pad_all(root, 0, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(root, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(root, tr("Terminal"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(root, ctx->appInstanceId, tr("Terminal"));
     lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, nullptr);
 
     auto* canvas = lv_canvas_create(root);

@@ -23,7 +23,6 @@
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <iterator>
 #include <string>
@@ -115,11 +114,6 @@ uint32_t findIndex(const uint16_t* values, size_t count, uint16_t value, uint32_
 // Settings are saved by the app task, never from an LVGL callback.
 void requestSave(Context* ctx) {
     task_event_group_signal(ctx->eventGroup, ctx->saveBit);
-}
-
-void onClosePressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
 }
 
 uint32_t getSelected(lv_event_t* event) {
@@ -310,8 +304,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Terminal settings"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, ctx);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Terminal settings"));
 
     auto* wrapper = lv_obj_create(parent);
     lv_obj_set_style_border_width(wrapper, 0, LV_STATE_DEFAULT);

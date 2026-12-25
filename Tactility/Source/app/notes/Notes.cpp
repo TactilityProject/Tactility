@@ -274,7 +274,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    ctx->uiToolbar = lvgl_toolbar_create(parent, "");
+    ctx->uiToolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, "");
     updateTitle(ctx);
     lv_obj_align(ctx->uiToolbar, LV_ALIGN_TOP_MID, 0, 0);
     lv_obj_t* overflow_button = lvgl_toolbar_add_text_button_action(ctx->uiToolbar, LVGL_ICON_SHARED_MORE_VERT, onOverflowPressed, ctx);

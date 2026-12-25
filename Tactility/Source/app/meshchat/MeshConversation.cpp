@@ -418,11 +418,6 @@ void onMenuPressed(lv_event_t* event) {
     task_event_group_signal(ctx->eventGroup, ctx->menuBit);
 }
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 /** Adds a toolbar action that shows a shared icon, which the text font doesn't have */
 void addIconAction(lv_obj_t* toolbar, const char* icon, lv_event_cb_t callback, void* userData) {
     auto* button = lvgl_toolbar_add_text_button_action(toolbar, icon, callback, userData);
@@ -576,8 +571,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, ctx->title.c_str());
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, ctx->title.c_str());
     addIconAction(toolbar, LVGL_ICON_SHARED_MORE_VERT, onMenuPressed, ctx);
 
     ctx->statusLabel = lv_label_create(parent);

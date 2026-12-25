@@ -13,6 +13,7 @@
 #include <lvgl/widgets/files.h>
 #include <lvgl/widgets/path_bar.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl/widgets/toolbar_private.h>
 
 #include <tactility/Memory.hpp>
 #include <tactility/std/string.hpp>
@@ -412,7 +413,7 @@ public:
         handle = dialogHandle;
 
         // The path bar takes the place of the title, and the select button is at its right
-        lv_obj_t* toolbar = lvgl_toolbar_create(card, "");
+        lv_obj_t* toolbar = lvgl_toolbar_create_base(card, "");
         // The card doesn't clip its corners, as that takes much LVGL stack. A transparent toolbar keeps them round.
         lv_obj_set_style_bg_opa(toolbar, LV_OPA_TRANSP, LV_STATE_DEFAULT);
         lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, this);

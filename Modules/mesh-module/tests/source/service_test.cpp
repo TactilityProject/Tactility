@@ -49,7 +49,17 @@ struct Loopback {
 MeshHost* hostOf(void* backend) { return static_cast<Loopback*>(backend)->host; }
 MeshTxQueue* queueOf(void* backend) { return static_cast<Loopback*>(backend)->queue; }
 
+// A test can send a text while the backend restarts
+std::atomic<bool> sendTextOnCreate = false;
+std::atomic<uint32_t> createTextSeq = 0;
+
 void* loopbackCreate(MeshHost* host) {
+    if (sendTextOnCreate.exchange(false)) {
+        uint32_t seq = 0;
+        if (mesh_send_text(nullptr, 0, "during restart", &seq) == ERROR_NONE) {
+            createTextSeq = seq;
+        }
+    }
     // Backends load their state here
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (mesh_host_get_data_path(host, "state.bin", path, sizeof(path)) != ERROR_NONE) {
@@ -484,6 +494,24 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         }));
         CHECK(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
         REQUIRE_EQ(mesh_set_preset(nullptr, "Default"), ERROR_NONE);
+    }
+
+    SUBCASE("a text sent while the backend restarts is sent after it") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+
+        createTextSeq = 0;
+        sendTextOnCreate = true;
+        REQUIRE_EQ(mesh_set_backend("loopback"), ERROR_NONE);
+        REQUIRE(waitFor([] { return createTextSeq != 0; }));
+        CHECK(waitFor([] { return getDelivery(createTextSeq) == MESH_DELIVERY_SENT; }));
+
+        MeshMessage messages[4];
+        size_t count = 0;
+        REQUIRE_EQ(mesh_conversation_get(nullptr, 0, 0, messages, 4, &count), ERROR_NONE);
+        REQUIRE_EQ(count, 1);
+        CHECK_EQ(std::string(messages[0].text), "during restart");
     }
 
     SUBCASE("each backend has its own messages and contacts") {

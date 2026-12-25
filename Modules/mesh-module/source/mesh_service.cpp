@@ -11,6 +11,8 @@
 
 #include <app/start.h>
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <notification/notification.h>
 
 #include <service/manager.h>
@@ -1913,7 +1915,10 @@ static std::string formatCount(const char* text, uint32_t count) {
 static void openAppTask(void*) {
     // An app that is the topmost one already is what the user wants to see
     char topmost[APP_MANIFEST_ID_LENGTH + 1] = {};
-    const bool alreadyTopmost = app_manager_get_topmost_app_id(topmost, sizeof(topmost)) == ERROR_NONE && strcmp(topmost, MESH_APP_ID) == 0;
+    AppInstanceId topmostInstance = 0;
+    const bool alreadyTopmost = window_manager_get_topmost_app(&topmostInstance) == ERROR_NONE &&
+        app_manager_get_app_id(topmostInstance, topmost, sizeof(topmost)) == ERROR_NONE &&
+        strcmp(topmost, MESH_APP_ID) == 0;
     if (!alreadyTopmost) {
         // One in the background can't be brought forward, so it is replaced by a new one that shows the chats
         AppInstanceId running = 0;
@@ -2904,9 +2909,11 @@ error_t mesh_send_text(const MeshAddress* to, uint8_t channel, const char* text,
     }
 
     MeshMessage message {};
-    strncpy(message.backend, host->activeBackend, MESH_BACKEND_ID_MAX_LENGTH);
+    // The state stays on while the backend restarts. A blocked message is sent when its backend has started.
+    const bool restarting = host->activeBackend[0] == '\0';
+    strncpy(message.backend, host->storageBackend, MESH_BACKEND_ID_MAX_LENGTH);
     message.outgoing = true;
-    message.delivery = MESH_DELIVERY_QUEUED;
+    message.delivery = restarting ? MESH_DELIVERY_BLOCKED : MESH_DELIVERY_QUEUED;
     if (to != nullptr) {
         message.peer = *to;
     }
@@ -2921,9 +2928,11 @@ error_t mesh_send_text(const MeshAddress* to, uint8_t channel, const char* text,
 
     const error_t result = host->store.isOpen() ? host->store.add(&message) : ERROR_INVALID_STATE;
     if (result == ERROR_NONE) {
-        emitEvent(MESH_EVENT_MESSAGE, host->state, message.seq, MESH_DELIVERY_QUEUED);
-        const uint32_t messageSeq = message.seq;
-        post(host, [host, messageSeq] { sendStored(host, messageSeq); });
+        emitEvent(MESH_EVENT_MESSAGE, host->state, message.seq, message.delivery);
+        if (!restarting) {
+            const uint32_t messageSeq = message.seq;
+            post(host, [host, messageSeq] { sendStored(host, messageSeq); });
+        }
         if (seq != nullptr) {
             *seq = message.seq;
         }
