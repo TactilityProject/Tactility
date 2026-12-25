@@ -81,8 +81,9 @@ TEST_CASE("the callback of a timer can stop and destroy another timer") {
     std::atomic<int> calls{0};
     auto* other = new Timer(Timer::Type::Periodic, 1, [&calls] { calls++; });
     Timer timer(Timer::Type::Once, 5, [&other, &finished] {
-        // Still in the queue when the timer is destroyed
+        // Still in the queue when the timer is destroyed, and expired when the timer task handles it
         other->start();
+        kernel::delayTicks(5);
         delete other;
         finished.release();
     });
@@ -90,6 +91,27 @@ TEST_CASE("the callback of a timer can stop and destroy another timer") {
     REQUIRE(finished.acquire(pdMS_TO_TICKS(2000)));
     const int calls_before = calls;
     kernel::delayTicks(10);
+    CHECK_EQ(calls.load(), calls_before);
+}
+
+TEST_CASE("a timer that is destroyed while the queue of the timer task is full is deleted later") {
+    Semaphore finished(1, 0);
+    std::atomic<int> calls{0};
+    auto* other = new Timer(Timer::Type::Periodic, 1, [&calls] { calls++; });
+    CHECK_EQ(other->start(), true);
+    Timer timer(Timer::Type::Once, 5, [&other, &finished] {
+        while (other->setPendingCallback([](void*, uint32_t) {}, nullptr, 0, 0)) {
+        }
+        delete other;
+        finished.release();
+    });
+    CHECK_EQ(timer.start(), true);
+    REQUIRE(finished.acquire(pdMS_TO_TICKS(2000)));
+    const int calls_before = calls;
+    kernel::delayTicks(10);
+    // Deletes it
+    Timer next(Timer::Type::Once, 1, [] {});
+    waitForTimerServiceIdle(next);
     CHECK_EQ(calls.load(), calls_before);
 }
 

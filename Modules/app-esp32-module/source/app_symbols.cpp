@@ -259,12 +259,11 @@ struct TaskStart {
     AppInstanceId app_instance_id;
 };
 
-// Also tracked as an allocation of the app, so it's freed when the task is deleted before it ever ran
 TaskStart* task_start_create(TaskFunction_t function, void* parameter) {
     auto* start = static_cast<TaskStart*>(malloc(sizeof(TaskStart)));
     if (start != nullptr) {
         *start = { function, parameter, app_resources_owner_of(reinterpret_cast<const void*>(function)) };
-        app_resources_track_alloc(start);
+        app_resources_track_task_start(start->app_instance_id, start);
     }
     return start;
 }
@@ -276,7 +275,7 @@ void task_trampoline(void* context) {
         vTaskSuspend(nullptr);
     }
     const TaskStart copy = *start;
-    app_resources_untrack_alloc(start);
+    app_resources_untrack_task_start(copy.app_instance_id, start);
     free(start);
     copy.function(copy.parameter);
 }
@@ -328,7 +327,7 @@ TaskHandle_t create_tracked_task(TaskFunction_t function, void* parameter, TaskC
         return nullptr;
     }
     if (!app_resources_create_task(create.start->app_instance_id, create_task, &create, create.with_caps ? delete_task_with_caps : delete_task, nullptr)) {
-        app_resources_untrack_alloc(create.start);
+        app_resources_untrack_task_start(create.start->app_instance_id, create.start);
         free(create.start);
         return nullptr;
     }
@@ -444,7 +443,7 @@ void* thread_trampoline(void* context) {
         return nullptr;
     }
     const ThreadStart copy = *start;
-    app_resources_untrack_alloc(start);
+    app_resources_untrack_task_start(copy.app_instance_id, start);
     free(start);
     {
         std::lock_guard lock(thread_tasks_mutex);
@@ -490,10 +489,10 @@ int app_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void
         return ENOMEM;
     }
     *start = { function, argument, app_instance_id };
-    app_resources_track_alloc(start);
+    app_resources_track_task_start(app_instance_id, start);
     ThreadCreate create { thread, attributes, start };
     if (!app_resources_create_task(app_instance_id, create_thread, &create, delete_thread, nullptr)) {
-        app_resources_untrack_alloc(start);
+        app_resources_untrack_task_start(app_instance_id, start);
         free(start);
         return EAGAIN;
     }

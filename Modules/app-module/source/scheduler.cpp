@@ -25,6 +25,7 @@
 #include <tactility/memory.h>
 #include <tactility/time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdint>
@@ -197,27 +198,45 @@ void call_listeners(AppInstanceId app_instance_id, const char* app_id, const Cod
     app_scheduler_allow_exit();
 }
 
-/** The instances of which the code was in use by another one when they ended, and that didn't unload it yet */
-std::atomic<int> shared_unloads { 0 };
+// Not the kernel's Mutex, as a task that is unwinding on the simulator isn't a FreeRTOS task anymore
+std::mutex shared_unloads_mutex;
+/** The start of the code of every instance that ended while another one used the same code, and that didn't unload it yet */
+std::vector<uintptr_t> shared_unloads;
+
+bool has_shared_unload(uintptr_t code_start) {
+    std::lock_guard lock(shared_unloads_mutex);
+    return std::ranges::find(shared_unloads, code_start) != shared_unloads.end();
+}
+
+/** @param[in] code_start does nothing when it is 0 */
+void finish_shared_unload(uintptr_t code_start) {
+    std::lock_guard lock(shared_unloads_mutex);
+    if (const auto iterator = std::ranges::find(shared_unloads, code_start); iterator != shared_unloads.end()) {
+        shared_unloads.erase(iterator);
+    }
+}
 
 /**
  * Marks the instance as ending.
- * @param[out] is_shared whether another instance uses the same code. Then shared_unloads counts this one.
+ * @param[out] shared_code the start of the code when another instance uses the same code, for finish_shared_unload(), otherwise 0
  * @return the code that is unloaded with it, which is empty when it is shared
  */
-CodeRange begin_ending(AppInstanceId app_instance_id, bool& is_shared) {
+CodeRange begin_ending(AppInstanceId app_instance_id, uintptr_t& shared_code) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     auto& record = ledger.instances.find(app_instance_id)->second;
     record.ending = true;
     CodeRange code = record.code;
     record.code = {};
-    is_shared = false;
+    shared_code = 0;
     for (const auto& other : ledger.instances | std::views::values) {
         if (other.code.end != 0 && other.code.start == code.start) {
+            shared_code = code.start;
             code = {};
-            is_shared = true;
-            shared_unloads++;
+            {
+                std::lock_guard lock(shared_unloads_mutex);
+                shared_unloads.push_back(shared_code);
+            }
             break;
         }
     }
@@ -259,7 +278,7 @@ void release_unloaded(AppInstanceId app_instance_id, const char* app_id) {
 struct DeferredUnload {
     const AppLoaderApi* loader = nullptr;
     void* runtime = nullptr;
-    bool is_shared = false;
+    uintptr_t shared_code = 0;
     AppInstanceId app_instance_id = 0;
     AppId app_id = {};
 
@@ -271,7 +290,7 @@ struct DeferredUnload {
     ~DeferredUnload() {
         if (loader != nullptr) {
             loader->unload(runtime);
-            shared_unloads -= is_shared ? 1 : 0;
+            finish_shared_unload(shared_code);
             {
                 std::lock_guard lock(unloaded_mutex);
                 unloaded.push_back({ app_instance_id, app_id });
@@ -452,8 +471,8 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     }
 #endif
 
-    bool is_code_shared = false;
-    const CodeRange code = begin_ending(ctx->app_instance_id, is_code_shared);
+    uintptr_t shared_code = 0;
+    const CodeRange code = begin_ending(ctx->app_instance_id, shared_code);
     // First, as the subscriptions and their event group can be on the part of the stack that the app returned from
     const size_t event_subscriptions = app_event_remove_all(ctx->app_instance_id);
     if (code.end != 0) {
@@ -486,7 +505,7 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     close_fds(ctx->app_instance_id);
 
     // The static destructors run with the last unload, and use what is released after the one below
-    while (code.end != 0 && shared_unloads > 0) {
+    while (code.end != 0 && has_shared_unload(code.start)) {
         delay_ticks(1);
     }
 
@@ -496,7 +515,7 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
         auto* deferred = current_deferred_unload;
         deferred->loader = ctx->loader;
         deferred->runtime = ctx->runtime;
-        deferred->is_shared = is_code_shared;
+        deferred->shared_code = shared_code;
         deferred->app_instance_id = ctx->app_instance_id;
         strncpy(deferred->app_id, ctx->app_id, sizeof(deferred->app_id) - 1);
         DeferredUnload::pending.fetch_add(1, std::memory_order_release);
@@ -504,7 +523,7 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
 #endif
     {
         ctx->loader->unload(ctx->runtime);
-        shared_unloads -= is_code_shared ? 1 : 0;
+        finish_shared_unload(shared_code);
         release_unloaded(ctx->app_instance_id, ctx->app_id);
     }
 #ifdef ESP_PLATFORM

@@ -70,6 +70,9 @@ TEST_CASE("file_copy keeps files that have the name of its temporary file") {
     CHECK_EQ(read(target), "song");
     CHECK_EQ(read(similar), "similar");
     CHECK_FALSE(std::filesystem::exists(directory.file("target.tt_copy1")));
+    std::filesystem::permissions(target, std::filesystem::perms(0750));
+    CHECK_EQ(file_copy(similar.c_str(), target.c_str(), true), ERROR_NONE);
+    CHECK_EQ(std::filesystem::status(target).permissions(), std::filesystem::perms(0750));
     CHECK_EQ(file_copy(directory.file("missing").c_str(), target.c_str(), true), ERROR_NOT_FOUND);
     CHECK_FALSE(std::filesystem::exists(directory.file("target.tt_copy1")));
 }

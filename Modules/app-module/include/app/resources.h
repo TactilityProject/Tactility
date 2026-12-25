@@ -75,6 +75,14 @@ void app_resources_untrack_dir(DIR* dir);
  */
 bool app_resources_create_task(AppInstanceId app_instance_id, AppResourceTaskCreate create, void* context, AppResourceTaskDelete delete_task, AppResourceTaskJoin join_task);
 
+/**
+ * Tracks what a new task reads before it runs the code of the app, allocated with malloc(). The task untracks and frees it.
+ * It's freed with the app when the task was deleted before that, also without APP_MANIFEST_FLAG_CLEANUP.
+ * @param[in] app_instance_id the app that the task belongs to, which isn't always the calling one
+ */
+void app_resources_track_task_start(AppInstanceId app_instance_id, void* start);
+void app_resources_untrack_task_start(AppInstanceId app_instance_id, void* start);
+
 /** Called by a task that is ending by itself, or by whoever ends it. */
 void app_resources_untrack_task(void* handle);
 

@@ -48,6 +48,7 @@ struct Tracker {
         AppResourceTaskJoin join_task;
     };
     std::unordered_map<void*, Task> tasks;
+    std::unordered_set<void*> task_starts;
     std::unordered_set<TimerHandle_t> timers;
     // Set by app_resources_stop_timers(): no timer can start anymore, and the handles stay valid until app_resources_release()
     bool timers_stopped = false;
@@ -246,6 +247,9 @@ void app_resources_release(AppInstanceId app_instance_id) {
     for (void* ptr : tracker->allocations) {
         free(ptr);
     }
+    for (void* start : tracker->task_starts) {
+        free(start);
+    }
 
     if (tracker->deleted_task_count != 0 || !tracker->timers.empty() || !tracker->files.empty() || !tracker->dirs.empty() || !tracker->fds.empty() || !tracker->allocations.empty()) {
         LOG_W(TAG, "[instance %lu] Released %u tasks, %u timers, %u files, %u directories, %u fds and %u allocations",
@@ -355,6 +359,22 @@ bool app_resources_create_task(AppInstanceId app_instance_id, AppResourceTaskCre
     }
     tracker->tasks[handle] = { delete_task, join_task };
     return true;
+}
+
+void app_resources_track_task_start(AppInstanceId app_instance_id, void* start) {
+    std::lock_guard lock(registry_mutex);
+    auto iterator = registry.find(app_instance_id);
+    if (iterator != registry.end()) {
+        iterator->second->task_starts.insert(start);
+    }
+}
+
+void app_resources_untrack_task_start(AppInstanceId app_instance_id, void* start) {
+    std::lock_guard lock(registry_mutex);
+    auto iterator = registry.find(app_instance_id);
+    if (iterator != registry.end()) {
+        iterator->second->task_starts.erase(start);
+    }
 }
 
 void app_resources_untrack_task(void* handle) {

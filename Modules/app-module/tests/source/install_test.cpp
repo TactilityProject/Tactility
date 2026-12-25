@@ -246,6 +246,8 @@ TEST_CASE("app_install restores the backup of an earlier update that failed befo
     CHECK(std::filesystem::exists(installed_path + "/old"));
     CHECK_FALSE(std::filesystem::exists(installed_path + "/incomplete"));
     CHECK_FALSE(std::filesystem::exists(backup_path));
+    AppManifest manifest {};
+    CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
 
     write_package(package_path, make_tar({ { "manifest.properties", MANIFEST }, { "new", "new" } }));
     CHECK_EQ(app_install(package_path.c_str()), ERROR_NONE);

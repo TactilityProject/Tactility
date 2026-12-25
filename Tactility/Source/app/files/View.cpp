@@ -168,12 +168,14 @@ static bool copyFileContents(const ::std::string& src, const ::std::string& dst)
  */
 static bool moveAside(const ::std::string& path, ::std::string& backup) {
     constexpr int NAME_LIMIT = 100;
-    backup = path + ".tt_old";
+    // Not the suffix of file_replace(), which would restore or delete the backup
+    constexpr auto* SUFFIX = ".tt_backup";
+    backup = path + SUFFIX;
     for (int i = 1; path_exists(backup.c_str()); i++) {
         if (i == NAME_LIMIT) {
             return false;
         }
-        backup = path + ".tt_old" + ::std::to_string(i);
+        backup = path + SUFFIX + ::std::to_string(i);
     }
     return rename(path.c_str(), backup.c_str()) == 0;
 }

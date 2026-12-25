@@ -30,16 +30,50 @@ namespace {
 std::vector<AppInstancePhase> phases;
 std::atomic<AppInstanceId> observed_id { 0 };
 bool code_was_loaded_when_ended = false;
-std::atomic<AppInstanceId> delayed_id { 0 };
+
+/** Lets two instances end at the same time, in a fixed order */
+struct SharedEnd {
+    std::atomic<bool> active { false };
+    std::atomic<AppInstanceId> first { 0 };
+    std::atomic<bool> both_loaded { false };
+    std::atomic<bool> first_ending { false };
+    std::atomic<bool> last_ended { false };
+    std::atomic<int> timeouts { 0 };
+
+    void wait(const std::atomic<bool>& flag) {
+        for (int waited = 0; !flag; waited++) {
+            if (waited == 3000) {
+                timeouts++;
+                return;
+            }
+            delay_millis(1);
+        }
+    }
+
+    void on_phase(AppInstanceId id, AppInstancePhase phase) {
+        AppInstanceId none = 0;
+        first.compare_exchange_strong(none, id);
+        const bool is_first = first == id;
+        if (phase == APP_INSTANCE_PHASE_STARTING) {
+            wait(is_first ? both_loaded : first_ending);
+        } else if (phase == APP_INSTANCE_PHASE_ENDING && is_first) {
+            first_ending = true;
+        } else if (phase == APP_INSTANCE_PHASE_ENDED && is_first) {
+            wait(last_ended);
+            // The last instance would be finished by then if it didn't wait
+            delay_millis(100);
+        } else if (phase == APP_INSTANCE_PHASE_ENDED) {
+            last_ended = true;
+        }
+    }
+} shared_end;
 
 void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
     if (std::string(info->app_id) != "test.posix.leftovers") {
         return;
     }
-    if (delayed_id != 0) {
-        if (info->id == delayed_id && phase == APP_INSTANCE_PHASE_ENDED) {
-            delay_millis(300);
-        }
+    if (shared_end.active) {
+        shared_end.on_phase(info->id, phase);
         return;
     }
     phases.push_back(phase);
@@ -137,21 +171,20 @@ TEST_CASE("the last instance of a binary releases what its static destructors us
     REQUIRE_EQ(app_start_context_from_id("test.posix.leftovers", &context), ERROR_NONE);
     app_start_context_set_arguments_ext(&context, 3, argv);
 
-    // Both run at the same time, and the first one still has the binary loaded when the last one ends
     AppInstanceId first = 0;
     AppInstanceId last = 0;
-    delayed_id = UINT32_MAX;
+    shared_end.active = true;
     REQUIRE_EQ(app_start_with_context(&context, &first), ERROR_NONE);
-    delayed_id = first;
-    delay_millis(10);
     REQUIRE_EQ(app_start_with_context(&context, &last), ERROR_NONE);
+    shared_end.both_loaded = true;
     for (const AppInstanceId id : { first, last }) {
         for (int waited = 0; waited < 5000 && app_manager_get_state(id) != APP_INSTANCE_STATE_STOPPED; waited++) {
             delay_millis(1);
         }
         CHECK_EQ(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
     }
-    delayed_id = 0;
+    shared_end.active = false;
+    CHECK_EQ(shared_end.timeouts, 0);
     CHECK_FALSE(is_loaded());
     app_manager_remove("test.posix.leftovers");
 }

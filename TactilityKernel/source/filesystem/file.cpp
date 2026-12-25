@@ -108,7 +108,7 @@ error_t create_copy_file(const char* target, char* out, size_t out_size) {
             out[length] = static_cast<char>('0' + i);
             out[length + 1] = '\0';
         }
-        const int fd = open(out, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        const int fd = open(out, O_WRONLY | O_CREAT | O_EXCL, 0600);
         if (fd >= 0) {
             close(fd);
             return ERROR_NONE;
@@ -405,6 +405,8 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
     }
 
     if (replace) {
+        // Not on ESP-IDF, where files have no permissions
+        chmod(copy_path, target_info.st_mode & 07777);
         const error_t replaced = file_replace(copy_path, target);
         if (replaced != ERROR_NONE) {
             return fail(replaced);

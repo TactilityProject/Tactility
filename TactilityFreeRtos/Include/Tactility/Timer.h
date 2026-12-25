@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "Mutex.h"
 #include "Thread.h"
 #include "freertoscompat/Timers.h"
 
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace tt {
 
@@ -43,9 +45,35 @@ private:
         return isTimerTask() ? 0 : kernel::FREERTOS_MAX_TICKS;
     }
 
+    /** Destroyed on the timer task while its queue was full. Their timer id is null, so they do nothing when they expire. */
+    struct UndeletedTimers {
+        Mutex mutex;
+        std::vector<TimerHandle_t> handles;
+    };
+
+    static UndeletedTimers& getUndeletedTimers() {
+        static UndeletedTimers instance;
+        return instance;
+    }
+
+    /** Never waits for the timer task, as it can be the caller or wait for the mutex */
+    static void deleteUndeletedTimers() {
+        auto& undeleted = getUndeletedTimers();
+        undeleted.mutex.lock(kernel::FREERTOS_MAX_TICKS);
+        while (!undeleted.handles.empty() && xTimerDelete(undeleted.handles.back(), 0) == pdPASS) {
+            undeleted.handles.pop_back();
+        }
+        undeleted.mutex.unlock();
+    }
+
     struct TimerHandleDeleter {
         void operator()(TimerHandle_t handleToDelete) const {
-            xTimerDelete(handleToDelete, getCommandTimeout());
+            if (xTimerDelete(handleToDelete, getCommandTimeout()) != pdPASS) {
+                auto& undeleted = getUndeletedTimers();
+                undeleted.mutex.lock(kernel::FREERTOS_MAX_TICKS);
+                undeleted.handles.push_back(handleToDelete);
+                undeleted.mutex.unlock();
+            }
         }
     };
 
@@ -75,9 +103,6 @@ private:
             timer->callbackRunning.store(true, std::memory_order_release);
             timer->callback();
             timer->callbackRunning.store(false, std::memory_order_release);
-        } else {
-            // Destroyed by the callback of another timer, while the queue was full
-            xTimerDelete(hTimer, 0);
         }
     }
 
@@ -101,6 +126,7 @@ public:
     {
         assert(xPortInIsrContext() == pdFALSE);
         assert(handle != nullptr);
+        deleteUndeletedTimers();
     }
 
     /**

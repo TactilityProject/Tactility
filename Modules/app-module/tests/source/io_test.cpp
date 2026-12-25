@@ -471,6 +471,8 @@ void keep_using_stdio(void* context) {
     }
 }
 
+std::atomic<bool> stdio_task_created { false };
+
 // Ends while its task still uses the streams
 int32_t app_with_stdio_task(int, char*[]) {
     const AppInstanceId id = app_scheduler_current_app_id();
@@ -478,8 +480,8 @@ int32_t app_with_stdio_task(int, char*[]) {
         return xTaskCreate(keep_using_stdio, "stdio", 4096, context, 1, reinterpret_cast<TaskHandle_t*>(out_handle)) == pdPASS;
     };
     const auto end = [](void* handle) { vTaskDelete(static_cast<TaskHandle_t>(handle)); };
-    app_resources_register(id, {}, false);
-    app_resources_create_task(id, create, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), end, nullptr);
+    stdio_task_created = app_resources_register(id, {}, false) == ERROR_NONE
+        && app_resources_create_task(id, create, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), end, nullptr);
     delay_millis(20);
     return 0;
 }
@@ -507,6 +509,7 @@ TEST_CASE("a task that is deleted when its app ends doesn't keep the streams in 
     REQUIRE_EQ(app_start_with_context(&context, &child_id), ERROR_NONE);
     REQUIRE(wait_for_state(child_id, APP_INSTANCE_STATE_STOPPED, 5000));
 
+    CHECK(stdio_task_created);
     CHECK_EQ(child_stdin.active_operations, 0);
     CHECK_EQ(child_stdout.active_operations, 0);
     app_stream_unsubscribe(&child_stdin);

@@ -469,14 +469,18 @@ bool restore_backup_locked(const std::string& backup_path, const std::string& fi
     return true;
 }
 
-/** Deletes the previous version. It is moved first, because a backup that exists is restored and must be complete. */
-void discard_backup(const std::string& backup_path, const std::string& discarded_path) {
+/**
+ * Deletes the previous version. It is moved first, because a backup that exists is restored and must be complete.
+ * @return false when the backup is still there
+ */
+bool discard_backup(const std::string& backup_path, const std::string& discarded_path) {
     delete_recursively(discarded_path);
     if (rename(backup_path.c_str(), discarded_path.c_str()) != 0) {
         LOG_E(TAG, "Failed to discard %s, it will be restored at the next boot", backup_path.c_str());
-        return;
+        return false;
     }
     delete_recursively(discarded_path);
+    return true;
 }
 
 // endregion
@@ -621,10 +625,18 @@ static error_t install_package(const char* source_path, const char* expected_pac
     const auto backup_path = backup_parent_path + "/" + package.id;
 
     error_t install_result = ERROR_NONE;
+    // Whether the new version stays registered, although the install failed
     bool is_registered = false;
     // From an earlier restore that failed. The backup is complete, while the installed version might not be.
-    if (app_fs_is_directory(backup_path) && !restore_backup_locked(backup_path, final_path)) {
+    const bool had_backup = app_fs_is_directory(backup_path);
+    const bool is_restored = had_backup && restore_backup_locked(backup_path, final_path);
+    if (is_restored) {
+        previous_path = final_path;
+    }
+    if (had_backup && !is_restored) {
         delete_recursively(staging_path);
+        // Can be incomplete now
+        previous_path.clear();
         install_result = ERROR_RESOURCE;
     } else if (app_fs_is_directory(final_path) && rename(final_path.c_str(), backup_path.c_str()) != 0) {
         LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", final_path.c_str(), backup_path.c_str());
@@ -650,13 +662,17 @@ static error_t install_package(const char* source_path, const char* expected_pac
         }
 
         if (install_result == ERROR_NONE) {
-            if (has_backup) {
-                discard_backup(backup_path, staging_path);
+            if (has_backup && !discard_backup(backup_path, staging_path)) {
+                // The new version works until the next boot
+                is_registered = true;
+                install_result = ERROR_RESOURCE;
             }
         } else if (is_registered) {
             LOG_E(TAG, "%s is still in use. The previous version is restored at the next boot.", package.id);
         } else if (has_backup) {
-            restore_backup_locked(backup_path, final_path);
+            if (!restore_backup_locked(backup_path, final_path)) {
+                previous_path.clear();
+            }
         } else {
             delete_recursively(final_path);
         }
