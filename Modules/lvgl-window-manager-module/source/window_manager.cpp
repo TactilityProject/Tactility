@@ -454,7 +454,7 @@ void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
             size_t windows = 0;
             // From the bottom up, so none of them resurfaces when the one above it is removed
             while (const WindowId window = prepare_window_removal(info->id)) {
-                window_manager_remove(window);
+                window_manager_close(window);
                 windows++;
             }
             const size_t timers = info->code.end != 0 && lvgl_is_running() ? stop_timers(*info) : 0;
@@ -569,6 +569,20 @@ error_t create_window(WindowRecord record, TaskEventGroup* event_group, WindowId
     emit_event(old_id, WINDOW_EVENT_HIDDEN);
     emit_event(new_id, WINDOW_EVENT_SHOWN);
     return ERROR_NONE;
+}
+
+WindowId create_window_with_callbacks(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, WindowDestroyWidgetsFn destroy_widgets, void* user_data) {
+    if (app_instance_id == 0) {
+        return 0;
+    }
+
+    if (destroy_widgets != nullptr) {
+        check(create_widgets != nullptr);
+    }
+
+    WindowId id = 0;
+    create_window(WindowRecord { .app_instance_id = app_instance_id, .create_widgets = create_widgets, .destroy_widgets = destroy_widgets, .user_data = user_data }, nullptr, &id, nullptr);
+    return id;
 }
 
 } // namespace
@@ -777,24 +791,14 @@ error_t window_manager_stop(void) {
 }
 
 WindowId window_manager_create(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, void* user_data) {
-    return window_manager_create_ext(app_instance_id, create_widgets, nullptr, user_data);
+    return create_window_with_callbacks(app_instance_id, create_widgets, nullptr, user_data);
 }
 
 WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, WindowDestroyWidgetsFn destroy_widgets, void* user_data) {
-    if (app_instance_id == 0) {
-        return 0;
-    }
-
-    if (destroy_widgets != nullptr) {
-        check(create_widgets != nullptr);
-    }
-
-    WindowId id = 0;
-    create_window(WindowRecord { .app_instance_id = app_instance_id, .create_widgets = create_widgets, .destroy_widgets = destroy_widgets, .user_data = user_data }, nullptr, &id, nullptr);
-    return id;
+    return create_window_with_callbacks(app_instance_id, create_widgets, destroy_widgets, user_data);
 }
 
-void window_manager_remove(WindowId id) {
+void window_manager_close(WindowId id) {
     auto& s = state();
     const ExitBlock exit_block;
 
@@ -948,8 +952,8 @@ void window_manager_end(WindowId id) {
     lvgl_unlock();
 }
 
-void window_manager_close(WindowId id) {
-    window_manager_remove(id);
+void window_manager_remove(WindowId id) {
+    window_manager_close(id);
 }
 
 error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id) {

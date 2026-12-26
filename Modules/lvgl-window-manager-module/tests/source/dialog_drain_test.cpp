@@ -15,6 +15,8 @@
 #include <cstring>
 #include <vector>
 
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 #ifdef DIALOG_START_WRAPPING
 namespace {
 enum class StartMode { Normal, Pause, FailAlloc, FailStart };
