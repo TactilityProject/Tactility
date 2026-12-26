@@ -42,36 +42,24 @@ constexpr auto* TAG = "app_scheduler";
 
 // The app instance whose task this thread is, so code running on an app's own task can retrieve it via
 // app_scheduler_current_app_id() without it being threaded through as a parameter.
-#ifdef ESP_PLATFORM
-// A FreeRTOS task-local slot rather than thread_local, which faults before the scheduler starts
-// (e.g. a write() during early boot). Slot 0 is reserved by ESP-IDF's pthread API.
-constexpr size_t APP_INSTANCE_ID_THREAD_SLOT_INDEX = 1;
-
-AppInstanceId get_current_app_id() {
-    // No current task before the scheduler starts (e.g. newlib's stdio setup calling fstat()),
-    // where pvTaskGetThreadLocalStoragePointer(nullptr, ...) would dereference a null task.
-    if (xTaskGetCurrentTaskHandle() == nullptr) {
-        return 0;
-    }
-    return reinterpret_cast<uintptr_t>(pvTaskGetThreadLocalStoragePointer(nullptr, APP_INSTANCE_ID_THREAD_SLOT_INDEX));
-}
-
-void set_current_app_id(AppInstanceId app_instance_id) {
-    vTaskSetThreadLocalStoragePointer(nullptr, APP_INSTANCE_ID_THREAD_SLOT_INDEX, reinterpret_cast<void*>(static_cast<uintptr_t>(app_instance_id)));
-}
-#else
-// thread_local rather than a FreeRTOS task-local slot: on the simulator, that slot is read from whichever
-// task is scheduled, even by a foreign thread (e.g. SDL's), which must never be mistaken for an app.
+// thread_local rather than a FreeRTOS task-local slot: ESP-IDF's pthread API and the threads of Tactility use both slots
+// on ESP32, and an app's own tasks can be such threads. On the simulator, that slot is read from whichever task is
+// scheduled, even by a foreign thread (e.g. SDL's), which must never be mistaken for an app.
 thread_local AppInstanceId current_app_id = 0;
 
 AppInstanceId get_current_app_id() {
+#ifdef ESP_PLATFORM
+    // thread_local can't be read before the scheduler starts (e.g. newlib's stdio setup calling fstat())
+    if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) {
+        return 0;
+    }
+#endif
     return current_app_id;
 }
 
 void set_current_app_id(AppInstanceId app_instance_id) {
     current_app_id = app_instance_id;
 }
-#endif
 
 // Matches TactilityKernel's Thread wrapper's THREAD_PRIORITY_NORMAL.
 constexpr UBaseType_t APP_TASK_PRIORITY = 4;

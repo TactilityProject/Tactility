@@ -12,8 +12,8 @@
 
 #include <stdbool.h>
 
-static void create_widgets(lv_obj_t* parent, void* userData) {
-    lv_obj_t* toolbar = window_manager_toolbar_create(parent, *(AppInstanceId*)userData, "Title");
+static void create_widgets(lv_obj_t* parent, AppInstanceId app_instance_id) {
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, app_instance_id, "Title");
     lv_obj_align(toolbar, LV_ALIGN_TOP_MID, 0, 0);
 
     lv_obj_t* label = lv_label_create(parent);
@@ -30,11 +30,20 @@ int main(int argc, char* argv[]) {
     struct AppEventSubscription sub = {0};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create(app_instance_id, create_widgets, &app_instance_id);
-
-    bool should_close = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool should_close = window_manager_open(app_instance_id, &event_group, &window, NULL) != ERROR_NONE;
     while (!should_close) {
         task_event_group_wait_any(&event_group, NULL, portMAX_DELAY);
+
+        struct WindowContent content;
+        if (window_manager_begin(window, &content)) {
+            // The window is empty the first time, and after another app covered it
+            if (content.is_new) {
+                create_widgets(content.root, app_instance_id);
+            }
+            window_manager_end(window);
+        }
 
         struct AppEvent event;
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -45,7 +54,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 
