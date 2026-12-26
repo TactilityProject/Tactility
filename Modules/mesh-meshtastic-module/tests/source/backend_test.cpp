@@ -53,7 +53,7 @@ bool waitFor(const std::function<bool()>& condition, int steps = 300) {
 }
 
 /** A packet of another node on the default channel */
-void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& data, const char* channel = "LongFast", uint32_t to = MESHTASTIC_BROADCAST) {
+void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& data, const char* channel = "LongFast", uint32_t to = MESHTASTIC_BROADCAST, bool wantAck = false, uint8_t hopLimit = 0) {
     const uint8_t psk = 1;
     MeshtasticChannelKey key {};
     REQUIRE(meshtastic_expand_psk(&psk, 1, &key));
@@ -64,7 +64,8 @@ void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& 
     header.to = to;
     header.from = from;
     header.id = id;
-    header.hopLimit = 0;
+    header.wantAck = wantAck;
+    header.hopLimit = hopLimit;
     header.channelHash = meshtastic_channel_hash(channel, key);
     uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
     meshtastic_write_header(header, frame);
@@ -212,7 +213,7 @@ std::string decodePkiText(const MeshtasticHeader& header, const MeshtasticKeyPai
 }
 
 /** An acknowledgement of the peer */
-void sendAck(uint32_t to, uint32_t id, uint32_t requestId) {
+void sendAck(uint32_t to, uint32_t id, uint32_t requestId, bool wantAck = false) {
     meshtastic_Routing routing = meshtastic_Routing_init_zero;
     routing.which_variant = meshtastic_Routing_error_reason_tag;
     meshtastic_Data data = meshtastic_Data_init_zero;
@@ -221,7 +222,13 @@ void sendAck(uint32_t to, uint32_t id, uint32_t requestId) {
     size_t length = 0;
     REQUIRE(meshtastic_encode(meshtastic_Routing_fields, &routing, data.payload.bytes, sizeof(data.payload.bytes), &length));
     data.payload.size = static_cast<pb_size_t>(length);
-    sendData(&remote, PEER, id, data, "ShortFast", to);
+    sendData(&remote, PEER, id, data, "ShortFast", to, wantAck, wantAck ? MESHTASTIC_DEFAULT_HOP_LIMIT : 0);
+}
+
+/** Waits until the node acknowledges a packet of the peer */
+bool receiveAck(uint32_t requestId, MeshtasticHeader& header, int steps = 300) {
+    meshtastic_Data data;
+    return receivePacket(PEER, header, steps) && decodeChannelPacket(header, data) && data.portnum == meshtastic_PortNum_ROUTING_APP && data.request_id == requestId;
 }
 
 MeshDeliveryState getDelivery(uint32_t seq) {
@@ -398,8 +405,11 @@ TEST_CASE("the Meshtastic backend only sends and accepts direct messages with pu
     CHECK_EQ(header.id, packetId);
     CHECK_EQ(decodePkiText(header, peerKeys, self.public_key.bytes), "secret");
     CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_RETRYING; }));
-    sendAck(node, 0x2002, packetId);
+    // The node answers an acknowledgement that asks for it, for the direct neighbour only
+    sendAck(node, 0x2002, packetId, true);
     CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_DELIVERED; }));
+    REQUIRE(receiveAck(0x2002, header));
+    CHECK_EQ(header.hopLimit, 0);
     CHECK_EQ(getDelivery(cancelledSeq), MESH_DELIVERY_CANCELLED);
 
     // A text that is only encrypted with the key of the channel can be from anyone
@@ -416,12 +426,26 @@ TEST_CASE("the Meshtastic backend only sends and accepts direct messages with pu
     honest.to = node;
     honest.from = PEER;
     honest.id = 0x2004;
-    honest.hopLimit = 0;
+    honest.wantAck = true;
     honest.channelHash = 0;
     uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
     meshtastic_write_header(honest, frame);
     REQUIRE(meshtastic_pki_encrypt(peerKeys.privateKey, self.public_key.bytes, honest.id, PEER, 1, plaintext, length, frame + MESHTASTIC_HEADER_SIZE));
-    REQUIRE_EQ(radio_transmit(&remote, frame, MESHTASTIC_HEADER_SIZE + length + MESHTASTIC_PKI_OVERHEAD, nullptr), ERROR_NONE);
+    const size_t frameLength = MESHTASTIC_HEADER_SIZE + length + MESHTASTIC_PKI_OVERHEAD;
+    REQUIRE_EQ(radio_transmit(&remote, frame, frameLength, nullptr), ERROR_NONE);
+    REQUIRE(receiveAck(honest.id, header));
+    CHECK_EQ(header.hopLimit, MESHTASTIC_DEFAULT_HOP_LIMIT);
+
+    // The sender repeats the message when it didn't get the acknowledgement
+    REQUIRE_EQ(radio_transmit(&remote, frame, frameLength, nullptr), ERROR_NONE);
+    REQUIRE(receiveAck(honest.id, header));
+    CHECK_EQ(header.hopLimit, 0);
+
+    // A copy from a node that sent the message on isn't a repeat
+    honest.hopLimit--;
+    meshtastic_write_header(honest, frame);
+    REQUIRE_EQ(radio_transmit(&remote, frame, frameLength, nullptr), ERROR_NONE);
+    CHECK_FALSE(receivePacket(PEER, header, 100));
     std::vector<std::string> received;
     CHECK(waitFor([&received] {
         static MeshMessage history[8];

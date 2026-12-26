@@ -151,6 +151,17 @@ struct DirectSend {
     uint64_t deadlineMs;
 };
 
+/** A packet to this node that was acknowledged */
+struct AcknowledgedPacket {
+    uint32_t from;
+    uint32_t id;
+    /** The channel that the acknowledgement was sent on */
+    uint8_t channelIndex;
+};
+
+/** The sender of a packet repeats it when the acknowledgement was lost, so the most recent ones are enough */
+constexpr size_t ACKNOWLEDGED_PACKETS_LIMIT = 16;
+
 /** A packet of another node that this node sends on, unless another node does it first */
 struct PendingRebroadcast {
     uint32_t from;
@@ -173,6 +184,7 @@ struct Backend {
     tt::std::vector<uint32_t> nameUse;
     tt::std::deque<PendingRebroadcast> rebroadcasts;
     tt::std::deque<ChannelSend> channelSends;
+    tt::std::deque<AcknowledgedPacket> acknowledgedPackets;
     tt::std::vector<DirectSend> directSends;
     /** Packet id and sequence number of the direct messages that failed most recently */
     tt::std::deque<std::pair<uint32_t, uint32_t>> failedSends;
@@ -607,7 +619,7 @@ const Channel* findChannel(Backend* backend, uint8_t index) {
     return nullptr;
 }
 
-bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header, const meshtastic_Data& data, uint32_t seq) {
+bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header, const meshtastic_Data& data, uint32_t seq, uint64_t tag = 0) {
     uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE];
     size_t plaintextLength;
     if (!meshtastic_encode(meshtastic_Data_fields, &data, plaintext, sizeof(plaintext), &plaintextLength)) {
@@ -625,7 +637,7 @@ bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header,
     while (backend->seenPackets.size() > SEEN_PACKETS_LIMIT) {
         backend->seenPackets.pop_front();
     }
-    return mesh_tx_queue_add(backend->txQueue, frame, MESHTASTIC_HEADER_SIZE + plaintextLength, seq) == ERROR_NONE;
+    return mesh_tx_queue_add_tagged(backend->txQueue, frame, MESHTASTIC_HEADER_SIZE + plaintextLength, seq, tag) == ERROR_NONE;
 }
 
 /** Encrypts a packet with the public key of the recipient. The channel hash is 0 for these. */
@@ -776,7 +788,12 @@ tt::std::string getSenderName(Backend* backend, uint32_t nodeNum) {
     return (iterator != backend->names.end()) ? iterator->second : meshtastic_node_id(nodeNum);
 }
 
-void sendRoutingAck(Backend* backend, const Channel& channel, uint32_t to, uint32_t requestId) {
+/** Identifies a packet in the transmit queue: the rebroadcast of a packet, or the acknowledgement of one with this node as @a from */
+uint64_t packetTag(uint32_t from, uint32_t id) {
+    return (static_cast<uint64_t>(from) << 32) | id;
+}
+
+void sendRoutingAck(Backend* backend, const Channel& channel, uint32_t to, uint32_t requestId, uint8_t hopLimit) {
     meshtastic_Routing routing = meshtastic_Routing_init_zero;
     routing.which_variant = meshtastic_Routing_error_reason_tag;
     routing.error_reason = meshtastic_Routing_Error_NONE;
@@ -788,7 +805,45 @@ void sendRoutingAck(Backend* backend, const Channel& channel, uint32_t to, uint3
     MeshtasticHeader header;
     header.to = to;
     header.id = newPacketId();
-    transmit(backend, channel, header, data, 0);
+    header.hopLimit = hopLimit;
+    header.hopStart = hopLimit;
+    // One that still waits for the radio is replaced
+    const uint64_t tag = packetTag(backend->nodeNum, requestId);
+    mesh_tx_queue_cancel_tag(backend->txQueue, tag);
+    transmit(backend, channel, header, data, 0, tag);
+}
+
+/** Whether a packet comes from its sender, and not from a node that sent it on. Nodes without hop_start don't tell. */
+bool isFromSender(const MeshtasticHeader& header) {
+    return header.hopStart != 0 && header.hopLimit == header.hopStart;
+}
+
+/** Acknowledges a packet to this node that asks for it */
+void acknowledge(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data) {
+    // The sender of an answer, such as an acknowledgement, only needs to know that the next node has it
+    const bool isAnswer = data.request_id != 0;
+    if (isAnswer && !isFromSender(header)) {
+        return;
+    }
+    sendRoutingAck(backend, channel, header.from, header.id, isAnswer ? 0 : MESHTASTIC_DEFAULT_HOP_LIMIT);
+    backend->acknowledgedPackets.push_back({ .from = header.from, .id = header.id, .channelIndex = channel.index });
+    while (backend->acknowledgedPackets.size() > ACKNOWLEDGED_PACKETS_LIMIT) {
+        backend->acknowledgedPackets.pop_front();
+    }
+}
+
+/** Acknowledges a packet again when its sender repeats it, as the sender didn't get the acknowledgement */
+void acknowledgeAgain(Backend* backend, const MeshtasticHeader& header) {
+    if (header.to != backend->nodeNum || !header.wantAck || !isFromSender(header)) {
+        return;
+    }
+    const auto packet = std::find_if(backend->acknowledgedPackets.begin(), backend->acknowledgedPackets.end(), [&header](const AcknowledgedPacket& existing) {
+        return existing.from == header.from && existing.id == header.id;
+    });
+    const Channel* channel = packet != backend->acknowledgedPackets.end() ? findChannel(backend, packet->channelIndex) : nullptr;
+    if (channel != nullptr) {
+        sendRoutingAck(backend, *channel, header.from, header.id, 0);
+    }
 }
 
 /**
@@ -1172,18 +1227,19 @@ void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& he
     const MeshAddress from = toAddress(header.from);
     const bool toUs = header.to == backend->nodeNum;
 
+    // Everyone who knows the key of the channel can send this with the node number of someone else
+    if (toUs && !pki && data.portnum == meshtastic_PortNum_TEXT_MESSAGE_APP) {
+        LOG_W(TAG, "Ignoring a direct message from node %08x that isn't encrypted with a public key", static_cast<unsigned>(header.from));
+        return;
+    }
+    if (toUs && header.wantAck) {
+        acknowledge(backend, channel, header, data);
+    }
+
     switch (data.portnum) {
         case meshtastic_PortNum_TEXT_MESSAGE_APP: {
             if (!toUs && header.to != MESHTASTIC_BROADCAST) {
                 return;
-            }
-            // Everyone who knows the key of the channel can send this with the node number of someone else
-            if (toUs && !pki) {
-                LOG_W(TAG, "Ignoring a direct message from node %08x that isn't encrypted with a public key", static_cast<unsigned>(header.from));
-                return;
-            }
-            if (toUs && header.wantAck) {
-                sendRoutingAck(backend, channel, header.from, header.id);
             }
             const tt::std::string text(reinterpret_cast<const char*>(data.payload.bytes), data.payload.size);
             const tt::std::string sender = getSenderName(backend, header.from);
@@ -1358,17 +1414,12 @@ void scheduleRebroadcast(Backend* backend, const MeshtasticHeader& received, con
     mesh_host_schedule_tick(backend->host, delayMs);
 }
 
-/** Identifies a rebroadcast in the transmit queue */
-uint64_t rebroadcastTag(uint32_t from, uint32_t id) {
-    return (static_cast<uint64_t>(from) << 32) | id;
-}
-
 /** Another node sent the packet on, so this node doesn't have to, also when it waits in the transmit queue */
 void cancelRebroadcast(Backend* backend, uint32_t from, uint32_t id) {
     std::erase_if(backend->rebroadcasts, [from, id](const PendingRebroadcast& rebroadcast) {
         return rebroadcast.from == from && rebroadcast.id == id;
     });
-    mesh_tx_queue_cancel_tag(backend->txQueue, rebroadcastTag(from, id));
+    mesh_tx_queue_cancel_tag(backend->txQueue, packetTag(from, id));
 }
 
 void sendDueRebroadcasts(Backend* backend) {
@@ -1381,7 +1432,7 @@ void sendDueRebroadcasts(Backend* backend) {
             mesh_host_schedule_tick(backend->host, static_cast<uint32_t>(due->dueMs - nowMs));
             return;
         }
-        mesh_tx_queue_add_tagged(backend->txQueue, due->frame, due->length, 0, rebroadcastTag(due->from, due->id));
+        mesh_tx_queue_add_tagged(backend->txQueue, due->frame, due->length, 0, packetTag(due->from, due->id));
         backend->rebroadcasts.erase(due);
     }
 }
@@ -1425,6 +1476,7 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
         if (header.hopStart == 0 || header.hopLimit < header.hopStart) {
             cancelRebroadcast(backend, header.from, header.id);
         }
+        acknowledgeAgain(backend, header);
         return true;
     }
     backend->seenPackets.push_back(key);

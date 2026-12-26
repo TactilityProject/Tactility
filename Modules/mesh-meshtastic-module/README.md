@@ -13,8 +13,8 @@ Supported:
   name selects within the region's band, like Meshtastic does.
 - Channels: the primary channel is preconfigured as "LongFast" with the default key. More channels can be added with
   `mesh_set_channel()`, with a 1-byte PSK index, or a 16 or 32-byte key.
-- Text messages on channels, and direct messages to and from nodes. Direct messages request an acknowledgement and
-  received ones are acknowledged. A direct message without an acknowledgement is sent up to 2 more times, unless another
+- Text messages on channels, and direct messages to and from nodes. Direct messages request an acknowledgement.
+  Every packet to this node that asks for one is acknowledged, and again when its sender repeats it. A direct message without an acknowledgement is sent up to 2 more times, unless another
   node was heard sending it on. An acknowledgement that arrives after the message failed still marks it as delivered.
 - Public key (PKI) encryption of direct messages: X25519 with the SHA-256 of the shared secret as an AES-256-CCM key,
   with an 8-byte tag and a 4-byte extra nonce, like Meshtastic 2.5 and newer. The node's key pair is created once and stored in the
