@@ -45,6 +45,10 @@ typedef struct {
 int  sh_redir_apply(const sh_redir_rt *items, int n, sh_redir_saved *saved);
 void sh_redir_restore(sh_redir_saved *saved);
 
+// The exit status (128 + signal number) with which the running script must end, or 0 to continue.
+// The core calls this between all steps of a script, so it must be cheap.
+int sh_port_interrupt_status(void);
+
 // Fill buf with a scratch temp-file path used for temp-file pipe semantics (pipelines,
 // here-docs, command substitution). Each call must return a path distinct from every other
 // currently-live one; `which` is a caller-computed hint only and callers may pick overlapping

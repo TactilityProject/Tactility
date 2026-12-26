@@ -249,6 +249,9 @@ msgstr "無法新增更多軟體來源。"
 msgid "Third party apps"
 msgstr "第三方應用"
 
+msgid "The list of apps could not be updated."
+msgstr "無法更新應用程式清單。"
+
 msgid "This repository is in the list already."
 msgstr "此軟體來源已在列表中。"
 

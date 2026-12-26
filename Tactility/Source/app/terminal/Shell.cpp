@@ -4,6 +4,7 @@
 #include <app/io.h>
 #include <app/manager.h>
 #include <app/scheduler.h>
+#include <app/signal.h>
 #include <app/start.h>
 #include <app/stream.h>
 
@@ -13,6 +14,7 @@
 #include <tactility/freertos/freertos.h>
 #include <tactility/freertos/task.h>
 
+#include <csignal>
 #include <cstdio>
 
 extern "C" {
@@ -26,6 +28,9 @@ constexpr auto* TAG = "terminal";
 // The pump loop wakes on keyboard input and shell output. This bound only matters for noticing a
 // stop request, or for polling input if no event bit could be claimed for it.
 constexpr uint32_t SHELL_PUMP_INTERVAL_MS = 50;
+
+// How long the shell gets to end, including the command that it runs
+constexpr uint32_t SHELL_EXIT_TIMEOUT_MS = 3000;
 
 struct InputSignal {
     TaskEventGroup* group;
@@ -100,6 +105,7 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     }
 
     bool shellStdinClosed = false;
+    TickType_t shellStdinClosedTime = 0;
     bool shellDone = false;
     uint8_t drain[256];
 
@@ -124,11 +130,13 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
             xTaskNotifyGive(renderTask);
         }
 
-        // The shell app never sees stopRequested directly: its stdin is closed instead, which
-        // unsticks a read() blocked waiting on it the same way any closed pipe does.
+        // The shell app never sees stopRequested directly: like a closed terminal, its stdin ends and it gets a hangup.
+        // Both unstick a read() that waits for a key.
         if (*stopRequested && !shellStdinClosed) {
             app_stream_close(&stdinStream);
+            app_signal_send(shellId, SIGHUP);
             shellStdinClosed = true;
+            shellStdinClosedTime = xTaskGetTickCount();
         }
 
         AppEvent event {};
@@ -138,6 +146,11 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
             } else if (event.type == APP_EVENT_CLOSE) {
                 *stopRequested = true;
             }
+        }
+
+        if (!shellDone && shellStdinClosed && xTaskGetTickCount() - shellStdinClosedTime > pdMS_TO_TICKS(SHELL_EXIT_TIMEOUT_MS)) {
+            LOG_W(TAG, "The shell didn't end in time");
+            break;
         }
     }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <binfont/generator.h>
 
+#include <ttf_font.h>
+
 #include <tactility/memory.h>
 
 #include <algorithm>
@@ -314,66 +316,81 @@ public:
 };
 
 /**
- * Collects the codepoints of the character map that stb_truetype selected (formats 0, 4, 6 and 12).
- * @return false when the format is not supported or the table is out of bounds
+ * Checks a file and initializes stb_truetype for it.
+ * @return false when the file isn't a valid TrueType font
  */
-bool collect_codepoints(const stbtt_fontinfo& info, size_t ttfSize, CodepointList& list) {
-    stbtt_uint8* data = info.data;
-    const auto map = static_cast<size_t>(info.index_map);
-    auto in_bounds = [ttfSize](size_t offset, size_t size) { return offset <= ttfSize && size <= ttfSize - offset; };
-    if (!in_bounds(map, 2)) {
+bool open_font(const uint8_t* ttf, size_t size, TtfFont& font, stbtt_fontinfo& info) {
+    if (!ttf_font_open(ttf, size, font) || stbtt_InitFont(&info, ttf, static_cast<int>(font.offset)) == 0) {
         return false;
     }
+    font.character_map = static_cast<uint32_t>(info.index_map);
+    return true;
+}
 
-    switch (ttUSHORT(data + map)) {
+/**
+ * Collects the codepoints of the character map that stb_truetype selected (formats 0, 4, 6 and 12).
+ * Ranges that overlap are only added once, so a damaged map can't make the list longer than the number of codepoints.
+ * @return false when the format is not supported or the table is out of bounds
+ */
+bool collect_codepoints(const TtfFont& font, CodepointList& list) {
+    const uint64_t map = font.character_map;
+    auto in_bounds = [&font](uint64_t offset, uint64_t size) { return offset + size <= font.size; };
+    uint32_t next = 0;
+    auto add_range = [&](uint32_t first, uint32_t last) {
+        first = std::max(first, next);
+        if (first <= last) {
+            list.addRange(first, last);
+            next = last + 1;
+        }
+    };
+
+    switch (ttf_font_read_u16(font, map)) {
         case 0:
-            list.addRange(0, 255);
-            break;
-        case 4: {
-            if (!in_bounds(map, 14)) {
+            // The format is also 0 when the map is outside of the file
+            if (!in_bounds(map, 6)) {
                 return false;
             }
-            const size_t segment_count = ttUSHORT(data + map + 6) / 2;
-            const size_t end_codes = map + 14;
-            const size_t start_codes = end_codes + segment_count * 2 + 2;
+            add_range(0, 255);
+            break;
+        case 4: {
+            const uint32_t segment_count = ttf_font_read_u16(font, map + 6) / 2;
+            const uint64_t end_codes = map + 14;
+            const uint64_t start_codes = end_codes + segment_count * 2 + 2;
             if (!in_bounds(start_codes, segment_count * 2)) {
                 return false;
             }
-            for (size_t i = 0; i < segment_count; i++) {
-                const uint32_t start = ttUSHORT(data + start_codes + i * 2);
-                const uint32_t end = ttUSHORT(data + end_codes + i * 2);
+            for (uint32_t i = 0; i < segment_count; i++) {
+                const uint32_t start = ttf_font_read_u16(font, start_codes + i * 2);
+                const uint32_t end = ttf_font_read_u16(font, end_codes + i * 2);
                 // The last segment maps 0xFFFF to the missing glyph
                 if (start <= end && start != 0xFFFF) {
-                    list.addRange(start, end == 0xFFFF ? 0xFFFE : end);
+                    add_range(start, end == 0xFFFF ? 0xFFFE : end);
                 }
             }
             break;
         }
         case 6: {
-            if (!in_bounds(map, 10)) {
+            const uint32_t first = ttf_font_read_u16(font, map + 6);
+            const uint32_t entry_count = ttf_font_read_u16(font, map + 8);
+            if (!in_bounds(map + 10, entry_count * 2)) {
                 return false;
             }
-            const uint32_t first = ttUSHORT(data + map + 6);
-            const uint32_t entry_count = ttUSHORT(data + map + 8);
             if (entry_count > 0) {
-                list.addRange(first, first + entry_count - 1);
+                add_range(first, first + entry_count - 1);
             }
             break;
         }
         case 12: {
-            if (!in_bounds(map, 16)) {
+            const uint32_t group_count = ttf_font_read_u32(font, map + 12);
+            if (!in_bounds(map + 16, static_cast<uint64_t>(group_count) * 12)) {
                 return false;
             }
-            const size_t group_count = ttULONG(data + map + 12);
-            if (!in_bounds(map + 16, group_count * 12)) {
-                return false;
-            }
-            for (size_t i = 0; i < group_count; i++) {
-                stbtt_uint8* group = data + map + 16 + i * 12;
-                const uint32_t start = ttULONG(group);
-                const uint32_t end = ttULONG(group + 4);
+            for (uint32_t i = 0; i < group_count; i++) {
+                const uint64_t group = map + 16 + static_cast<uint64_t>(i) * 12;
+                const uint32_t start = ttf_font_read_u32(font, group);
+                const uint32_t end = ttf_font_read_u32(font, group + 4);
                 if (start <= end && end <= 0x10FFFF) {
-                    list.addRange(start, end);
+                    add_range(start, end);
                 }
             }
             break;
@@ -384,16 +401,16 @@ bool collect_codepoints(const stbtt_fontinfo& info, size_t ttfSize, CodepointLis
     return !list.hasFailed();
 }
 
-error_t generate(const BinFontGeneratorConfig* config, const uint32_t* codepoints, size_t codepointCount, const stbtt_fontinfo& info, GlyphInfo* glyphs, ByteBuffer& out) {
+error_t generate(const BinFontGeneratorConfig* config, const uint32_t* codepoints, size_t codepointCount, const TtfFont& font, const stbtt_fontinfo& info, GlyphInfo* glyphs, ByteBuffer& out) {
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, config->size);
 
-    // Collect glyphs, sorted by codepoint and without duplicates or missing glyphs
+    // Collect glyphs, sorted by codepoint and without duplicates, missing glyphs or damaged glyphs
     size_t count = 0;
     for (size_t i = 0; i < codepointCount; i++) {
-        const int index = stbtt_FindGlyphIndex(&info, static_cast<int>(codepoints[i]));
-        if (index != 0) {
+        const uint32_t index = ttf_font_find_glyph(font, codepoints[i]);
+        if (index != 0 && ttf_font_is_glyph_valid(font, index)) {
             glyphs[count].codepoint = codepoints[i];
-            glyphs[count].ttfIndex = index;
+            glyphs[count].ttfIndex = static_cast<int>(index);
             count++;
         }
     }
@@ -440,8 +457,8 @@ error_t generate(const BinFontGeneratorConfig* config, const uint32_t* codepoint
     int underline_thickness = 0;
     const stbtt_uint32 post = stbtt__find_table(info.data, info.fontstart, "post");
     if (post != 0) {
-        underline_position = ttSHORT(info.data + post + 8);
-        underline_thickness = ttSHORT(info.data + post + 10);
+        underline_position = static_cast<int16_t>(ttf_font_read_u16(font, static_cast<uint64_t>(post) + 8));
+        underline_thickness = static_cast<int16_t>(ttf_font_read_u16(font, static_cast<uint64_t>(post) + 10));
     }
 
     // head
@@ -506,7 +523,12 @@ error_t generate(const BinFontGeneratorConfig* config, const uint32_t* codepoint
         writer.write(static_cast<uint32_t>(width), wh_bits);
         writer.write(static_cast<uint32_t>(height), wh_bits);
 
-        const size_t pixel_count = static_cast<size_t>(width) * height;
+        const uint64_t wide_pixel_count = static_cast<uint64_t>(width) * height;
+        if (wide_pixel_count > INT32_MAX) {
+            memory_free(bitmap);
+            return ERROR_NOT_SUPPORTED;
+        }
+        const auto pixel_count = static_cast<size_t>(wide_pixel_count);
         if (pixel_count > 0) {
             if (pixel_count > bitmap_capacity) {
                 memory_free(bitmap);
@@ -555,9 +577,9 @@ error_t binfont_generate(const BinFontGeneratorConfig* config, uint8_t** out_dat
         ttf = owned_ttf;
     }
 
+    TtfFont font;
     stbtt_fontinfo info;
-    const int font_offset = stbtt_GetFontOffsetForIndex(ttf, 0);
-    if (font_offset < 0 || stbtt_InitFont(&info, ttf, font_offset) == 0) {
+    if (!open_font(ttf, ttf_size, font, info)) {
         memory_free(owned_ttf);
         return ERROR_NOT_SUPPORTED;
     }
@@ -568,7 +590,7 @@ error_t binfont_generate(const BinFontGeneratorConfig* config, uint8_t** out_dat
     size_t codepoint_count = config->codepoint_count;
     CodepointList all_codepoints;
     if (codepoints == nullptr) {
-        if (!collect_codepoints(info, ttf_size, all_codepoints)) {
+        if (!collect_codepoints(font, all_codepoints)) {
             memory_free(owned_ttf);
             return all_codepoints.hasFailed() ? ERROR_OUT_OF_MEMORY : ERROR_NOT_SUPPORTED;
         }
@@ -583,7 +605,7 @@ error_t binfont_generate(const BinFontGeneratorConfig* config, uint8_t** out_dat
     }
 
     ByteBuffer out;
-    const error_t error = generate(config, codepoints, codepoint_count, info, glyphs, out);
+    const error_t error = generate(config, codepoints, codepoint_count, font, info, glyphs, out);
     memory_free(glyphs);
     memory_free(owned_ttf);
     if (error != ERROR_NONE) {
@@ -602,13 +624,13 @@ error_t binfont_get_ttf_codepoints(const char* ttf_path, uint32_t** out_codepoin
         return ERROR_NOT_FOUND;
     }
 
+    TtfFont font;
     stbtt_fontinfo info;
-    const int font_offset = stbtt_GetFontOffsetForIndex(ttf, 0);
     CodepointList codepoints;
     error_t error = ERROR_NONE;
-    if (font_offset < 0 || stbtt_InitFont(&info, ttf, font_offset) == 0) {
+    if (!open_font(ttf, ttf_size, font, info)) {
         error = ERROR_NOT_SUPPORTED;
-    } else if (!collect_codepoints(info, ttf_size, codepoints)) {
+    } else if (!collect_codepoints(font, codepoints)) {
         error = codepoints.hasFailed() ? ERROR_OUT_OF_MEMORY : ERROR_NOT_SUPPORTED;
     }
     memory_free(ttf);

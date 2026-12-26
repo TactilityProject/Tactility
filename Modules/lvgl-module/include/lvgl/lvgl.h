@@ -24,15 +24,16 @@ enum UiDensity {
  *
  * This should be called before any LVGL API calls from threads other than the LVGL task.
  * It is a recursive mutex.
- * @retval true when a lock was acquired, false otherwise
+ * @warning It also locks while LVGL isn't running, e.g. in standby, when LVGL functions can't be called.
+ * Use lvgl_try_lock() in code that can run then, such as services and timers.
  */
 void lvgl_lock(void);
 
 /**
  * @brief Tries to lock the LVGL mutex with a timeout.
  *
- * @param timeout Timeout in ticks
- * @return true if the lock was acquired, false otherwise.
+ * @param timeout Timeout in ticks: 0 doesn't wait, and portMAX_DELAY waits until the lock is available
+ * @return true if the lock was acquired, false when it timed out or LVGL isn't running.
  */
 bool lvgl_try_lock(uint32_t timeout);
 

@@ -32,6 +32,14 @@ typedef void (*AppResourceTaskJoin)(void* handle);
  */
 typedef bool (*AppResourceTaskCreate)(void* context, void** out_handle);
 
+/**
+ * The lock of the resource tracking, implemented by the platform module (app-esp32-module or app-posix-module).
+ * It's recursive, as app_resources_create_task() holds it while the platform creates a task.
+ * Every thread that calls the functions below can take it, also one that isn't a FreeRTOS task.
+ */
+void app_resources_lock(void);
+void app_resources_unlock(void);
+
 /** @return the calling task's app instance if it tracks its resources, 0 otherwise */
 AppInstanceId app_resources_current_app(void);
 

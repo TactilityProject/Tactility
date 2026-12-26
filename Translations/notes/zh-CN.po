@@ -23,3 +23,12 @@ msgstr "另存为"
 
 msgid "Open"
 msgstr "打开"
+
+msgid "Unsaved changes"
+msgstr "未保存的更改"
+
+msgid "Do you want to save this note?"
+msgstr "要保存此笔记吗?"
+
+msgid "Discard"
+msgstr "不保存"

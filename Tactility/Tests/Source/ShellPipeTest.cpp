@@ -3,6 +3,8 @@
 #include <app/io.h>
 #include <app/loader.h>
 #include <app/manager.h>
+#include <app/scheduler.h>
+#include <app/signal.h>
 #include <app/start.h>
 #include <app/stream.h>
 
@@ -13,6 +15,7 @@
 #include <tactility/filesystem/fs.h>
 #include <tactility/paths.h>
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -70,6 +73,20 @@ int32_t waitMain(int, char*[]) {
     }
 }
 
+/** Ends for SIGTERM, but not when the terminal is closed */
+int32_t stayMain(int, char*[]) {
+    signal(SIGHUP, SIG_IGN);
+    while (true) {
+        usleep(10000);
+    }
+}
+
+/** Sends SIGHUP to the shell that runs it, which is the app that started right before it */
+int32_t hangUpMain(int, char*[]) {
+    app_signal_send(app_scheduler_current_app_id() - 1, SIGHUP);
+    return 0;
+}
+
 /** Reads until feof() */
 int32_t endMain(int, char*[]) {
     char buffer[10];
@@ -96,8 +113,16 @@ struct Terminal {
     AppWindowSize size {};
     /** How long the terminal stays open, when the script doesn't end before */
     int openMillis = 10000;
+    /** When the keys are typed */
+    int typeMillis = 0;
     std::string keys;
     std::string output;
+    /** Sent when `openMillis` elapsed, instead of closing the terminal */
+    int signal = 0;
+    /** Sent 200 ms after `signal` */
+    int nextSignal = 0;
+    /** Without it, the script has no stdin */
+    bool isOpen = true;
 };
 
 std::string readFile(const std::string& path) {
@@ -137,7 +162,9 @@ std::string runScript(const std::string& script, const std::string& input, Termi
     static const AppManifest wait100Manifest { "test.wait100", "wait100", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(wait100Main) }, APP_MANIFEST_FLAG_HEADLESS };
     static const AppManifest endManifest { "test.end", "end", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(endMain) }, APP_MANIFEST_FLAG_HEADLESS };
     static const AppManifest peekManifest { "test.peek", "peek", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(peekMain) }, APP_MANIFEST_FLAG_HEADLESS };
-    const AppManifest* manifests[] = { &peekManifest, &wait100Manifest, &copyManifest, &idleManifest, &slowManifest, &waitManifest, &endManifest, &tt::app::shell::sh_manifest, &tt::app::shell::manifest, &coreutils::cat::manifest, &coreutils::wc::manifest };
+    static const AppManifest stayManifest { "test.stay", "stay", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(stayMain) }, APP_MANIFEST_FLAG_HEADLESS };
+    static const AppManifest hangUpManifest { "test.hangup", "hangup", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(hangUpMain) }, APP_MANIFEST_FLAG_HEADLESS };
+    const AppManifest* manifests[] = { &stayManifest, &hangUpManifest, &peekManifest, &wait100Manifest, &copyManifest, &idleManifest, &slowManifest, &waitManifest, &endManifest, &tt::app::shell::sh_manifest, &tt::app::shell::manifest, &coreutils::cat::manifest, &coreutils::wc::manifest };
     for (const auto* manifest : manifests) {
         REQUIRE_EQ(app_manager_add(manifest), ERROR_NONE);
     }
@@ -164,18 +191,29 @@ std::string runScript(const std::string& script, const std::string& input, Termi
     const char* arguments[] = { "sh", "-c", command.c_str(), nullptr };
     AppStartContext context = app_start_context_for_manifest(&tt::app::shell::sh_manifest);
     app_start_context_set_arguments(&context, arguments);
-    app_start_context_set_streams(&context, bindings, 2);
+    app_start_context_set_streams(&context, options.isOpen ? bindings : bindings + 1, options.isOpen ? 2 : 1);
     AppInstanceId id = 0;
     REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
     size_t typed = 0;
     for (int i = 0; i < options.openMillis / 10 && app_manager_get_state(id) != APP_INSTANCE_STATE_STOPPED; i++) {
-        typed += app_stream_write(&terminal, options.keys.data() + typed, options.keys.size() - typed);
+        if (options.isOpen && i * 10 >= options.typeMillis) {
+            typed += app_stream_write(&terminal, options.keys.data() + typed, options.keys.size() - typed);
+        }
         readOutput();
         delay_millis(10);
     }
     // Ends a command that still waits for a key
     const bool isStopped = app_manager_get_state(id) == APP_INSTANCE_STATE_STOPPED;
-    app_stream_close(&terminal);
+    if (options.signal != 0) {
+        app_signal_send(id, options.signal);
+    } else if (options.isOpen) {
+        app_stream_close(&terminal);
+    }
+    if (options.nextSignal != 0) {
+        delay_millis(200);
+        CHECK_NE(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
+        app_signal_send(id, options.nextSignal);
+    }
     for (int i = 0; i < 500 && app_manager_get_state(id) != APP_INSTANCE_STATE_STOPPED; i++) {
         readOutput();
         delay_millis(10);
@@ -187,7 +225,9 @@ std::string runScript(const std::string& script, const std::string& input, Termi
         CHECK_FALSE(isStopped);
         CHECK_EQ(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
     }
-    app_stream_unsubscribe(&terminal);
+    if (options.isOpen) {
+        app_stream_unsubscribe(&terminal);
+    }
     app_stream_unsubscribe(&outputStream);
     task_event_group_destruct(&eventGroup);
     for (const auto* manifest : manifests) {
@@ -301,9 +341,73 @@ TEST_CASE("shell: a session runs lines that are pasted at once") {
 }
 
 TEST_CASE("shell: closing the terminal ends a command in a script with redirected stdin") {
-    Terminal terminal { .openMillis = 300 };
+    Terminal terminal { .size = { .columns = 40, .rows = 10 }, .openMillis = 300 };
     runScript("sh -c 'test.wait; test.wait' < in", "1\n", &terminal);
     runScript("sh -c 'echo 1 | test.wait'", "", &terminal);
+}
+
+TEST_CASE("shell: Ctrl+C ends a script") {
+    Terminal terminal { .typeMillis = 100, .keys = "\x03" };
+    CHECK_EQ(runScript("echo start > out; while :; do :; done; echo end >> out", "", &terminal), "start\n");
+    CHECK_EQ(runScript("echo start > out; while :; do test.wait; done; echo end >> out", "", &terminal), "start\n");
+    CHECK_EQ(runScript("echo start > out; while :; do test.idle; done; echo end >> out", "", &terminal), "start\n");
+    CHECK_EQ(runScript("echo start > out; read l; echo end >> out", "", &terminal), "start\n");
+    CHECK_EQ(runScript("echo start > out; sh -c 'while :; do :; done'; echo end >> out", "", &terminal), "start\n");
+    CHECK_EQ(runScript("echo start > out; sh -c 'while :; do test.wait; done'; echo end >> out", "", &terminal), "start\n");
+    CHECK_EQ(runScript("echo start > out; while :; do :; done < in; echo end >> out", "1\n", &terminal), "start\n");
+}
+
+TEST_CASE("shell: Ctrl+C returns to the prompt of a session") {
+    char temp[FILE_MAX_PATH_STRING_LENGTH];
+    REQUIRE_EQ(paths_get_temp_path(temp, sizeof(temp)), ERROR_NONE);
+    const std::string cd = "cd " + std::string(temp) + "\r";
+    Terminal builtins { .keys = cd + "f() { while :; do :; done; }; f; echo no > out\r\x03" "echo $? > out\rexit\r" };
+    CHECK_EQ(runScript("shell", "", &builtins), "130\n");
+    Terminal command { .keys = cd + "sh -c 'while :; do test.wait; done'; echo no > out\r\x03" "echo $? > out\rexit\r" };
+    CHECK_EQ(runScript("shell", "", &command), "130\n");
+}
+
+TEST_CASE("shell: keys that are typed while a script only runs builtins aren't lost") {
+    Terminal terminal { .keys = "one\r" };
+    CHECK_EQ(runScript("i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; read l; echo $l > out", "", &terminal), "one\n");
+}
+
+TEST_CASE("shell: a script ends when its terminal is closed or it gets a signal") {
+    const std::string scripts[] = {
+        "while :; do :; done",
+        "while :; do test.wait; done",
+        "while :; do test.idle; done",
+        "sh -c 'while :; do :; done'; while :; do :; done",
+        "sh -c 'while :; do test.wait; done'; while :; do test.wait; done",
+    };
+    for (const auto& script : scripts) {
+        for (const int sig : { 0, SIGHUP, SIGINT, SIGTERM }) {
+            CAPTURE(script);
+            CAPTURE(sig);
+            Terminal terminal { .size = { .columns = 40, .rows = 10 }, .openMillis = 200, .signal = sig };
+            CHECK_EQ(runScript("echo start > out; " + script + "; echo end >> out", "", &terminal), "start\n");
+        }
+    }
+}
+
+TEST_CASE("shell: a command that ignores the end of its terminal ends when its shell is stopped") {
+    for (const std::string script : { "test.stay", "sh -c test.stay" }) {
+        CAPTURE(script);
+        Terminal terminal { .size = { .columns = 40, .rows = 10 }, .openMillis = 200, .signal = SIGHUP, .nextSignal = SIGTERM };
+        CHECK_EQ(runScript("echo start > out; " + script + "; echo end >> out", "", &terminal), "start\n");
+    }
+}
+
+TEST_CASE("shell: a session that a signal ends returns the status of the signal") {
+    Terminal terminal { .keys = "test.hangup\r" };
+    CHECK_EQ(runScript("shell; echo $? > out", "", &terminal), "129\n");
+}
+
+TEST_CASE("shell: a script without stdin runs until its end") {
+    Terminal terminal { .isOpen = false };
+    CHECK_EQ(runScript("{ echo start; test.wait100; echo $?; cat < in; sh -c 'test.wait100; echo child'; test.copy; read l; echo $?; } > out", "data\n", &terminal), "start\n0\ndata\nchild\n1\n");
+    Terminal endless { .openMillis = 200, .signal = SIGTERM, .isOpen = false };
+    CHECK_EQ(runScript("echo start > out; while :; do :; done; echo end >> out", "", &endless), "start\n");
 }
 
 TEST_CASE("shell: more only waits for a key when the script uses the terminal for both its output and its keys") {

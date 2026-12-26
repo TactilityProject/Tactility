@@ -52,6 +52,31 @@ public:
 
 } // namespace
 
+// region Functions that change while scripts use them
+
+TEST_CASE("shell: a function definition can run more than once") {
+    Shell sh;
+    CHECK_EQ(sh.run("r=; for i in 1 2 3; do g() { r=$r$i; }; g; done"), 0);
+    CHECK_EQ(sh.var("r"), "123");
+    CHECK_EQ(sh.run("r=; outer() { inner() { r=${r}x; }; inner; }; outer; outer; inner"), 0);
+    CHECK_EQ(sh.var("r"), "xxx");
+}
+
+TEST_CASE("shell: a function can be unset or replaced while it runs") {
+    Shell sh;
+    CHECK_EQ(sh.run("r=; f() { unset -f f; r=${r}a; r=${r}b; }; f"), 0);
+    CHECK_EQ(sh.var("r"), "ab");
+    CHECK_EQ(sh.run("f"), 127);
+    CHECK_EQ(sh.run("r=; f() { f() { r=${r}new; }; r=${r}old; }; f; f"), 0);
+    CHECK_EQ(sh.var("r"), "oldnew");
+    CHECK_EQ(sh.run("r=; f() { eval 'f() { r=${r}2; }'; f; r=${r}1; }; f; f"), 0);
+    CHECK_EQ(sh.var("r"), "212");
+    CHECK_EQ(sh.run("f() { f; unset -f f; }; f 2> /dev/null; r=end"), 0);
+    CHECK_EQ(sh.var("r"), "end");
+}
+
+// endregion
+
 // region Variables and quoting
 
 TEST_CASE("shell: assignment and command substitution") {

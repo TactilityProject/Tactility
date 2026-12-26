@@ -91,7 +91,7 @@ int         sh_shift_positional(sh_state *st, int n);
 // ---- functions & local scopes ----------------------------------------------
 
 // Define (or redefine) a function, taking ownership of `body`.
-void      sh_func_define(sh_state *st, const char *name, struct node *body);
+void      sh_func_define(sh_state *st, const char *name, struct node *body);  // takes over a reference to body
 sh_func  *sh_func_find(sh_state *st, const char *name);
 int       sh_func_unset(sh_state *st, const char *name);  // returns 1 if removed
 
