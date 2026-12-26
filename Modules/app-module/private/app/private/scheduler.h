@@ -24,12 +24,23 @@ extern "C" {
  * @param[in] context describes what to start and how (location/stack/argc/argv). @a
  * context->argv is deep-copied internally (see app_arguments_copy()), so it and the strings it
  * points to may be freed/go out of scope immediately after this call returns.
+ * @retval ERROR_CANCELLED the instance was stopped while it was loading
  */
 error_t app_scheduler_start(AppInstanceId app_instance_id, const struct AppStartContext* context);
 
+/** @return the completion signal for a new ledger entry, or nullptr when out of memory */
+struct AppCompletionSignal* app_completion_create(void);
+
 /**
- * Permanently stops an app instance (APP_EVENT_CLOSE if it was running), bound-waits for its
- * task to exit, and removes it from the ledger.
+ * Closes the fds of an app instance that ended or failed to start, removes it from the ledger
+ * and wakes everyone that waits for it in app_scheduler_stop().
+ */
+void app_instance_finish(AppInstanceId app_instance_id);
+
+/**
+ * Permanently stops an app instance and waits for it to end. An instance that is running gets APP_EVENT_CLOSE,
+ * one that is still loading doesn't run anymore: its start fails with ERROR_CANCELLED.
+ * @retval ERROR_TIMEOUT the instance didn't end in time. It is still in the ledger and ends later.
  */
 error_t app_scheduler_stop(AppInstanceId app_instance_id, TickType_t join_timeout);
 

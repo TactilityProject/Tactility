@@ -9,6 +9,15 @@ Two kernel modules cover LVGL:
 - **`lvgl-window-manager-module`** (`Modules/lvgl-window-manager-module/`, `<lvgl_window_manager/*.h>`) manages a single stacked window per app instance on top of `lvgl-module`. It also owns the root layout (statusbar, app container and page bar) with a public API in `<lvgl_window_manager/system_bars.h>`: `system_bars_configure()` takes the callbacks that Tactility provides (layout resolver, system menu, extra screen widgets), apps use `system_bars_set_main_action()` for one main action icon (hidden until set) and `system_bars_set_page_button_callbacks()` and `system_bars_set_page_buttons_visible()` for the previous and next page buttons. The window manager resets all of them when the window's widgets are deleted. `window_manager_start()`/`window_manager_stop()` create/tear down the root widget (plus optional chrome from a configured `WindowManagerScreenInitFn`); `window_manager_create()`/`window_manager_remove()` push/pop an app's window and (re)populate it via a `WindowCreateWidgetsFn`. Only the topmost window ever has live widgets - burying and resurfacing a window deletes and rebuilds its widget tree rather than hiding/showing it (ADR 0008). That rebuild-on-remove path can run `create_widgets` on a *different* app's thread (whichever app's `window_manager_remove()` call caused this window to resurface), so `create_widgets` must only rebuild already-committed state, never decide what happens next - state transitions belong in the app's own `main()` event loop, driven by real `APP_EVENT_RESULT`s.
   Widget pointers an app keeps become dangling once its window is buried (e.g. by a dialog it started). Use `window_manager_create_ext()` with a `destroy_widgets` callback that clears them, and skip widget updates from the app's own thread while they're cleared.
 
+## Windows
+
+New apps open their window with `window_manager_open()` and build the widgets on their own task (ADR 0046). `Tactility/Source/app/notificationsettings/NotificationSettings.cpp` is an example.
+
+- After every wake-up of the main loop, call `window_manager_begin()`. When it returns true, build the widgets if `is_new` is set, update them, and call `window_manager_end()`.
+- Only use the widgets between these two calls. Don't do file operations there, as the LVGL lock is held.
+- Don't block the main task for long: the window stays empty until it is built.
+- `window_manager_create()` and its callbacks are for apps that aren't converted yet.
+
 ## Lists in cards
 
 Every list item has a divider below it, so the last one lies on the border of the card that holds the list.

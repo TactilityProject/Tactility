@@ -161,6 +161,25 @@ static bool copyFileContents(const ::std::string& src, const ::std::string& dst)
     return success;
 }
 
+/**
+ * Keeps the destination of an overwrite until the new item is in place.
+ * An item that has the name of the backup already is left alone, as it can be the only complete copy after an interrupted overwrite.
+ * @param[out] backup the new path of the item
+ */
+static bool moveAside(const ::std::string& path, ::std::string& backup) {
+    constexpr int NAME_LIMIT = 100;
+    // Not the suffix of file_replace(), which would restore or delete the backup
+    constexpr auto* SUFFIX = ".tt_backup";
+    backup = path + SUFFIX;
+    for (int i = 1; path_exists(backup.c_str()); i++) {
+        if (i == NAME_LIMIT) {
+            return false;
+        }
+        backup = path + SUFFIX + ::std::to_string(i);
+    }
+    return rename(path.c_str(), backup.c_str()) == 0;
+}
+
 static bool copyRecursive(const ::std::string& src, const ::std::string& dst) {
     if (directory_exists(src.c_str())) {
         if (!file::findOrCreateDirectory(dst, 0755)) {
@@ -1120,15 +1139,16 @@ void View::onDialogResult() {
                 if (!dst_unchanged) {
                     LOG_W(TAG, "Overwrite: destination \"%s\" changed since confirmation, aborting", dst.c_str());
                     addPasteFailure(i18n::format(tr("\"{}\" changed while the dialog was open."), { entry_name }));
-                } else if (file::deleteRecursively(dst)) {
-                    // Trade-off: dst is removed before the copy attempt. If doPaste
-                    // subsequently fails (e.g. source read error, out of space), the
-                    // original dst data is unrecoverable. Acceptable for an embedded
-                    // file manager; a safer approach would rename dst to a temp path
-                    // first and roll back on failure.
-                    doPaste(paste_source, paste_is_cut, dst);
+                } else if (::std::string backup; moveAside(dst, backup)) {
+                    if (doPaste(paste_source, paste_is_cut, dst)) {
+                        if (!file::deleteRecursively(backup)) {
+                            LOG_W(TAG, "Overwrite: failed to delete %s", backup.c_str());
+                        }
+                    } else if (rename(backup.c_str(), dst.c_str()) != 0) {
+                        LOG_E(TAG, "Overwrite: failed to restore %s from %s", dst.c_str(), backup.c_str());
+                    }
                 } else {
-                    LOG_E(TAG, "Overwrite: failed to remove existing destination: \"%s\"", dst.c_str());
+                    LOG_E(TAG, "Overwrite: failed to move the existing destination aside: \"%s\"", dst.c_str());
                     addPasteFailure(i18n::format(tr("Could not remove \"{}\" before overwriting."), { entry_name }));
                 }
             }
@@ -1247,7 +1267,7 @@ void View::processPasteQueue() {
     }
 }
 
-void View::doPaste(const ::std::string& src, bool is_cut, const ::std::string& dst) {
+bool View::doPaste(const ::std::string& src, bool is_cut, const ::std::string& dst) {
     OperationScope operation(*this);
     bool success = false;
     bool src_delete_failed = false;
@@ -1284,6 +1304,7 @@ void View::doPaste(const ::std::string& src, bool is_cut, const ::std::string& d
         LOG_E(TAG, "Failed to %s \"%s\" to \"%s\" (errno %d)", is_cut ? "move" : "copy", src.c_str(), dst.c_str(), errno);
         addPasteFailure(i18n::format(is_cut ? tr("\"{}\" could not be moved.") : tr("\"{}\" could not be copied."), { filename }));
     }
+    return success || src_delete_failed;
 }
 
 } // namespace tt::app::files

@@ -25,7 +25,17 @@ extern ServiceManifest app_internal_loader_service_manifest;
 
 namespace {
 
+// While set, fake_load() waits, like a loader that reads a large binary from a slow SD card
+std::atomic<bool> load_blocked { false };
+std::atomic<bool> load_entered { false };
+std::atomic<int> run_count { 0 };
+std::atomic<int> unload_count { 0 };
+
 error_t fake_load(AppLocation, void** out_runtime) {
+    load_entered = true;
+    while (load_blocked) {
+        delay_millis(1);
+    }
     *out_runtime = nullptr;
     return ERROR_NONE;
 }
@@ -61,6 +71,7 @@ void stash_received_arguments(int argc, char* argv[]) {
 // requested result (argv[0], parsed as an int) immediately (the app's own return value IS the
 // delivered APP_EVENT_RESULT.result - see app_scheduler.cpp's thread_main()).
 int32_t fake_run(void*, uint32_t /*app_instance_id*/, int argc, char* argv[]) {
+    run_count++;
     stash_received_arguments(argc, argv);
 
     if (argc == 1) {
@@ -99,6 +110,7 @@ int32_t fake_run(void*, uint32_t /*app_instance_id*/, int argc, char* argv[]) {
 }
 
 void fake_unload(void*) {
+    unload_count++;
 }
 
 AppLoaderApi fake_loader_api = {
@@ -191,6 +203,90 @@ TEST_CASE("app_start activates an app instance, app_manager_stop terminates it")
     CHECK_EQ(app_manager_get_state(instance_id), APP_INSTANCE_STATE_STOPPED);
 
     app_manager_remove("test.app.a");
+}
+
+TEST_CASE("stopping an app that is still loading cancels its start") {
+    ensure_fake_loader_registered();
+    AppManifest manifest { "test.app.loading", "Loading", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+
+    // The start only returns the id once the app is loaded, so take the next one from an app that started before
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.app.loading", &context), ERROR_NONE);
+    AppInstanceId previous_id = 0;
+    REQUIRE_EQ(app_start_with_context(&context, &previous_id), ERROR_NONE);
+    REQUIRE_EQ(app_manager_stop(previous_id), ERROR_NONE);
+    const AppInstanceId loading_id = previous_id + 1;
+    const int runs = run_count;
+    const int unloads = unload_count;
+
+    load_entered = false;
+    load_blocked = true;
+    static std::atomic<error_t> start_result;
+    start_result = ERROR_UNDEFINED;
+    Thread* starter = thread_alloc_full("starter", 8192, [](void* start_context) -> int32_t {
+        AppInstanceId id = 0;
+        start_result = app_start_with_context(static_cast<AppStartContext*>(start_context), &id);
+        return 0;
+    }, &context, -1);
+    REQUIRE_EQ(thread_start(starter), ERROR_NONE);
+    while (!load_entered) {
+        delay_millis(1);
+    }
+
+    static std::atomic<error_t> stop_result;
+    stop_result = ERROR_UNDEFINED;
+    Thread* stopper = thread_alloc_full("stopper", 8192, [](void* id) -> int32_t {
+        stop_result = app_manager_stop(static_cast<AppInstanceId>(reinterpret_cast<uintptr_t>(id)));
+        return 0;
+    }, reinterpret_cast<void*>(static_cast<uintptr_t>(loading_id)), -1);
+    REQUIRE_EQ(thread_start(stopper), ERROR_NONE);
+    delay_millis(50);
+    // The stop waits for the start to give up
+    CHECK_EQ(stop_result.load(), ERROR_UNDEFINED);
+    CHECK_EQ(app_manager_get_state(loading_id), APP_INSTANCE_STATE_STOPPING);
+    load_blocked = false;
+
+    CHECK_EQ(thread_join(starter, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
+    CHECK_EQ(thread_join(stopper, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
+    thread_free(starter);
+    thread_free(stopper);
+    CHECK_EQ(start_result.load(), ERROR_CANCELLED);
+    CHECK_EQ(stop_result.load(), ERROR_NONE);
+    CHECK_EQ(app_manager_get_state(loading_id), APP_INSTANCE_STATE_STOPPED);
+    CHECK_EQ(run_count, runs);
+    CHECK_EQ(unload_count, unloads + 1);
+    app_manager_remove("test.app.loading");
+}
+
+TEST_CASE("an app that is stopped before it subscribes to its events still receives the close event") {
+    ensure_memory_loader_registered();
+    static std::atomic<bool> may_subscribe;
+    may_subscribe = false;
+    AppMainFn main = [](int argc, char* argv[]) -> int32_t {
+        while (!may_subscribe) {
+            delay_millis(1);
+        }
+        return fake_app_main(argc, argv);
+    };
+    AppManifest manifest { "test.app.late", "Late", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(main) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.app.late", &context), ERROR_NONE);
+    AppInstanceId id = 0;
+    REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
+
+    Thread* stopper = thread_alloc_full("stopper", 8192, [](void* id) -> int32_t {
+        return static_cast<int32_t>(app_manager_stop(static_cast<AppInstanceId>(reinterpret_cast<uintptr_t>(id))));
+    }, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), -1);
+    REQUIRE_EQ(thread_start(stopper), ERROR_NONE);
+    delay_millis(50);
+    may_subscribe = true;
+    CHECK_EQ(thread_join(stopper, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
+    CHECK_EQ(thread_get_return_code(stopper), ERROR_NONE);
+    thread_free(stopper);
+    CHECK_EQ(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
+    app_manager_remove("test.app.late");
 }
 
 TEST_CASE("app_start never touches another already-running app - every instance gets its own task") {

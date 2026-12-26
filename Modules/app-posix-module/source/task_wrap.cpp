@@ -27,21 +27,21 @@ struct TaskStart {
     uintptr_t image_end;
 };
 
-/** Allocates the parameters for a trampoline, also tracked as an allocation of the app, so it's freed when the task never ran. */
+/** Allocates the parameters for a trampoline */
 template<typename Start>
 Start* start_create() {
     auto* start = static_cast<Start*>(malloc(sizeof(Start)));
     if (start != nullptr) {
         start->task.app_instance_id = app_resources_current_app();
         app_posix_get_current_image(&start->task.image_start, &start->task.image_end);
-        app_resources_track_alloc(start);
+        app_resources_track_task_start(start->task.app_instance_id, start);
     }
     return start;
 }
 
 template<typename Start>
 void start_free(Start* start) {
-    app_resources_untrack_alloc(start);
+    app_resources_untrack_task_start(start->task.app_instance_id, start);
     free(start);
 }
 
@@ -110,7 +110,7 @@ BaseType_t create_hook(const void* caller, TaskFunction_t function, const char* 
     start->function = function;
     start->parameter = parameter;
     FreeRtosTaskCreate create { start, name, stack_depth, priority, nullptr };
-    if (!app_resources_create_task(freertos_task_create, &create, freertos_task_delete, nullptr)) {
+    if (!app_resources_create_task(start->task.app_instance_id, freertos_task_create, &create, freertos_task_delete, nullptr)) {
         start_free(start);
         return errCOULD_NOT_ALLOCATE_REQUIRED_MEMORY;
     }
@@ -217,7 +217,7 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*
     start->function = function;
     start->argument = argument;
     ThreadCreate create { thread, attributes, start };
-    if (!app_resources_create_task(thread_create, &create, thread_delete, thread_join)) {
+    if (!app_resources_create_task(start->task.app_instance_id, thread_create, &create, thread_delete, thread_join)) {
         start_free(start);
         return EAGAIN;
     }

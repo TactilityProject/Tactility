@@ -28,7 +28,7 @@ The crash screen itself only shows the QR code and a prompt, so it still fits sm
 
 Code that enables a radio or loads external code when the system starts checks `safe_mode_is_active()` and skips that work.
 
-`abort()`, `assert()` and `check()` called by an app on its own main task end only the app, like `exit()` does, instead of the system.
+`abort()`, `assert()` and `check()` called by an app on its own main task end only the app, like `exit()` does, instead of the system. In a function that the window manager calls, such as `create_widgets`, they restart the device (ADR 0045).
 
 ## Consequences
 
@@ -37,5 +37,5 @@ Code that enables a radio or loads external code when the system starts checks `
 - Devices without a keyboard or touch screen can't open the menu, and don't enter safe mode.
 - Attribution is a heuristic: a firmware bug that crashes while an app's frame is on the stack also leads to the boot menu, and a crash with a corrupted callstack has no culprit.
 - Only binaries that the table holds (16 at a time) are attributed. The simulator has no safe mode, as its apps are shared libraries of the host process.
-- An app that ends on `abort()` while it holds a lock of the system (such as the LVGL lock) leaves that lock held, as an `exit()` does.
+- An app that ends on `abort()` while it holds a lock of the system leaves that lock held, as an `exit()` does. The LVGL lock is released (ADR 0045).
 - New features that start radios or external code automatically must honour safe mode.

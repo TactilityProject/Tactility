@@ -135,6 +135,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(xTimerPendFunctionCall),
     DEFINE_MODULE_SYMBOL(xTimerPendFunctionCallFromISR),
     DEFINE_MODULE_SYMBOL(xTimerGetPeriod),
+    DEFINE_MODULE_SYMBOL(xTimerGetTimerDaemonTaskHandle),
     DEFINE_MODULE_SYMBOL(uxTimerGetReloadMode),
     DEFINE_MODULE_SYMBOL(uxTimerGetTimerNumber),
     DEFINE_MODULE_SYMBOL(vTimerSetReloadMode),

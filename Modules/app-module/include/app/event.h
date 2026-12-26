@@ -82,8 +82,6 @@ struct AppEventSubscription {
         struct AppEvent queue[APP_EVENT_QUEUE_CAPACITY];
         uint8_t head;
         uint8_t count;
-
-        struct AppEventSubscription* next;
     } internal;
 };
 

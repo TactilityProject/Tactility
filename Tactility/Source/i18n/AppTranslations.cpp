@@ -182,14 +182,18 @@ void release(const char* name) {
     mutex_unlock(&state.mutex);
 }
 
-void onAppTask(const char* appId, bool starting) {
+void onAppInstance(const AppInstanceInfo* info, AppInstancePhase phase) {
+    if (phase != APP_INSTANCE_PHASE_STARTING && phase != APP_INSTANCE_PHASE_ENDED) {
+        return;
+    }
+    const bool starting = phase == APP_INSTANCE_PHASE_STARTING;
     // Before the domains of this app change, so the catalogs that this app unloads stay until the next app starts or ends
     auto& state = registry();
     mutex_lock(&state.mutex);
     freeRetiredCatalogs(state);
     mutex_unlock(&state.mutex);
     for (const auto& translation : APP_TRANSLATIONS) {
-        if (strcmp(translation.appId, appId) != 0) {
+        if (strcmp(translation.appId, info->app_id) != 0) {
             continue;
         }
         for (const char* domain : translation.domains) {
@@ -221,7 +225,7 @@ void initAppTranslations() {
     for (const char* domain : PERMANENT_DOMAINS) {
         acquire(domain);
     }
-    app_scheduler_set_task_hook(onAppTask);
+    check(app_scheduler_add_listener(onAppInstance) == ERROR_NONE);
 }
 
 L10nDomain* getAppDomain(const char* name) {

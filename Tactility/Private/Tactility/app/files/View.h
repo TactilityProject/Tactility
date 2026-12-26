@@ -186,7 +186,8 @@ private:
     void processPasteQueue();
     void addPasteFailure(const ::std::string& text) { pasteFailures.push_back(State::toExt(text)); }
     /** Copies or moves one source. A failure is added to pasteFailures. */
-    void doPaste(const ::std::string& src, bool is_cut, const ::std::string& dst);
+    /** @return true when the item is at @a dst, also when the source of a move could not be removed */
+    bool doPaste(const ::std::string& src, bool is_cut, const ::std::string& dst);
 };
 
 }

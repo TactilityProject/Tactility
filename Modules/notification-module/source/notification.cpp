@@ -2,6 +2,7 @@
 #include <notification/notification.h>
 #include <notification/notification_state.h>
 
+#include <app/start.h>
 #include <service/paths.h>
 
 #include <tactility/Memory.hpp>
@@ -124,6 +125,30 @@ static void saveSources(void* context) {
         }
     }
     tt::deleteObject(job);
+}
+
+constexpr size_t START_APP_STACK_SIZE = 4096;
+
+struct StartRequest {
+    char app_id[NOTIFICATION_SOURCE_ID_MAX_LENGTH + 1];
+    char argument[NOTIFICATION_ARGUMENT_MAX_LENGTH + 1];
+};
+
+static void startAppTask(void* context) {
+    auto* request = static_cast<StartRequest*>(context);
+    AppStartContext start;
+    error_t error = app_start_context_from_id(request->app_id, &start);
+    if (error == ERROR_NONE) {
+        const char* argv[] = { request->argument };
+        app_start_context_set_arguments_ext(&start, request->argument[0] != '\0' ? 1 : 0, argv);
+        AppInstanceId instance = 0;
+        error = app_start_with_context(&start, &instance);
+    }
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start %s: %s", request->app_id, error_to_string(error));
+    }
+    tt::deleteObject(request);
+    vTaskDelete(nullptr);
 }
 
 /** The state is only allocated while the module is started. Guarded by the lock. */
@@ -356,6 +381,8 @@ static void fillEntry(Notification& entry, uint32_t id, NotificationContext* con
     context->data = nullptr;
     entry.action = context->action;
     entry.action_data = context->action_data;
+    memcpy(entry.action_app_id, context->action_app_id, sizeof(entry.action_app_id));
+    memcpy(entry.action_argument, context->action_argument, sizeof(entry.action_argument));
     entry.sticky = context->sticky;
 }
 
@@ -387,6 +414,8 @@ error_t notification_context_for_notification(uint32_t id, NotificationContext* 
         context->data = data;
         context->action = entry.action;
         context->action_data = entry.action_data;
+        memcpy(context->action_app_id, entry.action_app_id, sizeof(context->action_app_id));
+        memcpy(context->action_argument, entry.action_argument, sizeof(context->action_argument));
         context->sticky = entry.sticky;
         unlock();
         return ERROR_NONE;
@@ -488,6 +517,20 @@ error_t notification_send(NotificationContext* context, uint32_t* out_id) {
 void notification_context_set_action(NotificationContext* context, NotificationAction action, void* user_data) {
     context->action = action;
     context->action_data = user_data;
+    context->action_app_id[0] = '\0';
+}
+
+error_t notification_context_set_app_action(NotificationContext* context, const char* app_id, const char* argument) {
+    app_id = app_id != nullptr ? app_id : "";
+    argument = argument != nullptr ? argument : "";
+    if (strlen(app_id) >= sizeof(context->action_app_id) || strlen(argument) >= sizeof(context->action_argument)) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    context->action = nullptr;
+    context->action_data = nullptr;
+    strcpy(context->action_app_id, app_id);
+    strcpy(context->action_argument, argument);
+    return ERROR_NONE;
 }
 
 void notification_context_set_sticky(NotificationContext* context, bool sticky) {
@@ -630,6 +673,7 @@ error_t notification_dismiss(uint32_t id) {
 }
 
 error_t notification_invoke_action(uint32_t id) {
+    StartRequest* start = nullptr;
     NotificationAction action = nullptr;
     void* actionData = nullptr;
     error_t result = ERROR_NOT_FOUND;
@@ -640,6 +684,14 @@ error_t notification_invoke_action(uint32_t id) {
                 action = state->entries[i].action;
                 actionData = state->entries[i].action_data;
                 result = action != nullptr ? ERROR_NONE : ERROR_NOT_SUPPORTED;
+                if (state->entries[i].action_app_id[0] != '\0') {
+                    start = tt::newObject<StartRequest>();
+                    result = start != nullptr ? ERROR_NONE : ERROR_OUT_OF_MEMORY;
+                }
+                if (start != nullptr) {
+                    memcpy(start->app_id, state->entries[i].action_app_id, sizeof(start->app_id));
+                    memcpy(start->argument, state->entries[i].action_argument, sizeof(start->argument));
+                }
                 break;
             }
         }
@@ -655,6 +707,12 @@ error_t notification_invoke_action(uint32_t id) {
         state->runs[state->runCount++] = { id, xTaskGetCurrentTaskHandle() };
     }
     unlock();
+    // Loading an app reads files, which the caller's task can't do
+    if (start != nullptr && xTaskCreate(startAppTask, "notification", START_APP_STACK_SIZE, start, tskIDLE_PRIORITY + 2, nullptr) != pdPASS) {
+        LOG_E(TAG, "Failed to start the task that starts %s", start->app_id);
+        tt::deleteObject(start);
+        return ERROR_RESOURCE;
+    }
     // Called without the lock, so the action can use the module
     if (action != nullptr) {
         action(id, actionData);

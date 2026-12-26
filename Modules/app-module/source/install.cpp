@@ -121,6 +121,20 @@ bool get_app_install_directory(std::string& out_path) {
     return true;
 }
 
+// Next to the directory with the installed packages, which is scanned at boot. Moving a package needs the same file system.
+constexpr auto* STAGING_DIRECTORY = "/app_install/staging";
+constexpr auto* BACKUP_DIRECTORY = "/app_install/backup";
+
+/** @param[in] name one of the constants above */
+bool get_work_directory(const char* name, std::string& out_path) {
+    char root[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_data_path(root, sizeof(root)) != ERROR_NONE) {
+        return false;
+    }
+    out_path = std::string(root) + name;
+    return true;
+}
+
 // endregion
 
 // region Tar extraction (ported from the old Tactility::app AppInstall.cpp)
@@ -365,12 +379,17 @@ void stop_all_instances_of(const char* manifest_id) {
     }
 }
 
-// Caller must already hold install_registry().mutex
-error_t uninstall_locked(const std::string& package_id) {
+/**
+ * Stops the apps of a package, unloads its modules and removes its registrations. The files stay.
+ * Caller must already hold install_registry().mutex
+ * @param[out] path the install directory of the package
+ */
+error_t unregister_locked(const std::string& package_id, std::string& path) {
     auto& registry = install_registry();
     auto iterator = registry.apps.find(package_id);
     if (iterator == registry.apps.end()) {
-        return ERROR_NOT_FOUND;
+        // A package that was registered by a scan is not part of the install registry
+        return app_manager_install_path_release(package_id.c_str(), path);
     }
 
     // First, because the apps of a package can use its modules
@@ -378,7 +397,7 @@ error_t uninstall_locked(const std::string& package_id) {
         stop_all_instances_of(manifest.id);
     }
 
-    // Before the rest, because a module that is in use makes the uninstall fail before anything is removed
+    // Before the rest, because a module that is in use makes this fail before anything is removed
     error_t unload_result = app_module_loader_unload_package(package_id);
     if (unload_result != ERROR_NONE) {
         return unload_result;
@@ -394,10 +413,74 @@ error_t uninstall_locked(const std::string& package_id) {
         app_manager_remove(manifest.id);
     }
     app_manager_remove_package(package_id.c_str());
-    delete_recursively(iterator->second->path);
+    path = iterator->second->path;
     registry.apps.erase(iterator);
-
     return ERROR_NONE;
+}
+
+// Caller must already hold install_registry().mutex
+error_t uninstall_locked(const std::string& package_id) {
+    if (!install_registry().apps.contains(package_id)) {
+        return ERROR_NOT_FOUND;
+    }
+    std::string path;
+    const error_t result = unregister_locked(package_id, path);
+    if (result == ERROR_NONE) {
+        delete_recursively(path);
+    }
+    return result;
+}
+
+/**
+ * Registers the package in @a path again after its update failed, like a scan at boot does.
+ * Caller must already hold install_registry().mutex
+ */
+void register_again_locked(const std::string& path) {
+    const auto manifest_path = path + "/manifest.properties";
+    PackageManifest package {};
+    std::vector<AppManifestBinding, tt::OptExternalAllocator<AppManifestBinding>> bindings;
+    std::vector<std::string> module_binaries;
+    if (app_package_manifest_parse_into(manifest_path.c_str(), package, bindings) != ERROR_NONE ||
+        app_package_manifest_parse_module_binaries(manifest_path.c_str(), module_binaries) != ERROR_NONE ||
+        register_installed_package_locked(package, path, bindings.data(), bindings.size()) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to register the previous version in %s", path.c_str());
+        return;
+    }
+    if (!app_package_manifest_is_runnable(&package) || module_binaries.empty()) {
+        return;
+    }
+    if (!app_package_manifest_can_load_modules(&package) ||
+        app_module_loader_load_package(package.id, path, module_binaries) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to load the modules of the previous version of %s", package.id);
+        app_manager_set_package_modules_failed(package.id);
+    }
+}
+
+/** Puts the previous version back in @a final_path. Caller must already hold install_registry().mutex */
+bool restore_backup_locked(const std::string& backup_path, const std::string& final_path) {
+    if (app_fs_is_directory(final_path) && !delete_recursively(final_path)) {
+        LOG_E(TAG, "Failed to delete %s", final_path.c_str());
+        return false;
+    }
+    if (rename(backup_path.c_str(), final_path.c_str()) != 0) {
+        LOG_E(TAG, "Failed to restore %s", final_path.c_str());
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Deletes the previous version. It is moved first, because a backup that exists is restored and must be complete.
+ * @return false when the backup is still there
+ */
+bool discard_backup(const std::string& backup_path, const std::string& discarded_path) {
+    delete_recursively(discarded_path);
+    if (rename(backup_path.c_str(), discarded_path.c_str()) != 0) {
+        LOG_E(TAG, "Failed to discard %s, it will be restored at the next boot", backup_path.c_str());
+        return false;
+    }
+    delete_recursively(discarded_path);
+    return true;
 }
 
 // endregion
@@ -444,7 +527,15 @@ static error_t install_package(const char* source_path, const char* expected_pac
         LOG_E(TAG, "Invalid source path %s", source_path);
         return ERROR_INVALID_ARGUMENT;
     }
-    auto staging_path = app_parent_path + "/" + source_name;
+    std::string staging_parent_path;
+    std::string backup_parent_path;
+    if (!get_work_directory(STAGING_DIRECTORY, staging_parent_path) || !get_work_directory(BACKUP_DIRECTORY, backup_parent_path) ||
+        !ensure_directory_recursive(staging_parent_path) || !ensure_directory_recursive(backup_parent_path)) {
+        LOG_E(TAG, "Failed to create the install directories");
+        return ERROR_NOT_FOUND;
+    }
+
+    auto staging_path = staging_parent_path + "/" + source_name;
     acquire_staging_lock(staging_path);
 
     delete_recursively(staging_path);
@@ -519,19 +610,10 @@ static error_t install_package(const char* source_path, const char* expected_pac
         }
     }
 
-    // Replace any previous installation of this package - this also handles the app_manager
-    // registrations of its old AppManifests, so there's no separate app_manager_remove() needed
-    // here (register_installed_package_locked() below still defends against a stale registration
-    // per individual id, e.g. one left by app_manager_install_path_scan()'s separate registry).
-    error_t replace_result = uninstall_locked(package.id);
-    // A package that was registered by a scan is not part of the install registry
-    if (replace_result == ERROR_NOT_FOUND) {
-        replace_result = app_manager_install_path_release(package.id);
-        if (replace_result == ERROR_NOT_FOUND) {
-            replace_result = ERROR_NONE;
-        }
-    }
-    if (replace_result != ERROR_NONE) {
+    // The files of the previous version are kept until the new one works. This also removes its registrations.
+    std::string previous_path;
+    error_t replace_result = unregister_locked(package.id, previous_path);
+    if (replace_result != ERROR_NONE && replace_result != ERROR_NOT_FOUND) {
         LOG_E(TAG, "Install failed: the installed %s can't be replaced: %s", package.id, error_to_string(replace_result));
         delete_recursively(staging_path);
         release_staging_lock(staging_path);
@@ -539,31 +621,70 @@ static error_t install_package(const char* source_path, const char* expected_pac
         return replace_result;
     }
 
-    auto final_path = app_parent_path + "/" + package.id;
-    delete_recursively(final_path);
+    const auto final_path = app_parent_path + "/" + package.id;
+    const auto backup_path = backup_parent_path + "/" + package.id;
 
-    if (rename(staging_path.c_str(), final_path.c_str()) != 0) {
-        LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", staging_path.c_str(), final_path.c_str());
-        delete_recursively(staging_path);
-        release_staging_lock(staging_path);
-        mutex_unlock(&registry.mutex);
-        return ERROR_NOT_FOUND;
+    error_t install_result = ERROR_NONE;
+    // Whether the new version stays registered, although the install failed
+    bool is_registered = false;
+    // From an earlier restore that failed. The backup is complete, while the installed version might not be.
+    const bool had_backup = app_fs_is_directory(backup_path);
+    const bool is_restored = had_backup && restore_backup_locked(backup_path, final_path);
+    if (is_restored) {
+        previous_path = final_path;
     }
-    release_staging_lock(staging_path);
+    if (had_backup && !is_restored) {
+        delete_recursively(staging_path);
+        // Can be incomplete now
+        previous_path.clear();
+        install_result = ERROR_RESOURCE;
+    } else if (app_fs_is_directory(final_path) && rename(final_path.c_str(), backup_path.c_str()) != 0) {
+        LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", final_path.c_str(), backup_path.c_str());
+        delete_recursively(staging_path);
+        install_result = ERROR_RESOURCE;
+    } else {
+        const bool has_backup = app_fs_is_directory(backup_path);
+        if (rename(staging_path.c_str(), final_path.c_str()) != 0) {
+            LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", staging_path.c_str(), final_path.c_str());
+            delete_recursively(staging_path);
+            install_result = ERROR_NOT_FOUND;
+        } else {
+            // app_bindings.size(), not package.app_manifest_count - the safe bound to index by.
+            install_result = register_installed_package_locked(package, final_path, app_bindings.data(), app_bindings.size());
+            if (install_result == ERROR_NONE && app_package_manifest_is_runnable(&package)) {
+                install_result = app_module_loader_load_package(package.id, final_path, module_binaries);
+                if (install_result != ERROR_NONE) {
+                    LOG_E(TAG, "Install failed: modules of %s did not load", package.id);
+                    std::string failed_path;
+                    is_registered = unregister_locked(package.id, failed_path) != ERROR_NONE;
+                }
+            }
+        }
 
-    // app_bindings.size(), not package.app_manifest_count - the safe bound to index by.
-    error_t add_result = register_installed_package_locked(package, final_path, app_bindings.data(), app_bindings.size());
-    if (add_result == ERROR_NONE && app_package_manifest_is_runnable(&package)) {
-        module_result = app_module_loader_load_package(package.id, final_path, module_binaries);
-        if (module_result != ERROR_NONE) {
-            LOG_E(TAG, "Install failed: modules of %s did not load", package.id);
-            uninstall_locked(package.id);
-            add_result = module_result;
+        if (install_result == ERROR_NONE) {
+            if (has_backup && !discard_backup(backup_path, staging_path)) {
+                // The new version works until the next boot
+                is_registered = true;
+                install_result = ERROR_RESOURCE;
+            }
+        } else if (is_registered) {
+            LOG_E(TAG, "%s is still in use. The previous version is restored at the next boot.", package.id);
+        } else if (has_backup) {
+            if (!restore_backup_locked(backup_path, final_path)) {
+                previous_path.clear();
+            }
+        } else {
+            delete_recursively(final_path);
         }
     }
+
+    if (install_result != ERROR_NONE && !is_registered && !previous_path.empty()) {
+        register_again_locked(previous_path);
+    }
+    release_staging_lock(staging_path);
     mutex_unlock(&registry.mutex);
 
-    return add_result;
+    return install_result;
 }
 
 static std::atomic<int> active_install_count = 0;
@@ -615,3 +736,35 @@ error_t app_uninstall(const char* app_id) {
 }
 
 } // extern "C"
+
+void app_install_recover() {
+    std::string app_parent_path;
+    std::string staging_parent_path;
+    std::string backup_parent_path;
+    if (!get_app_install_directory(app_parent_path) || !get_work_directory(STAGING_DIRECTORY, staging_parent_path) ||
+        !get_work_directory(BACKUP_DIRECTORY, backup_parent_path)) {
+        return;
+    }
+
+    // An install holds the lock from the creation of a backup until it is gone, so these are from interrupted installs
+    auto& registry = install_registry();
+    mutex_lock(&registry.mutex);
+    std::vector<std::string> backups;
+    app_fs_list_direct_subdirectories(backup_parent_path, backups);
+    for (const auto& backup : backups) {
+        LOG_W(TAG, "An install was interrupted, restoring %s", backup.c_str());
+        restore_backup_locked(backup, app_parent_path + "/" + last_path_segment(backup));
+    }
+    mutex_unlock(&registry.mutex);
+
+    std::vector<std::string> stagings;
+    app_fs_list_direct_subdirectories(staging_parent_path, stagings);
+    auto& table = staging_lock_table();
+    mutex_lock(&table.table_mutex);
+    for (const auto& staging : stagings) {
+        if (!table.locks.contains(staging)) {
+            delete_recursively(staging);
+        }
+    }
+    mutex_unlock(&table.table_mutex);
+}

@@ -33,7 +33,9 @@ struct Timer;
 struct Timer* timer_alloc(enum TimerType type, TickType_t ticks, timer_callback_t callback, void* context);
 
 /**
- * @brief Destroys a timer instance.
+ * @brief Destroys a timer instance. Waits for its callback when that is running, so what the callback uses can be freed after it.
+ * A callback can destroy its own timer.
+ * @warning Don't call it while holding a lock that the callback takes.
  * @param[in] timer The timer instance to destroy.
  */
 void timer_free(struct Timer* timer);
