@@ -389,9 +389,11 @@ static void textarea_deleted(lv_event_t* event) {
 // with Shift, the top letter row -> the digits above those keys, vowels and a few consonants ->
 // common Western-European accents) shows them in a small
 // pop-over above the key, like a mobile keyboard, so the layouts don't have to be switched to
-// reach them. Tapping an alternate types it instead of the key's own character. Gated by the
-// "Mobile keyboard" setting (settings::keyboard::KeyboardSettings.mobileKeyboardEnabled); while
-// disabled, pressing and holding behaves like a normal press.
+// reach them. Tapping an alternate types it instead of the key's own character. A key with
+// alternates is never typed on press: a quick tap types it on release, while a hold reveals the
+// pop-over without typing the key. Gated by the "Mobile keyboard" setting
+// (settings::keyboard::KeyboardSettings.mobileKeyboardEnabled); while disabled, pressing and
+// holding behaves like a normal press.
 
 namespace {
 
@@ -469,6 +471,7 @@ struct PopoverState {
     bool suppress_next;              // the next value-changed is a long-press release: don't type the key's own character
     bool popup_open;
     uint32_t popover_button;         // the key whose pop-over is showing; tells its auto-repeat from a press on another key
+    uint32_t pending_button;         // key whose typing is deferred to the release (it has alternates); LV_BUTTONMATRIX_BUTTON_NONE when none
     lvgl_keyboard_popover_type_cb type_cb;
     void* user_data;
     PopoverState* next;
@@ -571,6 +574,7 @@ void popover_key_pressed(lv_event_t* event) {
 void popover_key_long_pressed(lv_event_t* event) {
     PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
     popover_hide(state); // dismiss any pop-over left over from a previous long-press
+    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE; // this is a hold: the deferred key must not type on the release
     if (!mobile_popover_enabled) {
         return; // setting disabled: a press-and-hold behaves like a normal press
     }
@@ -584,8 +588,8 @@ void popover_key_long_pressed(lv_event_t* event) {
 }
 
 // Replaces lv_keyboard_def_event_cb (removed on install) so the keyboard keeps its normal behaviour,
-// while a long-press release doesn't type the key's own character and any other press first dismisses
-// a lingering pop-over.
+// while a key with alternates has its typing deferred to the release (so holding it for the pop-over
+// never types it) and any other press first dismisses a lingering pop-over.
 void popover_key_value_changed(lv_event_t* event) {
     PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
     if (state->suppress_next) {
@@ -604,8 +608,44 @@ void popover_key_value_changed(lv_event_t* event) {
             return;
         }
     }
+    if (!state->popup_open && mobile_popover_enabled) {
+        // The button-matrix fires value-changed on press, but this press may turn into a long-press
+        // that reveals the pop-over. Hold the typing until the release instead: a quick tap types in
+        // popover_key_released, a hold clears the pending key (see popover_key_long_pressed), so the
+        // held key is never sent to the text.
+        uint32_t btn = lv_buttonmatrix_get_selected_button(state->keyboard);
+        if (btn != LV_BUTTONMATRIX_BUTTON_NONE &&
+            lookup_alternates(lv_buttonmatrix_get_button_text(state->keyboard, btn)) != nullptr) {
+            state->pending_button = btn;
+            return;
+        }
+    }
+    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
     popover_hide(state);
     lv_keyboard_def_event_cb(event);
+}
+
+// Completes a quick tap on a key with alternates, whose typing was deferred on press: only a tap
+// reaches here with a pending key (a hold clears it), so the pop-over never coincides with the
+// key's own character being typed.
+void popover_key_released(lv_event_t* event) {
+    PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
+    uint32_t button = state->pending_button;
+    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
+    if (button == LV_BUTTONMATRIX_BUTTON_NONE) {
+        return; // not a deferred tap: normal keys typed on press, holds typed nothing
+    }
+    const char* text = lv_buttonmatrix_get_button_text(state->keyboard, button);
+    if (text == nullptr || text[0] == '\0') {
+        return;
+    }
+    lv_obj_t* textarea = lv_keyboard_get_textarea(state->keyboard);
+    if (textarea != nullptr) {
+        lv_textarea_add_text(textarea, text);
+        if (!lv_obj_is_hidden(state->keyboard)) {
+            lvgl_software_keyboard_follow_cursor(&last_software_keyboard, textarea);
+        }
+    }
 }
 
 void popover_popup_deleted(lv_event_t* event) {
@@ -662,6 +702,7 @@ void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popo
     state->keyboard = keyboard;
     state->type_cb = type_cb;
     state->user_data = user_data;
+    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
 
     // The pop-over is a sibling of the keyboard (child of the same parent) so it is not clipped by the
     // keyboard and can extend above it, like the mobile keyboards it imitates.
@@ -679,12 +720,13 @@ void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popo
     lv_obj_add_event_cb(state->popup, popover_popup_deleted, LV_EVENT_DELETE, state);
 
     // Replace the keyboard's default value-changed handler (which types the pressed key) with one that
-    // preserves it, and watch press/long-press to drive the pop-over. Registered before the keyboard's
-    // own handlers so those still run after the default handling.
+    // preserves it, and watch press/long-press/release to drive the pop-over and the deferred typing.
+    // Registered before the keyboard's own handlers so those still run after the default handling.
     lv_obj_remove_event_cb(keyboard, lv_keyboard_def_event_cb);
     lv_obj_add_event_cb(keyboard, popover_key_value_changed, LV_EVENT_VALUE_CHANGED, state);
     lv_obj_add_event_cb(keyboard, popover_key_pressed, LV_EVENT_PRESSED, state);
     lv_obj_add_event_cb(keyboard, popover_key_long_pressed, LV_EVENT_LONG_PRESSED, state);
+    lv_obj_add_event_cb(keyboard, popover_key_released, LV_EVENT_RELEASED, state);
     lv_obj_add_event_cb(keyboard, popover_keyboard_deleted, LV_EVENT_DELETE, state);
 
     state->next = popover_states;
