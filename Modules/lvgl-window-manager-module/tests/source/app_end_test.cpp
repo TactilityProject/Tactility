@@ -277,8 +277,10 @@ TEST_CASE("an app builds the window that it opened, again after it was covered")
     CHECK_EQ(event.type, WINDOW_EVENT_SHOWN);
     CHECK_EQ(event.window, window.id);
 
+    CHECK_EQ(window_manager_get_state(window.id), WINDOW_STATE_REVOKED);
     WindowContent content {};
     REQUIRE(window_manager_begin(window.id, &content));
+    CHECK_EQ(window_manager_get_state(window.id), WINDOW_STATE_GRANTED);
     CHECK(content.is_new);
     CHECK_EQ(lv_obj_get_child_count(content.root), 0);
     lv_label_create(content.root);
@@ -299,10 +301,34 @@ TEST_CASE("an app builds the window that it opened, again after it was covered")
 
     window_manager_remove(cover);
     REQUIRE(wait_signal(window.group));
+    CHECK_EQ(window_manager_get_state(window.id), WINDOW_STATE_REVOKED);
     REQUIRE(window_manager_begin(window.id, &content));
     CHECK(content.is_new);
     CHECK_EQ(lv_obj_get_child_count(content.root), 0);
     window_manager_end(window.id);
+}
+
+TEST_CASE("a window is only granted while its widgets exist or are being built") {
+    Fixture fixture;
+    static WindowId window;
+    static WindowState state_while_built;
+    static WindowState state_before_rebuild;
+    window = 0;
+    const WindowCreateWidgetsFn create_widgets = [](lv_obj_t*, void*) { state_while_built = window_manager_get_state(window); };
+    window = window_manager_create(OTHER_APP, create_widgets, nullptr);
+    CHECK_EQ(window_manager_get_state(window), WINDOW_STATE_GRANTED);
+
+    // Runs when the cover is gone from the stack and the window isn't built yet
+    const WindowDestroyWidgetsFn destroy_cover = [](void*) { state_before_rebuild = window_manager_get_state(window); };
+    const WindowId cover = window_manager_create_ext(OTHER_APP, create_other_widgets, destroy_cover, nullptr);
+    CHECK_EQ(window_manager_get_state(window), WINDOW_STATE_REVOKED);
+    state_while_built = WINDOW_STATE_REVOKED;
+    state_before_rebuild = WINDOW_STATE_GRANTED;
+    window_manager_remove(cover);
+    CHECK_EQ(state_before_rebuild, WINDOW_STATE_REVOKED);
+    CHECK_EQ(state_while_built, WINDOW_STATE_GRANTED);
+    CHECK_EQ(window_manager_get_state(window), WINDOW_STATE_GRANTED);
+    window_manager_remove(window);
 }
 
 TEST_CASE("the window is new again after the window manager restarted") {

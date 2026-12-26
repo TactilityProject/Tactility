@@ -19,10 +19,10 @@ extern "C" {
 typedef uint32_t WindowId;
 
 enum WindowState {
-    /** id is the current topmost window and has live widgets. */
+    /** id is the current topmost window and has live widgets, or they are being built. */
     WINDOW_STATE_GRANTED,
-    /** id is not currently topmost - either buried under a newer window (its widgets don't
-     * exist right now, but it may resurface and get rebuilt if everything above it is removed)
+    /** id has no widgets - either it's buried under a newer window (it may resurface and get
+     * rebuilt if everything above it is removed), its widgets weren't built yet since it was shown,
      * or it no longer exists at all (removed). */
     WINDOW_STATE_REVOKED,
 };
@@ -221,7 +221,7 @@ error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id);
  */
 lv_obj_t* window_manager_toolbar_create(lv_obj_t* parent, AppInstanceId app_instance_id, const char* title);
 
-/** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried or doesn't exist. */
+/** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried, not built yet or doesn't exist. */
 enum WindowState window_manager_get_state(WindowId id);
 
 /**
