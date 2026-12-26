@@ -472,6 +472,8 @@ struct PopoverState {
     bool popup_open;
     uint32_t popover_button;         // the key whose pop-over is showing; tells its auto-repeat from a press on another key
     uint32_t pending_button;         // key whose typing is deferred to the release (it has alternates); LV_BUTTONMATRIX_BUTTON_NONE when none
+    uint32_t popover_count;          // number of alternates listed in the pop-over (for slide hit-testing)
+    lv_indev_t* slide_indev;         // the pointer holding a key open in slide mode; releasing it completes the slide
     lvgl_keyboard_popover_type_cb type_cb;
     void* user_data;
     PopoverState* next;
@@ -479,10 +481,13 @@ struct PopoverState {
 
 PopoverState* popover_states = nullptr;
 bool mobile_popover_enabled = false; // mirrors the "Mobile keyboard" setting; applied by the caller
+bool mobile_popover_slide = false;   // mirrors the pop-over mode setting: slide mode picks an alternate by sliding; applied by the caller
 
 void popover_hide(PopoverState* state) {
+    state->slide_indev = nullptr; // the pop-over is going away: any in-progress slide is over
     if (state->popup_open && state->popup != nullptr) {
         lv_obj_set_hidden(state->popup, true);
+        lv_obj_set_press_lock(state->keyboard, false); // release the slide-mode press lock
         state->popup_open = false;
     }
 }
@@ -506,6 +511,7 @@ void popover_show(PopoverState* state, const char* key_text, lv_event_t* event) 
     while (alternates[count] != nullptr) {
         count++;
     }
+    state->popover_count = count;
     lv_obj_t* parent = lv_obj_get_parent(state->keyboard);
     int32_t available_width = lv_obj_get_width(parent);
     int32_t width = static_cast<int32_t>(count) * LV_DPX(46);
@@ -538,6 +544,14 @@ void popover_show(PopoverState* state, const char* key_text, lv_event_t* event) 
     lv_obj_move_foreground(popup);
     state->popup_open = true;
     state->suppress_next = true; // the release of this long-press must not type the key's own character
+    if (mobile_popover_slide) {
+        state->slide_indev = indev; // remember the holding pointer: releasing it completes the slide
+        // Keep the press on the keyboard while the finger slides onto the pop-over: LVGL otherwise
+        // moves the press to the object under the finger mid-gesture (the keyboard gets a press-lost
+        // and the release goes to the pop-over), so it would never reach the slide handler. Tap mode
+        // never press-locks, so its behaviour is unchanged.
+        lv_obj_set_press_lock(state->keyboard, true);
+    }
 }
 
 void popover_popup_value_changed(lv_event_t* event) {
@@ -597,6 +611,9 @@ void popover_key_value_changed(lv_event_t* event) {
         return; // the release of a long-press: the pop-over is showing an alternate instead
     }
     if (state->popup_open) {
+        if (mobile_popover_slide && state->slide_indev != nullptr) {
+            return; // slide mode: the holding finger is still down; only its release completes the selection
+        }
         // Holding a key sends LV_EVENT_LONG_PRESSED_REPEAT every ~100ms and the button-matrix re-types
         // it on each, so swallow the value-changes belonging to the key that owns the pop-over (its
         // repeats and its release). A value-change for any *other* key falls through instead: it
@@ -625,11 +642,62 @@ void popover_key_value_changed(lv_event_t* event) {
     lv_keyboard_def_event_cb(event);
 }
 
-// Completes a quick tap on a key with alternates, whose typing was deferred on press: only a tap
-// reaches here with a pending key (a hold clears it), so the pop-over never coincides with the
-// key's own character being typed.
+// Returns the index of the pop-over button under a display-coordinate point, or
+// LV_BUTTONMATRIX_BUTTON_NONE when the point is not over the pop-over. The pop-over lists its
+// alternates as a single even row, so the column follows from the point's x within the pop-over.
+uint32_t popover_hit_test(PopoverState* state, lv_point_t* point) {
+    lv_obj_t* popup = state->popup;
+    if (popup == nullptr || state->popover_count == 0) {
+        return LV_BUTTONMATRIX_BUTTON_NONE;
+    }
+    lv_area_t area;
+    lv_obj_get_coords(popup, &area);
+    if (point->x < area.x1 || point->x > area.x2 || point->y < area.y1 || point->y > area.y2) {
+        return LV_BUTTONMATRIX_BUTTON_NONE;
+    }
+    int32_t width = lv_area_get_width(&area) + 1;
+    int32_t column = (point->x - area.x1) * static_cast<int32_t>(state->popover_count) / width;
+    if (column < 0) {
+        column = 0;
+    } else if (column >= static_cast<int32_t>(state->popover_count)) {
+        column = static_cast<int32_t>(state->popover_count) - 1;
+    }
+    return static_cast<uint32_t>(column);
+}
+
+// Completes the release of a key that has alternates: in slide mode, the finger that held the key
+// open is lifted (typing the alternate under it, if any); otherwise a quick tap on a key whose
+// typing was deferred on press types that key (only a tap reaches here with a pending key; a hold
+// clears it), so the pop-over never coincides with the key's own character being typed.
 void popover_key_released(lv_event_t* event) {
     PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
+    if (mobile_popover_slide && state->slide_indev != nullptr &&
+        lv_event_get_indev(event) == state->slide_indev) {
+        // Slide mode: the finger that held the key open is being lifted. Type the alternate it is
+        // over (if any), then dismiss the pop-over. Releasing without sliding over one types nothing.
+        lv_indev_t* indev = state->slide_indev;
+        lv_point_t point;
+        lv_indev_get_point(indev, &point);
+        uint32_t target = popover_hit_test(state, &point);
+        popover_hide(state);
+        if (target != LV_BUTTONMATRIX_BUTTON_NONE) {
+            const char* text = lv_buttonmatrix_get_button_text(state->popup, target);
+            if (text != nullptr && text[0] != '\0') {
+                if (state->type_cb != nullptr) {
+                    state->type_cb(text, state->user_data);
+                } else {
+                    lv_obj_t* textarea = lv_keyboard_get_textarea(state->keyboard);
+                    if (textarea != nullptr) {
+                        lv_textarea_add_text(textarea, text);
+                        if (!lv_obj_is_hidden(state->keyboard)) {
+                            lvgl_software_keyboard_follow_cursor(&last_software_keyboard, textarea);
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     uint32_t button = state->pending_button;
     state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
     if (button == LV_BUTTONMATRIX_BUTTON_NONE) {
@@ -693,6 +761,10 @@ void lvgl_keyboard_set_mobile_popover_enabled(bool enabled) {
     mobile_popover_enabled = enabled;
 }
 
+void lvgl_keyboard_set_mobile_popover_slide(bool slide) {
+    mobile_popover_slide = slide;
+}
+
 void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popover_type_cb type_cb, void* user_data) {
     if (keyboard == nullptr) {
         return;
@@ -703,6 +775,7 @@ void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popo
     state->type_cb = type_cb;
     state->user_data = user_data;
     state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
+    state->slide_indev = nullptr;
 
     // The pop-over is a sibling of the keyboard (child of the same parent) so it is not clipped by the
     // keyboard and can extend above it, like the mobile keyboards it imitates.

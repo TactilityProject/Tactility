@@ -180,6 +180,16 @@ typedef void (*lvgl_keyboard_popover_type_cb)(const char* text, void* user_data)
 void lvgl_keyboard_set_mobile_popover_enabled(bool enabled);
 
 /**
+ * @brief Selects how an alternate character is picked from the mobile keyboard's pop-over:
+ * false = tap mode (hold a key to reveal the pop-over, lift the finger, then tap a key to type
+ * it), true = slide mode (hold a key to reveal the pop-over, slide the same finger onto an
+ * alternate and release over it to type it; releasing without sliding types nothing). Only takes
+ * effect while the pop-over is enabled (see lvgl_keyboard_set_mobile_popover_enabled).
+ * @warning Caller must hold the LVGL lock.
+ */
+void lvgl_keyboard_set_mobile_popover_slide(bool slide);
+
+/**
  * @brief Adds the mobile keyboard's long-press pop-over to a keyboard created with
  * lv_keyboard_create(): pressing and holding a key that has alternate characters (digits->symbols,
  * letters->accents, see the table in keyboard.cpp) shows them in a small pop-over above the key,

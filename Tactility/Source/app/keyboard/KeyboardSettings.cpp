@@ -58,6 +58,7 @@ struct Context {
     lv_obj_t* switchTimeoutEnable = nullptr;
     lv_obj_t* timeoutDropdown = nullptr;
     lv_obj_t* switchMobileKeyboard = nullptr;
+    lv_obj_t* modeDropdown = nullptr;
 };
 
 
@@ -115,6 +116,21 @@ void onMobileKeyboardSwitch(lv_event_t* e) {
     // Apply immediately so the change is visible without a restart (it is also persisted and
     // re-applied at start, see Lvgl.cpp).
     lvgl_keyboard_set_mobile_popover_enabled(enabled);
+    if (ctx->modeDropdown) {
+        if (enabled) {
+            lv_obj_clear_state(ctx->modeDropdown, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(ctx->modeDropdown, LV_STATE_DISABLED);
+        }
+    }
+}
+
+void onMobileKeyboardModeChanged(lv_event_t* e) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(e));
+    uint32_t idx = lv_dropdown_get_selected(ctx->modeDropdown);
+    ctx->kbSettings.mobileKeyboardSlide = (idx == 1);
+    ctx->updated = true;
+    lvgl_keyboard_set_mobile_popover_slide(ctx->kbSettings.mobileKeyboardSlide);
 }
 
 void createWidgets(lv_obj_t* parent, Context* ctx) {
@@ -227,6 +243,29 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     ctx->switchMobileKeyboard = lv_switch_create(mobile_wrapper);
     if (ctx->kbSettings.mobileKeyboardEnabled) lv_obj_add_state(ctx->switchMobileKeyboard, LV_STATE_CHECKED);
     lv_obj_add_event_cb(ctx->switchMobileKeyboard, onMobileKeyboardSwitch, LV_EVENT_VALUE_CHANGED, ctx);
+
+    // How the pop-over picks an alternate once it is open: tap a key after lifting the finger, or
+    // slide onto the key and release over it. Only meaningful while the mobile keyboard is on.
+    auto* mode_wrapper = lv_obj_create(main_wrapper);
+    lv_obj_set_size(mode_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(mode_wrapper, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(mode_wrapper, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(mode_wrapper, false);
+    lv_obj_set_style_pad_all(mode_wrapper, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(mode_wrapper, 0, LV_STATE_DEFAULT);
+
+    auto* mode_label = lv_label_create(mode_wrapper);
+    lv_label_set_text(mode_label, tr("Hold behavior"));
+    lv_obj_set_flex_grow(mode_label, 1);
+    ctx->modeDropdown = lv_dropdown_create(mode_wrapper);
+    const std::string mode_options = std::string(tr("Tap")) + "\n" + tr("Slide");
+    lv_dropdown_set_options(ctx->modeDropdown, mode_options.c_str());
+    lv_obj_align(ctx->modeDropdown, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_dropdown_set_selected(ctx->modeDropdown, ctx->kbSettings.mobileKeyboardSlide ? 1 : 0);
+    lv_obj_add_event_cb(ctx->modeDropdown, onMobileKeyboardModeChanged, LV_EVENT_VALUE_CHANGED, ctx);
+    if (!ctx->kbSettings.mobileKeyboardEnabled) {
+        lv_obj_add_state(ctx->modeDropdown, LV_STATE_DISABLED);
+    }
 }
 
 // Mirrors the old onHide() behaviour: persist the settings (regardless of whether the app is

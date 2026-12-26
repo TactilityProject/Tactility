@@ -180,6 +180,7 @@ static void onLvglStarted() {
     // Read live at press time, so this only needs to run once at start (like the backlight settings).
     const auto keyboardSettings = settings::keyboard::loadOrGetDefault();
     lvgl_keyboard_set_mobile_popover_enabled(keyboardSettings.mobileKeyboardEnabled);
+    lvgl_keyboard_set_mobile_popover_slide(keyboardSettings.mobileKeyboardSlide);
 
     memory_log_stats();
 }
