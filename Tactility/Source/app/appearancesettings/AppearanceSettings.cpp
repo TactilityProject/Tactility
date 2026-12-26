@@ -61,10 +61,14 @@ struct Context {
     uint32_t selectColorBit = 0;
     uint32_t applyBit = 0;
     uint32_t fontsBit = 0;
+    uint32_t systemBarsBit = 0;
 
     settings::appearance::AppearanceSettings savedSettings;
     /** Accessed with the LVGL lock held */
     settings::appearance::AppearanceSettings pendingSettings;
+    settings::launcher::LauncherSettings savedSystemBars {};
+    /** What the chips show. Accessed with the LVGL lock held. */
+    settings::launcher::LauncherSettings pendingSystemBars {};
     std::atomic<bool> applying = false;
     /** Whether the Fonts app is registered, which opens from here */
     bool hasFontSettings = false;
@@ -404,8 +408,9 @@ void createThemeCard(lv_obj_t* parent, Context* ctx) {
     lv_obj_add_event_cb(animations_switch, onAnimationsChanged, LV_EVENT_VALUE_CHANGED, ctx);
 }
 
-void updateSystemBarsWidgets(Context* ctx, const settings::launcher::LauncherSettings& settings) {
+void updateSystemBarsWidgets(Context* ctx) {
     using settings::launcher::SystemBarsLayout;
+    const auto& settings = ctx->pendingSystemBars;
     const bool custom = settings.systemBarsMode == settings::launcher::SystemBarsMode::Custom;
     setChecked(ctx->alignLeftChip, settings.alignment == settings::launcher::SystemBarsAlignment::Left);
     setChecked(ctx->alignRightChip, settings.alignment == settings::launcher::SystemBarsAlignment::Right);
@@ -426,13 +431,12 @@ void updateSystemBarsWidgets(Context* ctx, const settings::launcher::LauncherSet
     }
 }
 
-// Saves the system bars setting of the pressed chip and shows the system bars with it
 void onSystemBarsChipPressed(lv_event_t* event) {
     using settings::launcher::SystemBarsLayout;
     using settings::launcher::SystemBarsMode;
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* chip = lv_event_get_target_obj(event);
-    auto settings = settings::launcher::loadOrGetDefault();
+    auto& settings = ctx->pendingSystemBars;
     if (chip == ctx->alignLeftChip || chip == ctx->alignRightChip) {
         settings.alignment = chip == ctx->alignRightChip ? settings::launcher::SystemBarsAlignment::Right : settings::launcher::SystemBarsAlignment::Left;
     } else if (chip == ctx->systemBarsAutoChip || chip == ctx->systemBarsCustomChip) {
@@ -442,15 +446,8 @@ void onSystemBarsChipPressed(lv_event_t* event) {
     } else {
         settings.landscapeLayout = chip == ctx->landscapeSideChip ? SystemBarsLayout::Side : SystemBarsLayout::Split;
     }
-    if (!settings::launcher::save(settings)) {
-        LOG_E(TAG, "Failed to save system bars settings");
-        // The chips show what is applied, which is what the file still has
-        updateSystemBarsWidgets(ctx, settings::launcher::loadOrGetDefault());
-        dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to save the system bars settings"));
-        return;
-    }
-    updateSystemBarsWidgets(ctx, settings);
-    lvgl::applySystemBarsSettings(settings);
+    updateSystemBarsWidgets(ctx);
+    task_event_group_signal(ctx->eventGroup, ctx->systemBarsBit);
 }
 
 void createSystemBarsCard(lv_obj_t* parent, Context* ctx) {
@@ -493,7 +490,7 @@ void createSystemBarsCard(lv_obj_t* parent, Context* ctx) {
         ctx->landscapeSideChip = createChip(ctx->landscapeRow, tr("Side"), onSystemBarsChipPressed, ctx);
     }
 
-    updateSystemBarsWidgets(ctx, settings::launcher::loadOrGetDefault());
+    updateSystemBarsWidgets(ctx);
 }
 
 void createColorsCard(lv_obj_t* parent, Context* ctx) {
@@ -570,8 +567,30 @@ void showWindow(Context* ctx) {
             createWidgets(content.root, ctx);
         } else {
             updateWidgets(ctx);
+            updateSystemBarsWidgets(ctx);
         }
         window_manager_end(ctx->window);
+    }
+}
+
+/** Saves the system bars settings and shows the system bars with them */
+void applySystemBars(Context* ctx) {
+    lvgl_lock();
+    const auto settings = ctx->pendingSystemBars;
+    lvgl_unlock();
+    if (!settings::launcher::save(settings)) {
+        LOG_E(TAG, "Failed to save system bars settings");
+        lvgl_lock();
+        ctx->pendingSystemBars = ctx->savedSystemBars;
+        lvgl_unlock();
+        dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to save the system bars settings"));
+        return;
+    }
+    ctx->savedSystemBars = settings;
+    // LVGL reads the saved settings when it starts
+    if (lvgl_try_lock(portMAX_DELAY)) {
+        lvgl::applySystemBarsSettings(settings);
+        lvgl_unlock();
     }
 }
 
@@ -656,6 +675,8 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.appInstanceId = app_scheduler_current_app_id();
     ctx.savedSettings = settings::appearance::loadOrGetDefault();
     ctx.pendingSettings = ctx.savedSettings;
+    ctx.savedSystemBars = settings::launcher::loadOrGetDefault();
+    ctx.pendingSystemBars = ctx.savedSystemBars;
     AppManifest fontSettingsManifest {};
     ctx.hasFontSettings = app_manager_find_manifest("tactility.fontsettings", &fontSettingsManifest) == ERROR_NONE;
 
@@ -666,6 +687,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.colorResultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.applyBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.fontsBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.systemBarsBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
@@ -681,6 +703,9 @@ int32_t appMain(int argc, char* argv[]) {
         }
         if (flags & ctx.colorResultBit) {
             onColorSelectionResult(&ctx);
+        }
+        if (flags & ctx.systemBarsBit) {
+            applySystemBars(&ctx);
         }
         if (flags & ctx.applyBit) {
             startApply(&ctx);
