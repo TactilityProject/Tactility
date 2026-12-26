@@ -4,6 +4,8 @@
 #include "code_regions.h"
 #include "module_refs.h"
 
+#include <app/scheduler.h>
+
 #include <private/elf_symbol.h>
 
 #include <service/manager.h>
@@ -19,6 +21,9 @@ extern const ModuleSymbol app_esp32_symbols[];
 extern Module app_esp32_module;
 
 } // extern "C"
+
+// In app_symbols.cpp
+void app_symbols_on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase);
 
 namespace {
 
@@ -89,7 +94,11 @@ uintptr_t app_esp32_symbol_resolver(const char* symbolName) {
 }
 
 static error_t start() {
-    error_t error = code_regions_construct();
+    error_t error = app_scheduler_add_listener(app_symbols_on_app_instance);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    error = code_regions_construct();
     if (error != ERROR_NONE) {
         return error;
     }

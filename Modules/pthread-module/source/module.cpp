@@ -2,8 +2,13 @@
 #include <pthread/module.h>
 
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
 #include <unistd.h>
+
+#ifdef ESP_PLATFORM
+#include <esp_pthread.h>
+#endif
 
 // pthread_mutex_timedlock / pthread_rwlock_timed{rd,wr}lock / sem_timedwait belong to POSIX's
 // optional "Timeouts" feature (_POSIX_TIMEOUTS, from <unistd.h>) - Apple's libc never implements
@@ -28,12 +33,29 @@ extern "C" {
 
 static const ModuleSymbol SYMBOLS[] = {
     // pthread
+    DEFINE_MODULE_SYMBOL(pthread_attr_destroy),
+    DEFINE_MODULE_SYMBOL(pthread_attr_getdetachstate),
+    DEFINE_MODULE_SYMBOL(pthread_attr_getstacksize),
     DEFINE_MODULE_SYMBOL(pthread_attr_init),
+    DEFINE_MODULE_SYMBOL(pthread_attr_setdetachstate),
     DEFINE_MODULE_SYMBOL(pthread_attr_setstacksize),
     DEFINE_MODULE_SYMBOL(pthread_create),
     DEFINE_MODULE_SYMBOL(pthread_detach),
+    DEFINE_MODULE_SYMBOL(pthread_equal),
     DEFINE_MODULE_SYMBOL(pthread_exit),
     DEFINE_MODULE_SYMBOL(pthread_join),
+    DEFINE_MODULE_SYMBOL(pthread_once),
+    DEFINE_MODULE_SYMBOL(pthread_self),
+    DEFINE_MODULE_SYMBOL(sched_yield),
+#ifdef ESP_PLATFORM
+    DEFINE_MODULE_SYMBOL(esp_pthread_get_default_config),
+    DEFINE_MODULE_SYMBOL(esp_pthread_set_cfg),
+#endif
+    // Thread-specific data
+    DEFINE_MODULE_SYMBOL(pthread_getspecific),
+    DEFINE_MODULE_SYMBOL(pthread_key_create),
+    DEFINE_MODULE_SYMBOL(pthread_key_delete),
+    DEFINE_MODULE_SYMBOL(pthread_setspecific),
     // pthread_cond
     DEFINE_MODULE_SYMBOL(pthread_cond_init),
     DEFINE_MODULE_SYMBOL(pthread_cond_broadcast),
@@ -43,6 +65,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(pthread_cond_destroy),
     DEFINE_MODULE_SYMBOL(pthread_cond_signal),
     DEFINE_MODULE_SYMBOL(pthread_cond_timedwait),
+    DEFINE_MODULE_SYMBOL(pthread_cond_wait),
     // pthread_mutex
     DEFINE_MODULE_SYMBOL(pthread_mutex_destroy),
     DEFINE_MODULE_SYMBOL(pthread_mutex_init),

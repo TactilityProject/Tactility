@@ -40,6 +40,9 @@
 #include <new>
 #include <unordered_map>
 
+// Internal function of ESP-IDF's pthread component
+extern "C" void pthread_internal_local_storage_destructor_callback(TaskHandle_t handle);
+
 namespace {
 
 ssize_t app_read(int fd, void* buffer, size_t size) {
@@ -431,6 +434,8 @@ void* thread_key(pthread_t thread) {
 }
 
 void thread_ended() {
+    // Runs the destructors of the app's keys while its code can't be unloaded yet
+    pthread_internal_local_storage_destructor_callback(nullptr);
     const pthread_t self = pthread_self();
     app_resources_untrack_task(thread_key(self));
     std::lock_guard lock(thread_tasks_mutex);
@@ -456,12 +461,30 @@ void* thread_trampoline(void* context) {
 
 // ESP-IDF's own bookkeeping of the thread leaks
 void delete_thread(void* handle) {
-    std::lock_guard lock(thread_tasks_mutex);
-    auto iterator = thread_tasks.find(static_cast<pthread_t>(reinterpret_cast<uintptr_t>(handle)));
-    if (iterator != thread_tasks.end()) {
-        vTaskDelete(iterator->second);
+    TaskHandle_t task;
+    {
+        std::lock_guard lock(thread_tasks_mutex);
+        auto iterator = thread_tasks.find(static_cast<pthread_t>(reinterpret_cast<uintptr_t>(handle)));
+        if (iterator == thread_tasks.end()) {
+            return;
+        }
+        task = iterator->second;
         thread_tasks.erase(iterator);
     }
+    // Without the lock, as this can run the destructors of the app's keys
+    vTaskDelete(task);
+}
+
+/** ESP-IDF's function crashes on a task that isn't a pthread, such as the main task of an app. Those are identified by their task handle. */
+pthread_t app_pthread_self() {
+    const TaskHandle_t task = xTaskGetCurrentTaskHandle();
+    std::lock_guard lock(thread_tasks_mutex);
+    for (const auto& [thread, thread_task] : thread_tasks) {
+        if (thread_task == task) {
+            return thread;
+        }
+    }
+    return static_cast<pthread_t>(reinterpret_cast<uintptr_t>(task));
 }
 
 struct ThreadCreate {
@@ -504,6 +527,38 @@ void app_pthread_exit(void* result) {
     pthread_exit(result);
 }
 
+// The idle task calls the destructors for tasks that aren't pthreads, which can be after the app was unloaded.
+// So the keys are deleted when their app ends.
+std::mutex thread_keys_mutex;
+std::unordered_map<pthread_key_t, AppInstanceId> thread_keys;
+
+int app_pthread_key_create(pthread_key_t* key, void (*destructor)(void*)) {
+    AppInstanceId app_instance_id = app_resources_owner_of(reinterpret_cast<const void*>(destructor));
+    if (app_instance_id == 0) {
+        app_instance_id = app_resources_current_app();
+    }
+    std::lock_guard lock(thread_keys_mutex);
+    const int result = pthread_key_create(key, destructor);
+    if (result == 0 && app_instance_id != 0) {
+        thread_keys[*key] = app_instance_id;
+    }
+    return result;
+}
+
+int app_pthread_key_delete(pthread_key_t key) {
+    const AppInstanceId app_instance_id = app_resources_current_app();
+    std::lock_guard lock(thread_keys_mutex);
+    const auto iterator = thread_keys.find(key);
+    if (iterator != thread_keys.end()) {
+        // Another app can have a key with the same value after the key of this app was deleted
+        if (app_instance_id != 0 && iterator->second != app_instance_id) {
+            return EINVAL;
+        }
+        thread_keys.erase(iterator);
+    }
+    return pthread_key_delete(key);
+}
+
 // endregion
 
 // region Abort
@@ -537,6 +592,20 @@ void exit_app_after_abort(const char* what) {
 // endregion
 
 } // namespace
+
+void app_symbols_on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
+    if (phase != APP_INSTANCE_PHASE_ENDED) {
+        return;
+    }
+    std::lock_guard lock(thread_keys_mutex);
+    std::erase_if(thread_keys, [info](const auto& entry) {
+        if (entry.second != info->id) {
+            return false;
+        }
+        pthread_key_delete(entry.first);
+        return true;
+    });
+}
 
 extern "C" {
 
@@ -585,6 +654,9 @@ extern const ModuleSymbol app_esp32_symbols[] = {
 #endif
     { "pthread_create", reinterpret_cast<void*>(app_pthread_create) },
     { "pthread_exit", reinterpret_cast<void*>(app_pthread_exit) },
+    { "pthread_self", reinterpret_cast<void*>(app_pthread_self) },
+    { "pthread_key_create", reinterpret_cast<void*>(app_pthread_key_create) },
+    { "pthread_key_delete", reinterpret_cast<void*>(app_pthread_key_delete) },
     { "abort", reinterpret_cast<void*>(app_abort) },
     { "__assert_func", reinterpret_cast<void*>(app_assert_func) },
     { "__crash", reinterpret_cast<void*>(app_crash) },
