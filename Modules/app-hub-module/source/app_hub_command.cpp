@@ -123,10 +123,20 @@ static void print_app(const AppHubApp& app) {
     printf("%c %-32s %-24s %s\n", marker, app.id, app.name, version);
 }
 
+static void print_refresh_errors() {
+    app_hub_repository_for_each([](const AppHubRepository* repository, void*) {
+        if (repository->enabled && repository->refresh_error != ERROR_NONE) {
+            printf("apphub: can't refresh %s: %s\n", repository->url, error_to_string(repository->refresh_error));
+        }
+        return true;
+    }, nullptr);
+}
+
 static int command_refresh() {
     printf("Downloading the catalog...\n");
     const error_t error = run_and_wait(nullptr, refresh, APP_HUB_EVENT_REFRESHED);
     if (error != ERROR_NONE) {
+        print_refresh_errors();
         return report_error("refresh", error);
     }
     printf("Catalog updated\n");
@@ -340,6 +350,7 @@ static int command_repo_list() {
         return true;
     }, nullptr);
     printf("(* = enabled)\n");
+    print_refresh_errors();
     return 0;
 }
 

@@ -109,7 +109,6 @@ dependencies:
     version: "2.4.0"
     rules:
       - if: "target in [esp32s3, esp32p4, esp32s31]"
-  espressif/esp_lvgl_port: "2.9.0"
   lvgl/lvgl: "9.6.0~1"
   epdiy:
     git: https://github.com/vroland/epdiy.git

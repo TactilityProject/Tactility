@@ -57,9 +57,13 @@ struct Tracker {
     size_t deleted_task_count = 0;
 };
 
-// std rather than the kernel's Mutex: tasks an app created with pthread_create() aren't FreeRTOS tasks on the simulator.
-// Recursive, since app_resources_create_task() holds it while the platform creates a task.
-std::recursive_mutex registry_mutex;
+/** Lets std::lock_guard use the lock of the platform module */
+struct RegistryMutex {
+    void lock() { app_resources_lock(); }
+    void unlock() { app_resources_unlock(); }
+};
+
+RegistryMutex registry_mutex;
 std::unordered_map<AppInstanceId, Tracker*> registry;
 // Lets every hook return without locking while no app tracks its resources
 std::atomic<int> registry_size { 0 };

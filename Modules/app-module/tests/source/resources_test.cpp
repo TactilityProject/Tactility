@@ -39,6 +39,7 @@ bool is_open(int fd) {
 struct TaskParameters {
     AppInstanceId app_instance_id;
     bool ends_by_itself;
+    UBaseType_t priority = 1;
 };
 
 void task_main(void* context) {
@@ -55,7 +56,8 @@ void task_main(void* context) {
 
 bool create_task(void* context, void** out_handle) {
     TaskHandle_t handle = nullptr;
-    if (xTaskCreate(task_main, "resources_test", 4096, context, 1, &handle) != pdPASS) {
+    const auto* parameters = static_cast<const TaskParameters*>(context);
+    if (xTaskCreate(task_main, "resources_test", 4096, context, parameters->priority, &handle) != pdPASS) {
         return false;
     }
     *out_handle = handle;
@@ -121,6 +123,19 @@ TEST_CASE("app resources: a task that ends within the grace period is not delete
     app_scheduler_set_current_app_id(TRACKED_ID);
     deleted_tasks = 0;
     TaskParameters parameters { TRACKED_ID, true };
+    CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_task, nullptr));
+    app_scheduler_set_current_app_id(0);
+
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
+    app_resources_release(TRACKED_ID);
+    CHECK_EQ(deleted_tasks.load(), 0);
+}
+
+TEST_CASE("app resources: a task with a higher priority can start while it is created") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
+    app_scheduler_set_current_app_id(TRACKED_ID);
+    deleted_tasks = 0;
+    TaskParameters parameters { TRACKED_ID, true, uxTaskPriorityGet(nullptr) + 1 };
     CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_task, nullptr));
     app_scheduler_set_current_app_id(0);
 

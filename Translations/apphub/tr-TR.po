@@ -9,6 +9,9 @@ msgstr "Tümü"
 msgid "App Hub"
 msgstr "App Hub"
 
+msgid "Some repositories could not be updated"
+msgstr "Bazı depolar güncellenemedi"
+
 msgid "Cannot reach server"
 msgstr "Sunucuya ulaşılamıyor"
 

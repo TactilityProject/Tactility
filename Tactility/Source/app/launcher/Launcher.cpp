@@ -22,6 +22,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/safe_mode.h>
+#include <tactility/time.h>
 
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/i18n/AppNames.h>
@@ -105,6 +106,13 @@ void onPackagesChanged(void* userData) {
     task_event_group_signal(ctx->eventGroup, ctx->packagesChangedBit);
 }
 
+// Not in the context of the app: a queued start still runs after the app has closed
+std::atomic<bool> isStartQueued = false;
+/** When the last app started, or 0 when the launcher was shown again since then */
+std::atomic<size_t> appStartMillis = 0;
+// An app needs some time to show its window, and the launcher can still be tapped until then
+constexpr size_t APP_WINDOW_TIMEOUT_MS = 1000;
+
 struct StartAppJob {
     std::string appId;
 };
@@ -115,16 +123,25 @@ void startApp(void* context) {
     uint32_t instance_id = 0;
     AppStartContext start_context;
     if (app_start_context_from_id(job->appId.c_str(), &start_context) == ERROR_NONE) {
-        app_start_with_context(&start_context, &instance_id);
+        if (app_start_with_context(&start_context, &instance_id) == ERROR_NONE) {
+            appStartMillis = get_millis();
+        }
     }
     delete job;
+    isStartQueued = false;
 }
 
 void onAppClicked(lv_obj_t*, const LvglTileGridItem* item, void*) {
+    const size_t startMillis = appStartMillis;
+    if (isStartQueued || (startMillis != 0 && get_millis() - startMillis < APP_WINDOW_TIMEOUT_MS)) {
+        return;
+    }
+    isStartQueued = true;
     auto* job = new (::std::nothrow) StartAppJob { item->id };
     if (job == nullptr || file_ops_queue(startApp, job, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue starting %s", item->id);
         delete job;
+        isStartQueued = false;
     }
 }
 
@@ -217,6 +234,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_add_event_cb(parent, onGridDeleted, LV_EVENT_DELETE, ctx);
     system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
     ctx->widgetsExist = true;
+    appStartMillis = 0;
 }
 
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED

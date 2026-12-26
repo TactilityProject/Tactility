@@ -8,6 +8,9 @@
 
 extern "C" {
 
+#pragma GCC diagnostic push
+// Deprecated functions remain exported for existing apps
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(window_manager_create),
     DEFINE_MODULE_SYMBOL(window_manager_create_ext),
@@ -49,6 +52,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(system_bars_is_menu_swipe_zone_pressed),
     MODULE_SYMBOL_TERMINATOR,
 };
+#pragma GCC diagnostic pop
 
 Module lvgl_window_manager_module = {
     .name = "lvgl-window-manager",

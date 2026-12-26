@@ -27,6 +27,7 @@
 #include <lvgl_window_manager/system_bars.h>
 #include <lvgl_window_manager/window_manager.h>
 
+#include <atomic>
 #include <cstring>
 
 #include <tactility/drivers/keyboard.h>
@@ -294,9 +295,21 @@ void runFullscreen(Device* display, const char* scriptPath) {
     }
 }
 
-} // namespace
+/** The app instance that uses the state that runTerminal() and vterm share, or 0 */
+std::atomic<AppInstanceId> runningInstance = 0;
 
-int main(int argc, char* argv[]) {
+bool claimTerminal() {
+    AppInstanceId running = runningInstance;
+    // An instance that ended with abort() didn't release it
+    while (running == 0 || app_manager_get_state(running) == APP_INSTANCE_STATE_STOPPED) {
+        if (runningInstance.compare_exchange_strong(running, app_scheduler_current_app_id())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int runTerminalApp(int argc, char* argv[]) {
     Device* display_device = nullptr;
     if (device_get_first_active_by_type(&DISPLAY_TYPE, &display_device) != ERROR_NONE) {
         LOG_E(TAG, "No display device found");
@@ -324,6 +337,18 @@ int main(int argc, char* argv[]) {
     device_put(display_device);
 
     return 0;
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    if (!claimTerminal()) {
+        LOG_W(TAG, "Already running");
+        return 1;
+    }
+    const int result = runTerminalApp(argc, argv);
+    runningInstance = 0;
+    return result;
 }
 
 extern const ::AppManifest manifest = {

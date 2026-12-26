@@ -5,6 +5,7 @@
 // FreeRTOS tasks go through the hooks of freertos_task_hooks.h, pthreads through a plain strong definition,
 // like the ones in stdio_wrap_elf.cpp. A task the app creates runs as part of that app, within its image.
 #include <app_posix/malloc_wrap.h>
+#include <app_posix/resources_lock.h>
 #include <app_posix/task_wrap.h>
 
 #include <app/resources.h>
@@ -50,6 +51,9 @@ void start_free(Start* start) {
  * @return false when the task must end without running app code
  */
 bool enter_task(const TaskStart& start, bool freertos_task) {
+    if (!freertos_task) {
+        app_posix_set_plain_thread();
+    }
     const bool entered = freertos_task ? app_resources_enter_task(start.app_instance_id) : app_resources_enter_thread(start.app_instance_id);
     if (!entered) {
         return false;

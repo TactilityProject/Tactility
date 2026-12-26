@@ -14,8 +14,6 @@ struct AppHubCatalogEntry {
     std::string short_description;
     /** False when the list says that the app has no icon. Without a statement, an app is assumed to have one. */
     bool has_icon = true;
-    /** The index of the repository that the list came from */
-    int32_t repository = 0;
 };
 
 /** What the details file of an app has on top of its catalog entry */
@@ -33,23 +31,22 @@ struct AppHubCatalogDetails {
 };
 
 /**
- * The catalog isn't kept in memory. The pages of the downloaded list are converted into a catalog file with one line per app,
- * which is read one entry at a time.
+ * The catalog isn't kept in memory. Every repository has a catalog file: the pages of its downloaded list are converted into
+ * a file with one line per app, which is read one entry at a time.
  */
 
-/** @return true to add the entry to the catalog */
-using AppHubCatalogAccept = bool (*)(const AppHubCatalogEntry& entry, void* context);
+/** @return the name of the catalog file of a repository, which only depends on its base URL */
+std::string app_hub_catalog_get_catalog_file(const std::string& base_url);
 
 /**
- * Convert a page of the list of this device's platform and append its apps to a catalog file
+ * Convert a page of the list of this device's platform and append its apps to a catalog file.
+ * Entries that aren't valid are skipped. Names and descriptions are cut to the lengths of AppHubApp.
  * @param[in] json_path the list page
  * @param[in] catalog_path the catalog file to append to, which is created when it doesn't exist
  * @param[out] page_count the number of pages of the list
- * @param[in] repository the index of the repository that the list is from, which is stored with each entry
- * @param[in] accept decides per entry whether it is added, or NULL to add all
  * @return false when the JSON is invalid or the catalog file can't be written
  */
-bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count, int32_t repository = 0, AppHubCatalogAccept accept = nullptr, void* context = nullptr);
+bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count);
 
 /**
  * Read which translated lists a repository has, from a page of its untranslated list

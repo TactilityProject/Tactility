@@ -15,6 +15,10 @@ tactility_add_module(app-posix-module
     WHOLE_ARCHIVE
 )
 
+# app-module calls functions that this module implements, such as app_resources_lock().
+# Static libraries can depend on each other: CMake repeats them on the link line.
+target_link_libraries(app-module INTERFACE app-posix-module)
+
 # Baked in at compile time, mirroring ESP32's CONFIG_IDF_TARGET - names the installed-app binary
 # (e.g. "bin/linux-x86_64/app.so") this Tactility process's own OS and architecture can dlopen(), letting one
 # .app package bundle a variant per posix platform, same as one .app bundles a .elf per chip.

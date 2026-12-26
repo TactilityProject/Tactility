@@ -280,9 +280,16 @@ private:
     void restoreBindings();
 };
 
-/** A shell function call with its own positional parameters and `local` scope. */
+struct NodeRelease {
+    void operator()(node* n) const { sh_free_node(n); }
+};
+
+/**
+ * A shell function call with its own positional parameters and `local` scope.
+ * It shares the ownership of the body, because the function can be replaced or unset while it runs.
+ */
 struct CallFunction {
-    sh_func* function;
+    std::unique_ptr<node, NodeRelease> body;
     Fields argv;
     int exempt;
     char** savedPositional = nullptr;
@@ -290,7 +297,7 @@ struct CallFunction {
     int previousReturning = 0;
     sh_state* state = nullptr;   // set once the call has been entered
 
-    CallFunction(sh_func* function, Fields argv, int exempt) : function(function), argv(std::move(argv)), exempt(exempt) {}
+    CallFunction(node* body, Fields argv, int exempt) : body(sh_share_node(body)), argv(std::move(argv)), exempt(exempt) {}
     CallFunction(CallFunction&&) = default;
     ~CallFunction();
     Step step(Machine& m);
@@ -459,6 +466,12 @@ public:
     }
 
 private:
+    /**
+     * Ends the run: popping runs every frame's cleanup, which restores streams, temp files, scopes and loop depth.
+     * @param[in] flow the flags from before the run, because an `exit` in a substitution or pipeline can have set them
+     */
+    int abort(int status, const FlowFlags& flow);
+
     FrameStack frames;
     std::optional<Frame> pending;
 };

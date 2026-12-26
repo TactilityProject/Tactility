@@ -744,6 +744,17 @@ void reload(Context* ctx) {
     lvgl_unlock();
 }
 
+/** @return true when the last refresh succeeded for at least one of the enabled repositories */
+bool hasRefreshedRepository() {
+    bool refreshed = false;
+    app_hub_repository_for_each([](const AppHubRepository* repository, void* context) {
+        const bool succeeded = repository->enabled && repository->refresh_error == ERROR_NONE;
+        *static_cast<bool*>(context) = succeeded;
+        return !succeeded;
+    }, &refreshed);
+    return refreshed;
+}
+
 void onOperationEvent(Context* ctx, const AppHubEvent& event) {
     if (event.type == APP_HUB_EVENT_REFRESHING) {
         // The list doesn't change yet, only the toolbar shows that App Hub is busy
@@ -756,10 +767,12 @@ void onOperationEvent(Context* ctx, const AppHubEvent& event) {
     }
 
     const bool isRefresh = event.operation_id == ctx->refreshOperationId;
+    const char* refreshError = nullptr;
     if (isRefresh) {
         ctx->refreshOperationId = 0;
         if (event.result != ERROR_NONE) {
             LOG_E(TAG, "Catalog refresh failed: %s", error_to_string(event.result));
+            refreshError = hasRefreshedRepository() ? tr("Some repositories could not be updated") : tr("Cannot reach server");
         }
     }
 
@@ -767,8 +780,8 @@ void onOperationEvent(Context* ctx, const AppHubEvent& event) {
     lvgl_lock();
     if (ctx->contentWrapper == nullptr) {
         // Buried (e.g. AppHubDetailsApp or a dialog is open): createWidgets() rebuilds the list on resurface
-    } else if (isRefresh && event.result != ERROR_NONE) {
-        showRefreshFailedError(ctx, tr("Cannot reach server"));
+    } else if (refreshError != nullptr) {
+        showRefreshFailedError(ctx, refreshError);
     } else {
         if (isRefresh) {
             setError(ctx, nullptr);

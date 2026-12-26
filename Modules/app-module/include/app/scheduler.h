@@ -18,7 +18,7 @@ extern "C" {
  * instance's task stashes it in its own thread-local storage when it starts), or 0 if called
  * from a task that isn't a running app instance. An app's own main() typically calls this once,
  * near the top, to learn its own instance id - see e.g. app_event_subscribe()/
- * window_manager_create(), both of which need it.
+ * window_manager_open(), both of which need it.
  */
 AppInstanceId app_scheduler_current_app_id(void);
 

@@ -26,7 +26,7 @@ Alternatives considered:
 - The app uses its widgets between `window_manager_begin()` and `window_manager_end()`, where they always exist. The LVGL lock is held in between.
 - Window events have their own channel, `window_event_channel()`. They are not app events.
 - The display keeps its old contents until the first `window_manager_end()`, for at most 200 ms, so the empty window isn't visible.
-- `window_manager_create()` keeps working next to this, for apps that aren't converted. New apps use `window_manager_open()`.
+- `window_manager_create()`, `window_manager_create_ext()` and `window_manager_remove()` are deprecated. They keep working for existing apps until they are removed.
 
 LVGL callbacks, such as clicks and custom drawing, and the result functions of dialogs stay callbacks.
 

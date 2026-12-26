@@ -21,6 +21,7 @@
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
+#include <lvgl/theme.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/toolbar.h>
 
@@ -48,6 +49,7 @@ struct RepositoryItem {
     tt::std::string url;
     bool enabled;
     bool official;
+    error_t refreshError;
 };
 
 struct Context {
@@ -121,6 +123,8 @@ tt::std::string getName(const RepositoryItem& repository) {
 
 /** Requires the LVGL lock. Fills the card with a row per repository. */
 void populateList(Context* ctx) {
+    LvglThemeSettings theme;
+    lvgl_theme_get_settings(&theme);
     lv_obj_clean(ctx->list);
     for (size_t i = 0; i < ctx->repositories.size(); i++) {
         const auto& repository = ctx->repositories[i];
@@ -145,6 +149,17 @@ void populateList(Context* ctx) {
         lv_obj_set_style_text_font(url, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
         lv_label_set_long_mode(url, LV_LABEL_LONG_MODE_DOTS);
         lv_label_set_text(url, repository.url.c_str());
+
+        if (repository.enabled && repository.refreshError != ERROR_NONE) {
+            auto* error = lv_label_create(texts);
+            lv_obj_set_width(error, LV_PCT(100));
+            lv_obj_set_style_text_font(error, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
+            // The monochrome theme has no error colour
+            if (!lvgl_theme_is_mono()) {
+                lv_obj_set_style_text_color(error, theme.color_error, LV_STATE_DEFAULT);
+            }
+            lv_label_set_text(error, tr("The list of apps could not be updated."));
+        }
 
         if (!repository.official) {
             auto* remove = lv_button_create(row);
@@ -187,7 +202,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
 void loadRepositories(Context* ctx) {
     tt::std::vector<RepositoryItem> repositories;
     app_hub_repository_for_each([](const AppHubRepository* repository, void* context) {
-        static_cast<tt::std::vector<RepositoryItem>*>(context)->push_back({ repository->url, repository->enabled, repository->official });
+        static_cast<tt::std::vector<RepositoryItem>*>(context)->push_back({ repository->url, repository->enabled, repository->official, repository->refresh_error });
         return true;
     }, &repositories);
     // Without a window no row uses the repositories
@@ -313,10 +328,14 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
 
+    AppHubEventSubscription appHubEvents {};
+    check(app_hub_event_subscribe(&appHubEvents, &eventGroup) == ERROR_NONE);
+
     loadRepositories(&ctx);
 
     if (window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE) {
         // Without a window the app has no way to close, so it ends here
+        app_hub_event_unsubscribe(&appHubEvents);
         app_event_unsubscribe(&appEvents);
         task_event_group_destruct(&eventGroup);
         return -1;
@@ -336,6 +355,12 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
         if (flags & ctx.addressBit) {
             onAddressResult(&ctx);
             changed = true;
+        }
+
+        AppHubEvent appHubEvent {};
+        while (app_hub_event_poll(&appHubEvents, &appHubEvent) == ERROR_NONE) {
+            // The refresh determines which repositories have an error
+            changed = changed || appHubEvent.type == APP_HUB_EVENT_REFRESHED;
         }
 
         AppEvent event {};
@@ -361,6 +386,7 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
 
     // Removing the window waits for its widgets, so no widget can signal the destroyed event group
     window_manager_close(ctx.window);
+    check(app_hub_event_unsubscribe(&appHubEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);
     return 0;

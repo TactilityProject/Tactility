@@ -108,6 +108,8 @@ typedef void (*WindowCreateWidgetsFn)(lv_obj_t* root, void* user_data);
 typedef void (*WindowDestroyWidgetsFn)(void* user_data);
 
 /**
+ * @deprecated Use window_manager_open() and build the widgets on the app's own task.
+ *
  * Creates a new window on top of the stack (last created = topmost). Deletes the previously
  * topmost window's widgets (if any) and builds this window's widgets immediately via
  * @a create_widgets - only the topmost window ever has live widgets.
@@ -117,23 +119,20 @@ typedef void (*WindowDestroyWidgetsFn)(void* user_data);
  * can run on. Typically the calling app's own Context*.
  * @return the new window's id, or 0 if window_manager_start() hasn't been called
  */
+[[deprecated("Use window_manager_open()")]]
 WindowId window_manager_create(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, void* user_data);
 
 /**
+ * @deprecated Use window_manager_open() and build the widgets on the app's own task.
+ *
  * Same as window_manager_create(), but also registers @a destroy_widgets - see its docs.
  * @param[in] destroy_widgets may be NULL to opt out (equivalent to window_manager_create())
  */
+[[deprecated("Use window_manager_open()")]]
 WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, WindowDestroyWidgetsFn destroy_widgets, void* user_data);
 
-/**
- * Removes a window, wherever it is in the stack - not necessarily the topmost one. If it was
- * topmost, its widgets are deleted and whichever window is now on top (if any) has its
- * create_widgets called again to rebuild its widgets. Removal waits until any result callback
- * for a dialog belonging to the app has returned, so the app may release callback context after
- * this function returns.
- * @warning Do not call synchronously from that app's dialog result callback, or while holding a
- * lock needed by one; removal waits for the callback to finish.
- */
+/** @deprecated Use window_manager_close(), which does the same. */
+[[deprecated("Use window_manager_close()")]]
 void window_manager_remove(WindowId id);
 
 enum WindowEventType {
@@ -195,7 +194,10 @@ bool window_manager_begin(WindowId id, struct WindowContent* out_content);
 void window_manager_end(WindowId id);
 
 /**
- * Closes a window of window_manager_open() and frees its event queue. Waits like window_manager_remove() does.
+ * Closes a window, wherever it is in the stack, and frees its event queue. If it was the topmost one, its widgets are
+ * deleted and the window below it is shown. Waits until a running result function of a dialog of the app has returned,
+ * so the app can free the state that the function uses.
+ * @warning Don't call it from a result function of a dialog of the app, or while holding a lock that one needs.
  * @warning Don't call it between window_manager_begin() and window_manager_end().
  */
 void window_manager_close(WindowId id);

@@ -19,6 +19,8 @@
 
 #include <atomic>
 
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 extern Module lvgl_module;
 
 namespace {

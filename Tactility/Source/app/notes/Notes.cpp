@@ -7,6 +7,7 @@
 #include <Tactility/file/File.h>
 
 #include <app/event.h>
+#include <app/manager.h>
 #include <app/manifest.h>
 #include <app/scheduler.h>
 #include <app/start.h>
@@ -38,6 +39,9 @@ extern const ::AppManifest manifest;
 
 namespace {
 
+/** What replaces the text or ends the app, and first asks what to do with unsaved text */
+enum class Action { None, New, Open, Close };
+
 struct Context {
     uint32_t appInstanceId;
     TaskEventGroup* eventGroup = nullptr;
@@ -52,7 +56,19 @@ struct Context {
     tt::std::string text;
     /** Whether the window has to show the text and the title again */
     bool textChanged = false;
-    tt::std::string saveBuffer;
+    /** Whether the text has changes that aren't saved */
+    bool isModified = false;
+
+    // Only used by the app task
+    bool shouldClose = false;
+    /** What to do after the unsaved text was saved or discarded */
+    Action nextAction = Action::None;
+
+    /** Signalled when the dialog about unsaved text closed */
+    uint32_t unsavedBit = 0;
+    int32_t unsavedResult = WINDOW_DIALOG_DISMISSED;
+    /** Set from showing the dialog about unsaved text until its result was used. Only used by the app task. */
+    bool unsavedPending = false;
 
     /** Signalled when the menu dialog closed, as its result arrives on the dialog's task */
     uint32_t menuBit = 0;
@@ -67,7 +83,7 @@ struct Context {
     /** Whether the file dialog picks where to save, instead of what to open */
     bool fileSaving = false;
     tt::std::string pickedPath;
-    /** Set from showing the file dialog until its result was used, so that the mode and the save buffer stay. Only used by the app task. */
+    /** Set from showing the file dialog until its result was used, so that the mode stays. Only used by the app task. */
     bool filePending = false;
 };
 
@@ -83,6 +99,7 @@ void setText(Context* ctx, const char* text, const char* path) {
     ctx->filePath = path;
     ctx->text = text;
     ctx->textChanged = true;
+    ctx->isModified = false;
 }
 
 /** Requires the LVGL lock */
@@ -101,49 +118,43 @@ bool openFile(Context* ctx, const ::std::string& path) {
     return data != nullptr;
 }
 
-bool saveFile(Context* ctx, const ::std::string& path) {
-    bool result = false;
-    if (file::writeString(path, ctx->saveBuffer.c_str())) {
-        LOG_I(TAG, "Saved to %s", path.c_str());
-        lvgl_lock();
-        ctx->filePath = path.c_str();
-        lvgl_unlock();
-        result = true;
-    }
-    return result;
-}
-
 void showSaveError(Context* ctx) {
     dialog::alert(ctx->appInstanceId, tr("Error"), tr("The note couldn't be saved."));
 }
 
 enum MenuAction { MENU_NEW, MENU_SAVE, MENU_SAVE_AS, MENU_OPEN };
 
-void newFile(Context* ctx) {
-    lvgl_lock();
-    setText(ctx, "", "");
-    ctx->saveBuffer = "";
-    lvgl_unlock();
-}
-
-void save(Context* ctx) {
+/** Shows an alert when it fails */
+bool save(Context* ctx, const char* path) {
     lvgl_lock();
     struct Job {
         const ::std::string path;
         const ::std::string content;
         bool saved;
-    } job { ctx->filePath.c_str(), getText(ctx), false };
+    } job { path, getText(ctx), false };
+    // Cleared before saving, because the text can change while it's saved
+    const bool wasModified = ctx->isModified;
+    ctx->isModified = false;
     lvgl_unlock();
     const error_t error = file_ops_run([](void* context) {
         auto* job = static_cast<Job*>(context);
         job->saved = file::writeString(job->path, job->content);
     }, &job);
-    if (error == ERROR_NONE && job.saved) {
+    const bool saved = error == ERROR_NONE && job.saved;
+    lvgl_lock();
+    if (saved) {
+        ctx->filePath = job.path.c_str();
+    } else {
+        ctx->isModified = ctx->isModified || wasModified;
+    }
+    lvgl_unlock();
+    if (saved) {
         LOG_I(TAG, "Saved to %s", job.path.c_str());
     } else {
         LOG_E(TAG, "Failed to save to %s", job.path.c_str());
         showSaveError(ctx);
     }
+    return saved;
 }
 
 /** Runs on the dialog's task */
@@ -153,7 +164,10 @@ void onFileDialogClosed(const char* const* paths, uint32_t pathCount, void* user
     task_event_group_signal(ctx->eventGroup, ctx->fileBit);
 }
 
-void selectFile(Context* ctx, bool saving) {
+bool selectFile(Context* ctx, bool saving) {
+    if (ctx->filePending) {
+        return false;
+    }
     const WindowFileDialogOptions options = {
         .flags = saving ? WINDOW_FILE_DIALOG_NEW_FILE : 0U,
         .path = nullptr,
@@ -167,21 +181,80 @@ void selectFile(Context* ctx, bool saving) {
         ctx->filePending = false;
         LOG_E(TAG, "Failed to show the file dialog");
     }
+    return ctx->filePending;
 }
 
-void saveAs(Context* ctx) {
-    if (ctx->filePending) {
+void performAction(Context* ctx, Action action) {
+    switch (action) {
+        case Action::New:
+            lvgl_lock();
+            setText(ctx, "", "");
+            lvgl_unlock();
+            break;
+        case Action::Open:
+            selectFile(ctx, false);
+            break;
+        case Action::Close:
+            ctx->shouldClose = true;
+            break;
+        case Action::None:
+            break;
+    }
+}
+
+/** Runs on the dialog's task */
+void onUnsavedClosed(int32_t button, void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    ctx->unsavedResult = button;
+    task_event_group_signal(ctx->eventGroup, ctx->unsavedBit);
+}
+
+/** Performs an action that loses the text. With unsaved text, it asks the user first. */
+void requestAction(Context* ctx, Action action) {
+    if (action == Action::None) {
         return;
     }
     lvgl_lock();
-    ctx->saveBuffer = getText(ctx);
+    // An empty note without a file has nothing to save
+    const bool isUnsaved = ctx->isModified && (!ctx->filePath.empty() || getText(ctx)[0] != '\0');
     lvgl_unlock();
-    selectFile(ctx, true);
+    if (!isUnsaved) {
+        performAction(ctx, action);
+        return;
+    }
+    // Another dialog decides about the text already
+    if (ctx->unsavedPending || ctx->filePending) {
+        return;
+    }
+    if (dialog::alert(ctx->appInstanceId, tr("Unsaved changes"), tr("Do you want to save this note?"), { tr("Save"), tr("Discard"), tr("Cancel") }, onUnsavedClosed, ctx) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to ask about unsaved changes");
+        return;
+    }
+    ctx->unsavedPending = true;
+    ctx->nextAction = action;
 }
 
-void open(Context* ctx) {
-    if (!ctx->filePending) {
-        selectFile(ctx, false);
+/** Runs on the app task */
+void onUnsavedResult(Context* ctx) {
+    constexpr int32_t BUTTON_SAVE = 0;
+    constexpr int32_t BUTTON_DISCARD = 1;
+    ctx->unsavedPending = false;
+    const Action action = ctx->nextAction;
+    ctx->nextAction = Action::None;
+    if (ctx->unsavedResult == BUTTON_DISCARD) {
+        performAction(ctx, action);
+    } else if (ctx->unsavedResult == BUTTON_SAVE) {
+        lvgl_lock();
+        const ::std::string path = ctx->filePath.c_str();
+        lvgl_unlock();
+        if (!path.empty()) {
+            if (save(ctx, path.c_str())) {
+                // The text can have changed while it was saved
+                requestAction(ctx, action);
+            }
+        } else if (selectFile(ctx, true)) {
+            ctx->nextAction = action;
+        }
     }
 }
 
@@ -189,6 +262,8 @@ void open(Context* ctx) {
 void onFileResult(Context* ctx) {
     const ::std::string path = ctx->pickedPath.c_str();
     ctx->filePending = false;
+    const Action action = ctx->nextAction;
+    ctx->nextAction = Action::None;
     if (path.empty()) {
         return;
     }
@@ -197,9 +272,9 @@ void onFileResult(Context* ctx) {
         if (!openFile(ctx, path)) {
             dialog::alert(ctx->appInstanceId, tr("Error"), tr("The note couldn't be opened."));
         }
-    } else if (!saveFile(ctx, path)) {
-        LOG_E(TAG, "Failed to save to %s", path.c_str());
-        showSaveError(ctx);
+    } else if (save(ctx, path.c_str())) {
+        // The text can have changed while it was saved
+        requestAction(ctx, action);
     }
 }
 
@@ -218,16 +293,20 @@ void onMenuResult(Context* ctx) {
     ctx->menuPending = false;
     switch (action) {
         case MENU_NEW:
-            newFile(ctx);
+            requestAction(ctx, Action::New);
             break;
-        case MENU_SAVE:
-            save(ctx);
+        case MENU_SAVE: {
+            lvgl_lock();
+            const ::std::string path = ctx->filePath.c_str();
+            lvgl_unlock();
+            save(ctx, path.c_str());
             break;
+        }
         case MENU_SAVE_AS:
-            saveAs(ctx);
+            selectFile(ctx, true);
             break;
         case MENU_OPEN:
-            open(ctx);
+            requestAction(ctx, Action::Open);
             break;
         default:
             break;
@@ -265,7 +344,10 @@ void onOverflowPressed(lv_event_t* e) {
 void updateWidgets(Context* ctx) {
     updateTitle(ctx);
     if (ctx->textChanged) {
+        // Setting the text sends the same event as typing
+        const bool isModified = ctx->isModified;
         lv_textarea_set_text(ctx->uiNoteText, ctx->text.c_str());
+        ctx->isModified = isModified;
         ctx->text = {};
         ctx->textChanged = false;
     }
@@ -274,9 +356,16 @@ void updateWidgets(Context* ctx) {
 /** Keeps the text for when the window is shown again */
 void onWindowDeleted(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    ctx->text = lv_textarea_get_text(ctx->uiNoteText);
+    // Otherwise the widget doesn't have the newest text yet
+    if (!ctx->textChanged) {
+        ctx->text = lv_textarea_get_text(ctx->uiNoteText);
+    }
     ctx->uiToolbar = nullptr;
     ctx->uiNoteText = nullptr;
+}
+
+void onTextChanged(lv_event_t* event) {
+    static_cast<Context*>(lv_event_get_user_data(event))->isModified = true;
 }
 
 void createWidgets(lv_obj_t* parent, Context* ctx) {
@@ -297,6 +386,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_grow(ctx->uiNoteText, 1);
     lv_textarea_set_password_mode(ctx->uiNoteText, false);
     lv_textarea_set_placeholder_text(ctx->uiNoteText, tr("Notes..."));
+    lv_obj_add_event_cb(ctx->uiNoteText, onTextChanged, LV_EVENT_VALUE_CHANGED, ctx);
 
     updateWidgets(ctx);
 }
@@ -316,14 +406,15 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.menuBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.fileBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.unsavedBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
     WindowId window = 0;
     // Without a window the app has no way to close, so it ends
-    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
-    while (!shouldClose) {
+    ctx.shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    while (!ctx.shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
@@ -333,17 +424,24 @@ int32_t appMain(int argc, char* argv[]) {
         if (flags & ctx.fileBit) {
             onFileResult(&ctx);
         }
+        if (flags & ctx.unsavedBit) {
+            onUnsavedResult(&ctx);
+        }
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
-                shouldClose = true;
-                break;
+                // The system stops the app: it doesn't wait for an answer
+                if (app_manager_get_state(appInstanceId) == APP_INSTANCE_STATE_STOPPING) {
+                    ctx.shouldClose = true;
+                } else {
+                    requestAction(&ctx, Action::Close);
+                }
             }
         }
 
         WindowContent content {};
-        if (!shouldClose && window_manager_begin(window, &content)) {
+        if (!ctx.shouldClose && window_manager_begin(window, &content)) {
             if (content.is_new) {
                 createWidgets(content.root, &ctx);
             } else {
@@ -357,6 +455,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.menuBit);
     task_event_group_release_bit(&event_group, ctx.fileBit);
+    task_event_group_release_bit(&event_group, ctx.unsavedBit);
     task_event_group_destruct(&event_group);
 
     return 0;

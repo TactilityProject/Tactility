@@ -23,3 +23,12 @@ msgstr "Guardar como"
 
 msgid "Open"
 msgstr "Abrir"
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+msgid "Do you want to save this note?"
+msgstr "¿Quieres guardar esta nota?"
+
+msgid "Discard"
+msgstr "Descartar"

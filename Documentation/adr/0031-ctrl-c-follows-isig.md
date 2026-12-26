@@ -29,5 +29,6 @@ Apps that read Ctrl+C as a key clear `ISIG`, like they do on Linux (e.g. with `c
 
 - Ported terminal programs work unchanged: BusyBox vi keeps `ISIG` and handles `SIGINT`, Neatvi and Doom clear it.
 - An app without a `SIGINT` handler that keeps `ISIG` ends with status 130 on Ctrl+C.
-- Without process groups only the app that the shell runs gets `SIGINT`. Apps that it started in turn don't.
+- Ctrl+C also ends the script that runs the app, with status 130, unless the app read keys after it. An interactive shell returns to its prompt.
+- Without process groups only the app that the shell runs gets `SIGINT`. Apps that it started in turn don't, unless it's a shell script: `sh` passes the signal on.
 - Other key signals (`SIGQUIT` for Ctrl+\, `SIGTSTP` for Ctrl+Z) aren't generated.
