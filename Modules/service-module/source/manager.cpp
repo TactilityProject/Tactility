@@ -25,8 +25,19 @@ struct ManifestLedger {
     ~ManifestLedger() { mutex_destruct(&mutex); }
 };
 
+struct InstanceEntry {
+    /** NULL while its data is created or destroyed */
+    ServiceInstance* instance;
+    ServiceState state;
+};
+
+/**
+ * Has an entry for every service that isn't stopped. The task that adds an entry, or changes its state from started to stopping,
+ * is the only one that uses the instance to change the service, until that start or stop is finished.
+ * When both mutexes are needed, the one of the manifests is locked first.
+ */
 struct InstanceLedger {
-    tt::std::unordered_map<tt::std::string, ServiceInstance*> instances;
+    tt::std::unordered_map<tt::std::string, InstanceEntry> entries;
     Mutex mutex {};
 
     InstanceLedger() { mutex_construct(&mutex); }
@@ -47,6 +58,31 @@ static InstanceLedger& get_instance_ledger() {
 
 #define manifest_ledger get_manifest_ledger()
 #define instance_ledger get_instance_ledger()
+
+/** Changes the entry of a service that the calling task starts or stops. */
+static void set_entry(const char* id, ServiceInstance* instance, ServiceState state) {
+    mutex_lock(&instance_ledger.mutex);
+    instance_ledger.entries[id] = InstanceEntry { .instance = instance, .state = state };
+    if (instance != nullptr) {
+        service_instance_set_state(instance, state);
+    }
+    mutex_unlock(&instance_ledger.mutex);
+}
+
+static void remove_entry(const char* id) {
+    mutex_lock(&instance_ledger.mutex);
+    instance_ledger.entries.erase(id);
+    mutex_unlock(&instance_ledger.mutex);
+}
+
+/** The entry is removed last, so the service can't be started again and its manifest can't be removed before the data is destroyed. */
+static void destroy_instance(const char* id, ServiceInstance* instance) {
+    set_entry(id, nullptr, SERVICE_STATE_STOPPING);
+    service_instance_set_state(instance, SERVICE_STATE_STOPPED);
+    service_instance_destruct(instance);
+    tt::deleteObject(instance);
+    remove_entry(id);
+}
 
 extern "C" {
 
@@ -70,11 +106,14 @@ error_t service_manager_add(const ServiceManifest* manifest, bool auto_start) {
 }
 
 error_t service_manager_remove(const char* id) {
-    if (service_manager_get_state(id) != SERVICE_STATE_STOPPED) {
+    mutex_lock(&manifest_ledger.mutex);
+    mutex_lock(&instance_ledger.mutex);
+    const bool stopped = !instance_ledger.entries.contains(id);
+    mutex_unlock(&instance_ledger.mutex);
+    if (!stopped) {
+        mutex_unlock(&manifest_ledger.mutex);
         return ERROR_INVALID_STATE;
     }
-
-    mutex_lock(&manifest_ledger.mutex);
     const auto iterator = manifest_ledger.manifests.find(id);
     if (iterator == manifest_ledger.manifests.end()) {
         mutex_unlock(&manifest_ledger.mutex);
@@ -95,82 +134,69 @@ error_t service_manager_start(const char* id) {
         return ERROR_NOT_FOUND;
     }
     const ServiceManifest* manifest = manifest_iterator->second;
-    mutex_unlock(&manifest_ledger.mutex);
-
+    // The manifest can't be removed while the service has an entry
     mutex_lock(&instance_ledger.mutex);
-    if (instance_ledger.instances.contains(id)) {
-        mutex_unlock(&instance_ledger.mutex);
+    const bool added = instance_ledger.entries.try_emplace(id, InstanceEntry { .instance = nullptr, .state = SERVICE_STATE_STARTING }).second;
+    mutex_unlock(&instance_ledger.mutex);
+    mutex_unlock(&manifest_ledger.mutex);
+    if (!added) {
         return ERROR_INVALID_STATE;
     }
 
     auto* instance = tt::newObject<ServiceInstance>(ServiceInstance { .manifest = nullptr, .data = nullptr, .internal = nullptr });
     if (instance == nullptr) {
-        mutex_unlock(&instance_ledger.mutex);
+        remove_entry(id);
         return ERROR_OUT_OF_MEMORY;
     }
 
     error_t error = service_instance_construct(instance, manifest);
     if (error != ERROR_NONE) {
-        mutex_unlock(&instance_ledger.mutex);
         tt::deleteObject(instance);
+        remove_entry(id);
         return error;
     }
 
-    // Register before on_start() so a service can find itself while starting.
-    instance_ledger.instances[id] = instance;
-    mutex_unlock(&instance_ledger.mutex);
-
-    service_instance_set_state(instance, SERVICE_STATE_STARTING);
+    // Set before on_start() so a service can find itself while starting.
+    set_entry(id, instance, SERVICE_STATE_STARTING);
 
     LOG_I(TAG, "start %s", id);
     error = (manifest->on_start != nullptr) ? manifest->on_start(instance, instance->data) : ERROR_NONE;
 
     if (error == ERROR_NONE) {
-        service_instance_set_state(instance, SERVICE_STATE_STARTED);
+        set_entry(id, instance, SERVICE_STATE_STARTED);
         ServiceStartedEvent start_event = { .id = id };
         system_event_emit(KERNEL_EVENT_SERVICE_STARTED, &start_event, sizeof(start_event));
         return ERROR_NONE;
     }
 
     LOG_E(TAG, "Failed to start %s: %s", id, error_to_string(error));
-    service_instance_set_state(instance, SERVICE_STATE_STOPPED);
-
-    mutex_lock(&instance_ledger.mutex);
-    instance_ledger.instances.erase(id);
-    mutex_unlock(&instance_ledger.mutex);
-
-    service_instance_destruct(instance);
-    tt::deleteObject(instance);
-
+    destroy_instance(id, instance);
     return ERROR_RESOURCE;
 }
 
 error_t service_manager_stop(const char* id) {
     mutex_lock(&instance_ledger.mutex);
-    const auto iterator = instance_ledger.instances.find(id);
-    if (iterator == instance_ledger.instances.end()) {
+    const auto iterator = instance_ledger.entries.find(id);
+    if (iterator == instance_ledger.entries.end()) {
         mutex_unlock(&instance_ledger.mutex);
         return ERROR_NOT_FOUND;
     }
-    ServiceInstance* instance = iterator->second;
+    if (iterator->second.state != SERVICE_STATE_STARTED) {
+        mutex_unlock(&instance_ledger.mutex);
+        return ERROR_INVALID_STATE;
+    }
+    ServiceInstance* instance = iterator->second.instance;
+    iterator->second.state = SERVICE_STATE_STOPPING;
+    service_instance_set_state(instance, SERVICE_STATE_STOPPING);
     mutex_unlock(&instance_ledger.mutex);
 
     LOG_I(TAG, "stop %s", id);
-
-    service_instance_set_state(instance, SERVICE_STATE_STOPPING);
 
     if (instance->manifest->on_stop != nullptr) {
         instance->manifest->on_stop(instance, instance->data);
     }
 
-    service_instance_set_state(instance, SERVICE_STATE_STOPPED);
-
-    mutex_lock(&instance_ledger.mutex);
-    instance_ledger.instances.erase(id);
-    mutex_unlock(&instance_ledger.mutex);
-
-    service_instance_destruct(instance);
-    tt::deleteObject(instance);
+    destroy_instance(id, instance);
 
     ServiceStoppedEvent stop_event = { .id = id };
     system_event_emit(KERNEL_EVENT_SERVICE_STOPPED, &stop_event, sizeof(stop_event));
@@ -180,15 +206,10 @@ error_t service_manager_stop(const char* id) {
 
 ServiceState service_manager_get_state(const char* id) {
     mutex_lock(&instance_ledger.mutex);
-    const auto iterator = instance_ledger.instances.find(id);
-    if (iterator == instance_ledger.instances.end()) {
-        mutex_unlock(&instance_ledger.mutex);
-        return SERVICE_STATE_STOPPED;
-    }
-    ServiceInstance* instance = iterator->second;
+    const auto iterator = instance_ledger.entries.find(id);
+    const ServiceState state = (iterator != instance_ledger.entries.end()) ? iterator->second.state : SERVICE_STATE_STOPPED;
     mutex_unlock(&instance_ledger.mutex);
-
-    return service_instance_get_state(instance);
+    return state;
 }
 
 const ServiceManifest* service_manager_find_manifest(const char* id) {
@@ -201,8 +222,8 @@ const ServiceManifest* service_manager_find_manifest(const char* id) {
 
 ServiceInstance* service_manager_find_instance(const char* id) {
     mutex_lock(&instance_ledger.mutex);
-    const auto iterator = instance_ledger.instances.find(id);
-    auto* instance = (iterator != instance_ledger.instances.end()) ? iterator->second : nullptr;
+    const auto iterator = instance_ledger.entries.find(id);
+    auto* instance = (iterator != instance_ledger.entries.end()) ? iterator->second.instance : nullptr;
     mutex_unlock(&instance_ledger.mutex);
     return instance;
 }
