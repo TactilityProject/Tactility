@@ -4,6 +4,7 @@
 #include <tactility/drivers/buzzer.h>
 #include <tactility/module.h>
 
+#include <drivers/sticky_display.h>
 #include <drivers/sticky_power.h>
 
 #include <esp_sleep.h>
@@ -12,6 +13,7 @@
 
 extern "C" {
 
+extern Driver sticky_display_driver;
 extern Driver sticky_power_driver;
 extern Driver sticky_power_controller_driver;
 
@@ -58,6 +60,7 @@ static error_t start() {
 }
 
 static Driver* const sticky_drivers[] = {
+    &sticky_display_driver,
     &sticky_power_driver,
     &sticky_power_controller_driver,
     nullptr

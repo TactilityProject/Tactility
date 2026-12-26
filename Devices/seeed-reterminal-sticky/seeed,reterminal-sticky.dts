@@ -18,7 +18,7 @@
 #include <bindings/pwm_buzzer.h>
 #include <bindings/rotary_button.h>
 #include <bindings/sht4x.h>
-#include <bindings/ssd1677.h>
+#include <bindings/sticky_display.h>
 #include <bindings/sticky_power.h>
 
 // Reference: https://github.com/Seeed-Projects/OSHW-reTerminal-Sticky
@@ -183,18 +183,15 @@
 		// The display streams full 800x480 frames; keep the bus limit above the driver's 4 KB chunks.
 		max-transfer-size = <8192>;
 
+		// Board-level e-paper driver (SSD1677/SSD2677 auto-detected, OTP waveforms).
 		display {
-			compatible = "solomon-systech,ssd1677";
+			compatible = "seeed,reterminal-sticky-display";
 			pin-dc = <&gpio0 16 GPIO_FLAG_NONE>;
 			pin-reset = <&gpio0 17 GPIO_FLAG_NONE>;
 			pin-busy = <&gpio0 18 GPIO_FLAG_NONE>;
 			pin-cs = <&gpio0 15 GPIO_FLAG_NONE>;
-			clock-speed-hz = <10000000>;
+			clock-speed-hz = <20000000>;
 			rotation = <1>;
-			// Probe both controllers
-			model = "auto";
-			// The panel's data-out shares the MOSI line.
-			three-wire;
 		};
 
 		sdcard@0 {
