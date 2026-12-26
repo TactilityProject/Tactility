@@ -208,6 +208,20 @@ bool ble_central_bonds_save(const ble_addr_t* peer_addr);
 bool ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]);
 
 /**
+ * Removes the bonds with a peer from the bond store and the central bonds, whatever the type of its address.
+ * Writes NVS, see ble_central_bonds_save().
+ * @param[in] radio_off the bonds are loaded from NVS first, which needs radio_mutex to keep the radio off
+ * @return false when a bond could not be removed
+ */
+bool ble_bonds_remove(const uint8_t addr[BT_ADDR_LEN], bool radio_off);
+
+/**
+ * Finds the bond with a peer by its address value, as callers don't know the type of the address.
+ * @param[out] out_addr the address with its type
+ */
+bool ble_bonds_find(const uint8_t addr[BT_ADDR_LEN], ble_addr_t* out_addr);
+
+/**
  * Writes the central bonds to the bond store, on the file operations task.
  * Called after the store loaded a bond set.
  */

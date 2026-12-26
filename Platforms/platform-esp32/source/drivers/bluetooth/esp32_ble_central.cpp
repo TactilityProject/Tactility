@@ -35,6 +35,7 @@
 
 constexpr auto* TAG = "esp32_ble_central";
 
+constexpr uint16_t UUID_HID_SERVICE = 0x1812;
 constexpr auto WORKER_STACK_SIZE = 4096;
 constexpr size_t MAX_PEERS = CONFIG_BT_NIMBLE_MAX_CONNECTIONS;
 constexpr int32_t CONNECT_TIMEOUT_MS = 5000;
@@ -78,6 +79,8 @@ struct CentralPeer {
     std::atomic<bool> initiating {false};
     // The link is gone but the device can't be torn down yet. Guarded by CentralState::mutex.
     bool retiring = false;
+    // Set before the bond is removed, so the link that is ending isn't used to pair again
+    std::atomic<bool> bondLost {false};
     // No driver supports the peer, which stays connected until graceUntil. Owned by the worker.
     bool unbound = false;
     TickType_t graceUntil = 0;
@@ -689,6 +692,22 @@ static error_t createDevice(CentralPeer* peer) {
     return ERROR_NONE;
 }
 
+/** Disconnects a peer that isn't connected automatically for a while */
+static void disconnectWithBackoff(CentralPeer* peer) {
+    mutex_lock(&s_state->mutex);
+    startBackoff(peer->addr);
+    mutex_unlock(&s_state->mutex);
+    terminate(peer);
+}
+
+static bool hasHidService(const CentralPeer* peer) {
+    BleUuid uuid;
+    ble_uuid_from_16(UUID_HID_SERVICE, &uuid);
+    return std::any_of(peer->client.services.begin(), peer->client.services.end(), [&uuid](const BleGattService& service) {
+        return ble_uuid_equals(&service.uuid, &uuid);
+    });
+}
+
 /** Binds the peer to a driver. A peer without one stays connected for a grace period. */
 static void addDevice(CentralPeer* peer) {
     if (!hasDriver(peer)) {
@@ -700,6 +719,13 @@ static void addDevice(CentralPeer* peer) {
         return;
     }
     peer->unbound = false;
+
+    // HID over GATT requires encryption, also when the peer doesn't ask for it
+    if (hasHidService(peer) && !peer->client.encrypted.load() && !gatt_client_secure(&peer->client)) {
+        LOG_W(TAG, "%s has HID without encryption, disconnecting", peer->deviceName);
+        disconnectWithBackoff(peer);
+        return;
+    }
 
     peer->config.name = peer->name;
     memcpy(peer->config.addr, peer->addr, BT_ADDR_LEN);
@@ -719,10 +745,7 @@ static void addDevice(CentralPeer* peer) {
     }
     if (error != ERROR_NONE) {
         LOG_W(TAG, "%s not added: %s, disconnecting", peer->deviceName, error_to_string(error));
-        mutex_lock(&s_state->mutex);
-        startBackoff(peer->addr);
-        mutex_unlock(&s_state->mutex);
-        terminate(peer);
+        disconnectWithBackoff(peer);
         return;
     }
     // The disconnect clears connected with the mutex held, and its release runs after this task
@@ -746,6 +769,14 @@ static void setupPeerTask(void* context) {
     releaseRetiringPeers();
     auto* peer = static_cast<CentralPeer*>(context);
     if (!isListedAndConnected(peer)) {
+        return;
+    }
+    // Only the bonded peer has the keys, so this proves that it isn't another one with its address
+    ble_addr_t identity;
+    const bool bonded = getIdentity(peer, &identity) && isBonded(identity);
+    if (peer->bondLost.load() || (bonded && !gatt_client_secure(&peer->client))) {
+        LOG_W(TAG, "%s is bonded but not encrypted, disconnecting", peer->deviceName);
+        disconnectWithBackoff(peer);
         return;
     }
     gatt_client_exchange_mtu(&peer->client, DISCOVERY_TIMEOUT);
@@ -928,10 +959,7 @@ static TickType_t endGracePeriods() {
         }
         peer->unbound = false;
         LOG_I(TAG, "%s got no driver, disconnecting", peer->deviceName);
-        mutex_lock(&s_state->mutex);
-        startBackoff(peer->addr);
-        mutex_unlock(&s_state->mutex);
-        terminate(peer);
+        disconnectWithBackoff(peer);
     }
     return next;
 }
@@ -1032,6 +1060,24 @@ static void onNotification(CentralPeer* peer, const ble_gap_event* event) {
 
 static int centralGapCb(ble_gap_event* event, void* arg);
 
+/**
+ * The peripheral doesn't have the keys of the bond anymore, e.g. after pairing with another host, or it isn't
+ * the bonded one. Forgets it, so that it only pairs again when the user connects it.
+ */
+static void dropLostBond(CentralPeer* peer, uint16_t conn_handle) {
+    ble_gap_conn_desc desc;
+    ble_addr_t bonded;
+    if (ble_gap_conn_find(conn_handle, &desc) == 0 && ble_bonds_find(desc.peer_id_addr.val, &bonded)) {
+        LOG_W(TAG, "%s lost its bond", peer->deviceName);
+        peer->bondLost.store(true);
+        ble_bonds_remove(desc.peer_id_addr.val, false);
+        // It may have changed its database while it had no bond
+        forgetDatabase(desc.peer_id_addr.val);
+        firePairResult(peer->addr, BT_PAIR_RESULT_BOND_LOST);
+    }
+    terminate(peer);
+}
+
 /** Connects to the first peer of the filter accept list that advertises */
 static int connectToAcceptList(CentralPeer* peer, bool fast) {
     ble_gap_conn_params params = {};
@@ -1111,6 +1157,10 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             } else {
                 LOG_W(TAG, "%s encryption failed status=%d", peer->deviceName, event->enc_change.status);
                 firePairResult(peer->addr, BT_PAIR_RESULT_FAILED);
+                if (event->enc_change.status == BLE_HS_HCI_ERR(BLE_ERR_PINKEY_MISSING)) {
+                    dropLostBond(peer, event->enc_change.conn_handle);
+                }
+                peer->client.securityFailed.store(true);
             }
             break;
 
@@ -1122,17 +1172,9 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
             onNotification(peer, event);
             break;
 
-        case BLE_GAP_EVENT_REPEAT_PAIRING: {
-            // The peripheral lost the bond, e.g. after pairing with another host
-            ble_gap_conn_desc desc;
-            if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
-                ble_store_util_delete_peer(&desc.peer_id_addr);
-                ble_central_bonds_remove(desc.peer_id_addr.val);
-                // It may have changed its database while it had no bond
-                forgetDatabase(desc.peer_id_addr.val);
-            }
-            return BLE_GAP_REPEAT_PAIRING_RETRY;
-        }
+        case BLE_GAP_EVENT_REPEAT_PAIRING:
+            // Only the user removes a bond to pair again
+            return BLE_GAP_REPEAT_PAIRING_IGNORE;
 
         default:
             break;
@@ -1445,6 +1487,8 @@ error_t ble_central_connect(Device* device, const BtAddr addr) {
     ble_addr.type = BLE_ADDR_PUBLIC;
     memcpy(ble_addr.val, addr, BT_ADDR_LEN);
     lookupScannedPeer(addr, &ble_addr, peer->name);
+    // A device that advertises the address of a bonded peer with another type would pair as a new one
+    ble_bonds_find(addr, &ble_addr);
 
     // ble_gap_connect() is rejected while discovery is active
     if (ble_gap_disc_active()) {

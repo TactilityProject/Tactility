@@ -445,23 +445,24 @@ static error_t api_pair(struct Device* /*device*/, const BtAddr /*addr*/) {
 static error_t api_unpair(struct Device* device, const BtAddr addr) {
     // Remove from NimBLE bond store. Settings file removal is handled by
     // the Tactility bluetooth::unpair() wrapper which calls settings::remove().
-    ble_addr_t ble_addr = {};
-    ble_addr.type = BLE_ADDR_PUBLIC;
-    memcpy(ble_addr.val, addr, BT_ADDR_LEN);
-    struct Job {
-        ble_addr_t addr;
-        bool removed;
-    } job = { ble_addr, false };
-    // Deleting a bond persists the store to NVS
-    if (!ble_run_file_operation([](void* context) {
-        auto* unpair = static_cast<Job*>(context);
-        ble_store_util_delete_peer(&unpair->addr);
-        unpair->removed = ble_central_bonds_remove(unpair->addr.val);
-    }, &job)) {
-        return ERROR_RESOURCE;
+    BleCtx* ctx = ble_get_ctx(device);
+    if (ctx == nullptr) {
+        return ERROR_INVALID_STATE;
     }
-    // A central bond that stays would be installed again when the radio turns on
-    return job.removed ? ERROR_NONE : ERROR_RESOURCE;
+    struct Job {
+        const uint8_t* addr;
+        bool radio_off;
+        bool removed;
+    };
+    xSemaphoreTake(ctx->radio_mutex, portMAX_DELAY);
+    Job job = { addr, ctx->radio_state.load() == BT_RADIO_STATE_OFF, false };
+    // Deleting a bond persists the store to NVS
+    const bool ran = ble_run_file_operation([](void* context) {
+        auto* unpair = static_cast<Job*>(context);
+        unpair->removed = ble_bonds_remove(unpair->addr, unpair->radio_off);
+    }, &job);
+    xSemaphoreGive(ctx->radio_mutex);
+    return ran && job.removed ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 static error_t api_get_paired_peers(struct Device* /*device*/, struct BtPeerRecord* /*out*/, size_t* /*count*/) {

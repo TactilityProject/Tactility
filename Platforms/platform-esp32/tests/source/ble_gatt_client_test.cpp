@@ -25,6 +25,8 @@ struct FakeStack {
     int insecureReads = 0;
     bool alwaysInsecure = false;
     bool securityFails = false;
+    // Securing the link starts, and fails later
+    bool securityFailsLater = false;
     // The link gets encrypted while the read fails for lack of security
     bool encryptDuringRead = false;
     bool hang = false;
@@ -134,6 +136,10 @@ GattStatus fakeInitiateSecurity(uint16_t) {
     fake->securityInitiations++;
     if (fake->securityFails) {
         return GattStatus::Failed;
+    }
+    if (fake->securityFailsLater) {
+        fake->client->securityFailed.store(true);
+        return GattStatus::Ok;
     }
     fake->client->encrypted.store(true);
     return GattStatus::Ok;
@@ -311,6 +317,25 @@ TEST_CASE("The transport doesn't secure an encrypted link again") {
     CHECK_EQ(GATT_CLIENT_TRANSPORT.read(&fixture.client, 3, value, sizeof(value), &length, pdMS_TO_TICKS(100)), ERROR_NOT_ALLOWED);
     CHECK_EQ(fixture.stack.reads, 1);
     CHECK_EQ(fixture.stack.securityInitiations, 0);
+}
+
+TEST_CASE("gatt_client_secure encrypts the link") {
+    Fixture fixture;
+    fixture.client.securityFailed.store(true);
+    CHECK(gatt_client_secure(&fixture.client));
+    CHECK(fixture.client.encrypted.load());
+    CHECK_EQ(fixture.stack.securityInitiations, 1);
+    // Encrypted by the peer in the meantime
+    CHECK(gatt_client_secure(&fixture.client));
+    CHECK_EQ(fixture.stack.securityInitiations, 1);
+}
+
+TEST_CASE("gatt_client_secure stops waiting when securing the link fails") {
+    Fixture fixture;
+    fixture.client.securityTimeout = pdMS_TO_TICKS(60000);
+    fixture.stack.securityFailsLater = true;
+    CHECK_FALSE(gatt_client_secure(&fixture.client));
+    CHECK_EQ(fixture.stack.securityInitiations, 1);
 }
 
 TEST_CASE("The transport enables notifications, or indications when a characteristic can't notify") {

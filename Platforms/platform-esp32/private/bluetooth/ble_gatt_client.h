@@ -102,6 +102,8 @@ struct GattClient {
     std::atomic<uint16_t> connHandle {GATT_CONN_NONE};
     std::atomic<bool> connected {false};
     std::atomic<bool> encrypted {false};
+    // Set by the stack when pairing or encrypting failed
+    std::atomic<bool> securityFailed {false};
     TickType_t securityTimeout = pdMS_TO_TICKS(15000);
     // Some peripherals reject requests right after the link was encrypted
     TickType_t encryptedSettleTime = pdMS_TO_TICKS(500);
@@ -141,6 +143,12 @@ uint16_t gatt_client_find_characteristic(const GattClient* client, uint16_t uuid
 
 /** Enables the indications of Service Changed, when the peer has it */
 void gatt_client_subscribe_service_changed(GattClient* client, TickType_t timeout);
+
+/**
+ * Pairs, or encrypts the link with the bond, and waits until it's encrypted.
+ * @return false when the link isn't encrypted
+ */
+bool gatt_client_secure(GattClient* client);
 
 /** Exchanges the MTU, the result is ignored */
 void gatt_client_exchange_mtu(GattClient* client, TickType_t timeout);
