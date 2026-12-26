@@ -52,8 +52,8 @@ bool waitFor(const std::function<bool()>& condition, int steps = 300) {
     return false;
 }
 
-/** A broadcast of another node on the default LongFast channel */
-void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& data) {
+/** A packet of another node on the default channel */
+void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& data, const char* channel = "LongFast", uint32_t to = MESHTASTIC_BROADCAST) {
     const uint8_t psk = 1;
     MeshtasticChannelKey key {};
     REQUIRE(meshtastic_expand_psk(&psk, 1, &key));
@@ -61,24 +61,24 @@ void sendData(Device* radio, uint32_t from, uint32_t id, const meshtastic_Data& 
     size_t length = 0;
     REQUIRE(meshtastic_encode(meshtastic_Data_fields, &data, plaintext, sizeof(plaintext), &length));
     MeshtasticHeader header;
-    header.to = MESHTASTIC_BROADCAST;
+    header.to = to;
     header.from = from;
     header.id = id;
     header.hopLimit = 0;
-    header.channelHash = meshtastic_channel_hash("LongFast", key);
+    header.channelHash = meshtastic_channel_hash(channel, key);
     uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
     meshtastic_write_header(header, frame);
     REQUIRE(meshtastic_crypt(key, id, from, plaintext, frame + MESHTASTIC_HEADER_SIZE, length));
     REQUIRE_EQ(radio_transmit(radio, frame, MESHTASTIC_HEADER_SIZE + length, nullptr), ERROR_NONE);
 }
 
-void sendNodeInfo(Device* radio, uint32_t from, uint32_t id, const meshtastic_User& user) {
+void sendNodeInfo(Device* radio, uint32_t from, uint32_t id, const meshtastic_User& user, const char* channel = "LongFast") {
     meshtastic_Data data = meshtastic_Data_init_zero;
     data.portnum = meshtastic_PortNum_NODEINFO_APP;
     size_t length = 0;
     REQUIRE(meshtastic_encode(meshtastic_User_fields, &user, data.payload.bytes, sizeof(data.payload.bytes), &length));
     data.payload.size = static_cast<pb_size_t>(length);
-    sendData(radio, from, id, data);
+    sendData(radio, from, id, data, channel);
 }
 
 void sendText(Device* radio, uint32_t from, uint32_t id, const char* text) {
@@ -99,20 +99,26 @@ std::string getNewestSender() {
     return history[0].sender_name;
 }
 
-} // namespace
+Device local;
+Device remote;
+TaskEventGroup group {};
+EventSubscription* remoteRx = nullptr;
+RadioRxEvent event;
 
-TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop less") {
-    Teardown teardown;
-    char dataPath[] = "/tmp/meshtastic_backend_test_XXXXXX";
+/** Starts the backend on the local radio, and tunes the remote radio of another node to it */
+void startMesh(Teardown& teardown, size_t preset) {
+    // The override keeps the pointer
+    static char dataPath[64];
+    strcpy(dataPath, "/tmp/meshtastic_backend_test_XXXXXX");
     REQUIRE_NE(mkdtemp(dataPath), nullptr);
     paths_set_root_path_override(dataPath);
-    teardown.add([&dataPath] {
+    teardown.add([] {
         paths_set_root_path_override(nullptr);
         std::filesystem::remove_all(dataPath);
     });
 
-    static Device local { .name = "radio_local", .config = nullptr, .parent = nullptr };
-    static Device remote { .name = "radio_remote", .config = nullptr, .parent = nullptr };
+    local = { .name = "radio_local", .config = nullptr, .parent = nullptr };
+    remote = { .name = "radio_remote", .config = nullptr, .parent = nullptr };
     REQUIRE_EQ(device_construct_add(&local, "mock,radio"), ERROR_NONE);
     teardown.add([] {
         device_remove(&local);
@@ -136,6 +142,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
     REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
     teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
+    REQUIRE_EQ(mesh_set_preset("meshtastic", meshtastic_backend_api.presets[preset]), ERROR_NONE);
     REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
     teardown.add([] { service_manager_stop(MESH_SERVICE_ID); });
     REQUIRE_EQ(mesh_set_backend("meshtastic"), ERROR_NONE);
@@ -143,7 +150,7 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
 
     // Tune the other node's radio like the backend
     MeshRadioProfile profile;
-    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile), ERROR_NONE);
+    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, preset, &profile), ERROR_NONE);
     REQUIRE_EQ(radio_set_modulation(&remote, profile.modulation), ERROR_NONE);
     radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, profile.frequency);
     radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, profile.bandwidth);
@@ -152,16 +159,84 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
     teardown.add([] { radio_set_enabled(&remote, false); });
 
-    TaskEventGroup group {};
     task_event_group_construct(&group);
-    teardown.add([&group] { task_event_group_destruct(&group); });
-    static EventSubscription* remoteRx = nullptr;
+    teardown.add([] { task_event_group_destruct(&group); });
     REQUIRE_EQ(event_subscribe_queue(radio_rx_event_channel(), &remote, &group, RADIO_RX_EVENT_QUEUE_CAPACITY, &remoteRx), ERROR_NONE);
     teardown.add([] { CHECK_EQ(event_unsubscribe(remoteRx), ERROR_NONE); });
-    static RadioRxEvent event;
     // The backend announces itself after the start
     delay_millis(300);
     while (event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {}
+}
+
+// region Direct messages
+
+/** The preset with the shortest timeouts that EU_868 allows */
+constexpr size_t SHORT_FAST = 5;
+constexpr uint32_t PEER = 0x0A0B0C0D;
+constexpr MeshAddress PEER_ADDRESS = { .length = 4, .bytes = { 0x0D, 0x0C, 0x0B, 0x0A } };
+
+/** Waits for the next packet to @a to that the remote radio hears */
+bool receivePacket(uint32_t to, MeshtasticHeader& header, int steps = 300) {
+    return waitFor([&] {
+        while (event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
+            if (meshtastic_read_header(event.data, event.length, &header) && header.to == to) {
+                return true;
+            }
+        }
+        return false;
+    }, steps);
+}
+
+/** Decodes the packet in event with the default key of the ShortFast channel */
+bool decodeChannelPacket(const MeshtasticHeader& header, meshtastic_Data& data) {
+    const uint8_t psk = 1;
+    MeshtasticChannelKey key {};
+    uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE];
+    const size_t length = event.length - MESHTASTIC_HEADER_SIZE;
+    data = meshtastic_Data_init_zero;
+    return meshtastic_expand_psk(&psk, 1, &key) && header.channelHash == meshtastic_channel_hash("ShortFast", key) &&
+        meshtastic_crypt(key, header.id, header.from, event.data + MESHTASTIC_HEADER_SIZE, plaintext, length) &&
+        meshtastic_decode(meshtastic_Data_fields, plaintext, length, &data);
+}
+
+/** The text of the packet in event when it is encrypted with the public key of the peer, or else an empty string */
+std::string decodePkiText(const MeshtasticHeader& header, const MeshtasticKeyPair& peerKeys, const uint8_t* senderKey) {
+    uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE];
+    const size_t length = event.length - MESHTASTIC_HEADER_SIZE;
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    if (header.channelHash != 0 || !meshtastic_pki_decrypt(peerKeys.privateKey, senderKey, header.id, header.from, event.data + MESHTASTIC_HEADER_SIZE, length, plaintext) ||
+        !meshtastic_decode(meshtastic_Data_fields, plaintext, length - MESHTASTIC_PKI_OVERHEAD, &data) || data.portnum != meshtastic_PortNum_TEXT_MESSAGE_APP) {
+        return "";
+    }
+    return std::string(reinterpret_cast<const char*>(data.payload.bytes), data.payload.size);
+}
+
+/** An acknowledgement of the peer */
+void sendAck(uint32_t to, uint32_t id, uint32_t requestId) {
+    meshtastic_Routing routing = meshtastic_Routing_init_zero;
+    routing.which_variant = meshtastic_Routing_error_reason_tag;
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_ROUTING_APP;
+    data.request_id = requestId;
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Routing_fields, &routing, data.payload.bytes, sizeof(data.payload.bytes), &length));
+    data.payload.size = static_cast<pb_size_t>(length);
+    sendData(&remote, PEER, id, data, "ShortFast", to);
+}
+
+MeshDeliveryState getDelivery(uint32_t seq) {
+    MeshMessage message {};
+    CHECK_EQ(mesh_message_get(seq, &message), ERROR_NONE);
+    return message.delivery;
+}
+
+// endregion
+
+} // namespace
+
+TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop less") {
+    Teardown teardown;
+    startMesh(teardown, 0);
 
     // A broadcast of another node, which this node doesn't have to be able to read
     MeshtasticHeader header;
@@ -276,4 +351,129 @@ TEST_CASE("the Meshtastic backend sends packets of other nodes on with one hop l
     REQUIRE_EQ(mesh_add_contact(&phone, "My phone"), ERROR_NONE);
     sendText(&remote, PHONE, 0x1003, "hello again");
     CHECK(waitFor([] { return getNewestSender() == "My phone"; }));
+}
+
+TEST_CASE("the Meshtastic backend only sends and accepts direct messages with public key encryption") {
+    Teardown teardown;
+    startMesh(teardown, SHORT_FAST);
+    MeshtasticKeyPair peerKeys {};
+    REQUIRE(meshtastic_generate_key_pair(&peerKeys));
+    meshtastic_User user = meshtastic_User_init_zero;
+    strcpy(user.id, "!0a0b0c0d");
+    strcpy(user.long_name, "Peer");
+    user.public_key.size = MESHTASTIC_PUBLIC_KEY_SIZE;
+    memcpy(user.public_key.bytes, peerKeys.publicKey, MESHTASTIC_PUBLIC_KEY_SIZE);
+
+    // Without the key of the recipient, the node asks for it and doesn't send the text
+    uint32_t seq = 0;
+    uint32_t cancelledSeq = 0;
+    REQUIRE_EQ(mesh_send_text(&PEER_ADDRESS, 0, "secret", &seq), ERROR_NONE);
+    REQUIRE_EQ(mesh_send_text(&PEER_ADDRESS, 0, "cancelled", &cancelledSeq), ERROR_NONE);
+    MeshtasticHeader header;
+    REQUIRE(receivePacket(PEER, header));
+    meshtastic_Data data;
+    REQUIRE(decodeChannelPacket(header, data));
+    CHECK_EQ(data.portnum, meshtastic_PortNum_NODEINFO_APP);
+    CHECK(meshtastic_wants_response(data));
+    meshtastic_User self = meshtastic_User_init_zero;
+    REQUIRE(meshtastic_decode(meshtastic_User_fields, data.payload.bytes, data.payload.size, &self));
+    REQUIRE_EQ(self.public_key.size, MESHTASTIC_PUBLIC_KEY_SIZE);
+    const uint32_t node = header.from;
+    CHECK_FALSE(receivePacket(PEER, header, 150));
+    CHECK_EQ(getDelivery(seq), MESH_DELIVERY_QUEUED);
+    CHECK_EQ(mesh_cancel(cancelledSeq), ERROR_NONE);
+
+    // The message is sent when the key arrives. A failure that the radio reports isn't the final result.
+    mock_radio_set_tx_timeouts(&local, 1);
+    sendNodeInfo(&remote, PEER, 0x2001, user, "ShortFast");
+    REQUIRE(receivePacket(PEER, header));
+    CHECK_EQ(decodePkiText(header, peerKeys, self.public_key.bytes), "secret");
+    CHECK(header.wantAck);
+    const uint32_t packetId = header.id;
+    delay_millis(100);
+    CHECK_EQ(getDelivery(seq), MESH_DELIVERY_QUEUED);
+
+    // The retry is the same packet
+    REQUIRE(receivePacket(PEER, header, 800));
+    CHECK_EQ(header.id, packetId);
+    CHECK_EQ(decodePkiText(header, peerKeys, self.public_key.bytes), "secret");
+    CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_RETRYING; }));
+    sendAck(node, 0x2002, packetId);
+    CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_DELIVERED; }));
+    CHECK_EQ(getDelivery(cancelledSeq), MESH_DELIVERY_CANCELLED);
+
+    // A text that is only encrypted with the key of the channel can be from anyone
+    meshtastic_Data text = meshtastic_Data_init_zero;
+    text.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
+    text.payload.size = 6;
+    memcpy(text.payload.bytes, "forged", 6);
+    sendData(&remote, PEER, 0x2003, text, "ShortFast", node);
+    memcpy(text.payload.bytes, "honest", 6);
+    uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE];
+    size_t length = 0;
+    REQUIRE(meshtastic_encode(meshtastic_Data_fields, &text, plaintext, sizeof(plaintext), &length));
+    MeshtasticHeader honest;
+    honest.to = node;
+    honest.from = PEER;
+    honest.id = 0x2004;
+    honest.hopLimit = 0;
+    honest.channelHash = 0;
+    uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
+    meshtastic_write_header(honest, frame);
+    REQUIRE(meshtastic_pki_encrypt(peerKeys.privateKey, self.public_key.bytes, honest.id, PEER, 1, plaintext, length, frame + MESHTASTIC_HEADER_SIZE));
+    REQUIRE_EQ(radio_transmit(&remote, frame, MESHTASTIC_HEADER_SIZE + length + MESHTASTIC_PKI_OVERHEAD, nullptr), ERROR_NONE);
+    std::vector<std::string> received;
+    CHECK(waitFor([&received] {
+        static MeshMessage history[8];
+        size_t count = 0;
+        received.clear();
+        if (mesh_history_get(0, history, 8, &count) == ERROR_NONE) {
+            for (size_t i = 0; i < count; i++) {
+                if (!history[i].outgoing) {
+                    received.push_back(history[i].text);
+                }
+            }
+        }
+        return !received.empty();
+    }));
+    REQUIRE_EQ(received.size(), 1);
+    CHECK_EQ(received[0], "honest");
+
+    // Without an answer a message is sent three times, but only once when another node sends it on
+    uint32_t lostSeq = 0;
+    uint32_t relayedSeq = 0;
+    REQUIRE_EQ(mesh_send_text(&PEER_ADDRESS, 0, "lost", &lostSeq), ERROR_NONE);
+    REQUIRE_EQ(mesh_send_text(&PEER_ADDRESS, 0, "relayed", &relayedSeq), ERROR_NONE);
+    int lostCount = 0;
+    int relayedCount = 0;
+    uint32_t lostId = 0;
+    uint32_t relayedId = 0;
+    CHECK(waitFor([&] {
+        MeshtasticHeader sent;
+        while (event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
+            if (!meshtastic_read_header(event.data, event.length, &sent) || sent.to != PEER) {
+                continue;
+            }
+            const std::string sentText = decodePkiText(sent, peerKeys, self.public_key.bytes);
+            if (sentText == "lost") {
+                lostCount++;
+                lostId = sent.id;
+            } else if (sentText == "relayed") {
+                relayedCount++;
+                relayedId = sent.id;
+                sent.hopLimit--;
+                sent.relayNode ^= 0xFF;
+                meshtastic_write_header(sent, event.data);
+                radio_transmit(&remote, event.data, event.length, nullptr);
+            }
+        }
+        return getDelivery(lostSeq) == MESH_DELIVERY_FAILED && getDelivery(relayedSeq) == MESH_DELIVERY_FAILED;
+    }, 3000));
+    CHECK_EQ(lostCount, 3);
+    CHECK_EQ(relayedCount, 1);
+
+    // The acknowledgement can still arrive
+    sendAck(node, 0x2005, lostId);
+    CHECK(waitFor([lostSeq] { return getDelivery(lostSeq) == MESH_DELIVERY_DELIVERED; }));
+    CHECK_EQ(getDelivery(relayedSeq), MESH_DELIVERY_FAILED);
 }

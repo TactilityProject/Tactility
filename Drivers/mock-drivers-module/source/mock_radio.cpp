@@ -38,6 +38,8 @@ struct MockRadioCtx {
     /** Transmissions until then find the channel busy */
     uint64_t busyUntilMicros = 0;
     float rxSnr = MOCK_RX_SNR;
+    /** The number of transmissions that report a timeout */
+    uint32_t txTimeouts = 0;
     Timer* txTimer = nullptr;
     bool txWaiting = false;
     RadioTxId waitingId = 0;
@@ -151,7 +153,11 @@ void deliver(MockRadioCtx* ctx, const uint8_t* data, size_t length, RadioTxId tx
             radio_rx_event_emit(peer->device, data, length, MOCK_RX_RSSI, peer->rxSnr);
         }
     }
-    radio_tx_event_emit(ctx->device, txId, RADIO_TRANSMISSION_STATE_TRANSMITTED);
+    const bool timeout = ctx->txTimeouts > 0;
+    if (timeout) {
+        ctx->txTimeouts--;
+    }
+    radio_tx_event_emit(ctx->device, txId, timeout ? RADIO_TRANSMISSION_STATE_TIMEOUT : RADIO_TRANSMISSION_STATE_TRANSMITTED);
 }
 
 void onTxDelayElapsed(void* context) {
@@ -299,6 +305,12 @@ void mock_radio_set_tx_delay(Device* device, uint32_t delay_ms) {
 void mock_radio_set_busy_for(Device* device, uint32_t duration_ms) {
     mutex_lock(&etherMutex.handle);
     GET_CTX(device)->busyUntilMicros = get_micros_since_boot() + static_cast<uint64_t>(duration_ms) * 1000;
+    mutex_unlock(&etherMutex.handle);
+}
+
+void mock_radio_set_tx_timeouts(Device* device, uint32_t count) {
+    mutex_lock(&etherMutex.handle);
+    GET_CTX(device)->txTimeouts = count;
     mutex_unlock(&etherMutex.handle);
 }
 

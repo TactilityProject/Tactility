@@ -47,7 +47,15 @@ constexpr size_t MAX_KNOWN_KEYS = 128;
 constexpr uint64_t KEY_REQUEST_INTERVAL_MS = 60 * 1000;
 constexpr uint64_t NODE_INFO_REPLY_INTERVAL_MS = 30 * 1000;
 constexpr uint64_t NODE_INFO_INTERVAL_MS = 3ULL * 3600 * 1000;
-constexpr uint64_t ACK_TIMEOUT_MS = 60 * 1000;
+/** How long a direct message waits for the public key of its recipient */
+constexpr uint64_t KEY_TIMEOUT_MS = 2 * 60 * 1000;
+/** How often a direct message is sent again, like Meshtastic firmware does */
+constexpr uint8_t MAX_RETRIES = 2;
+/** The time that nodes get to handle a packet, on top of the airtime and the delays before they send. The same as in Meshtastic firmware. */
+constexpr uint32_t PROCESSING_TIME_MS = 4500;
+constexpr size_t DIRECT_SENDS_LIMIT = 32;
+/** The failed direct messages that a late acknowledgement can still mark as delivered */
+constexpr size_t FAILED_SENDS_LIMIT = 16;
 /** Seconds since the Unix epoch below which the clock wasn't set */
 constexpr int64_t MIN_VALID_WALL_TIME = 1700000000;
 /** A node is answered with this node's position at most this often, like Meshtastic firmware does */
@@ -126,6 +134,23 @@ struct ChannelSend {
 
 constexpr size_t CHANNEL_SENDS_LIMIT = 8;
 
+/** A direct message of this node that isn't acknowledged yet */
+struct DirectSend {
+    uint32_t packetId;
+    uint32_t seq;
+    uint32_t to;
+    /** Only while the message waits for the public key of the recipient, or for this node's own keys */
+    tt::std::string text;
+    /** The encrypted packet, as a retry has the same packet id and contents. Empty while the message waits for a key. */
+    tt::std::vector<uint8_t> frame;
+    uint8_t retries;
+    /** Another node sent the packet on, so it is on its way */
+    bool relayed;
+    /** The frame is in the transmit queue, which can hold it for a long time. The deadline is set when it leaves the queue. */
+    bool queued;
+    uint64_t deadlineMs;
+};
+
 /** A packet of another node that this node sends on, unless another node does it first */
 struct PendingRebroadcast {
     uint32_t from;
@@ -148,8 +173,9 @@ struct Backend {
     tt::std::vector<uint32_t> nameUse;
     tt::std::deque<PendingRebroadcast> rebroadcasts;
     tt::std::deque<ChannelSend> channelSends;
-    /** Packet id of a sent direct message, to the message's sequence number and deadline */
-    tt::std::map<uint32_t, std::pair<uint32_t, uint64_t>> pendingAcks;
+    tt::std::vector<DirectSend> directSends;
+    /** Packet id and sequence number of the direct messages that failed most recently */
+    tt::std::deque<std::pair<uint32_t, uint32_t>> failedSends;
     uint64_t lastNodeInfoMs = 0;
     MeshtasticKeyPair keyPair {};
     /** False while the private key only exists in memory, because it couldn't be stored */
@@ -602,30 +628,29 @@ bool transmit(Backend* backend, const Channel& channel, MeshtasticHeader header,
     return mesh_tx_queue_add(backend->txQueue, frame, MESHTASTIC_HEADER_SIZE + plaintextLength, seq) == ERROR_NONE;
 }
 
-/** Sends a direct message encrypted with the public key of the recipient. The channel hash is 0 for these. */
-bool transmitPki(Backend* backend, const std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE>& peerKey, MeshtasticHeader header, const meshtastic_Data& data, uint32_t seq) {
+/** Encrypts a packet with the public key of the recipient. The channel hash is 0 for these. */
+bool encodePki(Backend* backend, const std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE>& peerKey, MeshtasticHeader header, const meshtastic_Data& data, tt::std::vector<uint8_t>& frame) {
     uint8_t plaintext[MESHTASTIC_MAX_PAYLOAD_SIZE - MESHTASTIC_PKI_OVERHEAD];
     size_t plaintextLength;
     if (!meshtastic_encode(meshtastic_Data_fields, &data, plaintext, sizeof(plaintext), &plaintextLength)) {
         return false;
     }
-    uint8_t frame[MESHTASTIC_HEADER_SIZE + MESHTASTIC_MAX_PAYLOAD_SIZE];
+    frame.resize(MESHTASTIC_HEADER_SIZE + plaintextLength + MESHTASTIC_PKI_OVERHEAD);
     header.from = backend->nodeNum;
     header.channelHash = 0;
     header.relayNode = (uint8_t)backend->nodeNum;
-    meshtastic_write_header(header, frame);
+    meshtastic_write_header(header, frame.data());
     uint32_t extraNonce;
     do {
         extraNonce = randomU32();
     } while (extraNonce == 0);
-    if (!meshtastic_pki_encrypt(backend->keyPair.privateKey, peerKey.data(), header.id, header.from, extraNonce, plaintext, plaintextLength, frame + MESHTASTIC_HEADER_SIZE)) {
-        return false;
-    }
-    backend->seenPackets.emplace_back(header.from, header.id);
-    while (backend->seenPackets.size() > SEEN_PACKETS_LIMIT) {
-        backend->seenPackets.pop_front();
-    }
-    return mesh_tx_queue_add(backend->txQueue, frame, MESHTASTIC_HEADER_SIZE + plaintextLength + MESHTASTIC_PKI_OVERHEAD, seq) == ERROR_NONE;
+    return meshtastic_pki_encrypt(backend->keyPair.privateKey, peerKey.data(), header.id, header.from, extraNonce, plaintext, plaintextLength, frame.data() + MESHTASTIC_HEADER_SIZE);
+}
+
+/** Sends a packet that doesn't belong to a message, encrypted with the public key of the recipient */
+bool transmitPki(Backend* backend, const std::array<uint8_t, MESHTASTIC_PUBLIC_KEY_SIZE>& peerKey, const MeshtasticHeader& header, const meshtastic_Data& data) {
+    tt::std::vector<uint8_t> frame;
+    return encodePki(backend, peerKey, header, data, frame) && mesh_tx_queue_add(backend->txQueue, frame.data(), frame.size(), 0) == ERROR_NONE;
 }
 
 /** Encodes @a message into the payload of @a data. @return false when it doesn't fit. */
@@ -806,7 +831,7 @@ bool sendTelemetryRequest(Backend* backend, const Channel& channel, uint32_t to,
     // Sent with the node's public key when it's known, as nodes like this one only answer authenticated requests
     const auto peerKey = backend->publicKeys.find(to);
     const bool queued = (peerKey != backend->publicKeys.end() && hasKeyPair(backend))
-        ? transmitPki(backend, peerKey->second, header, data, 0)
+        ? transmitPki(backend, peerKey->second, header, data)
         : transmit(backend, channel, header, data, 0);
     if (!queued) {
         return false;
@@ -855,7 +880,7 @@ bool sendTelemetryReply(Backend* backend, uint32_t to, uint32_t requestId, mesht
     MeshtasticHeader header;
     header.to = to;
     header.id = newPacketId();
-    return transmitPki(backend, peerKey->second, header, data, 0);
+    return transmitPki(backend, peerKey->second, header, data);
 }
 
 uint32_t currentTime() {
@@ -998,6 +1023,150 @@ void onTelemetry(Backend* backend, const MeshtasticHeader& header, const meshtas
 
 // endregion
 
+// region Direct messages
+
+/** The time unit of the delay before a node sends a packet on: 2.5 LoRa symbols, as in Meshtastic */
+uint32_t getSlotMs(Backend* backend) {
+    MeshRadioProfile profile;
+    mesh_host_get_radio_profile(backend->host, &profile);
+    const float symbolMs = profile.bandwidth > 0 ? static_cast<float>(1u << profile.spreading_factor) * 1000.0f / static_cast<float>(profile.bandwidth) : 0.0f;
+    return std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(2.5f * symbolMs)));
+}
+
+/** How long a transmitted message waits for its acknowledgement before it is sent again, or before it fails */
+uint32_t getAckTimeoutMs(Backend* backend, const DirectSend& send) {
+    const uint32_t hopMs = mesh_host_get_airtime_ms(backend->host, send.frame.size()) + (1u << CONTENTION_WINDOW_MAX) * getSlotMs(backend);
+    // A retry only waits for the first hop. The last wait is for every hop there and back.
+    const bool lastWait = send.relayed || send.retries >= MAX_RETRIES;
+    const uint32_t hops = lastWait ? 2 * (MESHTASTIC_DEFAULT_HOP_LIMIT + 1) : 2;
+    return hops * hopMs + PROCESSING_TIME_MS;
+}
+
+auto findDirectSend(Backend* backend, uint32_t packetId) {
+    return std::find_if(backend->directSends.begin(), backend->directSends.end(), [packetId](const DirectSend& send) { return send.packetId == packetId; });
+}
+
+/** Adds the message to the transmit queue. onFrameDone() is called when it left the queue, which can be during this call. */
+bool queueDirectSend(Backend* backend, DirectSend& send) {
+    send.queued = true;
+    if (mesh_tx_queue_add(backend->txQueue, send.frame.data(), send.frame.size(), send.seq) != ERROR_NONE) {
+        send.queued = false;
+        return false;
+    }
+    return true;
+}
+
+/** Only the recipient can read a direct message, so it is never encrypted with the key of a channel */
+bool encodeDirectSend(Backend* backend, DirectSend& send) {
+    const auto peerKey = backend->publicKeys.find(send.to);
+    if (peerKey == backend->publicKeys.end() || !hasKeyPair(backend)) {
+        return false;
+    }
+    touchPublicKey(backend, send.to);
+    meshtastic_Data data = meshtastic_Data_init_zero;
+    data.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
+    memcpy(data.payload.bytes, send.text.data(), send.text.size());
+    data.payload.size = static_cast<pb_size_t>(send.text.size());
+    MeshtasticHeader header;
+    header.to = send.to;
+    header.id = send.packetId;
+    header.wantAck = true;
+    if (!encodePki(backend, peerKey->second, header, data, send.frame)) {
+        send.frame.clear();
+        return false;
+    }
+    send.text.clear();
+    return true;
+}
+
+/** Called when a frame of a message left the transmit queue. It doesn't add or remove direct messages, as callers can be using them. */
+void onFrameDone(void* context, uint32_t seq, bool transmitted) {
+    auto* backend = static_cast<Backend*>(context);
+    const auto send = std::find_if(backend->directSends.begin(), backend->directSends.end(), [seq](const DirectSend& existing) { return existing.seq == seq; });
+    if (send == backend->directSends.end()) {
+        mesh_host_message_transmitted(backend->host, seq, transmitted);
+        return;
+    }
+    // A radio can report a failure for a packet that it did send, so a failure also waits for the acknowledgement
+    send->queued = false;
+    send->deadlineMs = getMillis() + getAckTimeoutMs(backend, *send);
+    if (transmitted) {
+        mesh_host_message_transmitted(backend->host, seq, true);
+    }
+}
+
+/** @return false when the message failed */
+bool updateDirectSend(Backend* backend, DirectSend& send) {
+    const uint64_t nowMs = getMillis();
+    if (send.queued) {
+        return true;
+    }
+    if (send.frame.empty()) {
+        if (encodeDirectSend(backend, send)) {
+            // Tried again at the next tick when the transmit queue is full
+            send.deadlineMs = 0;
+        } else if (nowMs >= send.deadlineMs) {
+            LOG_W(TAG, "No public key of node %08x, so its message isn't sent", static_cast<unsigned>(send.to));
+            return false;
+        } else {
+            requestPublicKey(backend, send.to);
+            return true;
+        }
+    }
+    if (send.deadlineMs == 0) {
+        queueDirectSend(backend, send);
+        return true;
+    }
+    if (nowMs < send.deadlineMs) {
+        return true;
+    }
+    if (send.relayed || send.retries >= MAX_RETRIES) {
+        return false;
+    }
+    send.retries++;
+    if (queueDirectSend(backend, send)) {
+        mesh_host_set_retry(backend->host, send.seq, send.retries, MAX_RETRIES);
+    } else {
+        send.retries--;
+    }
+    return true;
+}
+
+void updateDirectSends(Backend* backend) {
+    for (auto iterator = backend->directSends.begin(); iterator != backend->directSends.end();) {
+        if (updateDirectSend(backend, *iterator)) {
+            ++iterator;
+            continue;
+        }
+        mesh_host_set_delivery(backend->host, iterator->seq, MESH_DELIVERY_FAILED);
+        backend->failedSends.emplace_back(iterator->packetId, iterator->seq);
+        while (backend->failedSends.size() > FAILED_SENDS_LIMIT) {
+            backend->failedSends.pop_front();
+        }
+        iterator = backend->directSends.erase(iterator);
+    }
+}
+
+/** The recipient, or a node on the way to it, answered a direct message of this node */
+void onRoutingAnswer(Backend* backend, uint32_t packetId, bool delivered) {
+    const auto send = findDirectSend(backend, packetId);
+    if (send != backend->directSends.end()) {
+        const uint32_t seq = send->seq;
+        backend->directSends.erase(send);
+        // A retry can be waiting
+        mesh_tx_queue_cancel(backend->txQueue, seq);
+        mesh_host_set_delivery(backend->host, seq, delivered ? MESH_DELIVERY_DELIVERED : MESH_DELIVERY_FAILED);
+        return;
+    }
+    const auto failed = std::find_if(backend->failedSends.begin(), backend->failedSends.end(), [packetId](const std::pair<uint32_t, uint32_t>& existing) { return existing.first == packetId; });
+    if (delivered && failed != backend->failedSends.end()) {
+        mesh_host_set_delivery(backend->host, failed->second, MESH_DELIVERY_DELIVERED);
+        backend->failedSends.erase(failed);
+    }
+}
+
+// endregion
+
 /** @param[in] pki whether it was encrypted with this node's public key */
 void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& header, const meshtastic_Data& data, bool pki, float rssi, float snr) {
     const MeshAddress from = toAddress(header.from);
@@ -1006,6 +1175,11 @@ void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& he
     switch (data.portnum) {
         case meshtastic_PortNum_TEXT_MESSAGE_APP: {
             if (!toUs && header.to != MESHTASTIC_BROADCAST) {
+                return;
+            }
+            // Everyone who knows the key of the channel can send this with the node number of someone else
+            if (toUs && !pki) {
+                LOG_W(TAG, "Ignoring a direct message from node %08x that isn't encrypted with a public key", static_cast<unsigned>(header.from));
                 return;
             }
             if (toUs && header.wantAck) {
@@ -1037,12 +1211,9 @@ void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& he
             onTelemetry(backend, header, data, toUs, pki);
             break;
         case meshtastic_PortNum_ROUTING_APP: {
-            const auto iterator = backend->pendingAcks.find(data.request_id);
             meshtastic_Routing_Error error;
-            if (toUs && iterator != backend->pendingAcks.end() && getRoutingError(data, &error)) {
-                const bool delivered = error == meshtastic_Routing_Error_NONE;
-                mesh_host_set_delivery(backend->host, iterator->second.first, delivered ? MESH_DELIVERY_DELIVERED : MESH_DELIVERY_FAILED);
-                backend->pendingAcks.erase(iterator);
+            if (toUs && getRoutingError(data, &error)) {
+                onRoutingAnswer(backend, data.request_id, error == meshtastic_Routing_Error_NONE);
             }
             break;
         }
@@ -1059,7 +1230,7 @@ void* create(MeshHost* host) {
         return nullptr;
     }
     backend->host = host;
-    backend->txQueue = mesh_tx_queue_create(host, TX_QUEUE_LIMIT, nullptr, nullptr);
+    backend->txQueue = mesh_tx_queue_create(host, TX_QUEUE_LIMIT, onFrameDone, backend);
     if (backend->txQueue == nullptr) {
         tt::deleteObject(backend);
         return nullptr;
@@ -1157,16 +1328,11 @@ void onNodeNameChanged(void* context) {
 
 /**
  * Like Meshtastic, a node with a weaker signal waits less, so the node that reaches furthest sends the packet on first.
- * A slot is 2.5 LoRa symbols, as in Meshtastic.
  */
 uint32_t getRebroadcastDelayMs(Backend* backend, float snr) {
     const float position = std::clamp((std::isnan(snr) ? CONTENTION_SNR_MIN : snr) - CONTENTION_SNR_MIN, 0.0f, CONTENTION_SNR_MAX - CONTENTION_SNR_MIN) / (CONTENTION_SNR_MAX - CONTENTION_SNR_MIN);
     const int window = CONTENTION_WINDOW_MIN + static_cast<int>(std::lround(position * (CONTENTION_WINDOW_MAX - CONTENTION_WINDOW_MIN)));
-    MeshRadioProfile profile;
-    mesh_host_get_radio_profile(backend->host, &profile);
-    const float symbolMs = profile.bandwidth > 0 ? static_cast<float>(1u << profile.spreading_factor) * 1000.0f / static_cast<float>(profile.bandwidth) : 0.0f;
-    const uint32_t slotMs = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(2.5f * symbolMs)));
-    return (randomU32() % (1u << window)) * slotMs;
+    return (randomU32() % (1u << window)) * getSlotMs(backend);
 }
 
 /** Queues a packet of another node to be sent on with one hop less, which is how Meshtastic floods packets */
@@ -1238,6 +1404,16 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
                 }
                 mesh_host_set_repeats(backend->host, send.seq, send.repeats);
                 break;
+            }
+        }
+        // Nodes ignore a packet that they sent on before, so a retry has no use. The acknowledgement still has to arrive.
+        const auto directSend = findDirectSend(backend, header.id);
+        if (directSend != backend->directSends.end() && !directSend->relayed && header.relayNode != (uint8_t)backend->nodeNum) {
+            directSend->relayed = true;
+            // Also when the radio reported that it failed to send the packet
+            mesh_host_message_transmitted(backend->host, directSend->seq, true);
+            if (!directSend->queued) {
+                directSend->deadlineMs = getMillis() + getAckTimeoutMs(backend, *directSend);
             }
         }
         return true;
@@ -1331,14 +1507,7 @@ void onTick(void* context) {
     if (nowMs - backend->lastNodeInfoMs >= NODE_INFO_INTERVAL_MS) {
         sendNodeInfo(backend);
     }
-    for (auto iterator = backend->pendingAcks.begin(); iterator != backend->pendingAcks.end();) {
-        if (nowMs >= iterator->second.second) {
-            mesh_host_set_delivery(backend->host, iterator->second.first, MESH_DELIVERY_FAILED);
-            iterator = backend->pendingAcks.erase(iterator);
-        } else {
-            ++iterator;
-        }
-    }
+    updateDirectSends(backend);
 }
 
 error_t sendText(void* context, uint32_t seq, const MeshAddress* to, uint8_t channelIndex, const char* text) {
@@ -1350,45 +1519,38 @@ error_t sendText(void* context, uint32_t seq, const MeshAddress* to, uint8_t cha
     if (textLength > sizeof(data.payload.bytes)) {
         return ERROR_OUT_OF_RANGE;
     }
+    if (to != nullptr) {
+        if (to->length != 4) {
+            return ERROR_INVALID_ARGUMENT;
+        }
+        if (backend->directSends.size() >= DIRECT_SENDS_LIMIT) {
+            return ERROR_RESOURCE;
+        }
+        DirectSend& send = backend->directSends.emplace_back();
+        send.packetId = newPacketId();
+        send.seq = seq;
+        send.to = to->bytes[0] | (to->bytes[1] << 8) | (to->bytes[2] << 16) | ((uint32_t)to->bytes[3] << 24);
+        send.text = text;
+        send.deadlineMs = getMillis() + KEY_TIMEOUT_MS;
+        updateDirectSend(backend, send);
+        return ERROR_NONE;
+    }
     memcpy(data.payload.bytes, text, textLength);
     data.payload.size = static_cast<pb_size_t>(textLength);
 
     MeshtasticHeader header;
     header.id = newPacketId();
-    const Channel* channel;
-    if (to == nullptr) {
-        header.to = MESHTASTIC_BROADCAST;
-        channel = findChannel(backend, channelIndex);
-    } else {
-        if (to->length != 4) {
-            return ERROR_INVALID_ARGUMENT;
-        }
-        header.to = to->bytes[0] | (to->bytes[1] << 8) | (to->bytes[2] << 16) | ((uint32_t)to->bytes[3] << 24);
-        header.wantAck = true;
-        channel = findChannel(backend, 0);
-        const auto peerKey = backend->publicKeys.find(header.to);
-        if (hasKeyPair(backend) && peerKey != backend->publicKeys.end()) {
-            touchPublicKey(backend, header.to);
-            if (!transmitPki(backend, peerKey->second, header, data, seq)) {
-                return ERROR_RESOURCE;
-            }
-            backend->pendingAcks[header.id] = { seq, getMillis() + ACK_TIMEOUT_MS };
-            return ERROR_NONE;
-        }
-    }
+    header.to = MESHTASTIC_BROADCAST;
+    const Channel* channel = findChannel(backend, channelIndex);
     if (channel == nullptr) {
         return ERROR_NOT_FOUND;
     }
     if (!transmit(backend, *channel, header, data, seq)) {
         return ERROR_RESOURCE;
     }
-    if (header.wantAck) {
-        backend->pendingAcks[header.id] = { seq, getMillis() + ACK_TIMEOUT_MS };
-    } else {
-        backend->channelSends.push_back({ .packetId = header.id, .seq = seq, .repeats = 0 });
-        while (backend->channelSends.size() > CHANNEL_SENDS_LIMIT) {
-            backend->channelSends.pop_front();
-        }
+    backend->channelSends.push_back({ .packetId = header.id, .seq = seq, .repeats = 0 });
+    while (backend->channelSends.size() > CHANNEL_SENDS_LIMIT) {
+        backend->channelSends.pop_front();
     }
     return ERROR_NONE;
 }
@@ -1460,7 +1622,9 @@ void onTransmitDone(void* context, MeshTransmitResult result) {
 }
 
 void cancelSend(void* context, uint32_t seq) {
-    mesh_tx_queue_cancel(static_cast<Backend*>(context)->txQueue, seq);
+    auto* backend = static_cast<Backend*>(context);
+    std::erase_if(backend->directSends, [seq](const DirectSend& send) { return send.seq == seq; });
+    mesh_tx_queue_cancel(backend->txQueue, seq);
 }
 
 error_t sendRaw(void* context, const uint8_t* data, size_t length) {
