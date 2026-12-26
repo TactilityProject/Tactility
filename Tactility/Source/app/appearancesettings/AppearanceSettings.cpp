@@ -450,7 +450,7 @@ void onSystemBarsChipPressed(lv_event_t* event) {
         return;
     }
     updateSystemBarsWidgets(ctx, settings);
-    system_bars_refresh();
+    lvgl::applySystemBarsSettings(settings);
 }
 
 void createSystemBarsCard(lv_obj_t* parent, Context* ctx) {

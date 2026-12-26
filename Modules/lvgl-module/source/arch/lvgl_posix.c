@@ -10,7 +10,7 @@
 
 #include <lvgl.h>
 
-#include "../lock_owner.h"
+#include "../lock_private.h"
 
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
@@ -22,9 +22,6 @@ extern struct LvglModuleConfig lvgl_module_config;
 extern void lvgl_devices_attach();
 extern void lvgl_devices_detach();
 
-// Mutex for LVGL drawing
-static struct RecursiveMutex lvgl_mutex;
-static bool lvgl_mutex_initialised = false;
 static struct RecursiveMutex task_mutex;
 static bool task_mutex_initialised = false;
 
@@ -36,9 +33,6 @@ static bool lvgl_task_ready = false;
 /** Set once the stop can't be canceled anymore */
 static bool lvgl_task_stopping = false;
 
-// ESP32 gets LVGL's tick driven for free by esp_lvgl_port; POSIX has no such
-// helper, so lv_tick_get() would otherwise stay at 0 forever and every timer
-// (indev polling included) would look permanently "not due yet".
 static uint32_t lvgl_last_tick_millis = 0;
 
 #define LVGL_STOP_POLL_INTERVAL 10
@@ -52,31 +46,6 @@ static void task_lock(void) {
 static void task_unlock(void) {
     if (!task_mutex_initialised) return;
     recursive_mutex_unlock(&task_mutex);
-}
-
-void lvgl_lock(void) {
-    if (!lvgl_mutex_initialised) return;
-    recursive_mutex_lock(&lvgl_mutex);
-    lvgl_lock_taken();
-}
-
-bool lvgl_try_lock(uint32_t timeout) {
-    if (!lvgl_mutex_initialised) return false;
-    if (!recursive_mutex_try_lock(&lvgl_mutex, millis_to_ticks(timeout))) return false;
-    lvgl_lock_taken();
-    return true;
-}
-
-void lvgl_unlock(void) {
-    if (!lvgl_mutex_initialised) return;
-    lvgl_lock_releasing();
-    recursive_mutex_unlock(&lvgl_mutex);
-}
-
-void lvgl_run_on_task(void (*function)(void*), void* argument) {
-    lvgl_lock();
-    function(argument);
-    lvgl_unlock();
 }
 
 static void lvgl_task_set_interrupted(bool interrupted) {
@@ -146,11 +115,6 @@ static void lvgl_task(void* arg) {
 }
 
 error_t lvgl_arch_start() {
-    if (!lvgl_mutex_initialised) {
-        recursive_mutex_construct(&lvgl_mutex);
-        lvgl_mutex_initialised = true;
-    }
-
     if (!task_mutex_initialised) {
         recursive_mutex_construct(&task_mutex);
         task_mutex_initialised = true;
@@ -160,9 +124,12 @@ error_t lvgl_arch_start() {
     lvgl_task_ready = false;
     lvgl_task_stopping = false;
 
+    lvgl_lock();
     lv_init();
+    lvgl_lock_set_running(true);
     lvgl_png_decoder_init();
     lvgl_jpeg_decoder_init();
+    lvgl_unlock();
 
     // Must exist before devices/services are attached from the lvgl task below,
     // since those can immediately try to assign an indev to this group.
@@ -214,7 +181,10 @@ error_t lvgl_arch_stop() {
 
     lvgl_keyboard_on_stop_lvgl();
 
+    lvgl_lock();
+    lvgl_lock_set_running(false);
     lv_deinit();
+    lvgl_unlock();
 
     return ERROR_NONE;
 }

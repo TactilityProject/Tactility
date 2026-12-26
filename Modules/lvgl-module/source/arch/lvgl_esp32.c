@@ -3,15 +3,15 @@
 
 #include <esp_heap_caps.h>
 #include <esp_memory_utils.h>
-#include <esp_lvgl_port.h>
 
-#include "../lock_owner.h"
+#include "../lock_private.h"
 
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
 #include <lvgl/devices/keyboard_private.h>
 #include <jpeg_decoder.h>
 #include <png_decoder.h>
+#include <tactility/check.h>
 #include <tactility/error.h>
 #include <tactility/log.h>
 #include <tactility/time.h>
@@ -30,7 +30,13 @@ extern struct LvglModuleConfig lvgl_module_config;
 extern void lvgl_devices_attach();
 extern void lvgl_devices_detach();
 
-static bool initialized = false;
+/** The longest time between two calls of lv_timer_handler() */
+#define MAX_SLEEP_MS 500
+
+/** Given by the LVGL task when LVGL is initialized, and again when it's deinitialized */
+static SemaphoreHandle_t task_done = NULL;
+/** Given to make the LVGL task stop */
+static SemaphoreHandle_t stop_request = NULL;
 /** Read by every fopen() */
 static _Atomic(TaskHandle_t) lvgl_task = NULL;
 
@@ -52,55 +58,67 @@ FILE* __wrap_fopen(const char* path, const char* mode) {
     return __real_fopen(path, mode);
 }
 
-void lvgl_lock(void) {
-    if (!initialized) { return; }
-    if (lvgl_port_lock(portMAX_DELAY)) {
-        lvgl_lock_taken();
-    }
+static uint32_t get_millis_32(void) {
+    return (uint32_t)get_millis();
 }
 
-bool lvgl_try_lock(uint32_t timeoutTicks) {
-    if (!initialized) { return false; }
-    // lvgl_port_lock expects milliseconds
-    if (!lvgl_port_lock(timeoutTicks * portTICK_PERIOD_MS)) { return false; }
-    lvgl_lock_taken();
-    return true;
-}
+static void lvgl_task_main(void* argument) {
+    (void)argument;
 
-void lvgl_unlock(void) {
-    if (!initialized) { return; }
-    lvgl_lock_releasing();
-    lvgl_port_unlock();
-}
-
-void lvgl_run_on_task(void (*function)(void*), void* argument) {
     lvgl_lock();
-    function(argument);
+    lv_init();
+    // Without a callback, LVGL needs a timer that increments its tick
+    lv_tick_set_cb(get_millis_32);
+    lvgl_lock_set_running(true);
     lvgl_unlock();
+    xSemaphoreGive(task_done);
+
+    TickType_t delay = 1;
+    while (xSemaphoreTake(stop_request, delay) != pdTRUE) {
+        uint32_t delay_ms = 1;
+        lvgl_lock();
+        if (lv_display_get_default() != NULL) {
+            delay_ms = lv_timer_handler();
+        }
+        lvgl_unlock();
+        if (delay_ms > MAX_SLEEP_MS) {
+            delay_ms = MAX_SLEEP_MS;
+        }
+        // Always sleep, so tasks with a lower priority can run
+        delay = pdMS_TO_TICKS(delay_ms) + 1;
+    }
+
+    lvgl_lock();
+    lvgl_lock_set_running(false);
+    lv_deinit();
+    lvgl_unlock();
+    xSemaphoreGive(task_done);
+
+    // The task that stops LVGL deletes this one
+    vTaskSuspend(NULL);
 }
 
 error_t lvgl_arch_start() {
+    if (task_done == NULL) {
+        task_done = xSemaphoreCreateBinary();
+    }
+    if (stop_request == NULL) {
+        stop_request = xSemaphoreCreateBinary();
+    }
+    if (task_done == NULL || stop_request == NULL) {
+        return ERROR_OUT_OF_MEMORY;
+    }
+
     // The LVGL task must not read files: its stack in external RAM can't be used while the flash cache is off
     const bool has_external_ram = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
-    const lvgl_port_cfg_t lvgl_cfg = {
-        .task_priority = lvgl_module_config.task_priority,
-        .task_stack = lvgl_module_config.task_stack_size,
-        .task_stack_caps = has_external_ram ? (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : (MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT),
-        .task_affinity = lvgl_module_config.task_affinity,
-        .task_max_sleep_ms = 500,
-        .timer_period_ms = 5
-    };
-
-    if (lvgl_port_init(&lvgl_cfg) != ESP_OK) {
+    const uint32_t stack_caps = has_external_ram ? (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : (MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT);
+    const BaseType_t core = lvgl_module_config.task_affinity < 0 ? tskNO_AFFINITY : lvgl_module_config.task_affinity;
+    TaskHandle_t task = NULL;
+    if (xTaskCreatePinnedToCoreWithCaps(lvgl_task_main, "lvgl", lvgl_module_config.task_stack_size, NULL, lvgl_module_config.task_priority, &task, core, stack_caps) != pdPASS) {
         return ERROR_RESOURCE;
     }
-    // The port doesn't expose its task, so it is found by the name that the port gives it
-    atomic_store_explicit(&lvgl_task, xTaskGetHandle("taskLVGL"), memory_order_relaxed);
-
-    // We must have the state set to "initialized" so that the lvgl lock works
-    // when we call listener functions. These functions could create new
-    // devices and services. The latter might start adding widgets immediately.
-    initialized = true;
+    atomic_store_explicit(&lvgl_task, task, memory_order_relaxed);
+    xSemaphoreTake(task_done, portMAX_DELAY);
 
     lvgl_lock();
     lvgl_png_decoder_init();
@@ -119,24 +137,20 @@ error_t lvgl_arch_start() {
 }
 
 error_t lvgl_arch_stop() {
+    const TaskHandle_t task = atomic_load_explicit(&lvgl_task, memory_order_relaxed);
+    // It would wait for itself
+    check(xTaskGetCurrentTaskHandle() != task);
+
     if (lvgl_module_config.on_stop) lvgl_module_config.on_stop();
 
     lvgl_devices_detach();
 
     lvgl_keyboard_on_stop_lvgl();
 
-    // The port deletes its mutex while deinitializing, so other tasks must stop locking first
-    initialized = false;
+    xSemaphoreGive(stop_request);
+    xSemaphoreTake(task_done, portMAX_DELAY);
     atomic_store_explicit(&lvgl_task, NULL, memory_order_relaxed);
-
-    if (lvgl_port_deinit() != ESP_OK) {
-        initialized = true;
-        atomic_store_explicit(&lvgl_task, xTaskGetHandle("taskLVGL"), memory_order_relaxed);
-        // Recreate what stop() above tore down, then call on_start again to recover
-        lvgl_keyboard_on_start_lvgl();
-        if (lvgl_module_config.on_start) lvgl_module_config.on_start();
-        return ERROR_RESOURCE;
-    }
+    vTaskDeleteWithCaps(task);
 
     return ERROR_NONE;
 }

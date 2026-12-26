@@ -75,15 +75,16 @@ static void onScreenCreated(lv_obj_t* root) {
     lvgl_software_keyboard_construct(&softwareKeyboard, root);
 }
 
+// Guarded by the LVGL lock. The callbacks below run while LVGL is locked, where files must not be read.
+static settings::launcher::LauncherSettings systemBarsSettings;
+
 static SystemBarsLayout resolveSystemBarsLayout(int32_t width, int32_t height) {
-    const auto settings = settings::launcher::loadOrGetDefault();
-    const auto layout = settings::launcher::resolveSystemBarsLayout(settings, settings::launcher::getSystemBarsCapabilities(), width, height);
+    const auto layout = settings::launcher::resolveSystemBarsLayout(systemBarsSettings, settings::launcher::getSystemBarsCapabilities(), width, height);
     return layout == settings::launcher::SystemBarsLayout::Side ? SYSTEM_BARS_LAYOUT_SIDE : SYSTEM_BARS_LAYOUT_SPLIT;
 }
 
 static SystemBarsAlignment resolveSystemBarsAlignment() {
-    const auto settings = settings::launcher::loadOrGetDefault();
-    return settings.alignment == settings::launcher::SystemBarsAlignment::Right ? SYSTEM_BARS_ALIGNMENT_RIGHT : SYSTEM_BARS_ALIGNMENT_LEFT;
+    return systemBarsSettings.alignment == settings::launcher::SystemBarsAlignment::Right ? SYSTEM_BARS_ALIGNMENT_RIGHT : SYSTEM_BARS_ALIGNMENT_LEFT;
 }
 
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
@@ -142,6 +143,10 @@ static void onLvglStarted() {
     // The statusbar fits itself into the top of round and rounded displays
     lvgl_statusbar_set_menu_callback(systemMenuShow);
     lvgl_statusbar_set_time_format_24h(settings::isTimeFormat24Hour());
+    const auto launcherSettings = settings::launcher::loadOrGetDefault();
+    lvgl_lock();
+    systemBarsSettings = launcherSettings;
+    lvgl_unlock();
     const SystemBarsConfig systemBarsConfig = {
         .show_menu = systemMenuShow,
         .show_notifications = systemMenuShowNotifications,
@@ -219,6 +224,11 @@ void start() {
         configured = true;
     }
     check(module_ensure_started(&lvgl_module) == ERROR_NONE);
+}
+
+void applySystemBarsSettings(const settings::launcher::LauncherSettings& settings) {
+    systemBarsSettings = settings;
+    system_bars_refresh();
 }
 
 void stop() {
