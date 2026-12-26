@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <app_hub/app_hub.h>
 #include <app_hub/app_hub_catalog.h>
 #include <app_hub/module.h>
 
+#include <app/manifest.h>
 #include <app/package_manifest.h>
 
 #include <tactility/log.h>
@@ -84,6 +86,15 @@ std::string app_hub_catalog_get_download_url(const std::string& base_url, const 
     return tt::string::format("%s/%s/%s", base_url.c_str(), get_catalog_folder().c_str(), file.c_str());
 }
 
+std::string app_hub_catalog_get_catalog_file(const std::string& base_url) {
+    // 64-bit FNV-1a
+    uint64_t hash = 0xcbf29ce484222325;
+    for (const char character : base_url) {
+        hash = (hash ^ static_cast<unsigned char>(character)) * 0x100000001b3;
+    }
+    return tt::string::format("catalog-%08lx%08lx.txt", static_cast<unsigned long>(hash >> 32), static_cast<unsigned long>(hash & 0xffffffff));
+}
+
 std::string app_hub_catalog_get_details_file(const std::string& id) {
     return id + ".json";
 }
@@ -134,21 +145,44 @@ public:
     }
 };
 
+/** Reads a string and keeps at most its first @a max_length bytes. Another type of value is left for the reader to skip. */
+bool read_text(json::Reader& reader, std::string& text, size_t max_length, bool* truncated = nullptr) {
+    return reader.peek() == json::Type::String && reader.readTruncated(text, max_length, truncated);
+}
+
+bool read_version_code(json::Reader& reader, int32_t& version_code) {
+    // Read as a double, because a fraction or a value that is out of range makes the reader fail for an integer type
+    double value;
+    if (reader.peek() != json::Type::Number || !reader.read(value) || value < 0 || value > INT32_MAX) {
+        return false;
+    }
+    version_code = static_cast<int32_t>(value);
+    return version_code == value;
+}
+
+/** @return false when the entry isn't valid. The rest of the list can still be read, unless the reader has an error. */
 bool parse_entry(json::Reader& reader, AppHubCatalogEntry& entry) {
     enum : uint8_t { ID = 1, VERSION = 2, NAME = 4, DESCRIPTION = 8, ALL = 15 };
+    if (reader.peek() != json::Type::Object) {
+        return false;
+    }
     uint8_t found = 0;
     std::string_view key;
     reader.enterObject();
     while (reader.nextKey(key)) {
         if (key == "id") {
-            found |= reader.read(entry.id, MAX_TEXT_LENGTH) ? ID : 0;
+            bool truncated = false;
+            // The id is used in file names and URLs
+            const bool valid = read_text(reader, entry.id, PACKAGE_MANIFEST_ID_LENGTH, &truncated) && !truncated &&
+                entry.id.find('\0') == std::string::npos && app_manifest_id_is_valid(entry.id.c_str());
+            found |= valid ? ID : 0;
         } else if (key == "version") {
-            found |= reader.read(entry.version_code) ? VERSION : 0;
+            found |= read_version_code(reader, entry.version_code) ? VERSION : 0;
         } else if (key == "name") {
-            found |= reader.read(entry.name, MAX_TEXT_LENGTH) ? NAME : 0;
+            found |= read_text(reader, entry.name, APP_HUB_NAME_MAX_LENGTH) ? NAME : 0;
         } else if (key == "description") {
-            found |= reader.read(entry.short_description, MAX_TEXT_LENGTH) ? DESCRIPTION : 0;
-        } else if (key == "icon") {
+            found |= read_text(reader, entry.short_description, APP_HUB_SHORT_DESCRIPTION_MAX_LENGTH) ? DESCRIPTION : 0;
+        } else if (key == "icon" && reader.peek() == json::Type::Bool) {
             // Optional: only present for apps without an icon
             reader.read(entry.has_icon);
         }
@@ -227,11 +261,10 @@ bool parse_details(json::Reader& reader, AppHubCatalogDetails& details, const ch
 namespace {
 
 constexpr char FIELD_SEPARATOR = '\t';
-// Catalogs from before the repositories have no repository field
-constexpr size_t FIELD_COUNT_WITHOUT_REPOSITORY = 5;
-constexpr size_t FIELD_COUNT = 6;
-// Bounds the stack buffer of a reader. A longer entry makes the conversion fail.
+constexpr size_t FIELD_COUNT = 5;
+// Bounds the stack buffer of a reader. The limits of parse_entry() keep every line below it.
 constexpr size_t LINE_MAX_SIZE = 512;
+static_assert(PACKAGE_MANIFEST_ID_LENGTH + APP_HUB_NAME_MAX_LENGTH + APP_HUB_SHORT_DESCRIPTION_MAX_LENGTH + 32 < LINE_MAX_SIZE);
 
 /** Control characters, such as the field separator, can't be in a catalog line */
 void append_text(std::string& line, const std::string& text) {
@@ -241,17 +274,14 @@ void append_text(std::string& line, const std::string& text) {
     line += FIELD_SEPARATOR;
 }
 
-bool format_entry(const AppHubCatalogEntry& entry, std::string& line) {
+void format_entry(const AppHubCatalogEntry& entry, std::string& line) {
     line.clear();
     append_text(line, entry.id);
     line += std::to_string(entry.version_code) + FIELD_SEPARATOR;
     append_text(line, entry.name);
     append_text(line, entry.short_description);
     line += entry.has_icon ? '1' : '0';
-    line += FIELD_SEPARATOR;
-    line += std::to_string(entry.repository);
     line += '\n';
-    return line.size() < LINE_MAX_SIZE;
 }
 
 std::vector<std::string> split(std::string_view text, char separator) {
@@ -270,7 +300,7 @@ std::vector<std::string> split(std::string_view text, char separator) {
 
 bool parse_line(std::string_view line, AppHubCatalogEntry& entry) {
     const auto fields = split(line, FIELD_SEPARATOR);
-    if (fields.size() != FIELD_COUNT && fields.size() != FIELD_COUNT_WITHOUT_REPOSITORY) {
+    if (fields.size() != FIELD_COUNT) {
         return false;
     }
     char* end = nullptr;
@@ -283,20 +313,12 @@ bool parse_line(std::string_view line, AppHubCatalogEntry& entry) {
     entry.name = fields[2];
     entry.short_description = fields[3];
     entry.has_icon = fields[4] != "0";
-    entry.repository = 0;
-    if (fields.size() == FIELD_COUNT) {
-        const long repository = strtol(fields[5].c_str(), &end, 10);
-        if (fields[5].empty() || *end != '\0' || repository < 0) {
-            return false;
-        }
-        entry.repository = static_cast<int32_t>(repository);
-    }
     return true;
 }
 
 } // namespace
 
-bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count, int32_t repository, AppHubCatalogAccept accept, void* context) {
+bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count) {
     JsonFile json(json_path);
     if (!json.isOpen()) {
         LOG_E(TAG, "Failed to read %s", json_path);
@@ -324,18 +346,12 @@ bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path
             while (success && reader.nextItem()) {
                 AppHubCatalogEntry entry;
                 if (!parse_entry(reader, entry)) {
-                    LOG_E(TAG, "Failed to read entry");
-                    success = false;
-                    break;
-                }
-                entry.repository = repository;
-                if (accept != nullptr && !accept(entry, context)) {
+                    // An error of the reader ends the loop and fails the page
+                    LOG_W(TAG, "Skipped an invalid entry %s", entry.id.c_str());
                     continue;
                 }
-                if (!format_entry(entry, line)) {
-                    LOG_E(TAG, "%s can't be stored", entry.id.c_str());
-                    success = false;
-                } else if (fwrite(line.data(), 1, line.size(), file) != line.size()) {
+                format_entry(entry, line);
+                if (fwrite(line.data(), 1, line.size(), file) != line.size()) {
                     LOG_E(TAG, "Failed to write %s", catalog_path);
                     success = false;
                 }

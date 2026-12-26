@@ -249,6 +249,9 @@ msgstr "Daha fazla depo için yer yok."
 msgid "Third party apps"
 msgstr "Üçüncü taraf uygulamalar"
 
+msgid "The list of apps could not be updated."
+msgstr "Uygulama listesi güncellenemedi."
+
 msgid "This repository is in the list already."
 msgstr "Bu depo zaten listede."
 

@@ -249,6 +249,9 @@ msgstr "저장소를 더 추가할 공간이 없습니다."
 msgid "Third party apps"
 msgstr "타사 앱"
 
+msgid "The list of apps could not be updated."
+msgstr "앱 목록을 업데이트하지 못했습니다."
+
 msgid "This repository is in the list already."
 msgstr "이 저장소는 이미 목록에 있습니다."
 

@@ -6,6 +6,9 @@ msgstr ""
 msgid "All"
 msgstr "전체"
 
+msgid "Some repositories could not be updated"
+msgstr "일부 저장소를 업데이트하지 못했습니다"
+
 msgid "Cannot reach server"
 msgstr "서버에 연결할 수 없습니다"
 
