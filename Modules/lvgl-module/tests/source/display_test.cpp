@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 #include <lvgl/devices/display.h>
+#include <lvgl/devices/display_private.h>
 #include <lvgl/theme_private.h>
 
 #include <tactility/device.h>
@@ -241,4 +242,277 @@ TEST_CASE_FIXTURE(Fixture, "A change in the last rows of a monochrome display is
     CHECK_FALSE(isWhite(40, 17));
     CHECK_FALSE(isWhite(43, 18));
     CHECK(isWhite(40, 19));
+}
+
+namespace {
+
+constexpr uint16_t RGB_WIDTH = 32;
+constexpr uint16_t RGB_HEIGHT = 20;
+
+struct RgbDrawCall {
+    int32_t x_start;
+    int32_t y_start;
+    int32_t x_end;
+    int32_t y_end;
+    const void* color_data;
+    bool was_hw_fb;
+};
+
+struct FakeRgbPanel {
+    alignas(64) uint16_t fb[2][RGB_WIDTH * RGB_HEIGHT];
+    uint8_t cur_fb_index;
+    uint8_t fb_count;
+    std::vector<RgbDrawCall> calls;
+};
+
+FakeRgbPanel rgb_panel {};
+
+bool isRgbHwFb(const void* ptr) {
+    return ptr == rgb_panel.fb[0] || ptr == rgb_panel.fb[1];
+}
+
+error_t fakeRgbDrawBitmap(Device*, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end, const void* color_data) {
+    const bool direct = isRgbHwFb(color_data);
+    rgb_panel.calls.push_back({ x_start, y_start, x_end, y_end, color_data, direct });
+    if (direct) {
+        rgb_panel.cur_fb_index = (color_data == rgb_panel.fb[1]) ? 1 : 0;
+        return ERROR_NONE;
+    }
+    const auto* src = static_cast<const uint16_t*>(color_data);
+    const int32_t w = x_end - x_start;
+    uint16_t* dst = rgb_panel.fb[rgb_panel.cur_fb_index];
+    for (int32_t y = y_start; y < y_end; y++) {
+        memcpy(dst + y * RGB_WIDTH + x_start, src + (y - y_start) * w, (size_t)w * sizeof(uint16_t));
+    }
+    return ERROR_NONE;
+}
+
+uint16_t rgbPixel(int32_t x, int32_t y) {
+    return rgb_panel.fb[rgb_panel.cur_fb_index][y * RGB_WIDTH + x];
+}
+
+DisplayColorFormat fakeRgbGetColorFormat(Device*) { return DISPLAY_COLOR_FORMAT_RGB565; }
+uint16_t fakeRgbGetResolutionX(Device*) { return RGB_WIDTH; }
+uint16_t fakeRgbGetResolutionY(Device*) { return RGB_HEIGHT; }
+uint8_t fakeRgbGetFrameBufferCount(Device*) { return rgb_panel.fb_count; }
+void fakeRgbGetFrameBuffer(Device*, uint8_t index, void** out_buffer) {
+    *out_buffer = index < rgb_panel.fb_count ? rgb_panel.fb[index] : nullptr;
+}
+
+const DisplayApi fakeRgbDisplayApi = {
+    .capabilities = 0,
+    .reset = nullptr,
+    .init = nullptr,
+    .draw_bitmap = fakeRgbDrawBitmap,
+    .clear = nullptr,
+    .refresh = nullptr,
+    .mirror = nullptr,
+    .swap_xy = nullptr,
+    .get_swap_xy = nullptr,
+    .get_mirror_x = nullptr,
+    .get_mirror_y = nullptr,
+    .set_gap = nullptr,
+    .get_gap_x = nullptr,
+    .get_gap_y = nullptr,
+    .invert_color = nullptr,
+    .disp_on_off = nullptr,
+    .disp_sleep = nullptr,
+    .get_color_format = fakeRgbGetColorFormat,
+    .get_resolution_x = fakeRgbGetResolutionX,
+    .get_resolution_y = fakeRgbGetResolutionY,
+    .get_frame_buffer = fakeRgbGetFrameBuffer,
+    .get_frame_buffer_count = fakeRgbGetFrameBufferCount,
+    .get_backlight = nullptr,
+    .has_capability = nullptr,
+    .get_shape = nullptr,
+};
+
+Driver fakeRgbDisplayDriver = {
+    .name = "fake_rgb_display_driver",
+    .compatible = (const char*[]) { "display_test,fake_rgb", nullptr },
+    .start_device = nullptr,
+    .stop_device = nullptr,
+    .api = &fakeRgbDisplayApi,
+    .device_type = &DISPLAY_TYPE,
+    .internal = nullptr,
+};
+
+Device fakeRgbDisplayDevice {
+    .name = "fake_rgb_display_device",
+    .config = nullptr,
+    .parent = nullptr,
+};
+
+constexpr uint16_t RGB565_RED = 0xF800;
+constexpr uint16_t RGB565_GREEN = 0x07E0;
+constexpr uint16_t RGB565_BLUE = 0x001F;
+
+uint16_t swap16(uint16_t v) {
+    return (uint16_t)((v >> 8) | (v << 8));
+}
+
+struct RgbFixture {
+    lv_display_t* display = nullptr;
+    lv_obj_t* rect = nullptr;
+
+    explicit RgbFixture(bool direct_double_buffer = true, bool swap_bytes = false, uint8_t fb_count = 2) {
+        rgb_panel = {};
+        rgb_panel.fb_count = fb_count;
+        lvgl_display_set_buffer_allocator(nullptr);
+        lv_init();
+        REQUIRE_EQ(driver_construct_add(&fakeRgbDisplayDriver), ERROR_NONE);
+        REQUIRE_EQ(device_construct_add_start(&fakeRgbDisplayDevice, "display_test,fake_rgb"), ERROR_NONE);
+        const LvglDisplayConfig config = {
+            .buffer_height = 4,
+            .double_buffer = false,
+            .sw_rotate = true,
+            .swap_bytes = swap_bytes,
+            .force_full_frame = false,
+            .prefer_external_ram = false,
+            .direct_double_buffer = direct_double_buffer,
+        };
+        REQUIRE_EQ(lvgl_display_add(&fakeRgbDisplayDevice, &config, &display), ERROR_NONE);
+
+        lv_obj_t* screen = lv_display_get_screen_active(display);
+        lv_obj_set_style_bg_color(screen, lv_color_make(0, 0, 255), 0);
+        lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+        rect = lv_obj_create(screen);
+        lv_obj_remove_style_all(rect);
+        lv_obj_set_style_bg_color(rect, lv_color_make(255, 0, 0), 0);
+        lv_obj_set_style_bg_opa(rect, LV_OPA_COVER, 0);
+        lv_obj_set_pos(rect, 4, 3);
+        lv_obj_set_size(rect, 4, 4);
+        lv_refr_now(display);
+    }
+
+    ~RgbFixture() {
+        lvgl_display_set_buffer_allocator(nullptr);
+        lvgl_display_remove(display);
+        device_stop(&fakeRgbDisplayDevice);
+        device_remove(&fakeRgbDisplayDevice);
+        device_destruct(&fakeRgbDisplayDevice);
+        driver_remove_destruct(&fakeRgbDisplayDriver);
+        lv_deinit();
+    }
+};
+
+void* failingAllocator(size_t, bool) {
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("Direct double buffer presents zero-copy frames and syncs partial updates") {
+    RgbFixture f(true, false, 2);
+
+    REQUIRE_EQ(rgb_panel.calls.size(), 1);
+    CHECK(rgb_panel.calls[0].was_hw_fb);
+    CHECK_EQ(rgb_panel.calls[0].color_data, rgb_panel.fb[1]);
+    CHECK_EQ(rgbPixel(4, 3), RGB565_RED);
+    CHECK_EQ(rgbPixel(7, 6), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+    CHECK_EQ(rgbPixel(20, 10), RGB565_BLUE);
+
+    // Move rect to trigger a partial update on the second hardware frame buffer
+    rgb_panel.calls.clear();
+    lv_obj_set_pos(f.rect, 18, 10);
+    lv_obj_set_style_bg_color(f.rect, lv_color_make(0, 255, 0), 0);
+    lv_refr_now(f.display);
+
+    REQUIRE_EQ(rgb_panel.calls.size(), 1);
+    CHECK(rgb_panel.calls[0].was_hw_fb);
+    CHECK_EQ(rgb_panel.calls[0].color_data, rgb_panel.fb[0]);
+    CHECK_EQ(rgbPixel(4, 3), RGB565_BLUE);
+    CHECK_EQ(rgbPixel(18, 10), RGB565_GREEN);
+    CHECK_EQ(rgbPixel(21, 13), RGB565_GREEN);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+}
+
+TEST_CASE("Direct double buffer switches to partial mode for rotations and back to direct at 0 degrees") {
+    RgbFixture f(true, false, 2);
+
+    // 90 degrees: logical (x, y) maps to physical (y, RGB_HEIGHT - 1 - x)
+    rgb_panel.calls.clear();
+    lv_display_set_rotation(f.display, LV_DISPLAY_ROTATION_90);
+    lv_refr_now(f.display);
+    REQUIRE_FALSE(rgb_panel.calls.empty());
+    for (const auto& call : rgb_panel.calls) {
+        CHECK_FALSE(call.was_hw_fb);
+    }
+    CHECK_EQ(rgbPixel(3, RGB_HEIGHT - 1 - 4), RGB565_RED);
+    CHECK_EQ(rgbPixel(6, RGB_HEIGHT - 1 - 7), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+
+    // 180 degrees: logical (x, y) maps to physical (RGB_WIDTH - 1 - x, RGB_HEIGHT - 1 - y)
+    rgb_panel.calls.clear();
+    lv_display_set_rotation(f.display, LV_DISPLAY_ROTATION_180);
+    lv_refr_now(f.display);
+    REQUIRE_FALSE(rgb_panel.calls.empty());
+    for (const auto& call : rgb_panel.calls) {
+        CHECK_FALSE(call.was_hw_fb);
+    }
+    CHECK_EQ(rgbPixel(RGB_WIDTH - 1 - 4, RGB_HEIGHT - 1 - 3), RGB565_RED);
+    CHECK_EQ(rgbPixel(RGB_WIDTH - 1 - 7, RGB_HEIGHT - 1 - 6), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+
+    // 270 degrees: logical (x, y) maps to physical (RGB_WIDTH - 1 - y, x)
+    rgb_panel.calls.clear();
+    lv_display_set_rotation(f.display, LV_DISPLAY_ROTATION_270);
+    lv_refr_now(f.display);
+    REQUIRE_FALSE(rgb_panel.calls.empty());
+    for (const auto& call : rgb_panel.calls) {
+        CHECK_FALSE(call.was_hw_fb);
+    }
+    CHECK_EQ(rgbPixel(RGB_WIDTH - 1 - 3, 4), RGB565_RED);
+    CHECK_EQ(rgbPixel(RGB_WIDTH - 1 - 6, 7), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+
+    // Return to 0 degrees: resumes zero-copy DIRECT on the off-screen hardware FB
+    const void* on_screen_before = rgb_panel.fb[rgb_panel.cur_fb_index];
+    rgb_panel.calls.clear();
+    lv_display_set_rotation(f.display, LV_DISPLAY_ROTATION_0);
+    lv_refr_now(f.display);
+    REQUIRE_EQ(rgb_panel.calls.size(), 1);
+    CHECK(rgb_panel.calls[0].was_hw_fb);
+    CHECK_NE(rgb_panel.calls[0].color_data, on_screen_before);
+    CHECK_EQ(rgbPixel(4, 3), RGB565_RED);
+    CHECK_EQ(rgbPixel(7, 6), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+}
+
+TEST_CASE("Direct double buffer falls back to partial mode when byte swapping is enabled") {
+    RgbFixture f(true, true, 2);
+
+    REQUIRE_FALSE(rgb_panel.calls.empty());
+    for (const auto& call : rgb_panel.calls) {
+        CHECK_FALSE(call.was_hw_fb);
+    }
+    CHECK_EQ(rgbPixel(4, 3), swap16(RGB565_RED));
+    CHECK_EQ(rgbPixel(0, 0), swap16(RGB565_BLUE));
+}
+
+TEST_CASE("Direct double buffer reverts to 0 degrees when rotation buffer allocation fails") {
+    RgbFixture f(true, false, 2);
+
+    lvgl_display_set_buffer_allocator(failingAllocator);
+    rgb_panel.calls.clear();
+    lv_display_set_rotation(f.display, LV_DISPLAY_ROTATION_90);
+
+    CHECK_EQ(lv_display_get_rotation(f.display), LV_DISPLAY_ROTATION_0);
+    lv_refr_now(f.display);
+    REQUIRE_EQ(rgb_panel.calls.size(), 1);
+    CHECK(rgb_panel.calls[0].was_hw_fb);
+    CHECK_EQ(rgbPixel(4, 3), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
+}
+
+TEST_CASE("Displays that do not opt into direct double buffer keep partial mode") {
+    RgbFixture f(false, false, 2);
+
+    REQUIRE_FALSE(rgb_panel.calls.empty());
+    for (const auto& call : rgb_panel.calls) {
+        CHECK_FALSE(call.was_hw_fb);
+    }
+    CHECK_EQ(rgbPixel(4, 3), RGB565_RED);
+    CHECK_EQ(rgbPixel(0, 0), RGB565_BLUE);
 }

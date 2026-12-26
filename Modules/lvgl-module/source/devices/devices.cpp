@@ -294,6 +294,15 @@ static bool get_prefer_external_ram(struct Device* display) {
 #endif
 }
 
+// From lvgl.directDoubleBuffer in device.properties, off by default
+static bool get_direct_double_buffer() {
+#ifdef CONFIG_TT_LVGL_DIRECT_DOUBLE_BUFFER
+    return true;
+#else
+    return false;
+#endif
+}
+
 static uint16_t get_buffer_height(struct Device* display, uint16_t vres, bool prefer_external_ram) {
     if (DRAW_BUFFER_LINES > 0) {
         return DRAW_BUFFER_LINES < vres ? DRAW_BUFFER_LINES : vres;
@@ -350,7 +359,8 @@ void lvgl_devices_attach() {
             .sw_rotate = !can_hw_rotate,
             .swap_bytes = swap_bytes,
             .force_full_frame = display_requires_full_frame,
-            .prefer_external_ram = prefer_external_ram
+            .prefer_external_ram = prefer_external_ram,
+            .direct_double_buffer = get_direct_double_buffer()
         };
         lv_disp_t* added_display = NULL;
         if (lvgl_display_add(kernel_display_device, &lvgl_display_config, &added_display) == ERROR_NONE) {
