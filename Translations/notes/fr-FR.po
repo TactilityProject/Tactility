@@ -23,3 +23,12 @@ msgstr "Enregistrer sous"
 
 msgid "Open"
 msgstr "Ouvrir"
+
+msgid "Unsaved changes"
+msgstr "Modifications non enregistrées"
+
+msgid "Do you want to save this note?"
+msgstr "Voulez-vous enregistrer cette note ?"
+
+msgid "Discard"
+msgstr "Ne pas enregistrer"
