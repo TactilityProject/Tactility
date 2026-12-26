@@ -56,6 +56,8 @@ struct Context {
     // Written by the app task under the LVGL lock, read by the widgets
     WifiApSettings settings {};
     bool hasSettings = false;
+    // Set and cleared by the app task
+    bool viewsOutdated = false;
 
     // Requests from LVGL callbacks, handled on the app task
     TaskEventGroup* eventGroup = nullptr;
@@ -199,12 +201,7 @@ void updateAutoConnectSection(Context* ctx) {
     }
 }
 
-// Runs on whichever thread calls it, not necessarily the LVGL task
 void updateViews(Context* ctx) {
-    if (ctx->connectButton == nullptr) {
-        // Buried
-        return;
-    }
     updateConnectButton(ctx);
     updateBusySpinner(ctx);
     updateAutoConnectSection(ctx);
@@ -247,26 +244,14 @@ void requestViewUpdate(Context* ctx) {
     }
     ctx->settings = settings;
     ctx->hasSettings = has_settings;
-    updateViews(ctx);
+    ctx->viewsOutdated = true;
     lvgl_unlock();
     if (has_settings && ctx->autoConnectRequest.load() != -1) {
         task_event_group_signal(ctx->eventGroup, ctx->requestBit);
     }
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->busySpinner = nullptr;
-    ctx->connectButton = nullptr;
-    ctx->disconnectButton = nullptr;
-    ctx->autoConnectSwitch = nullptr;
-    ctx->forgetButton = nullptr;
-    ctx->autoConnectWrapper = nullptr;
-}
-
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -355,11 +340,12 @@ int32_t appMain(int argc, char* argv[]) {
         LOG_W(TAG, "No WiFi device found");
     }
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
 
     requestViewUpdate(&ctx);
 
-    bool shouldClose = false;
     while (!shouldClose) {
         TickType_t wait_timeout = (ctx.wifiDevice == nullptr) ? pdMS_TO_TICKS(500) : portMAX_DELAY;
         task_event_group_wait_any(&event_group, nullptr, wait_timeout);
@@ -407,13 +393,25 @@ int32_t appMain(int argc, char* argv[]) {
                 requestViewUpdate(&ctx);
             }
         }
+
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            if (content.is_new || ctx.viewsOutdated) {
+                ctx.viewsOutdated = false;
+                updateViews(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     if (ctx.wifiDevice != nullptr) {
         event_unsubscribe(ctx.wifiSubscription);
         device_put(ctx.wifiDevice);
     }
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.requestBit);
     task_event_group_destruct(&event_group);

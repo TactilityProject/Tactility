@@ -1,7 +1,6 @@
 #define L10N_APP "power"
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/lvgl/Style.h>
-#include <Tactility/Timer.h>
 #include <Tactility/app/shutdown/Shutdown.h>
 
 #include <app/event.h>
@@ -14,7 +13,6 @@
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/power.h>
-#include <tactility/time.h>
 
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
@@ -29,6 +27,9 @@ extern const ::AppManifest manifest;
 
 namespace {
 
+// There are no events for changed properties
+constexpr TickType_t REFRESH_INTERVAL = pdMS_TO_TICKS(1000);
+
 constexpr PowerSupplyProperty DISPLAYED_PROPERTIES[] = {
     POWER_SUPPLY_PROP_IS_CHARGING,
     POWER_SUPPLY_PROP_VOLTAGE,
@@ -42,7 +43,7 @@ struct PropertyWidget {
 };
 
 struct DeviceEntry {
-    // Referenced until the device stops or the widgets are destroyed, then it's nullptr
+    // Referenced until the device stops or the window is hidden, then it's nullptr
     ::Device* device = nullptr;
     lv_obj_t* enableSwitch = nullptr;
     lv_obj_t* quickChargeSwitch = nullptr;
@@ -51,7 +52,6 @@ struct DeviceEntry {
 
 struct Context {
     uint32_t appInstanceId;
-    std::unique_ptr<Timer> timer;
     std::vector<DeviceEntry> entries;
 };
 
@@ -107,9 +107,8 @@ void releaseDevice(DeviceEntry& entry) {
     }
 }
 
+/** Must be called while the widgets exist */
 void updateUi(Context* ctx) {
-    lvgl_lock();
-
     for (auto& entry : ctx->entries) {
         if (entry.device == nullptr) {
             continue;
@@ -131,8 +130,6 @@ void updateUi(Context* ctx) {
             updatePropertyLabel(entry.device, widget.property, widget.label);
         }
     }
-
-    lvgl_unlock();
 }
 
 void onPowerEnabledChanged(lv_event_t* event) {
@@ -169,9 +166,7 @@ void onPowerOffPressed(lv_event_t* /*event*/) {
     shutdown::start(shutdown::MODE_POWER_OFF);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -282,8 +277,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Lets the devices be removed while no widgets use them */
+void releaseEntries(Context* ctx) {
     for (const auto& entry : ctx->entries) {
         if (entry.device != nullptr) {
             device_put(entry.device);
@@ -297,25 +292,17 @@ int32_t appMain(int argc, char* argv[]) {
     Context ctx {};
     ctx.appInstanceId = appInstanceId;
 
-    // Runs for this app instance's whole lifetime, mirroring GpsSettings/SystemInfo - there's no
-    // push notification for power-supply property changes, so this is the only way this screen
-    // finds out about them.
-    ctx.timer = std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(1000), [&ctx] {
-        updateUi(&ctx);
-    });
-
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-    ctx.timer->start();
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
-        task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+        task_event_group_wait_any(&event_group, nullptr, REFRESH_INTERVAL);
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -328,10 +315,23 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+        if (shouldClose) break;
+
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                releaseEntries(&ctx);
+                createWidgets(content.root, &ctx);
+            }
+            updateUi(&ctx);
+            window_manager_end(window);
+        } else {
+            releaseEntries(&ctx);
+        }
     }
 
-    ctx.timer->stop();
-    window_manager_remove(window);
+    window_manager_close(window);
+    releaseEntries(&ctx);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

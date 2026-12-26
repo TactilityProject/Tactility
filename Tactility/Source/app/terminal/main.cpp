@@ -47,13 +47,27 @@ const char* const TERMINAL_KEYS_MAP[] = {
 constexpr uint32_t CTRL_BUTTON = 2;
 constexpr uint32_t ALT_BUTTON = 3;
 
+struct WindowContext;
+
+/** Builds the widgets of the window, whenever it's shown */
+class WindowRenderer final : public TerminalRendererLvgl {
+    WindowContext* context;
+public:
+    explicit WindowRenderer(WindowContext* context) : context(context) {}
+    void prepare() override;
+};
+
 struct WindowContext {
-    TerminalRendererLvgl renderer {};
-    AppInstanceId appInstanceId;
+    WindowRenderer renderer { this };
+    AppInstanceId appInstanceId = 0;
+    WindowId window = 0;
+    TaskEventGroup eventGroup {};
+    /** Signaled when the window is shown or hidden */
+    uint32_t windowBit = 0;
     QueueHandle_t keys = nullptr;
     // Kept while the window is buried, so the keyboard is shown again when it resurfaces
     bool keyboardVisible = false;
-    // Cleared when the widgets are destroyed
+    // Valid while the window is shown
     lv_obj_t* terminalKeys = nullptr;
     lv_obj_t* keyboard = nullptr;
     lv_keyboard_mode_t keyboardMode = LV_KEYBOARD_MODE_TEXT_LOWER;
@@ -172,9 +186,12 @@ void onNextPage(void* userData) {
     static_cast<WindowContext*>(userData)->renderer.requestPageScroll(false);
 }
 
-void createWidgets(lv_obj_t* root, void* userData) {
-    auto* ctx = static_cast<WindowContext*>(userData);
+void onWindowDeleted(lv_event_t* event) {
+    static_cast<WindowContext*>(lv_event_get_user_data(event))->renderer.attachCanvas(nullptr);
+}
 
+void createWidgets(lv_obj_t* root, WindowContext* ctx) {
+    lv_obj_add_event_cb(root, onWindowDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(root, 0, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(root, 0, LV_STATE_DEFAULT);
@@ -198,11 +215,18 @@ void createWidgets(lv_obj_t* root, void* userData) {
     system_bars_set_page_buttons_visible(true);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<WindowContext*>(userData);
-    ctx->renderer.attachCanvas(nullptr);
-    ctx->terminalKeys = nullptr;
-    ctx->keyboard = nullptr;
+void WindowRenderer::prepare() {
+    uint32_t flags = 0;
+    if (task_event_group_wait(&context->eventGroup, context->windowBit, false, &flags, 0) != ERROR_NONE) {
+        return;
+    }
+    WindowContent content {};
+    if (window_manager_begin(context->window, &content)) {
+        if (content.is_new) {
+            createWidgets(content.root, context);
+        }
+        window_manager_end(context->window);
+    }
 }
 
 bool hasArgument(int argc, char* argv[], const char* argument) {
@@ -225,7 +249,8 @@ const char* findScriptPath(int argc, char* argv[]) {
 }
 
 void runInWindow(Device* display, const char* scriptPath) {
-    WindowContext ctx { .appInstanceId = app_scheduler_current_app_id() };
+    WindowContext ctx;
+    ctx.appInstanceId = app_scheduler_current_app_id();
     ctx.keys = xQueueCreate(KEY_QUEUE_LENGTH, sizeof(TerminalKey));
     if (ctx.keys == nullptr) {
         LOG_E(TAG, "Failed to create the key queue");
@@ -234,9 +259,16 @@ void runInWindow(Device* display, const char* scriptPath) {
     lvgl_lock();
     ctx.keyboardVisible = lvgl_software_keyboard_is_enabled();
     lvgl_unlock();
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    runTerminal(display, ctx.renderer, false, scriptPath, terminalsettings::start, ctx.keys);
-    window_manager_remove(window);
+    task_event_group_construct(&ctx.eventGroup);
+    EventSubscription* windowEvents = nullptr;
+    if (window_manager_open(ctx.appInstanceId, &ctx.eventGroup, &ctx.window, &windowEvents) == ERROR_NONE) {
+        ctx.windowBit = event_subscription_get_bit(windowEvents);
+        // The renderer needs the size of the canvas to start
+        ctx.renderer.prepare();
+        runTerminal(display, ctx.renderer, false, scriptPath, terminalsettings::start, ctx.keys);
+        window_manager_close(ctx.window);
+    }
+    task_event_group_destruct(&ctx.eventGroup);
     vQueueDelete(ctx.keys);
 }
 

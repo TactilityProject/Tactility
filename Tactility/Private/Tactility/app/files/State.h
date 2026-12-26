@@ -25,8 +25,7 @@ public:
         ActionDelete,
         ActionRename,
         ActionCreateFile,
-        ActionCreateFolder,
-        ActionPaste
+        ActionCreateFolder
     };
 
 public:

@@ -822,8 +822,35 @@ void createMinimap(lv_obj_t* parent, Context& ctx) {
     lv_obj_set_clickable(ctx.minimapView, false);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto& ctx = *static_cast<Context*>(userData);
+void onWindowDeleted(lv_event_t* event) {
+    auto& ctx = *contextOf(event);
+    if (ctx.tapTimer != nullptr) lv_timer_delete(ctx.tapTimer);
+    if (ctx.hideTimer != nullptr) lv_timer_delete(ctx.hideTimer);
+    ctx.tapTimer = nullptr;
+    ctx.hideTimer = nullptr;
+    ctx.area = nullptr;
+    ctx.imageWidget = nullptr;
+    ctx.spinner = nullptr;
+    ctx.errorBox = nullptr;
+    ctx.errorTitle = nullptr;
+    ctx.errorText = nullptr;
+    ctx.topBar = nullptr;
+    ctx.titleLabel = nullptr;
+    ctx.subtitleLabel = nullptr;
+    ctx.zoomBar = nullptr;
+    ctx.zoomLabel = nullptr;
+    ctx.previousButton = nullptr;
+    ctx.nextButton = nullptr;
+    ctx.details = nullptr;
+    ctx.detailsList = nullptr;
+    ctx.minimap = nullptr;
+    ctx.minimapImage = nullptr;
+    ctx.minimapView = nullptr;
+    ctx.pinching = false;
+}
+
+void createWidgets(lv_obj_t* parent, Context& ctx) {
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, &ctx);
 
     auto* root = lv_obj_create(parent);
     lv_obj_set_size(root, LV_PCT(100), LV_PCT(100));
@@ -886,33 +913,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
     updateWidgets(ctx);
     setBarsVisible(ctx, ctx.barsVisible);
-}
-
-void destroyWidgets(void* userData) {
-    auto& ctx = *static_cast<Context*>(userData);
-    if (ctx.tapTimer != nullptr) lv_timer_delete(ctx.tapTimer);
-    if (ctx.hideTimer != nullptr) lv_timer_delete(ctx.hideTimer);
-    ctx.tapTimer = nullptr;
-    ctx.hideTimer = nullptr;
-    ctx.area = nullptr;
-    ctx.imageWidget = nullptr;
-    ctx.spinner = nullptr;
-    ctx.errorBox = nullptr;
-    ctx.errorTitle = nullptr;
-    ctx.errorText = nullptr;
-    ctx.topBar = nullptr;
-    ctx.titleLabel = nullptr;
-    ctx.subtitleLabel = nullptr;
-    ctx.zoomBar = nullptr;
-    ctx.zoomLabel = nullptr;
-    ctx.previousButton = nullptr;
-    ctx.nextButton = nullptr;
-    ctx.details = nullptr;
-    ctx.detailsList = nullptr;
-    ctx.minimap = nullptr;
-    ctx.minimapImage = nullptr;
-    ctx.minimapView = nullptr;
-    ctx.pinching = false;
 }
 
 // endregion
@@ -1039,13 +1039,23 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &eventGroup) == ERROR_NONE);
 
-    const WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, ctx);
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
     task_event_group_signal(&eventGroup, ctx->loadBit);
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+
+        // Before the image is decoded, which takes a while
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, *ctx);
+            }
+            window_manager_end(window);
+        }
 
         if ((flags & ctx->loadBit) != 0) {
             loadRequestedImage(*ctx);
@@ -1062,7 +1072,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     lvgl_lock();
     Image* image = replaceImage(*ctx, nullptr);
     lvgl_unlock();

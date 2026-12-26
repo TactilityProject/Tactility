@@ -63,21 +63,11 @@ void onHostSwitch(lv_event_t* event) {
     task_event_group_signal(ctx->eventGroup, ctx->requestBit);
 }
 
-void onHostSwitchDeleted(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    ctx->hostSwitch = nullptr;
-    ctx->hostWarning = nullptr;
-}
-
-// Must be called with the LVGL lock held
+// Must be called while the widgets exist
 void refresh(Context* ctx) {
-    if (ctx->hostSwitch != nullptr) {
-        // The switch shows the saved choice, which a failed start keeps
-        lv_obj_set_state(ctx->hostSwitch, LV_STATE_CHECKED, ctx->hostEnabled || ctx->hostNeedsReboot);
-    }
-    if (ctx->hostWarning != nullptr) {
-        lv_obj_set_hidden(ctx->hostWarning, !ctx->hostNeedsReboot);
-    }
+    // The switch shows the saved choice, which a failed start keeps
+    lv_obj_set_state(ctx->hostSwitch, LV_STATE_CHECKED, ctx->hostEnabled || ctx->hostNeedsReboot);
+    lv_obj_set_hidden(ctx->hostWarning, !ctx->hostNeedsReboot);
 }
 
 // A card with the label left and the control right
@@ -109,8 +99,6 @@ void createUsbHostRow(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
     ctx->hostSwitch = lv_switch_create(row);
     lv_obj_add_event_cb(ctx->hostSwitch, onHostSwitch, LV_EVENT_VALUE_CHANGED, ctx);
-    // Removed with the widgets, which happens when another window covers this one
-    lv_obj_add_event_cb(ctx->hostSwitch, onHostSwitchDeleted, LV_EVENT_DELETE, ctx);
 
     ctx->hostWarning = lv_label_create(row);
     lv_obj_set_width(ctx->hostWarning, LV_PCT(100));
@@ -122,12 +110,9 @@ void createUsbHostRow(lv_obj_t* parent, Context* ctx) {
         lvgl_theme_get_settings(&theme_settings);
         lv_obj_set_style_text_color(ctx->hostWarning, theme_settings.color_error, LV_STATE_DEFAULT);
     }
-    refresh(ctx);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -182,22 +167,17 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.hostNeedsReboot = hal::usbhost::hasStartFailed();
     }
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
         const auto hostRequest = ctx.hostRequest.exchange(Request::None);
         if (hostRequest != Request::None) {
             hal::usbhost::setEnabled(hostRequest == Request::Enable);
-            const bool hostEnabled = hal::usbhost::isEnabled();
-            const bool hostNeedsReboot = hal::usbhost::hasStartFailed();
-            lvgl_lock();
-            ctx.hostEnabled = hostEnabled;
-            ctx.hostNeedsReboot = hostNeedsReboot;
-            refresh(&ctx);
-            lvgl_unlock();
+            ctx.hostEnabled = hal::usbhost::isEnabled();
+            ctx.hostNeedsReboot = hal::usbhost::hasStartFailed();
         }
 
         AppEvent event {};
@@ -211,9 +191,20 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            if (hasHost && (content.is_new || ctx.hostRequest == Request::None)) {
+                refresh(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.requestBit);
     task_event_group_destruct(&event_group);

@@ -41,6 +41,7 @@ constexpr size_t NODE_LIMIT = 128;
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     MeshAddress address {};
     TaskEventGroup* eventGroup = nullptr;
     /** Signaled by the request button */
@@ -300,9 +301,6 @@ void onBackPressed(lv_event_t* event) {
 
 /** Requires the LVGL lock */
 void updateWidgets(Context* ctx) {
-    if (ctx->content == nullptr) {
-        return;
-    }
     const int32_t scrollY = lv_obj_get_scroll_y(ctx->content);
     lv_obj_clean(ctx->content);
     auto* list = createCard(ctx->content);
@@ -338,9 +336,7 @@ void updateWidgets(Context* ctx) {
     lv_obj_scroll_to_y(ctx->content, scrollY, LV_ANIM_OFF);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -351,8 +347,28 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateWidgets(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->content = nullptr;
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
+    }
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
+    }
+    return true;
+}
+
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
+    }
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -375,14 +391,15 @@ int32_t appMain(int argc, char* argv[]) {
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
 
     loadLines(&ctx);
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE;
 
-    bool shouldClose = false;
     // Shown above the telemetry until it arrives
     ::std::string telemetryStatus;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        buildWindow(&ctx);
 
         bool changed = false;
         if (flags & ctx.requestBit) {
@@ -433,13 +450,14 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (changed && !shouldClose) {
             loadLines(&ctx, telemetryStatus.empty() ? nullptr : telemetryStatus.c_str());
-            lvgl_lock();
-            updateWidgets(&ctx);
-            lvgl_unlock();
+            if (beginUpdate(&ctx)) {
+                updateWidgets(&ctx);
+                window_manager_end(ctx.window);
+            }
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

@@ -135,7 +135,6 @@ struct Context {
     int32_t contentScrollY = 0;
 
     // Valid while the window is shown
-    lv_obj_t* content = nullptr;
     lv_obj_t* applyButton = nullptr;
     lv_obj_t* spinner = nullptr;
     lv_obj_t* sizeRow = nullptr;
@@ -253,9 +252,6 @@ void updateDownloadRows(Context* ctx) {
 
 /** Updates the widgets to the pending settings. Requires the LVGL lock. */
 void updateWidgets(Context* ctx) {
-    if (ctx->applyButton == nullptr) {
-        return;
-    }
     const bool working = ctx->working;
     lv_obj_set_hidden(ctx->applyButton, working || ctx->pendingSettings == ctx->savedSettings);
     lv_obj_set_hidden(ctx->spinner, !(working && ctx->job == Job::Apply));
@@ -460,8 +456,13 @@ void createSizeCard(lv_obj_t* parent, Context* ctx) {
     lv_label_set_text(ctx->sizeHintLabel, tr("Download the system fonts below to change the font size."));
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Keeps the scroll position for when the window is shown again */
+void onContentDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->contentScrollY = lv_obj_get_scroll_y(lv_event_get_current_target_obj(event));
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -470,7 +471,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     ctx->applyButton = lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_OK, onApplyPressed, ctx);
 
     auto* content = lv_obj_create(parent);
-    ctx->content = content;
+    lv_obj_add_event_cb(content, onContentDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_width(content, LV_PCT(100));
     lv_obj_set_flex_grow(content, 1);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
@@ -500,21 +501,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_scroll_to_y(content, ctx->contentScrollY, LV_ANIM_OFF);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    // The LVGL lock is already held, so the content can still be read
-    ctx->contentScrollY = lv_obj_get_scroll_y(ctx->content);
-    ctx->content = nullptr;
-    ctx->applyButton = nullptr;
-    ctx->spinner = nullptr;
-    ctx->sizeRow = nullptr;
-    ctx->sizeHintLabel = nullptr;
-    ctx->regularRow = {};
-    ctx->monoRow = {};
-    ctx->errorLabel = nullptr;
-    ctx->downloadRows.clear();
-}
-
 // endregion
 
 // region Work
@@ -524,7 +510,7 @@ void showError(Context* ctx, const char* message) {
     window_manager_alert_dialog(ctx->appInstanceId, tr("Fonts"), message, buttons, 1, nullptr, nullptr);
 }
 
-/** Reads the state of the downloads and shows it */
+/** Reads the state of the downloads */
 void refreshDownloads(Context* ctx) {
     auto downloads = loadDownloads();
     const bool systemFontsDownloaded = lvgl::areSystemFontFilesAvailable();
@@ -532,7 +518,6 @@ void refreshDownloads(Context* ctx) {
     // The same files as when the rows were made, with their new state
     ctx->downloads = std::move(downloads);
     ctx->systemFontsDownloaded = systemFontsDownloaded;
-    updateWidgets(ctx);
     lvgl_unlock();
 }
 
@@ -622,9 +607,6 @@ void startApply(Context* ctx) {
     if (!startWorker(ctx, Job::Apply)) {
         showError(ctx, tr("The task could not be started. Try again."));
     }
-    lvgl_lock();
-    updateWidgets(ctx);
-    lvgl_unlock();
 }
 
 void finishApply(Context* ctx) {
@@ -632,7 +614,6 @@ void finishApply(Context* ctx) {
         LOG_E(TAG, "Failed to update the font cache");
         lvgl_lock();
         ctx->applyFailed = true;
-        updateWidgets(ctx);
         lvgl_unlock();
         return;
     }
@@ -647,9 +628,6 @@ void finishApply(Context* ctx) {
     if (!settings::appearance::save(settings)) {
         // Fonts that aren't saved would revert on the next boot: keep the changes pending for a retry
         LOG_E(TAG, "Failed to save settings");
-        lvgl_lock();
-        updateWidgets(ctx);
-        lvgl_unlock();
         return;
     }
     lvgl_lock();
@@ -691,9 +669,6 @@ void onDownloadButton(Context* ctx) {
         lvgl_unlock();
         showError(ctx, tr("The task could not be started. Try again."));
     }
-    lvgl_lock();
-    updateWidgets(ctx);
-    lvgl_unlock();
 }
 
 void onWorkerDone(Context* ctx) {
@@ -744,7 +719,6 @@ void onFileSelectionResult(Context* ctx) {
     lvgl_lock();
     getFontPath(ctx->pendingSettings, ctx->selectSlot) = selected_path;
     getCharacterCount(ctx, ctx->selectSlot) = character_count;
-    updateWidgets(ctx);
     lvgl_unlock();
 }
 
@@ -774,10 +748,12 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
+    WindowId window = 0;
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool should_close = window_manager_open(ctx.appInstanceId, &event_group, &window, &windowEvents) != ERROR_NONE;
 
-    const uint32_t waitBits = ctx.selectRegularBit | ctx.selectMonoBit | ctx.fileResultBit | ctx.applyBit | ctx.downloadBit | ctx.workerDoneBit | sub.bit;
-    bool should_close = false;
+    const uint32_t waitBits = ctx.selectRegularBit | ctx.selectMonoBit | ctx.fileResultBit | ctx.applyBit | ctx.downloadBit | ctx.workerDoneBit | sub.bit | event_subscription_get_bit(windowEvents);
     while (!should_close) {
         uint32_t flags = 0;
         task_event_group_wait(&event_group, waitBits, false, &flags, portMAX_DELAY);
@@ -807,13 +783,23 @@ int32_t appMain(int argc, char* argv[]) {
                 should_close = true;
             }
         }
+
+        WindowContent content {};
+        if (!should_close && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateWidgets(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     // A download stops, font generation finishes first. The worker uses the context.
     task_event_group_signal(&event_group, ctx.cancelBit);
     joinWorker(&ctx);
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
     return 0;

@@ -178,9 +178,15 @@ void onModeButtonPressed(void* userData) {
     system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+// Other tasks use the grid with the LVGL lock held, so they must know that it is gone
+void onGridDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->widgetsExist = false;
+    ctx->page = lvgl_tile_grid_get_page(ctx->grid);
+    ctx->grid = nullptr;
+}
 
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -208,17 +214,9 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         LOG_E(TAG, "Failed to create the grid");
         return;
     }
+    lv_obj_add_event_cb(parent, onGridDeleted, LV_EVENT_DELETE, ctx);
     system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
     ctx->widgetsExist = true;
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->widgetsExist = false;
-    if (ctx->grid != nullptr) {
-        ctx->page = lvgl_tile_grid_get_page(ctx->grid);
-    }
-    ctx->grid = nullptr;
 }
 
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
@@ -358,7 +356,9 @@ int32_t appMain(int argc, char* argv[]) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
         if (!windowCreated && file_ops_poll(&file_ops_sub) == ERROR_NONE) {
-            window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+            if (window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to open the window");
+            }
             windowCreated = true;
             // The file operations run in order: the favourites are available when auto-start runs
             queueAutoStart(appInstanceId, false);
@@ -418,10 +418,18 @@ int32_t appMain(int argc, char* argv[]) {
 #endif
         }
         if (shouldClose) break;
+
+        WindowContent content {};
+        if (windowCreated && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     if (windowCreated) {
-        window_manager_remove(window);
+        window_manager_close(window);
     }
     // No tile shows an icon image anymore
     releaseRetiredAppIcons();

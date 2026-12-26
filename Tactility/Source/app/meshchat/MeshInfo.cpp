@@ -87,13 +87,9 @@ void buildLines(tt::std::vector<tt::std::string>& lines) {
     add(format(tr("Nodes heard: {}, contacts: {}"), { ::std::to_string(info.nodes_heard), ::std::to_string(info.contacts) }));
 }
 
-/** The lines are built first, as the window can be rebuilt on another thread while this one reads the service */
 void loadLines(Context* ctx) {
-    tt::std::vector<tt::std::string> lines;
-    buildLines(lines);
-    lvgl_lock();
-    ctx->lines = ::std::move(lines);
-    lvgl_unlock();
+    ctx->lines.clear();
+    buildLines(ctx->lines);
 }
 
 void onBackPressed(lv_event_t* event) {
@@ -103,9 +99,6 @@ void onBackPressed(lv_event_t* event) {
 
 /** Requires the LVGL lock */
 void updateWidgets(Context* ctx) {
-    if (ctx->content == nullptr) {
-        return;
-    }
     const int32_t scrollY = lv_obj_get_scroll_y(ctx->content);
     lv_obj_clean(ctx->content);
     auto* list = createCard(ctx->content);
@@ -118,9 +111,7 @@ void updateWidgets(Context* ctx) {
     lv_obj_scroll_to_y(ctx->content, scrollY, LV_ANIM_OFF);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -129,10 +120,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
     ctx->content = createContent(parent);
     updateWidgets(ctx);
-}
-
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->content = nullptr;
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -148,9 +135,9 @@ int32_t appMain(int argc, char* argv[]) {
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
 
     loadLines(&ctx);
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
 
@@ -171,13 +158,20 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (changed && !shouldClose) {
             loadLines(&ctx);
-            lvgl_lock();
-            updateWidgets(&ctx);
-            lvgl_unlock();
+        }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else if (changed) {
+                updateWidgets(&ctx);
+            }
+            window_manager_end(window);
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

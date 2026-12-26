@@ -45,13 +45,17 @@ struct Context {
     /** Row and column sizes of the results grid, which must outlive the grid layout */
     std::vector<int32_t> gridRows;
     std::vector<int32_t> gridColumns;
-    // Widgets: only set while the window has them. The chips only exist when there are I2C interfaces.
+    // Valid while the window is shown. The chips only exist when there are I2C interfaces.
     lv_obj_t* chipsRow = nullptr;
     lv_obj_t* scanListWidget = nullptr;
 
     TaskEventGroup* eventGroup = nullptr;
     /** Signaled when a chip was pressed, to scan the selected bus on the app's task */
     uint32_t scanBit = 0;
+
+    WindowId window = 0;
+    /** Signaled when the window is shown or hidden */
+    uint32_t windowBit = 0;
 };
 
 #define PREFERENCES_BUS_INDEX_KEY "bus"
@@ -196,49 +200,6 @@ bool isCloseRequested(AppEventSubscription* subscription) {
     return false;
 }
 
-/**
- * Scans the selected bus on the app's task.
- * @return false when the app must close
- */
-bool scan(Context* ctx, AppEventSubscription* subscription) {
-    lvgl_lock();
-    const int32_t bus = ctx->selectedBus;
-    const std::string port_name = static_cast<size_t>(bus) < ctx->portNames.size() ? ctx->portNames[bus] : "";
-    ctx->scanState = ScanStateScanning;
-    ctx->scannedAddresses.clear();
-    updateViews(ctx);
-    lvgl_unlock();
-
-    setLastBusIndex(bus);
-
-    std::vector<uint8_t> addresses;
-    bool close = false;
-    Device* port = nullptr;
-    if (device_get_by_name(port_name.c_str(), &port) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to get I2C port");
-    } else {
-        if (device_is_ready(port)) {
-            for (uint8_t address = 1; address < 128 && !close; ++address) {
-                if (hasDeviceAt(port, address)) {
-                    LOG_I(TAG, "Found device at address 0x%02X", address);
-                    addresses.push_back(address);
-                }
-                close = isCloseRequested(subscription);
-            }
-        } else {
-            LOG_E(TAG, "I2C port not started");
-        }
-        device_put(port);
-    }
-
-    lvgl_lock();
-    ctx->scanState = ScanStateStopped;
-    ctx->scannedAddresses = std::move(addresses);
-    updateViews(ctx);
-    lvgl_unlock();
-    return !close;
-}
-
 // region Callbacks
 
 void onChipPressed(lv_event_t* event) {
@@ -250,9 +211,7 @@ void onChipPressed(lv_event_t* event) {
 
 // endregion Callbacks
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -305,10 +264,64 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateViews(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->chipsRow = nullptr;
-    ctx->scanListWidget = nullptr;
+void updateWindow(Context* ctx) {
+    WindowContent content {};
+    if (window_manager_begin(ctx->window, &content)) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
+            updateViews(ctx);
+        }
+        window_manager_end(ctx->window);
+    }
+}
+
+/**
+ * Scans the selected bus on the app's task.
+ * @return false when the app must close
+ */
+bool scan(Context* ctx, AppEventSubscription* subscription) {
+    lvgl_lock();
+    const int32_t bus = ctx->selectedBus;
+    const std::string port_name = static_cast<size_t>(bus) < ctx->portNames.size() ? ctx->portNames[bus] : "";
+    ctx->scanState = ScanStateScanning;
+    ctx->scannedAddresses.clear();
+    lvgl_unlock();
+    updateWindow(ctx);
+
+    setLastBusIndex(bus);
+
+    std::vector<uint8_t> addresses;
+    bool close = false;
+    Device* port = nullptr;
+    if (device_get_by_name(port_name.c_str(), &port) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to get I2C port");
+    } else {
+        if (device_is_ready(port)) {
+            for (uint8_t address = 1; address < 128 && !close; ++address) {
+                if (hasDeviceAt(port, address)) {
+                    LOG_I(TAG, "Found device at address 0x%02X", address);
+                    addresses.push_back(address);
+                }
+                close = isCloseRequested(subscription);
+                // The window can be shown again during the scan
+                uint32_t flags = 0;
+                if (task_event_group_wait(ctx->eventGroup, ctx->windowBit, false, &flags, 0) == ERROR_NONE) {
+                    updateWindow(ctx);
+                }
+            }
+        } else {
+            LOG_E(TAG, "I2C port not started");
+        }
+        device_put(port);
+    }
+
+    lvgl_lock();
+    ctx->scanState = ScanStateStopped;
+    ctx->scannedAddresses = std::move(addresses);
+    lvgl_unlock();
+    updateWindow(ctx);
+    return !close;
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -331,24 +344,31 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.selectedBus = last_bus;
     }
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &ctx.window, &windowEvents) != ERROR_NONE;
+    if (!shouldClose) {
+        ctx.windowBit = event_subscription_get_bit(windowEvents);
+    }
 
     if (!ctx.portNames.empty()) {
         task_event_group_signal(&event_group, ctx.scanBit);
     }
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
         shouldClose = isCloseRequested(&sub);
-        if (!shouldClose && (flags & ctx.scanBit) != 0) {
-            shouldClose = !scan(&ctx, &sub);
+        if (!shouldClose) {
+            updateWindow(&ctx);
+            if ((flags & ctx.scanBit) != 0) {
+                shouldClose = !scan(&ctx, &sub);
+            }
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.scanBit);
     task_event_group_destruct(&event_group);

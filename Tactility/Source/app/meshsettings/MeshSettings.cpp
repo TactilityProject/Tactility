@@ -57,6 +57,7 @@ constexpr ::std::array<const char*, RADIO_SETTING_COUNT> RADIO_SETTING_TITLES = 
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t selectServiceBit = 0;
     uint32_t selectRegionBit = 0;
@@ -88,8 +89,7 @@ struct Context {
     tt::std::string text;
     /** Values that the items of the open radio setting dialog stand for */
     tt::std::vector<int32_t> radioSettingValues;
-    // Shown by updateLabels(), which can run on another app's thread and so must not query the services.
-    // The app's own thread fills these with loadState().
+    // Shown by updateLabels(), which must not query the services as it holds the LVGL lock. Filled by loadState().
     tt::std::string serviceText;
     tt::std::string nameText;
     tt::std::string radioText = "-";
@@ -168,9 +168,6 @@ tt::std::string getStatus(bool lora) {
 
 /** Requires the LVGL lock */
 void updateLabels(Context* ctx) {
-    if (ctx->serviceLabel == nullptr) {
-        return;
-    }
     lv_label_set_text(ctx->serviceLabel, ctx->serviceText.c_str());
     lv_label_set_text(ctx->nameLabel, ctx->nameText.c_str());
     // The radio is always shown, but it can only be changed when there are several
@@ -718,9 +715,7 @@ lv_obj_t* createChangeButton(lv_obj_t* row, lv_event_cb_t callback, Context* ctx
     return button;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -819,30 +814,28 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateLabels(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->serviceLabel = nullptr;
-    ctx->nameLabel = nullptr;
-    ctx->radioButton = nullptr;
-    ctx->radioLabel = nullptr;
-    ctx->regionLabel = nullptr;
-    ctx->meshCoreTitle = nullptr;
-    ctx->meshCoreCard = nullptr;
-    ctx->profileLabel = nullptr;
-    ctx->advancedSwitch = nullptr;
-    ctx->rxBoostedGainRow = nullptr;
-    ctx->rxBoostedGainSwitch = nullptr;
-    ctx->telemetrySharingSwitch = nullptr;
-    for (auto& row : ctx->radioSettingRows) {
-        row = nullptr;
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
     }
-    for (auto& label : ctx->radioSettingLabels) {
-        label = nullptr;
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
     }
-    ctx->meshtasticTitle = nullptr;
-    ctx->meshtasticCard = nullptr;
-    ctx->presetLabel = nullptr;
-    ctx->statusLabel = nullptr;
+    return true;
+}
+
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
+    }
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -874,12 +867,12 @@ int32_t appMain(int argc, char* argv[]) {
     MeshEventSubscription meshEvents {};
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        buildWindow(&ctx);
 
         // Requests are checked here, before they change what a dialog stands for. One that comes while a dialog is open is dropped.
         const auto canStartDialog = [&ctx]() { return !ctx.dialogOpen; };
@@ -982,13 +975,14 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (changed) {
             loadState(&ctx);
-            lvgl_lock();
-            updateLabels(&ctx);
-            lvgl_unlock();
+            if (beginUpdate(&ctx)) {
+                updateLabels(&ctx);
+                window_manager_end(ctx.window);
+            }
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

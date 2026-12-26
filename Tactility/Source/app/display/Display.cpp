@@ -55,7 +55,7 @@ struct Context {
     settings::display::DisplaySettings displaySettings;
     bool orientationSettingsUpdated = false;
     TaskEventGroup* eventGroup = nullptr;
-    // Widgets, valid while the window is shown
+    // Only valid while the window is shown
     // Shown when auto-rotate is off or unavailable: the orientation label and chips
     lv_obj_t* orientationCard = nullptr;
     lv_obj_t* orientationChips = nullptr;
@@ -180,9 +180,7 @@ lv_obj_t* createOrientationChips(lv_obj_t* parent, settings::display::Orientatio
     return chips;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     bool has_imu = device_exists_of_type(&IMU_TYPE);
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -262,14 +260,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateOrientationVisibility(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->orientationCard = nullptr;
-    ctx->orientationChips = nullptr;
-    ctx->orientationWarning = nullptr;
-    ctx->autoRotateSwitch = nullptr;
-}
-
 // Persist the non-brightness settings after the window is removed and its widgets can no longer change them.
 struct SaveSettingsJob {
     settings::display::Orientation orientation;
@@ -313,9 +303,9 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
@@ -330,9 +320,17 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     persistIfUpdated(ctx);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);

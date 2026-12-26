@@ -56,6 +56,7 @@ enum class ViewMode { Channels, Contacts, Inspect };
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t openBit = 0;
     uint32_t menuBit = 0;
@@ -310,9 +311,6 @@ void createTabsHeader(lv_obj_t* parent, Context* ctx) {
 
 /** Requires the LVGL lock */
 void updateWidgets(Context* ctx) {
-    if (ctx->content == nullptr) {
-        return;
-    }
     updateNetworkHeader(ctx->networkHeader, ctx->network);
     if (ctx->tabs != nullptr) {
         updateTabBadges(ctx);
@@ -344,9 +342,11 @@ void updateWidgets(Context* ctx) {
     lvgl_list_hide_last_divider(list);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     ctx->root = parent;
+    // Inspect has neither
+    ctx->addButton = nullptr;
+    ctx->tabs = nullptr;
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
@@ -369,27 +369,28 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateWidgets(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->root = nullptr;
-    ctx->networkHeader = nullptr;
-    ctx->content = nullptr;
-    ctx->addButton = nullptr;
-    ctx->tabs = nullptr;
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
+    }
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
+    }
+    return true;
 }
 
-/** Requires the LVGL lock */
-void rebuildWidgets(Context* ctx) {
-    if (ctx->root == nullptr) {
-        return;
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
     }
-    auto* root = ctx->root;
-    lv_obj_clean(root);
-    ctx->networkHeader = nullptr;
-    ctx->content = nullptr;
-    ctx->addButton = nullptr;
-    ctx->tabs = nullptr;
-    createWidgets(root, ctx);
 }
 
 void setMode(Context* ctx, ViewMode mode) {
@@ -398,8 +399,12 @@ void setMode(Context* ctx, ViewMode mode) {
         ctx->lastTab = mode;
     }
     ctx->mode = mode;
-    rebuildWidgets(ctx);
     lvgl_unlock();
+    if (beginUpdate(ctx)) {
+        lv_obj_clean(ctx->root);
+        createWidgets(ctx->root, ctx);
+        window_manager_end(ctx->window);
+    }
 }
 
 tt::std::string formatSignal(float rssi, float snr) {
@@ -481,14 +486,15 @@ void addInspectLine(Context* ctx, tt::std::string&& line) {
     if (trimmed) {
         ctx->inspectLines.pop_front();
     }
-    if (ctx->mode == ViewMode::Inspect && ctx->content != nullptr) {
+    lvgl_unlock();
+    if (ctx->mode == ViewMode::Inspect && beginUpdate(ctx)) {
         if (trimmed) {
             lv_obj_delete(lv_obj_get_child(ctx->content, 0));
         }
         addInspectLabel(ctx, ctx->inspectLines.back());
         scrollInspectToNewest(ctx);
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void startConversation(Context* ctx) {
@@ -894,12 +900,12 @@ int32_t appMain(int argc, char* argv[]) {
         commitData(&ctx, ::std::move(snapshot));
         lvgl_unlock();
     }
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        buildWindow(&ctx);
 
         bool changed = false;
         if (flags & ctx.selectResultBit) {
@@ -1007,12 +1013,15 @@ int32_t appMain(int argc, char* argv[]) {
             Snapshot snapshot = loadData();
             lvgl_lock();
             commitData(&ctx, ::std::move(snapshot));
-            updateWidgets(&ctx);
             lvgl_unlock();
+            if (beginUpdate(&ctx)) {
+                updateWidgets(&ctx);
+                window_manager_end(ctx.window);
+            }
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

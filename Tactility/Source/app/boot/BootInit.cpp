@@ -77,6 +77,8 @@ struct LvglLogo {
     BootLogo logo;
     lv_image_dsc_t image {};
     WindowId window = 0;
+    /** Signaled when the window is shown or hidden, which needs no handling: the launcher covers it until it's removed */
+    TaskEventGroup eventGroup {};
 };
 
 LvglLogo& lvglLogo() {
@@ -85,8 +87,13 @@ LvglLogo& lvglLogo() {
     return *instance;
 }
 
+void onLogoDeleted(lv_event_t*) {
+    system_bars_set_statusbar_visible(true);
+}
+
 /** Like the boot screen: the logo at its own size, centered on a black background */
-void createLogoWidgets(lv_obj_t* parent, void*) {
+void createLogoWidgets(lv_obj_t* parent) {
+    lv_obj_add_event_cb(parent, onLogoDeleted, LV_EVENT_DELETE, nullptr);
     system_bars_set_statusbar_visible(false);
     lv_obj_set_style_bg_color(parent, lv_color_black(), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, LV_STATE_DEFAULT);
@@ -114,8 +121,21 @@ void createLogoWidgets(lv_obj_t* parent, void*) {
     lv_obj_set_scrollable(parent, false);
 }
 
-void destroyLogoWidgets(void*) {
-    system_bars_set_statusbar_visible(true);
+void openLogoWindow() {
+    auto& state = lvglLogo();
+    task_event_group_construct(&state.eventGroup);
+    if (window_manager_open(app_scheduler_current_app_id(), &state.eventGroup, &state.window, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to show the logo");
+        task_event_group_destruct(&state.eventGroup);
+        return;
+    }
+    WindowContent content {};
+    if (window_manager_begin(state.window, &content)) {
+        if (content.is_new) {
+            createLogoWidgets(content.root);
+        }
+        window_manager_end(state.window);
+    }
 }
 
 /**
@@ -627,7 +647,7 @@ bool bootInit(TickType_t startTime) {
     lvgl::start();
     // Keeps the logo on the screen while the launcher data loads
     prepareLvglLogo();
-    lvglLogo().window = window_manager_create_ext(app_scheduler_current_app_id(), createLogoWidgets, destroyLogoWidgets, nullptr);
+    openLogoWindow();
     lvgl_lock();
     lvgl_resume_rendering();
     if (!lvgl_ui_assets_load_spinner(reinterpret_cast<const char*>(asset_spinner_svg), asset_spinner_svg_SIZE)) {
@@ -663,8 +683,9 @@ bool bootInit(TickType_t startTime) {
 void bootRemoveLogo() {
     auto& state = lvglLogo();
     if (state.window != 0) {
-        window_manager_remove(state.window);
+        window_manager_close(state.window);
         state.window = 0;
+        task_event_group_destruct(&state.eventGroup);
     }
     state.logo = {};
     state.image = {};

@@ -139,9 +139,7 @@ void hideProgress(Context* ctx) {
     window_manager_progress_dialog_close(ctx->progressDialog.exchange(0));
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -163,11 +161,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_bg_opa(ctx->list, LV_OPA_TRANSP, LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(ctx->list, 0, LV_STATE_DEFAULT);
     populateList(ctx);
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->list = nullptr;
 }
 
 void showError(Context* ctx, const char* message) {
@@ -278,11 +271,6 @@ void applyLanguage(Context* ctx) {
         ctx->current = ctx->target;
     }
     hideProgress(ctx);
-    lvgl_lock();
-    if (ctx->list != nullptr) {
-        populateList(ctx);
-    }
-    lvgl_unlock();
     if (!saved) {
         // The language that was set stays
         showError(ctx, tr("The language could not be saved."));
@@ -398,12 +386,14 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, &windowEvents) != ERROR_NONE;
+    const uint32_t waitBits = ctx.selectBit | ctx.dialogBit | ctx.workerDoneBit | sub.bit | event_subscription_get_bit(windowEvents);
     while (!shouldClose) {
         uint32_t flags = 0;
-        task_event_group_wait(&event_group, ctx.selectBit | ctx.dialogBit | ctx.workerDoneBit | sub.bit, false, &flags, portMAX_DELAY);
+        task_event_group_wait(&event_group, waitBits, false, &flags, portMAX_DELAY);
 
         if (flags & ctx.selectBit) {
             const int32_t requested = ctx.requested.exchange(-1);
@@ -430,6 +420,14 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
 #ifdef TT_LANGUAGE_PACKS
@@ -437,7 +435,7 @@ int32_t appMain(int argc, char* argv[]) {
     task_event_group_signal(&event_group, ctx.cancelBit);
     joinWorker(&ctx);
 #endif
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
     // The cancel of a dialog has finished, as removing the window waits for it

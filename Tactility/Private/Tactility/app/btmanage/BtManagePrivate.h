@@ -3,6 +3,8 @@
 #include "./View.h"
 #include "./State.h"
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <Tactility/Mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/drivers/bluetooth.h>
@@ -13,6 +15,7 @@ namespace tt::app::btmanage {
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     Mutex mutex;
     Bindings bindings {};
     State state;

@@ -64,7 +64,9 @@ struct Context {
     tt::std::string pickedInputName;
     tt::std::string pickedOutputName;
 
-    // Valid while the window has widgets, see destroyWidgets()
+    WindowId window = 0;
+
+    // Only valid while the window is shown. Sections that the window doesn't have are null.
 
     lv_obj_t* inputDeviceDropdown = nullptr;
     lv_obj_t* outputDeviceDropdown = nullptr;
@@ -193,34 +195,38 @@ void renderDeviceDropdown(Context* ctx, lv_obj_t* dropdown, const DeviceChoice& 
     lv_dropdown_set_selected(dropdown, static_cast<uint32_t>(choice.selected + 1));
 }
 
-/**
- * Reads the devices and shows them. Runs on the app's task.
- * @return true when a direction got or lost its device, which changes the sections of the window
- */
-bool loadDevices(Context* ctx) {
+void createWidgets(lv_obj_t* parent, Context* ctx);
+
+/** Reads the devices and shows them. Runs on the app's task. */
+void loadDevices(Context* ctx) {
     auto input = loadDeviceChoice(AUDIO_CODEC_DIR_INPUT);
     auto output = loadDeviceChoice(AUDIO_CODEC_DIR_OUTPUT);
     const bool switchToNewDevices = sound_get_switch_to_new_devices();
     const bool inputAvailable = service::sound::isInputAvailable();
     const bool outputAvailable = service::sound::isOutputAvailable();
-    lvgl_lock();
+    // Without a window no dropdown uses the devices
+    WindowContent content {};
+    const bool shown = window_manager_begin(ctx->window, &content);
     const bool sectionsChanged = inputAvailable != ctx->inputAvailable || outputAvailable != ctx->outputAvailable;
     ctx->inputAvailable = inputAvailable;
     ctx->outputAvailable = outputAvailable;
     ctx->inputDevices = ::std::move(input);
     ctx->outputDevices = ::std::move(output);
     ctx->switchToNewDevices = switchToNewDevices;
-    renderDeviceDropdown(ctx, ctx->inputDeviceDropdown, ctx->inputDevices);
-    renderDeviceDropdown(ctx, ctx->outputDeviceDropdown, ctx->outputDevices);
-    lvgl_unlock();
-    return sectionsChanged;
+    if (shown) {
+        if (content.is_new || sectionsChanged) {
+            lv_obj_clean(content.root);
+            createWidgets(content.root, ctx);
+        } else {
+            renderDeviceDropdown(ctx, ctx->inputDeviceDropdown, ctx->inputDevices);
+            renderDeviceDropdown(ctx, ctx->outputDeviceDropdown, ctx->outputDevices);
+        }
+        window_manager_end(ctx->window);
+    }
 }
 
-/**
- * Sets the devices that were picked. Runs on the app's task.
- * @return true when a direction got or lost its device, see loadDevices()
- */
-bool setPickedDevices(Context* ctx) {
+/** Sets the devices that were picked. Runs on the app's task. */
+void setPickedDevices(Context* ctx) {
     for (const auto direction : { AUDIO_CODEC_DIR_INPUT, AUDIO_CODEC_DIR_OUTPUT }) {
         const bool isInput = direction == AUDIO_CODEC_DIR_INPUT;
         lvgl_lock();
@@ -233,7 +239,7 @@ bool setPickedDevices(Context* ctx) {
             sound_set_default_device(direction, name.c_str());
         }
     }
-    return loadDevices(ctx);
+    loadDevices(ctx);
 }
 
 // An unstyled container, so the rows don't paint over the card
@@ -343,8 +349,22 @@ void refresh(Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Sections without a device have no widgets */
+void resetWidgets(Context* ctx) {
+    ctx->inputDeviceDropdown = nullptr;
+    ctx->outputDeviceDropdown = nullptr;
+    ctx->inputEnabledSwitch = nullptr;
+    ctx->inputCard = nullptr;
+    ctx->inputMuteSwitch = nullptr;
+    ctx->inputVolumeSlider = nullptr;
+    ctx->outputEnabledSwitch = nullptr;
+    ctx->outputCard = nullptr;
+    ctx->outputMuteSwitch = nullptr;
+    ctx->outputVolumeSlider = nullptr;
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    resetWidgets(ctx);
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
@@ -407,21 +427,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     refresh(ctx);
 }
 
-/** The widgets were deleted, e.g. while another window covers this one */
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->inputDeviceDropdown = nullptr;
-    ctx->outputDeviceDropdown = nullptr;
-    ctx->inputEnabledSwitch = nullptr;
-    ctx->inputCard = nullptr;
-    ctx->inputMuteSwitch = nullptr;
-    ctx->inputVolumeSlider = nullptr;
-    ctx->outputEnabledSwitch = nullptr;
-    ctx->outputCard = nullptr;
-    ctx->outputMuteSwitch = nullptr;
-    ctx->outputVolumeSlider = nullptr;
-}
-
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -449,28 +454,16 @@ int32_t appMain(int argc, char* argv[]) {
         task_event_group_signal(ctx.eventGroup, ctx.refreshBit);
     });
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &ctx.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
-        bool sectionsChanged = false;
         if ((flags & ctx.selectBit) != 0) {
-            sectionsChanged = setPickedDevices(&ctx);
+            setPickedDevices(&ctx);
         }
         if ((flags & ctx.devicesBit) != 0) {
-            sectionsChanged = loadDevices(&ctx) || sectionsChanged;
-        }
-        if (sectionsChanged) {
-            // A section was added or removed. The picked devices are kept by name.
-            window_manager_remove(window);
-            window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-        }
-        if ((flags & ctx.refreshBit) != 0) {
-            lvgl_lock();
-            refresh(&ctx);
-            lvgl_unlock();
+            loadDevices(&ctx);
         }
 
         AppEvent event {};
@@ -484,6 +477,16 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(ctx.window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else if ((flags & ctx.refreshBit) != 0) {
+                refresh(&ctx);
+            }
+            window_manager_end(ctx.window);
+        }
     }
 
     if (ctx.audioSubscription != nullptr) {
@@ -491,7 +494,7 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.audioSubscription = nullptr;
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

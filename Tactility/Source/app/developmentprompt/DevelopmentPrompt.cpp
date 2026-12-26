@@ -79,8 +79,7 @@ lv_obj_t* createRow(lv_obj_t* parent) {
     return row;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     char** argv = ctx->argv;
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -139,10 +138,10 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&eventGroup, &ctx.detailsBit) == ERROR_NONE);
     ctx.eventGroup = &eventGroup;
 
-    WindowId window = window_manager_create(ctx.appInstanceId, createWidgets, &ctx);
-
-    bool done = false;
-    while (!done) {
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
+    while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
 
@@ -154,12 +153,20 @@ int32_t appMain(int argc, char* argv[]) {
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
-                done = true;
+                shouldClose = true;
             }
+        }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
     task_event_group_release_bit(&eventGroup, ctx.detailsBit);
     task_event_group_destruct(&eventGroup);

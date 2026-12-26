@@ -72,9 +72,6 @@ bool isCurrentlyConnected(const Context* ctx) {
 }
 
 void updateViews(const Context* ctx) {
-    if (ctx->connectButton == nullptr) {
-        return;
-    }
     if (ctx->connected) {
         lv_obj_set_hidden(ctx->disconnectButton, false);
         lv_obj_set_hidden(ctx->connectButton, true);
@@ -84,15 +81,6 @@ void updateViews(const Context* ctx) {
         lv_obj_set_hidden(ctx->connectButton, false);
         lv_obj_remove_state(ctx->connectButton, LV_STATE_DISABLED);
     }
-}
-
-void onBtEvent(Context* ctx) {
-    // Waits for a file operation, so not with the LVGL lock
-    const bool connected = isCurrentlyConnected(ctx);
-    lvgl_lock();
-    ctx->connected = connected;
-    updateViews(ctx);
-    lvgl_unlock();
 }
 
 void onPressConnect(lv_event_t* event) {
@@ -123,9 +111,7 @@ void onToggleAutoConnect(lv_event_t* event) {
     bluetooth_service_set_auto_connect(ctx->addr, is_on);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -185,14 +171,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     } else {
         lv_obj_remove_state(auto_connect_switch, LV_STATE_CHECKED);
     }
-
-    updateViews(ctx);
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->connectButton = nullptr;
-    ctx->disconnectButton = nullptr;
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -232,9 +210,9 @@ int32_t appMain(int argc, char* argv[]) {
 
     ctx.connected = isCurrentlyConnected(&ctx);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
@@ -258,8 +236,17 @@ int32_t appMain(int argc, char* argv[]) {
         if (btDevice != nullptr) {
             BtEvent bt_event {};
             while (event_poll(btSubscription, nullptr, &bt_event, sizeof(bt_event), nullptr) == ERROR_NONE) {
-                onBtEvent(&ctx);
+                ctx.connected = isCurrentlyConnected(&ctx);
             }
+        }
+
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            updateViews(&ctx);
+            window_manager_end(window);
         }
     }
 
@@ -268,7 +255,7 @@ int32_t appMain(int argc, char* argv[]) {
         device_put(btDevice);
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 
