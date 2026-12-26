@@ -360,6 +360,7 @@ void execute(sh_state& interpreter, const char* line) {
     // Everything goes through the shell interpreter, so a bare "ls" and a full
     // `for f in *.txt; do wc -l $f; done` take the same path. It calls back into runCommand()
     // via sh_port_run_external() once a command line has been expanded.
+    clearCtrlC();
     sh_run_string(&interpreter, line);
 }
 

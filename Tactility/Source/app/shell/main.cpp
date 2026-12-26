@@ -73,6 +73,8 @@ int main(int argc, char* argv[]) {
     // fully buffer it.
     setvbuf(stdout, nullptr, _IONBF, 0);
 
+    installSignalHandlers();
+
     sh_state interpreter;
     Shell::init(interpreter);
 
@@ -132,7 +134,7 @@ int main(int argc, char* argv[]) {
             Shell::execute(interpreter, line);
             // Print \n if output didn't end with it, to make the shell more readable.
             endLineIfNeeded();
-            if (interpreter.exiting != 0) {
+            if (interpreter.exiting != 0 || isShellEnding()) {
                 break;
             }
             editor->begin(PROMPT);
@@ -158,6 +160,8 @@ extern const ::AppManifest manifest = {
 };
 
 static int32_t shMain(int argc, char* argv[]) {
+    installSignalHandlers();
+
     if (isCommandMode(argc, argv)) {
         return runCommandMode(argc, argv);
     }

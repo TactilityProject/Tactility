@@ -181,6 +181,7 @@ int Machine::run(Frame root)
         return 2;
     }
     while (!frames.empty()) {
+        if (const int interruptStatus = sh_port_interrupt_status(); interruptStatus != 0) return abort(interruptStatus);
         Step step = std::visit([this](auto& frame) { return frame.step(*this); }, frames.back());
         if (step == Step::Return) {
             frames.pop();
@@ -190,16 +191,20 @@ int Machine::run(Frame root)
         pending.reset();
         if (!pushed) {
             fprintf(stderr, "sh: nesting too deep\n");
-            // Popping runs every frame's cleanup: streams, temp files, scopes and loop depth are restored.
-            while (!frames.empty()) frames.pop();
-            st.brk = 0;
-            st.cont = 0;
-            st.returning = 0;
-            st.last_status = 2;
-            return 2;
+            return abort(2);
         }
     }
     return result.status;
+}
+
+int Machine::abort(int status)
+{
+    while (!frames.empty()) frames.pop();
+    st.brk = 0;
+    st.cont = 0;
+    st.returning = 0;
+    st.last_status = status;
+    return status;
 }
 
 // endregion
@@ -328,8 +333,7 @@ Step ExecNode::body(Machine& m)
         case N_CASE: return m.call(ExecCase { .n = n, .exempt = inner });
         case N_GROUP: return m.call(ExecGroup(n, inner));
         case N_FUNCDEF:
-            sh_func_define(&m.st, n->func_name, n->body);
-            n->body = nullptr;   // ownership transferred; keep sh_free_node(root) from freeing it
+            sh_func_define(&m.st, n->func_name, sh_share_node(n->body));
             break;
     }
     return finish(m, 0);
@@ -814,7 +818,7 @@ Step ExecSimple::run(Machine& m)
 
     // Functions override non-special builtins and externals (dash order).
     if (sh_func* function = sh_func_find(&st, command.c_str())) {
-        return m.call(CallFunction(function, argv, exempt));
+        return m.call(CallFunction(function->body, argv, exempt));
     }
 
     if (command == "eval") {
@@ -908,7 +912,7 @@ Step CallFunction::step(Machine& m)
         return m.done(st.returning ? st.return_code : st.last_status);
     }
     if (st.call_depth >= SH_MAX_CALL_DEPTH) {
-        fprintf(stderr, "%s: recursion too deep\n", function->name);
+        fprintf(stderr, "%s: recursion too deep\n", argv[0].c_str());
         return m.done(1);
     }
     savedPositional = st.pos;
@@ -923,7 +927,7 @@ Step CallFunction::step(Machine& m)
     previousReturning = st.returning;
     st.returning = 0;
     state = &st;
-    return m.call(ExecNode(function->body, exempt));
+    return m.call(ExecNode(body.get(), exempt));
 }
 
 // endregion

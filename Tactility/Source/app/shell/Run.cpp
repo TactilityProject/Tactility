@@ -133,12 +133,17 @@ bool shouldMakeAbsolute(const char* argument, char* out, size_t outSize) {
 // How often the pump loop below checks for a new keystroke while a launched app instance runs.
 constexpr uint32_t APP_PUMP_INTERVAL_MS = 10;
 constexpr char CTRL_C = 0x03;
+// How often a script that only runs builtins checks for signals and keys
+constexpr TickType_t INTERRUPT_CHECK_INTERVAL_TICKS = pdMS_TO_TICKS(50);
 
 // Returned by runApp() when the child never started, as opposed to a real exit status.
 constexpr int RUN_APP_START_FAILED = -1;
 
 // Of the shell that runs on this thread, as several can run at the same time
 thread_local bool lastByteWasNewline = true;
+/** 128 + the signal that ends the script, or 0 */
+thread_local int interruptStatus = 0;
+thread_local TickType_t lastInterruptCheck = 0;
 
 /**
  * Apps can share stdout and stderr (e.g. esp-idf with newlib). A child that waits for room in its stream
@@ -217,6 +222,41 @@ void removeKeys(size_t count) {
     } else {
         tt::deleteObject(keys);
         keys = nullptr;
+    }
+}
+
+/** @return the size of the terminal that @a fd leads to, or an empty one */
+AppWindowSize getWindowSize(int fd) {
+    AppWindowSize size {};
+    if (fd >= 0) {
+        app_io_ioctl(fd, APP_IOCTL_GET_WINDOW_SIZE, &size);
+    }
+    return size;
+}
+
+/** The end of a terminal's input means that the terminal was closed. Without a terminal, e.g. in a boot script, it only means that there is no input. */
+bool hasTerminal() {
+    return getWindowSize(STDIN_FILENO).columns != 0;
+}
+
+/** Keeps the keys for whatever reads them next, except for Ctrl+C */
+void readKeysOfBusyScript() {
+    uint32_t state = 0;
+    while (app_io_poll(STDIN_FILENO, &state) == ERROR_NONE && (state & APP_FILE_READABLE) != 0 && !isOwnInputData()) {
+        char key = 0;
+        if (app_io_read(STDIN_FILENO, &key, 1) != 1) {
+            if (hasTerminal()) {
+                interruptScript(SIGHUP);
+            }
+            return;
+        }
+        if (key == CTRL_C) {
+            removeKeys(MAX_KEYS);
+            interruptScript(SIGINT);
+            return;
+        }
+        size_t passedOn = 0;
+        addKey(key, passedOn);
     }
 }
 
@@ -310,13 +350,17 @@ void returnUnreadInput(RedirectedInput& input, AppStream& stream, size_t unused)
     }
 }
 
-/** @return the size of the terminal that @a fd leads to, or an empty one */
-AppWindowSize getWindowSize(int fd) {
-    AppWindowSize size {};
-    if (fd >= 0) {
-        app_io_ioctl(fd, APP_IOCTL_GET_WINDOW_SIZE, &size);
+/** Also handles the signals that arrived after the last poll, which would otherwise be lost */
+void unsubscribeSignals(AppEventSubscription& subscription) {
+    app_event_unsubscribe(&subscription);
+    AppEvent event {};
+    while (app_event_poll(&subscription, &event) == ERROR_NONE) {
+        if (event.type == APP_EVENT_SIGNAL && (event.signal.sig == SIGINT || event.signal.sig == SIGHUP)) {
+            interruptScript(event.signal.sig);
+        } else if (event.type == APP_EVENT_CLOSE) {
+            interruptScript(SIGTERM);
+        }
     }
-    return size;
 }
 
 /**
@@ -379,7 +423,7 @@ int runApp(AppStartContext& context) {
     AppInstanceId childId = 0;
     error_t result = app_start_with_context(&context, &childId);
     if (result != ERROR_NONE) {
-        app_event_unsubscribe(&eventSub);
+        unsubscribeSignals(eventSub);
         task_event_group_destruct(&eventGroup);
         memory_free(stdinBuffer);
         memory_free(stdoutBuffer);
@@ -401,29 +445,43 @@ int runApp(AppStartContext& context) {
     // Whether the shell's own stdin can still have keys for the child
     bool hasKeys = true;
     bool isHungUp = false;
-    // Whether the hangup signal arrived as an event, which doesn't end this shell
-    bool isSignalTaken = false;
+    // Whether Ctrl+C was pressed and the child didn't read keys after it, which would mean that it used Ctrl+C as input
+    bool isInterrupted = false;
     bool isInputLost = false;
     size_t passedOnKeys = 0;
     const auto dropKeys = [&] {
         removeKeys(MAX_KEYS);
         passedOnKeys = 0;
     };
-    const auto hangUp = [&] {
+    const auto hangUp = [&](int sig) {
+        interruptScript(sig);
         dropKeys();
         app_stream_close(&stdinStream);
-        // A child that doesn't stop at the end of its input, like an editor, stops at the hangup
-        app_signal_send(childId, SIGHUP);
+        // A child that doesn't stop at the end of its input, like an editor, stops at the signal
+        app_signal_send(childId, sig);
         hasKeys = false;
         isHungUp = true;
+    };
+    const auto pressCtrlC = [&] {
+        if (app_signal_is_isig_set(childId) || app_manager_get_state(childId) == APP_INSTANCE_STATE_STOPPED) {
+            // Like a terminal, this drops what was typed before
+            dropKeys();
+            app_signal_send(childId, SIGINT);
+            isInterrupted = true;
+        } else {
+            addKey(CTRL_C, passedOnKeys);
+        }
     };
     // TODO: Consider PSRAM
     uint8_t drain[256];
 
     while (!childDone) {
         // A signal for this shell ends the child first, because the child uses the streams of this function
-        if (!isHungUp && app_signal_is_pending()) {
-            hangUp();
+        if (!isHungUp) {
+            app_signal_deliver_pending();
+            if (interruptStatus != 0) {
+                hangUp(interruptStatus - 128);
+            }
         }
 
         if (isInputRedirected) {
@@ -454,18 +512,23 @@ int runApp(AppStartContext& context) {
             } else if (isReadable) {
                 char ch = 0;
                 const ssize_t n = app_io_read(STDIN_FILENO, &ch, 1);
-                if (n == 1 && ch == CTRL_C && app_signal_is_isig_set(childId)) {
-                    // Like a terminal, this drops what was typed before
-                    dropKeys();
-                    app_signal_send(childId, SIGINT);
-                } else if (n == 1) {
-                    addKey(ch, passedOnKeys);
+                if (n == 1) {
+                    if (ch == CTRL_C) {
+                        pressCtrlC();
+                    } else {
+                        addKey(ch, passedOnKeys);
+                    }
                     if (!isInputRedirected) {
                         passOnKeys(stdinStream, passedOnKeys);
                     }
-                } else {
+                } else if (hasTerminal()) {
                     // Our own stdin hung up (touch-to-exit): propagate to the child the same way.
-                    hangUp();
+                    hangUp(SIGHUP);
+                } else {
+                    hasKeys = false;
+                    if (!isInputRedirected) {
+                        app_stream_close(&stdinStream);
+                    }
                 }
             }
         }
@@ -481,9 +544,12 @@ int runApp(AppStartContext& context) {
             if (event.type == APP_EVENT_RESULT && event.result.launch_id == childId) {
                 childResult = event.result.result;
                 childDone = true;
-            } else if (event.type == APP_EVENT_SIGNAL && event.signal.sig == SIGHUP && !isHungUp) {
-                hangUp();
-                isSignalTaken = true;
+            } else if (event.type == APP_EVENT_SIGNAL && event.signal.sig == SIGINT) {
+                pressCtrlC();
+            } else if (!isHungUp && event.type == APP_EVENT_SIGNAL && event.signal.sig == SIGHUP) {
+                hangUp(SIGHUP);
+            } else if (!isHungUp && event.type == APP_EVENT_CLOSE) {
+                hangUp(SIGTERM);
             }
         }
     }
@@ -500,7 +566,11 @@ int runApp(AppStartContext& context) {
         while ((n = app_stream_read(&stdinStream, drain, sizeof(drain))) > 0) {
             unread += n;
         }
-        removeKeys(passedOnKeys - std::min(unread, passedOnKeys));
+        const size_t readKeys = passedOnKeys - std::min(unread, passedOnKeys);
+        removeKeys(readKeys);
+        if (readKeys > 0) {
+            isInterrupted = false;
+        }
     }
 
     // Must run before app_manager_stop() reaps the child: only app_stream_unsubscribe() guarantees
@@ -512,17 +582,15 @@ int runApp(AppStartContext& context) {
 
     app_manager_stop(childId);
 
-    app_event_unsubscribe(&eventSub);
+    unsubscribeSignals(eventSub);
     task_event_group_destruct(&eventGroup);
 
     memory_free(stdinBuffer);
     memory_free(stdoutBuffer);
     memory_free(stderrBuffer);
 
-    if (isSignalTaken) {
-        // Ends this shell too, now that the child and its streams are gone
-        releaseStoredInput();
-        app_signal_send(app_scheduler_current_app_id(), SIGHUP);
+    if (isInterrupted) {
+        interruptScript(SIGINT);
     }
 
     // A child can succeed without its input
@@ -541,8 +609,55 @@ int takeUnreadKey() {
 }
 
 extern "C" int shell_bridge_read_char(void) {
-    const int unreadKey = sh_stream_fd(STDIN_FILENO) == STDIN_FILENO ? takeUnreadKey() : -1;
-    return unreadKey >= 0 ? unreadKey : fgetc(stdin);
+    const bool isOwnInput = sh_stream_fd(STDIN_FILENO) == STDIN_FILENO;
+    const int unreadKey = isOwnInput ? takeUnreadKey() : -1;
+    const int character = unreadKey >= 0 ? unreadKey : fgetc(stdin);
+    if (character == EOF) {
+        // A signal ends the read before the script can check for it
+        lastInterruptCheck = xTaskGetTickCount() - INTERRUPT_CHECK_INTERVAL_TICKS;
+    } else if (character == CTRL_C && isOwnInput && !isOwnInputData()) {
+        interruptScript(SIGINT);
+        return EOF;
+    }
+    return character;
+}
+
+extern "C" int sh_port_interrupt_status(void) {
+    if (interruptStatus != 0 || xTaskGetTickCount() - lastInterruptCheck < INTERRUPT_CHECK_INTERVAL_TICKS) {
+        return interruptStatus;
+    }
+    if (app_scheduler_current_app_id() != 0) {
+        // Lets tasks with a lower priority run, such as the idle task
+        vTaskDelay(1);
+        app_signal_deliver_pending();
+        readKeysOfBusyScript();
+    }
+    lastInterruptCheck = xTaskGetTickCount();
+    return interruptStatus;
+}
+
+void installSignalHandlers() {
+    // The default action would end the app while its interpreter and children still use its memory
+    for (const int sig : { SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGUSR1, SIGUSR2, SIGTERM }) {
+        signal(sig, interruptScript);
+    }
+}
+
+void interruptScript(int sig) {
+    // A signal that ends the shell isn't replaced by Ctrl+C
+    if (!isShellEnding()) {
+        interruptStatus = 128 + sig;
+    }
+}
+
+void clearCtrlC() {
+    if (!isShellEnding()) {
+        interruptStatus = 0;
+    }
+}
+
+bool isShellEnding() {
+    return interruptStatus != 0 && interruptStatus != 128 + SIGINT;
 }
 
 void releaseStoredInput() {
