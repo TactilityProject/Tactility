@@ -2,6 +2,7 @@
 
 #include <mesh/backend.h>
 #include <mesh/mesh.h>
+#include <mesh/mesh_airtime.h>
 #include <mesh/mesh_service.h>
 #include <mesh/mesh_settings.h>
 #include <mesh/mesh_store.h>
@@ -17,7 +18,9 @@
 #include <tactility/drivers/radio.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/paths.h>
+#include <tactility/power.h>
 #include <tactility/properties_file.h>
+#include <tactility/system_event.h>
 
 #include <service/paths.h>
 
@@ -25,6 +28,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
 
@@ -296,6 +300,31 @@ bool waitFor(const std::function<bool()>& condition) {
         delay_millis(10);
     }
     return false;
+}
+
+/** @return whether a stored file of the backend contains the text */
+bool isTextStored(const char* text) {
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    REQUIRE_EQ(service_paths_get_user_data_path(MESH_SERVICE_ID, "backends/loopback", path, sizeof(path)), ERROR_NONE);
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(path)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string content(entry.file_size(), '\0');
+        FILE* file = fopen(entry.path().c_str(), "rb");
+        REQUIRE_NE(file, nullptr);
+        content.resize(fread(content.data(), 1, content.size(), file));
+        fclose(file);
+        if (content.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void emitPowerPrepare(PowerAction action) {
+    const PowerEvent event { .action = action, .wake_cause = POWER_WAKE_CAUSE_NONE };
+    REQUIRE_EQ(system_event_emit(KERNEL_EVENT_POWER_PREPARE, &event, sizeof(event)), ERROR_NONE);
 }
 
 MeshDeliveryState getDelivery(uint32_t seq) {
@@ -985,6 +1014,13 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "after busy", &seq), ERROR_NONE);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
 
+        // Only the attempt that was sent counts for the duty cycle
+        MeshRadioProfile profile;
+        loopbackGetRadioProfile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile);
+        MeshInfo sent;
+        REQUIRE_EQ(mesh_get_info(&sent), ERROR_NONE);
+        CHECK_EQ(sent.airtime_used_ms - before.airtime_used_ms, mesh_airtime_estimate_ms(profile, 1 + strlen("after busy")));
+
         // A frame is tried until the limit of 1 second in short_channel_busy_limit.cpp, and then counts as one failed frame
         reportBusy = true;
         busyCount = 0;
@@ -1008,6 +1044,29 @@ TEST_CASE("mesh service sends and receives through the active backend") {
 
         reportBusy = false;
         cancelWhileTransmitting = false;
+    }
+
+    SUBCASE("messages are stored before the power goes") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        for (const PowerAction action : { POWER_ACTION_RESTART, POWER_ACTION_POWER_OFF, POWER_ACTION_DEEP_SLEEP }) {
+            const std::string text = "before action " + std::to_string(action);
+            uint32_t seq = 0;
+            REQUIRE_EQ(mesh_send_text(nullptr, 3, text.c_str(), &seq), ERROR_NONE);
+
+            // The RAM is kept, so the message can wait
+            emitPowerPrepare(POWER_ACTION_LIGHT_SLEEP);
+            CHECK_FALSE(isTextStored(text.c_str()));
+
+            emitPowerPrepare(action);
+            CHECK(isTextStored(text.c_str()));
+        }
+
+        // A stopped service has nothing to store
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        emitPowerPrepare(POWER_ACTION_RESTART);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
     }
 
     SUBCASE("messages travel both ways") {
