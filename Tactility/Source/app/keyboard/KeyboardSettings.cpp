@@ -1,5 +1,3 @@
-#ifdef ESP_PLATFORM
-
 #define L10N_APP "keyboard"
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/Tactility.h>
@@ -19,6 +17,7 @@
 #include <tactility/file_ops.h>
 
 #include <lvgl.h>
+#include <lvgl/devices/keyboard.h>
 
 #include <new>
 
@@ -58,6 +57,7 @@ struct Context {
     lv_obj_t* sliderBrightness = nullptr;
     lv_obj_t* switchTimeoutEnable = nullptr;
     lv_obj_t* timeoutDropdown = nullptr;
+    lv_obj_t* switchMobileKeyboard = nullptr;
 };
 
 
@@ -105,6 +105,16 @@ void onTimeoutChanged(lv_event_t* event) {
         ctx->kbSettings.backlightTimeoutMs = TIMEOUT_VALUES_MS[idx];
         ctx->updated = true;
     }
+}
+
+void onMobileKeyboardSwitch(lv_event_t* e) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(e));
+    bool enabled = lv_obj_has_state(ctx->switchMobileKeyboard, LV_STATE_CHECKED);
+    ctx->kbSettings.mobileKeyboardEnabled = enabled;
+    ctx->updated = true;
+    // Apply immediately so the change is visible without a restart (it is also persisted and
+    // re-applied at start, see Lvgl.cpp).
+    lvgl_keyboard_set_mobile_popover_enabled(enabled);
 }
 
 void createWidgets(lv_obj_t* parent, Context* ctx) {
@@ -188,6 +198,35 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     if (!ctx->kbSettings.backlightTimeoutEnabled) {
         lv_obj_add_state(ctx->timeoutDropdown, LV_STATE_DISABLED);
     }
+
+    // The keyboard backlight controls only apply when the board has a keyboard backlight device
+    // (e.g. the T-Deck). Hide them otherwise, so only the mobile keyboard option is shown.
+    Device* backlight_probe = nullptr;
+    if (device_get_by_name("keyboard_backlight", &backlight_probe) == ERROR_NONE) {
+        device_put(backlight_probe); // the device exists: keep the backlight controls visible
+    } else {
+        lv_obj_set_hidden(bl_wrapper, true);
+        lv_obj_set_hidden(br_wrapper, true);
+        lv_obj_set_hidden(to_enable_wrapper, true);
+        lv_obj_set_hidden(timeout_select_wrapper, true);
+    }
+
+    // Mobile keyboard: long-press a key to reveal alternate characters (symbols/accents), like a
+    // phone keyboard, instead of switching layouts.
+    auto* mobile_wrapper = lv_obj_create(main_wrapper);
+    lv_obj_set_size(mobile_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(mobile_wrapper, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(mobile_wrapper, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(mobile_wrapper, false);
+    lv_obj_set_style_pad_all(mobile_wrapper, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(mobile_wrapper, 0, LV_STATE_DEFAULT);
+
+    auto* mobile_label = lv_label_create(mobile_wrapper);
+    lv_label_set_text(mobile_label, tr("Mobile keyboard"));
+    lv_obj_set_flex_grow(mobile_label, 1);
+    ctx->switchMobileKeyboard = lv_switch_create(mobile_wrapper);
+    if (ctx->kbSettings.mobileKeyboardEnabled) lv_obj_add_state(ctx->switchMobileKeyboard, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(ctx->switchMobileKeyboard, onMobileKeyboardSwitch, LV_EVENT_VALUE_CHANGED, ctx);
 }
 
 // Mirrors the old onHide() behaviour: persist the settings (regardless of whether the app is
@@ -273,5 +312,3 @@ extern const ::AppManifest manifest = {
 };
 
 }
-
-#endif

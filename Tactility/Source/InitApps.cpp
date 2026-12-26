@@ -98,11 +98,7 @@ namespace app {
     namespace wificonnect { extern const ::AppManifest manifest; }
     namespace wifimanage { extern const ::AppManifest manifest; }
 
-#ifdef ESP_PLATFORM
-#if CONFIG_TT_TDECK_WORKAROUND == 1
-    namespace keyboardsettings { extern const ::AppManifest manifest; } // T-Deck only for now
-#endif
-#endif
+    namespace keyboardsettings { extern const ::AppManifest manifest; }
 
     namespace trackballsettings { extern const ::AppManifest manifest; } // T-Deck only for now
 
@@ -191,11 +187,12 @@ static void registerInternalApps() {
 
     app_manager_add(&app::development::manifest);
     app_manager_add(&app::developmentprompt::manifest);
-#ifdef ESP_PLATFORM
-#if defined(CONFIG_TT_TDECK_WORKAROUND)
+    // Keyboard settings: the on-screen keyboard's "Mobile keyboard" option (long-press for
+    // alternate characters) applies on any board with a display; the backlight section hides
+    // itself when the board has no keyboard backlight device.
+    if (device_exists_of_type(&DISPLAY_TYPE)) {
         app_manager_add(&app::keyboardsettings::manifest);
-#endif
-#endif
+    }
 
     if (device_exists_of_type(&TRACKBALL_TYPE)) {
         app_manager_add(&app::trackballsettings::manifest);
