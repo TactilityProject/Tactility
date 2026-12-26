@@ -468,6 +468,15 @@ static bool isBackingOff(const BtAddr addr) {
     });
 }
 
+/** Must be called with the mutex held */
+static void endBackoff(const BtAddr addr) {
+    for (auto& backoff : s_state->backoffs) {
+        if (memcmp(backoff.addr, addr, BT_ADDR_LEN) == 0) {
+            backoff = {};
+        }
+    }
+}
+
 // region Database cache
 // The files are only accessed on the file operations task
 
@@ -752,6 +761,7 @@ static void addDevice(CentralPeer* peer) {
     mutex_lock(&s_state->mutex);
     const bool connected = peer->client.connected.load();
     peer->active = connected;
+    endBackoff(peer->addr);
     mutex_unlock(&s_state->mutex);
     if (connected) {
         fireProfileState(peer->addr, BT_PROFILE_STATE_CONNECTED);

@@ -104,7 +104,8 @@ struct GattClient {
     std::atomic<bool> encrypted {false};
     // Set by the stack when pairing or encrypting failed
     std::atomic<bool> securityFailed {false};
-    TickType_t securityTimeout = pdMS_TO_TICKS(15000);
+    // The user may have to confirm a passkey. The stack ends a pairing that stalls for 30 seconds.
+    TickType_t securityTimeout = pdMS_TO_TICKS(60000);
     // Some peripherals reject requests right after the link was encrypted
     TickType_t encryptedSettleTime = pdMS_TO_TICKS(500);
     // The GATT database. The services point into the characteristics, and those into the descriptors.
