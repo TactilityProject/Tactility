@@ -211,6 +211,9 @@ void onUnsavedClosed(int32_t button, void* userData) {
 
 /** Performs an action that loses the text. With unsaved text, it asks the user first. */
 void requestAction(Context* ctx, Action action) {
+    if (action == Action::None) {
+        return;
+    }
     lvgl_lock();
     // An empty note without a file has nothing to save
     const bool isUnsaved = ctx->isModified && (!ctx->filePath.empty() || getText(ctx)[0] != '\0');
@@ -246,7 +249,8 @@ void onUnsavedResult(Context* ctx) {
         lvgl_unlock();
         if (!path.empty()) {
             if (save(ctx, path.c_str())) {
-                performAction(ctx, action);
+                // The text can have changed while it was saved
+                requestAction(ctx, action);
             }
         } else if (selectFile(ctx, true)) {
             ctx->nextAction = action;
@@ -269,7 +273,8 @@ void onFileResult(Context* ctx) {
             dialog::alert(ctx->appInstanceId, tr("Error"), tr("The note couldn't be opened."));
         }
     } else if (save(ctx, path.c_str())) {
-        performAction(ctx, action);
+        // The text can have changed while it was saved
+        requestAction(ctx, action);
     }
 }
 

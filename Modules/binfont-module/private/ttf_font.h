@@ -33,7 +33,7 @@ bool ttf_font_open(const uint8_t* data, size_t size, TtfFont& font);
 uint32_t ttf_font_read_u16(const TtfFont& font, uint64_t offset);
 uint32_t ttf_font_read_u32(const TtfFont& font, uint64_t offset);
 
-/** @return the glyph of a codepoint in the character map (format 0, 4, 6 or 12), or 0 when there is none */
+/** @return the glyph of a codepoint in the character map (format 0, 4, 6, 12 or 13), or 0 when there is none */
 uint32_t ttf_font_find_glyph(const TtfFont& font, uint32_t codepoint);
 
 /** @return true when the outline of the glyph and its components can be read. It can be empty. */

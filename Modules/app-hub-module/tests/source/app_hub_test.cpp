@@ -353,11 +353,14 @@ TEST_CASE("app_hub keeps the apps of the repositories when they can't be refresh
     writeUserDataFile("repositories.txt", "0\t\n");
     CHECK(search(nullptr).empty());
 
+    // A file that is left of an earlier removal isn't used
     writeCatalog(FIRST_URL, FIRST_CATALOG);
-    writeCatalog(SECOND_URL, SECOND_CATALOG);
     CHECK_NE(changeAndRefresh([] { return app_hub_repository_add(FIRST_URL); }), ERROR_NONE);
+    CHECK(search(nullptr).empty());
+    writeCatalog(FIRST_URL, FIRST_CATALOG);
     CHECK_EQ(search(nullptr).size(), 2);
     CHECK_NE(changeAndRefresh([] { return app_hub_repository_add(SECOND_URL); }), ERROR_NONE);
+    writeCatalog(SECOND_URL, SECOND_CATALOG);
 
     // An app that is in both is from the first repository
     auto apps = search(nullptr);
@@ -377,6 +380,14 @@ TEST_CASE("app_hub keeps the apps of the repositories when they can't be refresh
     REQUIRE_EQ(app_hub_get_app("shared.app", &app), ERROR_NONE);
     CHECK_EQ(app.version_code, 9);
     CHECK_EQ(app_hub_get_app("first.app", &app), ERROR_NOT_FOUND);
+
+    // A removal that can't be saved keeps the apps and the error
+    const auto blockedPath = getUserDataPath("repositories.txt.tt_new");
+    std::filesystem::create_directories(blockedPath + "/file");
+    CHECK_EQ(app_hub_repository_remove(SECOND_URL), ERROR_RESOURCE);
+    std::filesystem::remove_all(blockedPath);
+    CHECK_EQ(search(nullptr).size(), 2);
+    CHECK_NE(getRepositories()[2].refresh_error, ERROR_NONE);
 
     CHECK_EQ(changeAndRefresh([] { return app_hub_repository_remove(SECOND_URL); }), ERROR_NONE);
     CHECK(search(nullptr).empty());

@@ -180,8 +180,9 @@ int Machine::run(Frame root)
         st.last_status = 2;
         return 2;
     }
+    const FlowFlags flow = FlowFlags::save(st);
     while (!frames.empty()) {
-        if (const int interruptStatus = sh_port_interrupt_status(); interruptStatus != 0) return abort(interruptStatus);
+        if (const int interruptStatus = sh_port_interrupt_status(); interruptStatus != 0) return abort(interruptStatus, flow);
         Step step = std::visit([this](auto& frame) { return frame.step(*this); }, frames.back());
         if (step == Step::Return) {
             frames.pop();
@@ -191,15 +192,16 @@ int Machine::run(Frame root)
         pending.reset();
         if (!pushed) {
             fprintf(stderr, "sh: nesting too deep\n");
-            return abort(2);
+            return abort(2, flow);
         }
     }
     return result.status;
 }
 
-int Machine::abort(int status)
+int Machine::abort(int status, const FlowFlags& flow)
 {
     while (!frames.empty()) frames.pop();
+    flow.restore(st);
     st.brk = 0;
     st.cont = 0;
     st.returning = 0;

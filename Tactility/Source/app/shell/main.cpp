@@ -5,6 +5,7 @@
 
 #include <app/io.h>
 #include <app/manifest.h>
+#include <app/signal.h>
 
 #include <tactility/filesystem/fs.h>
 
@@ -21,6 +22,9 @@
 #include <sdkconfig.h>
 #endif
 
+extern "C" {
+#include <Tactility/app/shell/shell/sh_port.h>
+}
 #include <Tactility/app/shell/shell/sh_stdio.h>
 
 // A task with its stack in PSRAM can't write to internal flash, unless flash operations keep the cache enabled
@@ -144,7 +148,9 @@ int main(int argc, char* argv[]) {
     editor->~LineEditor();
     memory_free(editorMemory);
 
-    const int exitCode = interpreter.exit_code;
+    // The read above can end for a signal that wasn't delivered yet
+    app_signal_deliver_pending();
+    const int exitCode = isShellEnding() ? sh_port_interrupt_status() : interpreter.exit_code;
     sh_state_free(&interpreter);
     releaseStoredInput();
     return exitCode;

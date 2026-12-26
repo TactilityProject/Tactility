@@ -466,8 +466,11 @@ public:
     }
 
 private:
-    /** Ends the run: popping runs every frame's cleanup, which restores streams, temp files, scopes and loop depth. */
-    int abort(int status);
+    /**
+     * Ends the run: popping runs every frame's cleanup, which restores streams, temp files, scopes and loop depth.
+     * @param[in] flow the flags from before the run, because an `exit` in a substitution or pipeline can have set them
+     */
+    int abort(int status, const FlowFlags& flow);
 
     FrameStack frames;
     std::optional<Frame> pending;

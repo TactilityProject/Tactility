@@ -243,7 +243,8 @@ uint32_t find_glyph_in_segments(const TtfFont& font, uint32_t codepoint) {
     return ttf_font_read_u16(font, range_offset + offset + (codepoint - start) * 2);
 }
 
-uint32_t find_glyph_in_groups(const TtfFont& font, uint32_t codepoint) {
+/** @param[in] is_shared whether all codepoints of a group have the same glyph (format 13) */
+uint32_t find_glyph_in_groups(const TtfFont& font, uint32_t codepoint, bool is_shared) {
     const uint64_t groups = static_cast<uint64_t>(font.character_map) + 16;
     uint32_t low = 0;
     uint32_t high = ttf_font_read_u32(font, groups - 4);
@@ -256,7 +257,7 @@ uint32_t find_glyph_in_groups(const TtfFont& font, uint32_t codepoint) {
         } else if (codepoint > ttf_font_read_u32(font, group + 4)) {
             low = middle + 1;
         } else {
-            return ttf_font_read_u32(font, group + 8) + codepoint - start;
+            return ttf_font_read_u32(font, group + 8) + (is_shared ? 0 : codepoint - start);
         }
     }
     return 0;
@@ -340,7 +341,9 @@ uint32_t ttf_font_find_glyph(const TtfFont& font, uint32_t codepoint) {
             return codepoint >= first && codepoint - first < count ? ttf_font_read_u16(font, map + 10 + static_cast<uint64_t>(codepoint - first) * 2) : 0;
         }
         case 12:
-            return find_glyph_in_groups(font, codepoint);
+            return find_glyph_in_groups(font, codepoint, false);
+        case 13:
+            return find_glyph_in_groups(font, codepoint, true);
         default:
             return 0;
     }

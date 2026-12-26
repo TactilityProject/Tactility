@@ -548,8 +548,13 @@ int runApp(AppStartContext& context) {
                 pressCtrlC();
             } else if (!isHungUp && event.type == APP_EVENT_SIGNAL && event.signal.sig == SIGHUP) {
                 hangUp(SIGHUP);
-            } else if (!isHungUp && event.type == APP_EVENT_CLOSE) {
-                hangUp(SIGTERM);
+            } else if (event.type == APP_EVENT_CLOSE) {
+                if (isHungUp) {
+                    // The child didn't end for the earlier signal
+                    app_signal_send(childId, SIGTERM);
+                } else {
+                    hangUp(SIGTERM);
+                }
             }
         }
     }

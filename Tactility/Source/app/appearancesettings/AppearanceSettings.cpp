@@ -581,7 +581,10 @@ void applySystemBars(Context* ctx) {
     if (!settings::launcher::save(settings)) {
         LOG_E(TAG, "Failed to save system bars settings");
         lvgl_lock();
-        ctx->pendingSystemBars = ctx->savedSystemBars;
+        // Another chip can be pressed while saving, which has its own save
+        if (ctx->pendingSystemBars == settings) {
+            ctx->pendingSystemBars = ctx->savedSystemBars;
+        }
         lvgl_unlock();
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to save the system bars settings"));
         return;
@@ -750,6 +753,10 @@ int32_t appMain(int argc, char* argv[]) {
     }
 
     window_manager_close(ctx.window);
+    // A chip can be pressed right before closing
+    if (ctx.pendingSystemBars != ctx.savedSystemBars) {
+        applySystemBars(&ctx);
+    }
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
     return 0;

@@ -3,6 +3,7 @@
 #include <app/io.h>
 #include <app/loader.h>
 #include <app/manager.h>
+#include <app/scheduler.h>
 #include <app/signal.h>
 #include <app/start.h>
 #include <app/stream.h>
@@ -72,6 +73,20 @@ int32_t waitMain(int, char*[]) {
     }
 }
 
+/** Ends for SIGTERM, but not when the terminal is closed */
+int32_t stayMain(int, char*[]) {
+    signal(SIGHUP, SIG_IGN);
+    while (true) {
+        usleep(10000);
+    }
+}
+
+/** Sends SIGHUP to the shell that runs it, which is the app that started right before it */
+int32_t hangUpMain(int, char*[]) {
+    app_signal_send(app_scheduler_current_app_id() - 1, SIGHUP);
+    return 0;
+}
+
 /** Reads until feof() */
 int32_t endMain(int, char*[]) {
     char buffer[10];
@@ -104,6 +119,8 @@ struct Terminal {
     std::string output;
     /** Sent when `openMillis` elapsed, instead of closing the terminal */
     int signal = 0;
+    /** Sent 200 ms after `signal` */
+    int nextSignal = 0;
     /** Without it, the script has no stdin */
     bool isOpen = true;
 };
@@ -145,7 +162,9 @@ std::string runScript(const std::string& script, const std::string& input, Termi
     static const AppManifest wait100Manifest { "test.wait100", "wait100", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(wait100Main) }, APP_MANIFEST_FLAG_HEADLESS };
     static const AppManifest endManifest { "test.end", "end", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(endMain) }, APP_MANIFEST_FLAG_HEADLESS };
     static const AppManifest peekManifest { "test.peek", "peek", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(peekMain) }, APP_MANIFEST_FLAG_HEADLESS };
-    const AppManifest* manifests[] = { &peekManifest, &wait100Manifest, &copyManifest, &idleManifest, &slowManifest, &waitManifest, &endManifest, &tt::app::shell::sh_manifest, &tt::app::shell::manifest, &coreutils::cat::manifest, &coreutils::wc::manifest };
+    static const AppManifest stayManifest { "test.stay", "stay", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(stayMain) }, APP_MANIFEST_FLAG_HEADLESS };
+    static const AppManifest hangUpManifest { "test.hangup", "hangup", APP_CATEGORY_SYSTEM, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(hangUpMain) }, APP_MANIFEST_FLAG_HEADLESS };
+    const AppManifest* manifests[] = { &stayManifest, &hangUpManifest, &peekManifest, &wait100Manifest, &copyManifest, &idleManifest, &slowManifest, &waitManifest, &endManifest, &tt::app::shell::sh_manifest, &tt::app::shell::manifest, &coreutils::cat::manifest, &coreutils::wc::manifest };
     for (const auto* manifest : manifests) {
         REQUIRE_EQ(app_manager_add(manifest), ERROR_NONE);
     }
@@ -189,6 +208,11 @@ std::string runScript(const std::string& script, const std::string& input, Termi
         app_signal_send(id, options.signal);
     } else if (options.isOpen) {
         app_stream_close(&terminal);
+    }
+    if (options.nextSignal != 0) {
+        delay_millis(200);
+        CHECK_NE(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
+        app_signal_send(id, options.nextSignal);
     }
     for (int i = 0; i < 500 && app_manager_get_state(id) != APP_INSTANCE_STATE_STOPPED; i++) {
         readOutput();
@@ -364,6 +388,19 @@ TEST_CASE("shell: a script ends when its terminal is closed or it gets a signal"
             CHECK_EQ(runScript("echo start > out; " + script + "; echo end >> out", "", &terminal), "start\n");
         }
     }
+}
+
+TEST_CASE("shell: a command that ignores the end of its terminal ends when its shell is stopped") {
+    for (const std::string script : { "test.stay", "sh -c test.stay" }) {
+        CAPTURE(script);
+        Terminal terminal { .size = { .columns = 40, .rows = 10 }, .openMillis = 200, .signal = SIGHUP, .nextSignal = SIGTERM };
+        CHECK_EQ(runScript("echo start > out; " + script + "; echo end >> out", "", &terminal), "start\n");
+    }
+}
+
+TEST_CASE("shell: a session that a signal ends returns the status of the signal") {
+    Terminal terminal { .keys = "test.hangup\r" };
+    CHECK_EQ(runScript("shell; echo $? > out", "", &terminal), "129\n");
 }
 
 TEST_CASE("shell: a script without stdin runs until its end") {

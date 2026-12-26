@@ -219,6 +219,19 @@ TEST_CASE("ttf_font_is_glyph_valid rejects glyphs that refer to themselves") {
     CHECK_FALSE(ttf_font_is_glyph_valid(font, font.glyph_count));
 }
 
+TEST_CASE("ttf_font_find_glyph finds the shared glyph of a format 13 group") {
+    auto ttf = load_ttf();
+    set_character_map(ttf, 1, { 0x41, 0x43, 5 });
+    TtfFont font = {};
+    REQUIRE(ttf_font_open(ttf.data(), ttf.size(), font));
+    font.character_map = static_cast<uint32_t>(ttf.size() - 28);
+    CHECK_EQ(ttf_font_find_glyph(font, 0x43), 7);
+    write_u16(ttf, font.character_map, 13);
+    CHECK_EQ(ttf_font_find_glyph(font, 0x41), 5);
+    CHECK_EQ(ttf_font_find_glyph(font, 0x43), 5);
+    CHECK_EQ(ttf_font_find_glyph(font, 0x44), 0);
+}
+
 TEST_CASE("binfont_get_ttf_codepoints checks the groups of the character map") {
     const auto ttf = load_ttf();
     auto damaged = ttf;
