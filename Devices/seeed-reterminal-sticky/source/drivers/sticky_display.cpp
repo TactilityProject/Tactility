@@ -12,6 +12,8 @@
 //   - monochrome full and partial refreshes. A partial refresh of the SSD1677 writes the
 //     previous and the current frame to the two RAM planes. The SSD2677 receives an interleaved
 //     previous/current comparison frame
+//   - the LVGL bridge draws whole MONOCHROME frames that the driver rotates into the panel's
+//     plane format
 //   - draw_bitmap() only ever runs partial refreshes. The full refreshes that clear ghosting
 //     come from refresh(), clear() and failure recovery
 //   - the SSD2677 powers down after 5 seconds without updates. The SSD1677 stays powered when
@@ -54,7 +56,6 @@
 
 static constexpr int PANEL_WIDTH = 800;
 static constexpr int PANEL_HEIGHT = 480;
-static constexpr size_t PIXEL_COUNT = static_cast<size_t>(PANEL_WIDTH) * PANEL_HEIGHT;
 static constexpr size_t MONO_ROW_BYTES = PANEL_WIDTH / 8;
 static constexpr size_t MONO_SIZE = MONO_ROW_BYTES * PANEL_HEIGHT;
 
@@ -82,31 +83,20 @@ static uint8_t ssd2677_full_waveform_for_temperature(uint8_t temp) {
     if (temp <= 10) return 0xE8;
     if (temp <= 20) return 0xEB;
     if (temp <= 30) return 0xEE;
-    return 0xF1;
+    if (temp <= 127) return 0xF1;
+    return 0xE8;
 }
 
 static uint8_t ssd2677_partial_waveform_for_temperature(uint8_t temp) {
     if (temp <= 10) return 0x08;
     if (temp <= 20) return 0x0F;
     if (temp <= 30) return 0x19;
-    return 0x23;
+    if (temp <= 127) return 0x23;
+    return 0x08;
 }
 
 // The idle period before the SSD2677 powers down
 static constexpr TickType_t IDLE_STANDBY_TICKS = pdMS_TO_TICKS(5000);
-
-// 4x4 ordered (Bayer) dither thresholds
-static constexpr uint8_t BAYER_4X4[4][4] = {
-    { 0, 8, 2, 10 },
-    { 12, 4, 14, 6 },
-    { 3, 11, 1, 9 },
-    { 15, 7, 13, 5 },
-};
-
-// Thresholds scaled by 16 stay below 255, so pure white is never classified as black
-static inline bool dither_is_black(uint8_t luminance, int32_t x, int32_t y) {
-    return luminance <= BAYER_4X4[y & 3][x & 3] * 16U;
-}
 
 static constexpr size_t SPI_CHUNK_BYTES = 4096;
 static constexpr size_t SSD2677_STREAM_IN_BYTES = 512;
@@ -161,10 +151,11 @@ struct StickyDisplayInternal {
     bool ssd2677_initialized;
     // SSD2677 keeps its analog supply enabled across mono refreshes
     bool ssd2677_powered;
-    unsigned partial_count;
     // One immediate retry after a failed refresh, so the panel does not sit half-driven until
     // the next LVGL update
     unsigned retries;
+    // Result of the last blocking clear request, read by the requester after request_done
+    error_t request_result;
     TaskHandle_t task;
     SemaphoreHandle_t request_mutex;
     SemaphoreHandle_t request_done;
@@ -173,9 +164,12 @@ struct StickyDisplayInternal {
     volatile bool exited;
     // Rows of the panel with changes not yet picked up by the task, guarded by lock
     Region dirty;
-    // GRAYSCALE8 luminance of each pixel in native panel orientation, guarded by frame_mutex
-    uint8_t* luminance;
-    // 1 bpp target frame, bit set = white, in native panel orientation
+    // 1 bpp frame that draw_bitmap() fills in native panel orientation, guarded by
+    // frame_mutex. The worker swaps it with frame before the next refresh
+    uint8_t* incoming;
+    // Set when incoming holds a new frame, guarded by frame_mutex
+    volatile bool frame_new;
+    // 1 bpp frame the worker streams to the panel, bit set = white
     uint8_t* frame;
     // 1 bpp frame the panel shows, used for partial comparison frames
     uint8_t* previous;
@@ -191,6 +185,7 @@ static constexpr uint32_t CMD_REFRESH = 1U << 2;
 static constexpr uint32_t CMD_SLEEP = 1U << 3;
 static constexpr uint32_t CMD_WAKE = 1U << 4;
 static constexpr uint32_t CMD_EXIT = 1U << 5;
+static constexpr uint32_t CMD_RESET = 1U << 6;
 
 extern "C" {
 
@@ -273,6 +268,8 @@ static bool read_data(StickyDisplayInternal* internal, uint8_t* data) {
 }
 
 static void reset_panel(StickyDisplayInternal* internal, uint32_t low_ms, uint32_t high_ms) {
+    // The reset turns the analog part off
+    internal->ssd2677_powered = false;
     gpio_set_level(static_cast<gpio_num_t>(internal->pin_reset), 0);
     vTaskDelay(pdMS_TO_TICKS(low_ms));
     gpio_set_level(static_cast<gpio_num_t>(internal->pin_reset), 1);
@@ -548,10 +545,12 @@ static void enter_standby(StickyDisplayInternal* internal) {
     if (internal->model != PanelModel::SSD2677) return;
     internal->standby = true;
     if (!internal->ssd2677_powered) return;
+    spi_controller_lock(internal->spi_controller);
     const uint8_t zero = 0x00;
     write_command(internal, 0x02, &zero, 1);
     wait_busy(internal, "power off");
     internal->ssd2677_powered = false;
+    spi_controller_unlock(internal->spi_controller);
 }
 
 static void exit_standby(StickyDisplayInternal* internal) {
@@ -585,7 +584,7 @@ static void retry_after_failure(StickyDisplayInternal* internal) {
     xTaskNotify(internal->task, CMD_UPDATE, eSetBits);
 }
 
-/** Drives the whole panel to the current luminance buffer with a full refresh */
+/** Drives the whole panel to the current frame with a full refresh */
 static void run_full_refresh(StickyDisplayInternal* internal) {
     internal->update_failed = false;
     spi_controller_lock(internal->spi_controller);
@@ -635,30 +634,18 @@ static void run_partial_refresh(StickyDisplayInternal* internal, const Region& r
         return;
     }
     internal->retries = 0;
-    // The controller shows the whole frame after a partial refresh of the SSD2677, so the
-    // previous frame tracks all of it. For the SSD1677 the rows outside a partial refresh did
-    // not change and already match.
-    memcpy(internal->previous, internal->frame, MONO_SIZE);
-}
-
-/** Dithers the luminance buffer into the packed target frame */
-static void build_frame(StickyDisplayInternal* internal) {
-    xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
-    for (int y = 0; y < PANEL_HEIGHT; y++) {
-        const uint8_t* source = internal->luminance + static_cast<size_t>(y) * PANEL_WIDTH;
-        uint8_t* out = internal->frame + static_cast<size_t>(y) * MONO_ROW_BYTES;
-        for (int x_byte = 0; x_byte < PANEL_WIDTH / 8; x_byte++) {
-            uint8_t packed = 0;
-            for (int bit = 0; bit < 8; bit++) {
-                const int x = x_byte * 8 + bit;
-                if (!dither_is_black(source[x], x, y)) {
-                    packed |= static_cast<uint8_t>(0x80 >> bit);
-                }
-            }
-            out[x_byte] = packed;
-        }
+    if (internal->model == PanelModel::SSD2677) {
+        // The controller shows the whole frame after a partial refresh, so the previous frame
+        // tracks all of it
+        memcpy(internal->previous, internal->frame, MONO_SIZE);
+    } else {
+        // The previous frame tracks the rows that were sent. Rows outside them keep their
+        // content, which matches the panel, also when another draw changed them after the
+        // dirty region was taken
+        const size_t offset = static_cast<size_t>(region.y0) * MONO_ROW_BYTES;
+        const size_t length = static_cast<size_t>(region.y1 - region.y0) * MONO_ROW_BYTES;
+        memcpy(internal->previous + offset, internal->frame + offset, length);
     }
-    xSemaphoreGive(internal->frame_mutex);
 }
 
 // endregion
@@ -696,11 +683,24 @@ static void notify_task(StickyDisplayInternal* internal, uint32_t command) {
     xTaskNotify(internal->task, command, eSetBits);
 }
 
-static void clear_blocking(StickyDisplayInternal* internal) {
+// Takes the frame that draw_bitmap() prepared, if there is one
+static void take_frame(StickyDisplayInternal* internal) {
+    xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
+    if (internal->frame_new) {
+        uint8_t* swap = internal->frame;
+        internal->frame = internal->incoming;
+        internal->incoming = swap;
+        internal->frame_new = false;
+    }
+    xSemaphoreGive(internal->frame_mutex);
+}
+
+static error_t clear_blocking(StickyDisplayInternal* internal) {
     xSemaphoreTake(internal->request_mutex, portMAX_DELAY);
     notify_task(internal, CMD_CLEAR);
     xSemaphoreTake(internal->request_done, portMAX_DELAY);
     xSemaphoreGive(internal->request_mutex);
+    return internal->request_result;
 }
 
 // endregion
@@ -709,7 +709,7 @@ static void clear_blocking(StickyDisplayInternal* internal) {
 
 static error_t sticky_display_reset(Device* device) {
     auto* internal = static_cast<StickyDisplayInternal*>(device_get_driver_data(device));
-    notify_task(internal, CMD_SLEEP | CMD_WAKE);
+    notify_task(internal, CMD_RESET);
     return ERROR_NONE;
 }
 
@@ -717,28 +717,29 @@ static error_t sticky_display_init(Device*) {
     return ERROR_NONE;
 }
 
-// Reports GRAYSCALE8 so LVGL renders partial tiles
+// The LVGL bridge draws whole frames with this format. The frame is rotated into the panel's
+// plane format, where a set bit drives the pixel white.
 static error_t sticky_display_draw_bitmap(Device* device, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end, const void* color_data) {
     auto* internal = static_cast<StickyDisplayInternal*>(device_get_driver_data(device));
     const uint8_t rotation = internal->rotation;
     const int32_t width = x_end - x_start;
+    const size_t source_row_bytes = static_cast<size_t>((width + 7) / 8);
     const auto* source = static_cast<const uint8_t*>(color_data);
 
     xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
-    if (rotation == 0) {
-        for (int32_t v = y_start; v < y_end; v++) {
-            memcpy(internal->luminance + static_cast<size_t>(v) * PANEL_WIDTH + x_start, source + (v - y_start) * width, width);
-        }
-    } else {
-        for (int32_t v = y_start; v < y_end; v++) {
-            const uint8_t* source_row = source + (v - y_start) * width;
-            for (int32_t u = x_start; u < x_end; u++) {
-                int x, y;
-                to_native(rotation, u, v, &x, &y);
-                internal->luminance[static_cast<size_t>(y) * PANEL_WIDTH + x] = source_row[u - x_start];
-            }
+    uint8_t* target = internal->incoming;
+    memset(target, 0, MONO_SIZE);
+    for (int32_t v = y_start; v < y_end; v++) {
+        const uint8_t* source_row = source + static_cast<size_t>(v - y_start) * source_row_bytes;
+        for (int32_t u = x_start; u < x_end; u++) {
+            const uint8_t byte = source_row[(u - x_start) >> 3];
+            if ((byte & (0x80 >> ((u - x_start) & 7))) == 0) continue;
+            int x, y;
+            to_native(rotation, u, v, &x, &y);
+            target[static_cast<size_t>(y) * MONO_ROW_BYTES + (x >> 3)] |= static_cast<uint8_t>(0x80 >> (x & 7));
         }
     }
+    internal->frame_new = true;
     xSemaphoreGive(internal->frame_mutex);
 
     int x0, ya, x1, yb;
@@ -758,9 +759,6 @@ static error_t sticky_display_draw_bitmap(Device* device, int32_t x_start, int32
 /** Flashes the panel to white */
 static error_t sticky_display_clear(Device* device) {
     auto* internal = static_cast<StickyDisplayInternal*>(device_get_driver_data(device));
-    xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
-    memset(internal->luminance, 0xFF, PIXEL_COUNT);
-    xSemaphoreGive(internal->frame_mutex);
     clear_blocking(internal);
     return ERROR_NONE;
 }
@@ -779,7 +777,7 @@ static error_t sticky_display_disp_on_off(Device* device, bool on_off) {
 }
 
 static DisplayColorFormat sticky_display_get_color_format(Device*) {
-    return DISPLAY_COLOR_FORMAT_GRAYSCALE8;
+    return DISPLAY_COLOR_FORMAT_MONOCHROME;
 }
 
 static uint16_t sticky_display_get_resolution_x(Device* device) {
@@ -796,7 +794,8 @@ static uint16_t sticky_display_get_resolution_y(Device* device) {
 
 static constexpr DisplayApi sticky_display_api = {
     // draw_bitmap() converts into its own buffer and never DMAs from the given pointer
-    .capabilities = DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLOW_REFRESH,
+    .capabilities = DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_SLOW_REFRESH |
+                    DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME,
     .reset = sticky_display_reset,
     .init = sticky_display_init,
     .draw_bitmap = sticky_display_draw_bitmap,
@@ -851,17 +850,31 @@ static void display_task(void* arg) {
             standby_active = false;
         }
 
-        if (commands & CMD_CLEAR) {
-            build_frame(internal);
-            run_full_refresh(internal);
-            xSemaphoreGive(internal->request_done);
+        if (commands & CMD_RESET) {
+            internal->update_failed = false;
+            spi_controller_lock(internal->spi_controller);
+            if (internal->model == PanelModel::SSD2677) {
+                reset_panel(internal, SSD2677_RESET_LOW_MS, SSD2677_RESET_HIGH_MS);
+            } else {
+                reset_panel(internal, SSD1677_RESET_LOW_MS, SSD1677_RESET_HIGH_MS);
+            }
+            wait_busy(internal, "reset");
+            spi_controller_unlock(internal->spi_controller);
+            internal->prepared_mode = PreparedMode::NONE;
+            internal->ssd2677_initialized = false;
+            internal->needs_full = true;
         }
 
-        Region pending;
-        portENTER_CRITICAL(&internal->lock);
-        pending = internal->dirty;
-        internal->dirty = NO_REGION;
-        portEXIT_CRITICAL(&internal->lock);
+        if (commands & CMD_CLEAR) {
+            xSemaphoreTake(internal->frame_mutex, portMAX_DELAY);
+            memset(internal->frame, 0xFF, MONO_SIZE);
+            memset(internal->incoming, 0xFF, MONO_SIZE);
+            internal->frame_new = false;
+            xSemaphoreGive(internal->frame_mutex);
+            run_full_refresh(internal);
+            internal->request_result = internal->update_failed ? ERROR_RESOURCE : ERROR_NONE;
+            xSemaphoreGive(internal->request_done);
+        }
 
         if (commands & CMD_REFRESH) {
             internal->needs_full = true;
@@ -876,8 +889,14 @@ static void display_task(void* arg) {
             continue;
         }
 
-        if (!pending.empty() || (commands & CMD_REFRESH) || internal->needs_full) {
-            build_frame(internal);
+        Region pending;
+        portENTER_CRITICAL(&internal->lock);
+        pending = internal->dirty;
+        internal->dirty = NO_REGION;
+        portEXIT_CRITICAL(&internal->lock);
+
+        take_frame(internal);
+        if (internal->needs_full || !pending.empty()) {
             if (internal->needs_full || pending.empty()) {
                 run_full_refresh(internal);
             } else {
@@ -899,7 +918,7 @@ static void destroy(StickyDisplayInternal* internal) {
     if (internal->request_mutex != nullptr) vSemaphoreDelete(internal->request_mutex);
     if (internal->request_done != nullptr) vSemaphoreDelete(internal->request_done);
     if (internal->frame_mutex != nullptr) vSemaphoreDelete(internal->frame_mutex);
-    memory_free(internal->luminance);
+    memory_free(internal->incoming);
     memory_free(internal->frame);
     memory_free(internal->previous);
     heap_caps_free(internal->transfer);
@@ -963,18 +982,18 @@ static error_t start(Device* device) {
     internal->request_mutex = xSemaphoreCreateMutex();
     internal->request_done = xSemaphoreCreateBinary();
     internal->frame_mutex = xSemaphoreCreateMutex();
-    internal->luminance = static_cast<uint8_t*>(memory_alloc_with_policy(PIXEL_COUNT, &external_policy));
+    internal->incoming = static_cast<uint8_t*>(memory_alloc_with_policy(MONO_SIZE, &external_policy));
     internal->frame = static_cast<uint8_t*>(memory_alloc_with_policy(MONO_SIZE, &external_policy));
     internal->previous = static_cast<uint8_t*>(memory_alloc_with_policy(MONO_SIZE, &external_policy));
     internal->transfer = static_cast<uint8_t*>(heap_caps_malloc(SPI_CHUNK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     internal->stream = static_cast<uint8_t*>(heap_caps_malloc(SSD2677_STREAM_OUT_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (!internal->request_mutex || !internal->request_done || !internal->frame_mutex ||
-        !internal->luminance || !internal->frame || !internal->previous ||
+        !internal->incoming || !internal->frame || !internal->previous ||
         !internal->transfer || !internal->stream) {
         destroy(internal);
         return ERROR_OUT_OF_MEMORY;
     }
-    memset(internal->luminance, 0xFF, PIXEL_COUNT);
+    memset(internal->incoming, 0xFF, MONO_SIZE);
     memset(internal->frame, 0xFF, MONO_SIZE);
     memset(internal->previous, 0xFF, MONO_SIZE);
 
@@ -1014,7 +1033,16 @@ static error_t start(Device* device) {
     device_set_driver_data(device, internal);
 
     // The panel keeps the image from before the reset
-    clear_blocking(internal);
+    if (clear_blocking(internal) != ERROR_NONE) {
+        LOG_E(TAG, "Panel initialization failed");
+        device_set_driver_data(device, nullptr);
+        notify_task(internal, CMD_EXIT);
+        while (!internal->exited) {
+            vTaskDelay(1);
+        }
+        destroy(internal);
+        return ERROR_RESOURCE;
+    }
 
     LOG_I(TAG, "Started %dx%d, rotation %u", PANEL_WIDTH, PANEL_HEIGHT, config->rotation);
     return ERROR_NONE;
