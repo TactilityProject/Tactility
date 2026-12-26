@@ -76,10 +76,13 @@ extern "C" {
 static error_t set_level(GpioDescriptor* descriptor, bool high) {
     auto* context = static_cast<Ch422gContext*>(descriptor->controller_context);
     auto* parent = device_get_parent(descriptor->controller);
+    // Active-low is a software-only concept, tracked in descriptor->flags (same as the native
+    // GPIO driver): invert the physical EXIO bit so callers always pass logical levels.
+    bool level = (descriptor->flags & GPIO_FLAG_ACTIVE_LOW) != 0 ? !high : high;
     uint8_t bit = 1 << descriptor->pin;
 
     mutex_lock(&context->mutex);
-    uint8_t new_shadow = high ? (context->output_shadow | bit) : static_cast<uint8_t>(context->output_shadow & ~bit);
+    uint8_t new_shadow = level ? (context->output_shadow | bit) : static_cast<uint8_t>(context->output_shadow & ~bit);
     error_t err = i2c_controller_write(parent, CH422G_ADDR_WR_IO, &new_shadow, 1, portMAX_DELAY);
     if (err == ERROR_NONE) {
         context->output_shadow = new_shadow;
@@ -98,7 +101,8 @@ static error_t get_level(GpioDescriptor* descriptor, bool* high) {
         return err;
     }
 
-    *high = (bits & (1 << descriptor->pin)) != 0;
+    bool physical = (bits & (1 << descriptor->pin)) != 0;
+    *high = (descriptor->flags & GPIO_FLAG_ACTIVE_LOW) != 0 ? !physical : physical;
     return ERROR_NONE;
 }
 
