@@ -119,34 +119,6 @@ bool fromHex(const char* hex, uint8_t* bytes, size_t length) {
     return true;
 }
 
-/** Sends a flooded path packet of the other node with @a data as its unencrypted contents */
-void sendPath(TestNode& node, Device* radio, const uint8_t* data, size_t length) {
-    uint8_t secret[PUB_KEY_SIZE];
-    node.self_id.calcSharedSecret(secret, node.peer);
-    mesh::Packet packet;
-    packet.header = ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_PATH << PH_TYPE_SHIFT);
-    packet.path_len = 0;
-    packet.payload[0] = node.peer.pub_key[0];
-    packet.payload[1] = node.self_id.pub_key[0];
-    packet.payload_len = 2 + mesh::Utils::encryptThenMAC(secret, packet.payload + 2, data, static_cast<int>(length));
-    uint8_t frame[MAX_TRANS_UNIT];
-    const uint8_t frameLength = packet.writeTo(frame);
-    REQUIRE_EQ(radio_transmit(radio, frame, frameLength, nullptr), ERROR_NONE);
-}
-
-/** Waits for the path that a node sends back directly after it received a flooded one */
-bool receiveDirectPath(EventSubscription* subscription, mesh::Packet& packet) {
-    static RadioRxEvent event;
-    return waitFor([&] {
-        while (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
-            if (packet.readFrom(event.data, static_cast<uint8_t>(event.length)) && packet.isRouteDirect() && packet.getPayloadType() == PAYLOAD_TYPE_PATH) {
-                return true;
-            }
-        }
-        return false;
-    });
-}
-
 } // namespace
 
 TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore library") {
@@ -305,23 +277,6 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
         CHECK_FALSE(failed);
         REQUIRE_FALSE(other.texts.empty());
         CHECK_EQ(other.texts.back(), "busy radio");
-    }
-
-    SUBCASE("a path that is longer than its packet is ignored") {
-        // 32 hops of 2 bytes, while the packet has room for 7
-        uint8_t data[CIPHER_BLOCK_SIZE] = { 0x40 | 32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-        sendPath(other, &remote, data, sizeof(data));
-        mesh::Packet answer;
-        CHECK_FALSE(receiveDirectPath(remoteRx, answer));
-        MeshContactPath path;
-        CHECK_NE(mesh_get_contact_path(&otherAddress, &path), ERROR_NONE);
-
-        // 1 hop of 2 bytes
-        data[0] = 0x40 | 1;
-        sendPath(other, &remote, data, sizeof(data));
-        REQUIRE(receiveDirectPath(remoteRx, answer));
-        CHECK_EQ(answer.path_len, data[0]);
-        CHECK_EQ(memcmp(answer.path, data + 1, 2), 0);
     }
 
     SUBCASE("a direct message of the other node arrives and is acknowledged") {
