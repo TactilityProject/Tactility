@@ -76,8 +76,7 @@ extern "C" {
 static error_t set_level(GpioDescriptor* descriptor, bool high) {
     auto* context = static_cast<Ch422gContext*>(descriptor->controller_context);
     auto* parent = device_get_parent(descriptor->controller);
-    // Active-low is a software-only concept, tracked in descriptor->flags (same as the native
-    // GPIO driver): invert the physical EXIO bit so callers always pass logical levels.
+    // The chip has no polarity register, so active-low is applied here.
     bool level = (descriptor->flags & GPIO_FLAG_ACTIVE_LOW) != 0 ? !high : high;
     uint8_t bit = 1 << descriptor->pin;
 
@@ -115,8 +114,8 @@ static error_t set_flags(GpioDescriptor*, gpio_flags_t flags) {
     return ERROR_NONE;
 }
 
-static error_t get_flags(GpioDescriptor*, gpio_flags_t* flags) {
-    *flags = GPIO_FLAG_DIRECTION_OUTPUT;
+static error_t get_flags(GpioDescriptor* descriptor, gpio_flags_t* flags) {
+    *flags = GPIO_FLAG_DIRECTION_OUTPUT | (descriptor->flags & GPIO_FLAG_ACTIVE_LOW);
     return ERROR_NONE;
 }
 
