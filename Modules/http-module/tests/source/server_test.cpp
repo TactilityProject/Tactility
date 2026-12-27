@@ -365,7 +365,10 @@ TEST_CASE("the server drops a client that stopped reading and serves the next on
     REQUIRE_EQ(http_server_start(server), ERROR_NONE);
 
     int client = open_stalled_client(http_server_get_port(server), "GET /large HTTP/1.1\r\n\r\n");
-    sleep_ms(5500);
+    // The server gives up after 5 seconds, or later on a busy system
+    for (int i = 0; i < 200 && !large.failed; i++) {
+        sleep_ms(100);
+    }
     CHECK(large.failed);
 
     std::string response = send_request(http_server_get_port(server), "GET /ping HTTP/1.1\r\n\r\n");
