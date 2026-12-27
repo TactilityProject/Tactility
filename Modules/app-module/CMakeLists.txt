@@ -8,7 +8,7 @@ tactility_add_module(app-module
     SRCS ${SOURCE_FILES}
     PRIV_INCLUDE_DIRS private/
     INCLUDE_DIRS include/
-    REQUIRES TactilityKernel service-module minitar
+    REQUIRES TactilityKernel service-module tarlet
     WHOLE_ARCHIVE
 )
 

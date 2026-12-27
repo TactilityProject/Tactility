@@ -122,9 +122,9 @@ def get_common_mappings():
         {'src': 'Libraries/lvgl/include/**/*.h', 'dst': 'Libraries/lvgl/include/include/'},
         {'src': 'Libraries/lvgl/LICENCE*.*', 'dst': 'Libraries/lvgl/'},
         {'src': 'Libraries/lvgl/src/**/*.h', 'dst': 'Libraries/lvgl/include/src/'},
-        # minitar
-        {'src': 'Libraries/minitar/minitar/minitar.h', 'dst': 'Libraries/minitar/include/'},
-        {'src': 'Libraries/minitar/minitar/LICENSE*', 'dst': 'Libraries/minitar/'},
+        # tarlet
+        {'src': 'Libraries/tarlet/tarlet.h', 'dst': 'Libraries/tarlet/include/'},
+        {'src': 'Libraries/tarlet/LICENSE*', 'dst': 'Libraries/tarlet/'},
         # minmea
         {'src': 'Libraries/minmea/Include/**', 'dst': 'Libraries/minmea/include/'},
         {'src': 'Libraries/minmea/CMakeLists.txt', 'dst': 'Libraries/minmea/'},

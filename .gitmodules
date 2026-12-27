@@ -10,9 +10,6 @@
 [submodule "Libraries/SDL"]
 	path = Libraries/SDL
 	url = https://github.com/libsdl-org/SDL.git
-[submodule "Libraries/minitar/minitar"]
-	path = Libraries/minitar/minitar
-	url = https://github.com/ByteWelder/minitar.git
 [submodule "Modules/lvgl-module/lss"]
 	path = Modules/lvgl-module/lss
 	url = https://github.com/ByteWelder/LSS.git
@@ -31,3 +28,6 @@
 [submodule "Libraries/miniz/miniz"]
 	path = Libraries/miniz/miniz
 	url = https://github.com/richgel999/miniz.git
+[submodule "Libraries/tarlet"]
+	path = Libraries/tarlet
+	url = https://github.com/ByteWelder/tarlet.git

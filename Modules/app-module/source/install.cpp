@@ -18,7 +18,7 @@
 #include <tactility/log.h>
 #include <tactility/paths.h>
 
-#include <minitar.h>
+#include <tarlet.h>
 
 #include <atomic>
 #include <cerrno>
@@ -139,7 +139,7 @@ bool get_work_directory(const char* name, std::string& out_path) {
 
 // region Tar extraction (ported from the old Tactility::app AppInstall.cpp)
 
-bool untar_file(minitar* archive, const minitar_entry* entry, const std::string& destination_path) {
+bool untar_file(tarlet* archive, const tarlet_entry* entry, const std::string& destination_path) {
     auto absolute_path = destination_path + "/" + entry->metadata.path;
     auto parent_path = absolute_path.substr(0, absolute_path.find_last_of('/'));
     if (!ensure_directory_recursive(parent_path)) {
@@ -147,7 +147,7 @@ bool untar_file(minitar* archive, const minitar_entry* entry, const std::string&
         return false;
     }
 
-    if (!minitar_read_contents_to_file(archive, entry, absolute_path.c_str())) {
+    if (!tarlet_read_contents_to_file(archive, entry, absolute_path.c_str())) {
         LOG_E(TAG, "Failed to write data to %s", absolute_path.c_str());
         return false;
     }
@@ -158,33 +158,33 @@ bool untar_file(minitar* archive, const minitar_entry* entry, const std::string&
     return true;
 }
 
-bool untar_directory(const minitar_entry* entry, const std::string& destination_path) {
+bool untar_directory(const tarlet_entry* entry, const std::string& destination_path) {
     return ensure_directory_recursive(destination_path + "/" + entry->metadata.path);
 }
 
 bool untar(const std::string& tar_path, const std::string& destination_path) {
-    minitar archive {};
-    if (minitar_open(tar_path.c_str(), &archive) != 0) {
+    tarlet archive {};
+    if (tarlet_open(tar_path.c_str(), &archive) != 0) {
         LOG_E(TAG, "Failed to open %s", tar_path.c_str());
         return false;
     }
 
     bool success = true;
-    minitar_entry entry {};
+    tarlet_entry entry {};
     int read_result;
-    while ((read_result = minitar_read_entry(&archive, &entry)) == 0) {
+    while ((read_result = tarlet_read_entry(&archive, &entry)) == 0) {
         LOG_I(TAG, "Extracting %s", entry.metadata.path);
         if (!is_tar_entry_path_safe(entry.metadata.path)) {
             LOG_E(TAG, "Rejecting unsafe tar entry path: %s", entry.metadata.path);
             success = false;
             break;
         }
-        if (entry.metadata.type == MTAR_DIRECTORY) {
+        if (entry.metadata.type == TARLET_DIRECTORY) {
             if (std::strcmp(entry.metadata.name, ".") == 0 || std::strcmp(entry.metadata.name, "..") == 0 || std::strcmp(entry.metadata.name, "/") == 0) {
                 continue;
             }
             success = untar_directory(&entry, destination_path);
-        } else if (entry.metadata.type == MTAR_REGULAR) {
+        } else if (entry.metadata.type == TARLET_REGULAR) {
             success = untar_file(&archive, &entry, destination_path);
         } else {
             LOG_E(TAG, "Unsupported entry type: %d", static_cast<int>(entry.metadata.type));
@@ -196,12 +196,12 @@ bool untar(const std::string& tar_path, const std::string& destination_path) {
             break;
         }
     }
-    if (read_result == MTAR_ERROR) {
+    if (read_result == TARLET_ERROR) {
         LOG_E(TAG, "%s can't be read, is damaged or is incomplete", tar_path.c_str());
         success = false;
     }
 
-    minitar_close(&archive);
+    tarlet_close(&archive);
     return success;
 }
 
