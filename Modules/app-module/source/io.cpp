@@ -238,6 +238,9 @@ error_t app_io_poll(int fd, uint32_t* out_bits) {
     if (table == nullptr) {
         return ERROR_NOT_FOUND;
     }
+    if (is_app_ending()) {
+        return ERROR_INVALID_STATE;
+    }
     AppFile file {};
     if (!app_fd_table_get_and_retain(table, fd, &file)) {
         return app_fd_table_is_app_owned(table, fd) ? ERROR_INVALID_STATE : ERROR_NOT_FOUND;
@@ -253,6 +256,9 @@ error_t app_io_ioctl(int fd, AppIoctlRequest request, void* arg) {
     AppFdTable* table = current_app_fd_table();
     if (table == nullptr) {
         return ERROR_NOT_FOUND;
+    }
+    if (is_app_ending()) {
+        return ERROR_NOT_SUPPORTED;
     }
     AppFile file {};
     if (!app_fd_table_get_and_retain(table, fd, &file)) {

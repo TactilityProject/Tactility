@@ -65,6 +65,27 @@ int32_t waiting_thread(void*) {
     return 7;
 }
 
+Mutex thread_mutex {};
+std::atomic<bool> thread_mutex_released { false };
+
+/** Holds the mutex nearly all the time */
+int32_t locking_thread(void*) {
+    while (true) {
+        mutex_lock(&thread_mutex);
+        delay_ticks(30);
+        mutex_unlock(&thread_mutex);
+        thread_mutex_released = true;
+        delay_ticks(3);
+    }
+}
+
+int32_t locked_thread(void*) {
+    mutex_lock(&thread_mutex);
+    while (true) {
+        delay_ticks(1);
+    }
+}
+
 void slow_unsubscribe_event(const void*, const void*, size_t, void* context) {
     callback_entered = true;
     delay_millis(50);
@@ -227,6 +248,33 @@ TEST_CASE("code_range_end_threads deletes threads that don't end") {
     CHECK_EQ(code_range_end_threads(&range, 20), 1);
     CHECK_EQ(thread_get_state(thread), THREAD_STATE_STOPPED);
     CHECK_EQ(thread_join(thread, 1, 1), ERROR_NONE);
+    thread_free(thread);
+}
+
+TEST_CASE("code_range_end_threads deletes a thread when it doesn't hold a mutex") {
+    mutex_construct(&thread_mutex);
+    Thread* thread = thread_alloc_full("locking", 4096, locking_thread, nullptr, -1);
+    REQUIRE_EQ(thread_start(thread), ERROR_NONE);
+    thread_mutex_released = false;
+    while (!thread_mutex_released) {
+        delay_ticks(1);
+    }
+    const CodeRange range = range_of_function(locking_thread);
+    CHECK_EQ(code_range_end_threads(&range, 15), 1);
+    REQUIRE(mutex_try_lock(&thread_mutex, 100));
+    mutex_unlock(&thread_mutex);
+    mutex_destruct(&thread_mutex);
+    thread_free(thread);
+}
+
+TEST_CASE("code_range_end_threads deletes a thread that never releases its mutex") {
+    mutex_construct(&thread_mutex);
+    Thread* thread = thread_alloc_full("locked", 4096, locked_thread, nullptr, -1);
+    REQUIRE_EQ(thread_start(thread), ERROR_NONE);
+    const CodeRange range = range_of_function(locked_thread);
+    CHECK_EQ(code_range_end_threads(&range, 20), 1);
+    CHECK_EQ(thread_get_state(thread), THREAD_STATE_STOPPED);
+    // The mutex isn't destructed, as FreeRTOS refers to it from the deleted task
     thread_free(thread);
 }
 

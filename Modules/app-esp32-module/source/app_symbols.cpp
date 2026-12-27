@@ -20,6 +20,7 @@
 #include <freertos/timers.h>
 
 #include <tactility/check.h>
+#include <tactility/concurrent/task_suspend.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
 
@@ -283,12 +284,22 @@ void task_trampoline(void* context) {
     copy.function(copy.parameter);
 }
 
-void delete_task(void* handle) {
-    vTaskDelete(static_cast<TaskHandle_t>(handle));
+bool delete_task(void* handle, bool force) {
+    const auto task = static_cast<TaskHandle_t>(handle);
+    if (!task_suspend_unless_locked(task) && !force) {
+        return false;
+    }
+    vTaskDelete(task);
+    return true;
 }
 
-void delete_task_with_caps(void* handle) {
-    vTaskDeleteWithCaps(static_cast<TaskHandle_t>(handle));
+bool delete_task_with_caps(void* handle, bool force) {
+    const auto task = static_cast<TaskHandle_t>(handle);
+    if (!task_suspend_unless_locked(task) && !force) {
+        return false;
+    }
+    vTaskDeleteWithCaps(task);
+    return true;
 }
 
 struct TaskCreate {
@@ -470,19 +481,28 @@ void* thread_trampoline(void* context) {
 }
 
 // ESP-IDF's own bookkeeping of the thread leaks
-void delete_thread(void* handle) {
+bool delete_thread(void* handle, bool force) {
+    const auto thread = static_cast<pthread_t>(reinterpret_cast<uintptr_t>(handle));
     TaskHandle_t task;
     {
         std::lock_guard lock(thread_tasks_mutex);
-        auto iterator = thread_tasks.find(static_cast<pthread_t>(reinterpret_cast<uintptr_t>(handle)));
+        auto iterator = thread_tasks.find(thread);
         if (iterator == thread_tasks.end()) {
-            return;
+            return true;
         }
         task = iterator->second;
-        thread_tasks.erase(iterator);
+    }
+    // Without the lock, as the thread can need it. The thread can't end, as that takes the lock of the resource tracking.
+    if (!task_suspend_unless_locked(task) && !force) {
+        return false;
+    }
+    {
+        std::lock_guard lock(thread_tasks_mutex);
+        thread_tasks.erase(thread);
     }
     // Without the lock, as this can run the destructors of the app's keys
     vTaskDelete(task);
+    return true;
 }
 
 /** ESP-IDF's function crashes on a task that isn't a pthread, such as the main task of an app. Those are identified by their task handle. */

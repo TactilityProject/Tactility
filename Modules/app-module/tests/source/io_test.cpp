@@ -481,7 +481,10 @@ int32_t app_with_stdio_task(int, char*[]) {
     const auto create = [](void* context, void** out_handle) {
         return xTaskCreate(keep_using_stdio, "stdio", 4096, context, 1, reinterpret_cast<TaskHandle_t*>(out_handle)) == pdPASS;
     };
-    const auto end = [](void* handle) { vTaskDelete(static_cast<TaskHandle_t>(handle)); };
+    const auto end = [](void* handle, bool) {
+        vTaskDelete(static_cast<TaskHandle_t>(handle));
+        return true;
+    };
     stdio_task_created = app_resources_register(id, {}, false) == ERROR_NONE
         && app_resources_create_task(id, create, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), end, nullptr);
     delay_millis(20);

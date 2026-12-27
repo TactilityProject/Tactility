@@ -10,6 +10,8 @@
 
 #include <app/resources.h>
 
+#include <tactility/concurrent/task_suspend.h>
+
 #include <freertos_task_hooks.h>
 
 #include <dlfcn.h>
@@ -82,8 +84,13 @@ void freertos_task_trampoline(void* context) {
     function(parameter);
 }
 
-void freertos_task_delete(void* handle) {
-    freertos_real_vTaskDelete(static_cast<TaskHandle_t>(handle));
+bool freertos_task_delete(void* handle, bool force) {
+    const auto task = static_cast<TaskHandle_t>(handle);
+    if (!task_suspend_unless_locked(task) && !force) {
+        return false;
+    }
+    freertos_real_vTaskDelete(task);
+    return true;
 }
 
 struct FreeRtosTaskCreate {
@@ -170,8 +177,9 @@ pthread_t thread_of(void* handle) {
 }
 
 // Only takes effect at the thread's next cancellation point
-void thread_delete(void* handle) {
+bool thread_delete(void* handle, bool) {
     pthread_cancel(thread_of(handle));
+    return true;
 }
 
 // A detached thread can't be joined, and might still be running app code when the app is unloaded
