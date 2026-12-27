@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/concurrent/thread.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/task_suspend.h>
 #include <tactility/OwnedMutex.hpp>
 #include <tactility/check.h>
 #include <tactility/code_range.h>
@@ -357,12 +358,13 @@ uint32_t thread_get_stack_space(Thread* thread) {
     return result;
 }
 
-size_t code_range_end_threads(const CodeRange* range, uint32_t grace_ms) {
-    const TickType_t start_ticks = get_ticks();
-    while (has_running_thread(range) && get_ticks() - start_ticks < millis_to_ticks(grace_ms)) {
-        delay_millis(10);
-    }
-
+/**
+ * @param[in] force also deletes the threads that hold a mutex
+ * @param[out] out_remaining whether threads remain because they hold a mutex
+ * @return the number of threads that were deleted
+ */
+static size_t delete_running_threads(const CodeRange* range, bool force, bool& out_remaining) {
+    out_remaining = false;
     size_t count = 0;
     mutex_lock(&running_threads_mutex.handle);
     Thread** link = &running_threads;
@@ -372,9 +374,15 @@ size_t code_range_end_threads(const CodeRange* range, uint32_t grace_ms) {
             link = &thread->next;
             continue;
         }
-        *link = thread->next;
-        // With both locks held, so the thread isn't deleted while it holds one of them
+        // With both locks held, so the thread doesn't end meanwhile
         thread->lock();
+        if (!task_suspend_unless_locked(thread->taskHandle) && !force) {
+            thread->unlock();
+            out_remaining = true;
+            link = &thread->next;
+            continue;
+        }
+        *link = thread->next;
 #ifdef ESP_PLATFORM
         if (thread->createdWithCaps) {
             vTaskDeleteWithCaps(thread->taskHandle);
@@ -389,6 +397,24 @@ size_t code_range_end_threads(const CodeRange* range, uint32_t grace_ms) {
         count++;
     }
     mutex_unlock(&running_threads_mutex.handle);
+    return count;
+}
+
+size_t code_range_end_threads(const CodeRange* range, uint32_t grace_ms) {
+    const TickType_t start_ticks = get_ticks();
+    while (has_running_thread(range) && get_ticks() - start_ticks < millis_to_ticks(grace_ms)) {
+        delay_millis(10);
+    }
+
+    const TickType_t delete_start = get_ticks();
+    bool remaining = false;
+    size_t count = delete_running_threads(range, false, remaining);
+    while (remaining) {
+        // Without the locks, as the thread can need them before it releases its own
+        delay_ticks(1);
+        const bool force = get_ticks() - delete_start >= millis_to_ticks(TASK_MUTEX_WAIT_MS);
+        count += delete_running_threads(range, force, remaining);
+    }
     return count;
 }
 

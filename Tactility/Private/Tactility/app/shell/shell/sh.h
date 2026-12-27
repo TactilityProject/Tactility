@@ -94,6 +94,9 @@ int         sh_shift_positional(sh_state *st, int n);
 void      sh_func_define(sh_state *st, const char *name, struct node *body);  // takes over a reference to body
 sh_func  *sh_func_find(sh_state *st, const char *name);
 int       sh_func_unset(sh_state *st, const char *name);  // returns 1 if removed
+// Copy a function list, sharing the bodies.
+sh_func  *sh_funcs_clone(const sh_func *funcs);
+void      sh_funcs_free(sh_func *funcs);
 
 // Push/pop a `local` scope frame around a function call.
 void sh_scope_push(sh_state *st);

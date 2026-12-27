@@ -18,8 +18,12 @@ extern "C" {
  * Every function does nothing when the calling task's app instance doesn't track the resource.
  */
 
-/** Ends a task that was still running when its app's main task ended. */
-typedef void (*AppResourceTaskDelete)(void* handle);
+/**
+ * Ends a task that was still running when its app's main task ended.
+ * @param[in] force whether to end a task that holds a mutex too, which stays locked then
+ * @return false when the task holds a mutex and @a force is false. The task keeps running then.
+ */
+typedef bool (*AppResourceTaskDelete)(void* handle, bool force);
 
 /** Waits for a task that AppResourceTaskDelete only asked to end, so it no longer runs app code. */
 typedef void (*AppResourceTaskJoin)(void* handle);

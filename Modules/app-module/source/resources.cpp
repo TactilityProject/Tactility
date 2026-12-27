@@ -7,6 +7,7 @@
 #include <tactility/Memory.hpp>
 
 #include <tactility/check.h>
+#include <tactility/concurrent/task_suspend.h>
 #include <tactility/delay.h>
 #include <tactility/freertos/timers.h>
 #include <tactility/freertos/task.h>
@@ -171,23 +172,35 @@ void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_m
     }
 
     std::vector<std::pair<void*, AppResourceTaskJoin>> joins;
-    {
-        std::lock_guard lock(registry_mutex);
-        auto iterator = registry.find(app_instance_id);
-        if (iterator == registry.end()) {
-            return;
-        }
-        Tracker* tracker = iterator->second;
-        tracker->tasks_released = true;
-        // Deleted while holding the lock, so none of them can be stopped halfway through a tracker call
-        for (auto& [handle, task] : tracker->tasks) {
-            task.delete_task(handle);
-            if (task.join_task != nullptr) {
-                joins.emplace_back(handle, task.join_task);
+    const TickType_t delete_start = get_ticks();
+    bool is_done = false;
+    while (!is_done) {
+        const bool force = get_ticks() - delete_start >= pdMS_TO_TICKS(TASK_MUTEX_WAIT_MS);
+        {
+            std::lock_guard lock(registry_mutex);
+            auto iterator = registry.find(app_instance_id);
+            if (iterator == registry.end()) {
+                return;
             }
+            Tracker* tracker = iterator->second;
+            tracker->tasks_released = true;
+            // Deleted while holding the lock, so none of them can be stopped halfway through a tracker call
+            tracker->deleted_task_count += std::erase_if(tracker->tasks, [&](const auto& entry) {
+                const auto& [handle, task] = entry;
+                if (!task.delete_task(handle, force)) {
+                    return false;
+                }
+                if (task.join_task != nullptr) {
+                    joins.emplace_back(handle, task.join_task);
+                }
+                return true;
+            });
+            is_done = tracker->tasks.empty();
         }
-        tracker->deleted_task_count = tracker->tasks.size();
-        tracker->tasks.clear();
+        if (!is_done) {
+            // Without the lock, as a task can need it before it releases its mutex
+            delay_ticks(1);
+        }
     }
 
     // Outside the lock: a task that is ending may still make tracker calls

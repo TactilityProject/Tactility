@@ -245,6 +245,27 @@ TEST_CASE("a package with an app that doesn't stop isn't updated or uninstalled"
     CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NOT_FOUND);
 }
 
+TEST_CASE("the path in a copy of a manifest stays valid after an update and an uninstall") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST } }));
+    REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    AppManifest manifest {};
+    REQUIRE_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.platform.app", &context), ERROR_NONE);
+    const std::string path = static_cast<const char*>(manifest.location.location);
+
+    REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    AppManifest updated {};
+    REQUIRE_EQ(app_manager_find_manifest("test.platform.app", &updated), ERROR_NONE);
+    CHECK_EQ(updated.location.location, manifest.location.location);
+
+    REQUIRE_EQ(app_uninstall("test.platform"), ERROR_NONE);
+    CHECK_EQ(path, static_cast<const char*>(manifest.location.location));
+    CHECK_EQ(path, static_cast<const char*>(context.location.location));
+}
+
 TEST_CASE("app_install_package refuses a package with another id and keeps the installed one") {
     ScratchRoot root;
     const std::string package_path = root.path + "/download.app";

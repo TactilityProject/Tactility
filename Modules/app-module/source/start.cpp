@@ -30,8 +30,7 @@ AppStartContext app_start_context_for_location(AppLocation location) {
 error_t app_start_context_from_id(const char* id, AppStartContext* out_context) {
     auto& ledger = app_ledger();
 
-    // Copies everything needed out while still holding the lock, so no pointer into the ledger's
-    // manifest ever escapes it - a concurrent uninstall can't free anything this reads.
+    // Copied while holding the lock, as an uninstall frees the manifest. The path of its location stays valid.
     mutex_lock(&ledger.mutex);
     auto manifest_iterator = ledger.manifests.find(id);
     if (manifest_iterator == ledger.manifests.end()) {

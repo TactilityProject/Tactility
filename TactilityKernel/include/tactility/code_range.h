@@ -37,7 +37,7 @@ void code_range_detach_event_groups(const struct CodeRange* range);
 
 /**
  * Waits until the threads whose main function is in the range have ended, and deletes the ones that didn't end in time.
- * A deleted thread is in the stopped state, and doesn't release the locks that it held.
+ * A thread that holds a mutex gets another second to release it. A deleted thread is in the stopped state.
  * @param[in] grace_ms how long the threads get to end by themselves
  * @return the number of threads that were deleted
  */

@@ -1,0 +1,33 @@
+# Turns "Advanced settings" of the mesh settings on and off, also with cancelling the warning.
+# Needs a device with a LoRa radio, English as the language and a display of 320x240.
+
+start tactility.meshsettings
+wait app tactility.meshsettings
+wait settle
+swipe 150 200 150 60
+wait settle
+check exists 'obj[text="Advanced settings"] > switch[!checked]'
+
+# Cancelling the warning leaves it off
+click 'obj[text="Advanced settings"] > switch'
+wait button[text="Cancel"]
+click button[text="Cancel"]
+wait gone button[text="Cancel"]
+wait settle
+swipe 150 200 150 60
+wait settle
+check exists 'obj[text="Advanced settings"] > switch[!checked]'
+
+click 'obj[text="Advanced settings"] > switch'
+wait button[text="Continue"]
+click button[text="Continue"]
+wait gone button[text="Continue"]
+wait settle
+check exists 'obj[text="Advanced settings"] > switch[checked]'
+click 'obj[text="Advanced settings"] > switch'
+wait 'obj[text="Advanced settings"] > switch[!checked]'
+wait settle
+check missing "Frequency (MHz)"
+
+stop tactility.meshsettings
+wait stopped tactility.meshsettings

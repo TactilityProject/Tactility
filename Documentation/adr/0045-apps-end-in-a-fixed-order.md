@@ -25,7 +25,7 @@ An app ends in this order, on its own task:
 
 1. The instance is marked as ending, which wakes its blocked stream reads and writes. Its app event subscriptions are removed.
 2. Listeners get `APP_INSTANCE_PHASE_ENDING`. They release locks that the app still holds.
-3. The tasks of the app get a second to end, and are deleted after that.
+3. The tasks of the app get a second to end, and are deleted after that. A task that holds a mutex gets another second to release it.
 4. Timers and event subscriptions are disarmed: their callbacks don't run anymore, but their memory stays valid, as static destructors of the app can still free it.
 5. Listeners get `APP_INSTANCE_PHASE_ENDED`. They remove what still refers to the app, such as its windows, without calling its functions.
 6. File descriptors are closed and the code is unloaded.
@@ -45,6 +45,6 @@ A notification of an app has an app id and an argument as its action instead of 
 - An app that leaves a task running takes up to a second longer to close.
 - New APIs that keep a callback of an app must be covered by the code range functions or by a listener.
 - LVGL animations, `lv_async_call()` and widgets on the top layers of LVGL aren't covered, nor are subscriptions made with deprecated functions.
-- Locks other than the LVGL lock stay held when the task that holds them is deleted.
+- A mutex stays locked when its task doesn't release it within that second. The locks of the C library on the simulator aren't FreeRTOS mutexes, so they aren't covered.
 - A code range is one contiguous block. A loader that places code in several blocks needs a list of ranges.
 - On the simulator, instances of an app share one image, so its callbacks are only disarmed when the last instance ends. After `exit()`, the code is unloaded when the next app starts.
