@@ -78,8 +78,8 @@ TEST_CASE("readBinary and readString read a file") {
 TEST_CASE("readBinary fails for a file that doesn't fit in the memory") {
     const TestFile file("/tmp/tactility_large_test");
     file.writeData("");
-    // A sparse file
-    REQUIRE_EQ(truncate(file.getPath(), 1L << 46), 0);
+    // A sparse file of 8 TiB. The limit of ext4 is 16 TiB.
+    REQUIRE_EQ(truncate(file.getPath(), 1L << 43), 0);
     size_t size = 0;
     CHECK(file::readBinary(file.getPath(), size) == nullptr);
     CHECK(file::readString(file.getPath()) == nullptr);
