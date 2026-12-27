@@ -606,6 +606,14 @@ static error_t install_package(const char* source_path, const char* expected_pac
             mutex_unlock(&registry.mutex);
             return ERROR_ALREADY_EXISTS;
         }
+        AppManifest existing {};
+        if (app_manager_find_manifest(binding.manifest.id, &existing) == ERROR_NONE && existing.location.type != APP_LOCATION_PATH) {
+            LOG_E(TAG, "Install failed: app '%s' is part of the firmware", binding.manifest.id);
+            delete_recursively(staging_path);
+            release_staging_lock(staging_path);
+            mutex_unlock(&registry.mutex);
+            return ERROR_ALREADY_EXISTS;
+        }
     }
 
     // The files of the previous version are kept until the new one works. This also removes its registrations.

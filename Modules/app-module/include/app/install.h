@@ -42,6 +42,7 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size);
  * @retval ERROR_INVALID_ARGUMENT the tarball has no valid manifest.properties at its root
  * @retval ERROR_NOT_SUPPORTED the package has binaries, but none for this platform
  * @retval ERROR_RESOURCE_BUSY the package replaces an installed one that has a kernel module in use
+ * @retval ERROR_ALREADY_EXISTS an app of the package has the id of a built-in app or of an app in another package. Nothing was changed.
  */
 error_t app_install(const char* source_path);
 

@@ -189,6 +189,38 @@ TEST_CASE("app_install_package refuses a package with another id and keeps the i
     CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
 }
 
+TEST_CASE("app_install refuses a package with the id of a built-in app and keeps the installed one") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    const std::string data_path = root.path + "/tactility";
+    const std::string installed_path = data_path + "/app/test.platform";
+    const AppManifest built_in { "test.builtin", "Built-in", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, nullptr } };
+    REQUIRE_EQ(app_manager_add(&built_in), ERROR_NONE);
+
+    const std::string update = std::string(MANIFEST) +
+        "app.1.id=test.builtin\n"
+        "app.1.name=Other\n"
+        "app.1.binary=other\n";
+    write_package(package_path, make_tar({ { "manifest.properties", update } }));
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_ALREADY_EXISTS);
+    CHECK_FALSE(std::filesystem::exists(installed_path));
+
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST }, { "old", "old" } }));
+    REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    write_package(package_path, make_tar({ { "manifest.properties", update } }));
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_ALREADY_EXISTS);
+    CHECK(std::filesystem::exists(installed_path + "/old"));
+    CHECK(std::filesystem::is_empty(data_path + "/app_install/backup"));
+    CHECK(std::filesystem::is_empty(data_path + "/app_install/staging"));
+
+    AppManifest manifest {};
+    CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
+    REQUIRE_EQ(app_manager_find_manifest("test.builtin", &manifest), ERROR_NONE);
+    CHECK_EQ(manifest.location.type, APP_LOCATION_MEMORY);
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+    CHECK_EQ(app_manager_remove("test.builtin"), ERROR_NONE);
+}
+
 TEST_CASE("app_install keeps the installed package when the modules of its update don't load") {
     ScratchRoot root;
     const std::string package_path = root.path + "/test.platform.app";
