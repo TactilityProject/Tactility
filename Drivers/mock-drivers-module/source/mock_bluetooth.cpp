@@ -574,7 +574,7 @@ error_t apiHostDisconnect(Device* device, const BtAddr addr) {
     return ERROR_NONE;
 }
 
-/** All mock peers are in range, so the first paired one connects at once */
+/** All mock peers are in range, so the first one that isn't connected connects at once */
 error_t apiHostConnectAny(Device* device, const BtAddr* addrs, size_t count) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || (addrs == nullptr && count > 0)) return ERROR_INVALID_ARGUMENT;
@@ -582,7 +582,7 @@ error_t apiHostConnectAny(Device* device, const BtAddr* addrs, size_t count) {
         const size_t index = findPeer(addrs[i]);
         if (index == MOCK_PEER_COUNT) continue;
         mutex_lock(&ctx->mutex);
-        const bool candidate = ctx->peers[index].paired && ctx->peers[index].connectedProfiles == 0;
+        const bool candidate = ctx->peers[index].connectedProfiles == 0;
         mutex_unlock(&ctx->mutex);
         if (candidate) {
             return apiHostConnect(device, addrs[i]);
