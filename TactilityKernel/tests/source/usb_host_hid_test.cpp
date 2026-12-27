@@ -394,6 +394,47 @@ TEST_CASE("Each HID interface of a USB device gets a HID device, and reports go 
     CHECK_EQ(usb.transport.released.size(), 2);
 }
 
+TEST_CASE("A report that is longer than a packet is passed on when all its packets arrived") {
+    // Reports of 11 bytes with id 5, and of 7 bytes with id 6
+    const uint8_t descriptor[] = {
+        0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08,
+        0x85, 0x05, 0x95, 0x0B, 0x09, 0x01, 0x81, 0x02,
+        0x85, 0x06, 0x95, 0x07, 0x09, 0x01, 0x81, 0x02, 0xC0,
+    };
+    CaptureDriverGuard capture;
+    UsbDevice usb(CAPTURE_VENDOR_ID, COMPOSITE_KEYBOARD_CONFIGURATION, sizeof(COMPOSITE_KEYBOARD_CONFIGURATION));
+    usb.setReportDescriptor(0, KEYBOARD_REPORT_DESCRIPTOR, sizeof(KEYBOARD_REPORT_DESCRIPTOR));
+    usb.setReportDescriptor(1, descriptor, sizeof(descriptor));
+    REQUIRE_EQ(usb.addStart(), ERROR_NONE);
+    auto receive = [&usb](const std::vector<uint8_t>& packet) {
+        usb_host_device_receive(usb.device, EP_MEDIA_IN, packet.data(), packet.size());
+    };
+
+    receive({ 5, 1, 2, 3, 4, 5, 6, 7 });
+    CHECK(inputReports.empty());
+    receive({ 8, 9, 10, 11 });
+    REQUIRE_EQ(inputReports.size(), 1);
+    CHECK_EQ(inputReports[0].reportId, 5);
+    CHECK_EQ(inputReports[0].data, std::vector<uint8_t>({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }));
+
+    // A report that fills one packet is complete
+    receive({ 6, 1, 2, 3, 4, 5, 6, 7 });
+    REQUIRE_EQ(inputReports.size(), 2);
+    CHECK_EQ(inputReports[1].reportId, 6);
+    CHECK_EQ(inputReports[1].data, std::vector<uint8_t>({ 1, 2, 3, 4, 5, 6, 7 }));
+
+    // A packet that isn't full ends a report
+    receive({ 5, 1, 2, 3, 4, 5, 6, 7 });
+    receive({ 8 });
+    receive({ 6, 9 });
+    REQUIRE_EQ(inputReports.size(), 4);
+    CHECK_EQ(inputReports[2].data, std::vector<uint8_t>({ 1, 2, 3, 4, 5, 6, 7, 8 }));
+    CHECK_EQ(inputReports[3].reportId, 6);
+    CHECK_EQ(inputReports[3].data, std::vector<uint8_t>({ 9 }));
+
+    REQUIRE_EQ(usb.destroy(), ERROR_NONE);
+}
+
 TEST_CASE("A boot mouse without a report descriptor uses the boot protocol") {
     UsbDevice usb(GENERIC_VENDOR_ID, BOOT_MOUSE_CONFIGURATION, sizeof(BOOT_MOUSE_CONFIGURATION));
     REQUIRE_EQ(usb.addStart(), ERROR_NONE);

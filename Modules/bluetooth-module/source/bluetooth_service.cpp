@@ -40,6 +40,7 @@ constexpr TickType_t AUTO_SCAN_INTERVAL = pdMS_TO_TICKS(10000);
 constexpr TickType_t RESYNC_INTERVAL = pdMS_TO_TICKS(5000);
 // More than the connections that a driver supports
 constexpr size_t RESYNC_PEER_CAPACITY = 16;
+constexpr size_t MAX_SCAN_RESULTS = 64;
 
 struct PeerAddress {
     BtAddr addr;
@@ -133,7 +134,15 @@ static void cache_peer(BluetoothService* data, const BtPeerRecord& record) {
     peer.connected = record.connected;
     peer.supported = ble_peer_is_supported(record.service_uuids, record.service_uuid_count);
     peer.appearance = record.appearance;
-    data->scan_results.push_back(peer);
+    if (data->scan_results.size() < MAX_SCAN_RESULTS) {
+        data->scan_results.push_back(peer);
+    } else {
+        // The nearest ones are the most useful
+        auto& weakest = *std::ranges::min_element(data->scan_results, {}, &BluetoothPeer::rssi);
+        if (peer.rssi > weakest.rssi) {
+            weakest = peer;
+        }
+    }
     mutex_unlock(&data->mutex);
 }
 
@@ -327,20 +336,9 @@ static void auto_connect_central(BluetoothService* data) {
     if (connect_saved_central_peers(data)) {
         return;
     }
-    mutex_lock(&data->mutex);
-    const tt::std::vector<PeerAddress> connected = data->connected_peers;
-    const tt::std::vector<PeerAddress> paused = data->paused_peers;
-    const tt::std::vector<BluetoothPeer> scanned = data->scan_results;
-    mutex_unlock(&data->mutex);
-
-    for (const auto& peer : scanned) {
-        if (contains_peer(connected, peer.addr) || contains_peer(paused, peer.addr)) {
-            continue;
-        }
-        BluetoothPairedDevice stored;
-        bool loaded = false;
-        run_on_file_task([&] { loaded = bluetooth_paired_device_load(peer.addr, &stored) == ERROR_NONE; });
-        if (loaded && stored.auto_connect && stored.profile == BT_PROFILE_CENTRAL) {
+    for (const auto& peer : get_unconnected_central_peers(data)) {
+        char name[BT_NAME_MAX + 1];
+        if (find_scanned_name(data, peer.addr, name)) {
             char addr_hex[BLUETOOTH_ADDR_HEX_LENGTH + 1];
             bluetooth_addr_to_hex(peer.addr, addr_hex);
             LOG_I(TAG, "Auto-connecting to %s", addr_hex);

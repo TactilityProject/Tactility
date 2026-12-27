@@ -12,6 +12,7 @@
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/paths.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
@@ -264,4 +265,31 @@ TEST_CASE("scans find the peripherals of a driver that can't wait for them") {
         settle();
         CHECK_LE(radio.scanCount, 2);
     }
+}
+
+TEST_CASE("the list of found peers is limited to the nearest ones") {
+    auto fixture = std::make_unique<Fixture>();
+    REQUIRE_EQ(bluetooth_service_set_radio_enabled(true), ERROR_NONE);
+    CHECK(waitUntil([] { return radio.waiting.load(); }));
+    for (uint8_t i = 0; i < 80; i++) {
+        BtEvent event {};
+        event.type = BT_EVENT_PEER_FOUND;
+        event.peer.addr[0] = i;
+        event.peer.rssi = static_cast<int8_t>(-100 + i);
+        bluetooth_event_emit(&fixture->device, &event);
+        delay_millis(5);
+    }
+    settle();
+    struct Found {
+        int count = 0;
+        int weakest = 0;
+    } found;
+    bluetooth_service_for_each_scan_result(&found, [](const BluetoothPeer* peer, void* context) {
+        auto& found = *static_cast<Found*>(context);
+        found.count++;
+        found.weakest = std::min<int>(found.weakest, peer->rssi);
+        return true;
+    });
+    CHECK_EQ(found.count, 64);
+    CHECK_EQ(found.weakest, -84);
 }
