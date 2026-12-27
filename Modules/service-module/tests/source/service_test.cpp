@@ -176,33 +176,6 @@ TEST_CASE("service_registration lookup functions with unknown id") {
     CHECK_EQ(service_manager_remove("unknown-service-id"), ERROR_NOT_FOUND);
 }
 
-// Runs a function on another task. The service manager can only be used by tasks of FreeRTOS, not by std::thread.
-class TestThread {
-    std::function<void()> function;
-    Thread* thread;
-
-public:
-    explicit TestThread(std::function<void()> function) : function(std::move(function)) {
-        thread = thread_alloc_full("service_test", 8192, [](void* context) -> int32_t {
-            static_cast<TestThread*>(context)->function();
-            return 0;
-        }, this, tskNO_AFFINITY);
-        REQUIRE_EQ(thread_start(thread), ERROR_NONE);
-    }
-
-    TestThread(const TestThread&) = delete;
-
-    ~TestThread() { join(); }
-
-    void join() {
-        if (thread != nullptr) {
-            thread_join(thread, portMAX_DELAY, 1);
-            thread_free(thread);
-            thread = nullptr;
-        }
-    }
-};
-
 // Blocks one callback of a service until the test releases it
 struct Gate {
     std::atomic<bool> entered = false;
@@ -223,6 +196,40 @@ struct Gate {
     }
 };
 
+// Runs a function on another task. The service manager can only be used by tasks of FreeRTOS, not by std::thread.
+// The gate is released before the join, so a failed REQUIRE can't leave the test waiting for a blocked thread.
+class TestThread {
+    std::function<void()> function;
+    Thread* thread;
+    Gate* gate;
+
+public:
+    explicit TestThread(std::function<void()> function, Gate* gate = nullptr) : function(std::move(function)), gate(gate) {
+        thread = thread_alloc_full("service_test", 8192, [](void* context) -> int32_t {
+            static_cast<TestThread*>(context)->function();
+            return 0;
+        }, this, tskNO_AFFINITY);
+        REQUIRE_EQ(thread_start(thread), ERROR_NONE);
+    }
+
+    TestThread(const TestThread&) = delete;
+
+    ~TestThread() {
+        if (gate != nullptr) {
+            gate->released = true;
+        }
+        join();
+    }
+
+    void join() {
+        if (thread != nullptr) {
+            thread_join(thread, portMAX_DELAY, 1);
+            thread_free(thread);
+            thread = nullptr;
+        }
+    }
+};
+
 TEST_CASE("A service can't be stopped, started or removed while it starts") {
     static Gate gate;
     static std::atomic<int> stops = 0;
@@ -236,7 +243,7 @@ TEST_CASE("A service can't be stopped, started or removed while it starts") {
     REQUIRE_EQ(service_manager_add(&manifest, false), ERROR_NONE);
 
     error_t start_result = ERROR_UNDEFINED;
-    TestThread starter([&start_result] { start_result = service_manager_start(manifest.id); });
+    TestThread starter([&start_result] { start_result = service_manager_start(manifest.id); }, &gate);
     CHECK(gate.awaitEntered());
     CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STARTING);
     CHECK_NE(service_manager_find_instance(manifest.id), nullptr);
@@ -266,7 +273,7 @@ TEST_CASE("A service can't be stopped, started or removed while it stops") {
     REQUIRE_EQ(service_manager_add(&manifest, true), ERROR_NONE);
 
     error_t stop_result = ERROR_UNDEFINED;
-    TestThread stopper([&stop_result] { stop_result = service_manager_stop(manifest.id); });
+    TestThread stopper([&stop_result] { stop_result = service_manager_stop(manifest.id); }, &gate);
     CHECK(gate.awaitEntered());
     CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STOPPING);
     std::atomic<bool> second_stop_done = false;
@@ -274,7 +281,7 @@ TEST_CASE("A service can't be stopped, started or removed while it stops") {
     TestThread second_stopper([&] {
         second_stop_result = service_manager_stop(manifest.id);
         second_stop_done = true;
-    });
+    }, &gate);
     for (int i = 0; i < 200 && !second_stop_done; i++) {
         delay_millis(1);
     }
@@ -306,7 +313,7 @@ TEST_CASE("A service remains stopping until its data is destroyed") {
     };
     REQUIRE_EQ(service_manager_add(&manifest, true), ERROR_NONE);
 
-    TestThread stopper([] { service_manager_stop(manifest.id); });
+    TestThread stopper([] { service_manager_stop(manifest.id); }, &gate);
     CHECK(gate.awaitEntered());
     CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STOPPING);
     CHECK_EQ(service_manager_find_instance(manifest.id), nullptr);
@@ -333,6 +340,65 @@ TEST_CASE("create_service and destroy_service can use the service manager") {
     CHECK_EQ(service_manager_stop(manifest.id), ERROR_NONE);
     CHECK_EQ(destroy_state, SERVICE_STATE_STOPPING);
     CHECK_EQ(service_manager_remove(manifest.id), ERROR_NONE);
+}
+
+TEST_CASE("Services of unloaded code are removed without calling them") {
+    reset_counters();
+    static const ServiceManifest manifest = {
+        .id = "unloaded-test",
+        .create_service = [](const ServiceManifest*) -> void* { return nullptr; },
+        .destroy_service = test_destroy_service,
+        .on_start = nullptr,
+        .on_stop = test_on_stop
+    };
+    static const ServiceManifest other_manifest = {
+        .id = "loaded-test",
+        .create_service = test_create_service,
+        .destroy_service = test_destroy_service,
+        .on_start = nullptr,
+        .on_stop = nullptr
+    };
+    const auto address = reinterpret_cast<uintptr_t>(manifest.create_service);
+    const CodeRange code { address, address + 1 };
+    REQUIRE_EQ(service_manager_add(&other_manifest, true), ERROR_NONE);
+    // Stopped and started
+    for (const bool started : { false, true }) {
+        REQUIRE_EQ(service_manager_add(&manifest, started), ERROR_NONE);
+        CHECK_EQ(service_manager_remove_range(&code, 100), 1);
+        CHECK_EQ(service_manager_find_manifest(manifest.id), nullptr);
+        CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STOPPED);
+    }
+    CHECK_EQ(on_stop_called, 0);
+    CHECK_EQ(destroy_called, 0);
+    CHECK_EQ(service_manager_remove_range(&code, 100), 0);
+    CHECK_EQ(service_manager_get_state(other_manifest.id), SERVICE_STATE_STARTED);
+    CHECK_EQ(service_manager_stop(other_manifest.id), ERROR_NONE);
+    CHECK_EQ(service_manager_remove(other_manifest.id), ERROR_NONE);
+}
+
+TEST_CASE("Services of unloaded code are removed after another task stopped them") {
+    static Gate gate;
+    static const ServiceManifest manifest = {
+        .id = "unloaded-stopping-test",
+        .create_service = [](const ServiceManifest*) -> void* { return nullptr; },
+        .destroy_service = [](const ServiceManifest*, void*) { gate.pass(); },
+        .on_start = nullptr,
+        .on_stop = nullptr
+    };
+    const auto address = reinterpret_cast<uintptr_t>(manifest.create_service);
+    static const CodeRange code { address, address + 1 };
+    REQUIRE_EQ(service_manager_add(&manifest, true), ERROR_NONE);
+    TestThread stopper([] { service_manager_stop(manifest.id); }, &gate);
+    CHECK(gate.awaitEntered());
+    static std::atomic<bool> removed = false;
+    TestThread remover([] { service_manager_remove_range(&code, 5000); removed = true; }, &gate);
+    delay_millis(50);
+    CHECK_FALSE(removed);
+    gate.released = true;
+    remover.join();
+    stopper.join();
+    CHECK_EQ(service_manager_find_manifest(manifest.id), nullptr);
+    CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STOPPED);
 }
 
 TEST_CASE("A service can be started, stopped and queried from several tasks") {

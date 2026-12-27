@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <service/instance.h>
 #include <service/manifest.h>
+#include <tactility/code_range.h>
 #include <tactility/error.h>
 
 #ifdef __cplusplus
@@ -70,6 +71,15 @@ ServiceState service_manager_get_state(const char* id);
  * @return the instance when found, otherwise return NULL
  */
 struct ServiceInstance* service_manager_find_instance(const char* id);
+
+/**
+ * @brief Unregister the services whose create_service function is in the range, before that code is unloaded.
+ * Their callbacks aren't called, so running services don't release what they use. Call it when the tasks of the code have ended.
+ * @param[in] code non-null range of loaded code
+ * @param[in] grace_ms how long to wait for services that another task is starting or stopping
+ * @return the number of services that were unregistered
+ */
+size_t service_manager_remove_range(const struct CodeRange* code, uint32_t grace_ms);
 
 #ifdef __cplusplus
 }

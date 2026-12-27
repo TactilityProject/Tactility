@@ -213,7 +213,7 @@ std::string decodePkiText(const MeshtasticHeader& header, const MeshtasticKeyPai
 }
 
 /** An acknowledgement of the peer */
-void sendAck(uint32_t to, uint32_t id, uint32_t requestId, bool wantAck = false) {
+void sendAck(uint32_t to, uint32_t id, uint32_t requestId, bool wantAck = false, uint32_t from = PEER) {
     meshtastic_Routing routing = meshtastic_Routing_init_zero;
     routing.which_variant = meshtastic_Routing_error_reason_tag;
     meshtastic_Data data = meshtastic_Data_init_zero;
@@ -222,7 +222,7 @@ void sendAck(uint32_t to, uint32_t id, uint32_t requestId, bool wantAck = false)
     size_t length = 0;
     REQUIRE(meshtastic_encode(meshtastic_Routing_fields, &routing, data.payload.bytes, sizeof(data.payload.bytes), &length));
     data.payload.size = static_cast<pb_size_t>(length);
-    sendData(&remote, PEER, id, data, "ShortFast", to, wantAck, wantAck ? MESHTASTIC_DEFAULT_HOP_LIMIT : 0);
+    sendData(&remote, from, id, data, "ShortFast", to, wantAck, wantAck ? MESHTASTIC_DEFAULT_HOP_LIMIT : 0);
 }
 
 /** Waits until the node acknowledges a packet of the peer */
@@ -486,7 +486,7 @@ TEST_CASE("the Meshtastic backend only sends and accepts direct messages with pu
                 relayedCount++;
                 relayedId = sent.id;
                 sent.hopLimit--;
-                sent.relayNode ^= 0xFF;
+                // The relay node stays the same, as another node can have the same last byte
                 meshtastic_write_header(sent, event.data);
                 radio_transmit(&remote, event.data, event.length, nullptr);
             }
@@ -496,8 +496,25 @@ TEST_CASE("the Meshtastic backend only sends and accepts direct messages with pu
     CHECK_EQ(lostCount, 3);
     CHECK_EQ(relayedCount, 1);
 
-    // The acknowledgement can still arrive
+    // The acknowledgement can still arrive, but only from the recipient
+    sendAck(node, 0x2006, lostId, false, PEER + 1);
+    delay_millis(100);
+    CHECK_EQ(getDelivery(lostSeq), MESH_DELIVERY_FAILED);
     sendAck(node, 0x2005, lostId);
     CHECK(waitFor([lostSeq] { return getDelivery(lostSeq) == MESH_DELIVERY_DELIVERED; }));
     CHECK_EQ(getDelivery(relayedSeq), MESH_DELIVERY_FAILED);
+
+    // A retry that waits for a busy channel isn't sent anymore when another node sends the message on
+    uint32_t waitingSeq = 0;
+    REQUIRE_EQ(mesh_send_text(&PEER_ADDRESS, 0, "waiting", &waitingSeq), ERROR_NONE);
+    REQUIRE(receivePacket(PEER, header));
+    mock_radio_set_busy_for(&local, 10000);
+    REQUIRE(waitFor([waitingSeq] { return getDelivery(waitingSeq) == MESH_DELIVERY_RETRYING; }, 1000));
+    header.hopLimit--;
+    meshtastic_write_header(header, event.data);
+    REQUIRE_EQ(radio_transmit(&remote, event.data, event.length, nullptr), ERROR_NONE);
+    delay_millis(100);
+    mock_radio_set_busy_for(&local, 0);
+    CHECK_FALSE(receivePacket(PEER, header, 100));
+    CHECK(waitFor([waitingSeq] { return getDelivery(waitingSeq) == MESH_DELIVERY_FAILED; }, 3000));
 }

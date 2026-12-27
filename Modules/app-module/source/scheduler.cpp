@@ -475,6 +475,9 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     const uint32_t waited_ms = pdTICKS_TO_MS(get_ticks() - end_start);
     app_resources_release_tasks(ctx->app_instance_id, waited_ms < APP_CLEANUP_TASK_GRACE_MS ? APP_CLEANUP_TASK_GRACE_MS - waited_ms : 0);
     threads += code.end != 0 ? code_range_end_threads(&code, 0) : 0;
+    if (code.end != 0) {
+        service_manager_remove_range(&code, APP_CLEANUP_TASK_GRACE_MS);
+    }
 
     // Before the windows, because the callbacks can use their widgets
     app_resources_stop_timers(ctx->app_instance_id);

@@ -109,3 +109,16 @@ TEST_CASE("file_copy writes to a device") {
     CHECK_EQ(file_copy(directory.file("music/album/song").c_str(), "/dev/null", true), ERROR_NONE);
     CHECK_EQ(file_copy(directory.file("music/album/song").c_str(), "/dev/full", true), ERROR_RESOURCE);
 }
+
+TEST_CASE("file_copy creates the missing file that a link points to") {
+    ScratchDirectory directory;
+    const auto link = directory.file("link");
+    const auto missing = directory.file("missing");
+    std::filesystem::create_symlink(missing, link);
+    const auto source = directory.file("music/album/song");
+    CHECK_EQ(file_copy(source.c_str(), link.c_str(), false), ERROR_ALREADY_EXISTS);
+    CHECK_FALSE(std::filesystem::exists(missing));
+    CHECK_EQ(file_copy(source.c_str(), link.c_str(), true), ERROR_NONE);
+    CHECK(std::filesystem::exists(missing));
+    CHECK(std::filesystem::is_symlink(link));
+}

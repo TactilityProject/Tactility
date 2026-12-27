@@ -151,6 +151,13 @@ struct DirectSend {
     uint64_t deadlineMs;
 };
 
+/** A direct message that failed, for an acknowledgement that arrives late */
+struct FailedSend {
+    uint32_t packetId;
+    uint32_t seq;
+    uint32_t to;
+};
+
 /** A packet to this node that was acknowledged */
 struct AcknowledgedPacket {
     uint32_t from;
@@ -187,7 +194,7 @@ struct Backend {
     tt::std::deque<AcknowledgedPacket> acknowledgedPackets;
     tt::std::vector<DirectSend> directSends;
     /** Packet id and sequence number of the direct messages that failed most recently */
-    tt::std::deque<std::pair<uint32_t, uint32_t>> failedSends;
+    tt::std::deque<FailedSend> failedSends;
     uint64_t lastNodeInfoMs = 0;
     MeshtasticKeyPair keyPair {};
     /** False while the private key only exists in memory, because it couldn't be stored */
@@ -1194,7 +1201,7 @@ void updateDirectSends(Backend* backend) {
             continue;
         }
         mesh_host_set_delivery(backend->host, iterator->seq, MESH_DELIVERY_FAILED);
-        backend->failedSends.emplace_back(iterator->packetId, iterator->seq);
+        backend->failedSends.push_back({ .packetId = iterator->packetId, .seq = iterator->seq, .to = iterator->to });
         while (backend->failedSends.size() > FAILED_SENDS_LIMIT) {
             backend->failedSends.pop_front();
         }
@@ -1203,9 +1210,13 @@ void updateDirectSends(Backend* backend) {
 }
 
 /** The recipient, or a node on the way to it, answered a direct message of this node */
-void onRoutingAnswer(Backend* backend, uint32_t packetId, bool delivered) {
+void onRoutingAnswer(Backend* backend, uint32_t from, uint32_t packetId, bool delivered) {
     const auto send = findDirectSend(backend, packetId);
     if (send != backend->directSends.end()) {
+        // Only the recipient knows that it was delivered
+        if (delivered && send->to != from) {
+            return;
+        }
         const uint32_t seq = send->seq;
         backend->directSends.erase(send);
         // A retry can be waiting
@@ -1213,9 +1224,9 @@ void onRoutingAnswer(Backend* backend, uint32_t packetId, bool delivered) {
         mesh_host_set_delivery(backend->host, seq, delivered ? MESH_DELIVERY_DELIVERED : MESH_DELIVERY_FAILED);
         return;
     }
-    const auto failed = std::find_if(backend->failedSends.begin(), backend->failedSends.end(), [packetId](const std::pair<uint32_t, uint32_t>& existing) { return existing.first == packetId; });
+    const auto failed = std::find_if(backend->failedSends.begin(), backend->failedSends.end(), [packetId, from](const FailedSend& existing) { return existing.packetId == packetId && existing.to == from; });
     if (delivered && failed != backend->failedSends.end()) {
-        mesh_host_set_delivery(backend->host, failed->second, MESH_DELIVERY_DELIVERED);
+        mesh_host_set_delivery(backend->host, failed->seq, MESH_DELIVERY_DELIVERED);
         backend->failedSends.erase(failed);
     }
 }
@@ -1269,7 +1280,7 @@ void onData(Backend* backend, const Channel& channel, const MeshtasticHeader& he
         case meshtastic_PortNum_ROUTING_APP: {
             meshtastic_Routing_Error error;
             if (toUs && getRoutingError(data, &error)) {
-                onRoutingAnswer(backend, data.request_id, error == meshtastic_Routing_Error_NONE);
+                onRoutingAnswer(backend, header.from, data.request_id, error == meshtastic_Routing_Error_NONE);
             }
             break;
         }
@@ -1459,13 +1470,16 @@ bool onReceive(void* context, const uint8_t* frame, size_t length, float rssi, f
         }
         // Nodes ignore a packet that they sent on before, so a retry has no use. The acknowledgement still has to arrive.
         const auto directSend = findDirectSend(backend, header.id);
-        if (directSend != backend->directSends.end() && !directSend->relayed && header.relayNode != (uint8_t)backend->nodeNum) {
+        // The relay node is one byte, so another node can have the same one
+        const bool sentOn = header.relayNode != (uint8_t)backend->nodeNum || header.hopLimit < header.hopStart;
+        if (directSend != backend->directSends.end() && !directSend->relayed && sentOn) {
             directSend->relayed = true;
             // Also when the radio reported that it failed to send the packet
             mesh_host_message_transmitted(backend->host, directSend->seq, true);
-            if (!directSend->queued) {
-                directSend->deadlineMs = getMillis() + getAckTimeoutMs(backend, *directSend);
-            }
+            // A retry can be waiting. The queue doesn't report a cancelled frame.
+            mesh_tx_queue_cancel(backend->txQueue, directSend->seq);
+            directSend->queued = false;
+            directSend->deadlineMs = getMillis() + getAckTimeoutMs(backend, *directSend);
         }
         return true;
     }

@@ -701,6 +701,12 @@ void setDelivery(MeshHost* host, uint32_t seq, MeshDeliveryState delivery) {
     }
 }
 
+/** Requires the global lock. The backend only hears about a cancellation later, so what it reports until then must not undo it. */
+bool isCancelled(MeshHost* host, uint32_t seq) {
+    MeshDeliveryState delivery;
+    return host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery == MESH_DELIVERY_CANCELLED;
+}
+
 /** Queue work for the service thread. Requires the global lock. */
 void post(MeshHost* host, std::function<void()> work) {
     host->calls.push_back(std::move(work));
@@ -1450,8 +1456,9 @@ void flushAll(void*) {
         service->contactsDirty = service->contactsDirty || service->contactsFailed;
     }
     unlock();
-    writeHostData(nullptr);
+    // The messages last, so that one that arrives meanwhile is stored too
     flushUnread(nullptr);
+    writeHostData(nullptr);
 }
 
 void onPowerPrepare(const void*, const void* data, size_t, void*) {
@@ -2183,13 +2190,15 @@ uint32_t mesh_host_receive_text(
 
 void mesh_host_set_delivery(MeshHost* host, uint32_t seq, MeshDeliveryState delivery) {
     lock();
-    setDelivery(host, seq, delivery);
+    if (!isCancelled(host, seq)) {
+        setDelivery(host, seq, delivery);
+    }
     unlock();
 }
 
 void mesh_host_set_retry(MeshHost* host, uint32_t seq, uint8_t attempt, uint8_t max) {
     lock();
-    if (host->store.setDelivery(seq, MESH_DELIVERY_RETRYING) == ERROR_NONE) {
+    if (!isCancelled(host, seq) && host->store.setDelivery(seq, MESH_DELIVERY_RETRYING) == ERROR_NONE) {
         MeshEvent event {};
         event.timestamp = get_micros_since_boot();
         event.type = MESH_EVENT_DELIVERY;
@@ -2205,7 +2214,7 @@ void mesh_host_set_retry(MeshHost* host, uint32_t seq, uint8_t attempt, uint8_t 
 
 void mesh_host_set_repeats(MeshHost* host, uint32_t seq, uint8_t count) {
     lock();
-    if (host->store.setDelivery(seq, MESH_DELIVERY_REPEATED) == ERROR_NONE) {
+    if (!isCancelled(host, seq) && host->store.setDelivery(seq, MESH_DELIVERY_REPEATED) == ERROR_NONE) {
         MeshEvent event {};
         event.timestamp = get_micros_since_boot();
         event.type = MESH_EVENT_DELIVERY;

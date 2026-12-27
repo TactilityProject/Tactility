@@ -328,13 +328,18 @@ TEST_CASE("gatt_client_secure encrypts the link") {
     // Encrypted by the peer in the meantime
     CHECK(gatt_client_secure(&fixture.client));
     CHECK_EQ(fixture.stack.securityInitiations, 1);
+    // An ended connection stays marked as encrypted
+    fixture.client.connected.store(false);
+    CHECK_FALSE(gatt_client_secure(&fixture.client));
 }
 
 TEST_CASE("gatt_client_secure stops waiting when securing the link fails") {
     Fixture fixture;
     fixture.client.securityTimeout = pdMS_TO_TICKS(60000);
     fixture.stack.securityFailsLater = true;
+    const TickType_t start = xTaskGetTickCount();
     CHECK_FALSE(gatt_client_secure(&fixture.client));
+    CHECK_LT(xTaskGetTickCount() - start, pdMS_TO_TICKS(10000));
     CHECK_EQ(fixture.stack.securityInitiations, 1);
 }
 

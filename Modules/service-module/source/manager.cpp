@@ -5,17 +5,21 @@
 #include <tactility/Memory.hpp>
 #include <tactility/std/string.hpp>
 #include <tactility/std/unordered_map.hpp>
+#include <tactility/std/vector.hpp>
 
 #include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/delay.h>
 #include <tactility/log.h>
 #include <tactility/system_event.h>
+#include <tactility/time.h>
 
 #define TAG "service_registration"
 
 // Defined in service_instance.cpp. Internal-only: lets the registry drive state
 // transitions without exposing mutation on the public ServiceInstance API.
 extern "C" void service_instance_set_state(ServiceInstance* instance, ServiceState state);
+extern "C" void service_instance_discard(ServiceInstance* instance);
 
 struct ManifestLedger {
     tt::std::unordered_map<tt::std::string, const ServiceManifest*> manifests;
@@ -73,6 +77,29 @@ static void remove_entry(const char* id) {
     mutex_lock(&instance_ledger.mutex);
     instance_ledger.entries.erase(id);
     mutex_unlock(&instance_ledger.mutex);
+}
+
+/** @return false while another task starts or stops the service */
+static bool try_discard(const tt::std::string& id, bool force) {
+    ServiceInstance* instance = nullptr;
+    mutex_lock(&instance_ledger.mutex);
+    const auto iterator = instance_ledger.entries.find(id);
+    if (iterator != instance_ledger.entries.end()) {
+        const bool started = iterator->second.state == SERVICE_STATE_STARTED;
+        if (!started && !force) {
+            mutex_unlock(&instance_ledger.mutex);
+            return false;
+        }
+        // The task that starts or stops the service can still use the instance
+        instance = started ? iterator->second.instance : nullptr;
+        instance_ledger.entries.erase(iterator);
+    }
+    mutex_unlock(&instance_ledger.mutex);
+    if (instance != nullptr) {
+        service_instance_discard(instance);
+        tt::deleteObject(instance);
+    }
+    return true;
 }
 
 /** The entry is removed last, so the service can't be started again and its manifest can't be removed before the data is destroyed. */
@@ -226,6 +253,29 @@ ServiceInstance* service_manager_find_instance(const char* id) {
     auto* instance = (iterator != instance_ledger.entries.end()) ? iterator->second.instance : nullptr;
     mutex_unlock(&instance_ledger.mutex);
     return instance;
+}
+
+size_t service_manager_remove_range(const CodeRange* code, uint32_t grace_ms) {
+    tt::std::vector<tt::std::string> ids;
+    mutex_lock(&manifest_ledger.mutex);
+    for (auto iterator = manifest_ledger.manifests.begin(); iterator != manifest_ledger.manifests.end();) {
+        if (code_range_contains(code, reinterpret_cast<const void*>(iterator->second->create_service))) {
+            ids.push_back(iterator->first);
+            iterator = manifest_ledger.manifests.erase(iterator);
+        } else {
+            ++iterator;
+        }
+    }
+    mutex_unlock(&manifest_ledger.mutex);
+
+    const TickType_t start = get_ticks();
+    for (const auto& id : ids) {
+        while (!try_discard(id, get_ticks() - start >= pdMS_TO_TICKS(grace_ms))) {
+            delay_millis(1);
+        }
+        LOG_W(TAG, "Removed %s, as its code is unloaded", id.c_str());
+    }
+    return ids.size();
 }
 
 } // extern "C"

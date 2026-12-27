@@ -21,7 +21,7 @@ Programs that forward keys to an app they run send `SIGINT` for Ctrl+C when `app
 
 ## Ending
 
-The system removes what an app leaves behind (ADR 0045): tasks, timers, event subscriptions, windows, the overlay and LVGL timers. It finds them by the address of their callback, not by the task that made them.
+The system removes what an app leaves behind (ADR 0045): tasks, timers, event subscriptions, services, windows, the overlay and LVGL timers. It finds them by the address of their callback, not by the task that made them.
 
 - A new API that keeps a callback of an app must be covered by `<tactility/code_range.h>` or by a listener that is added with `app_scheduler_add_listener()` (`<app/scheduler.h>`). Listeners don't call functions of the app.
 - Call functions of an app under a lock only between `app_scheduler_block_exit()` and `app_scheduler_allow_exit()`.

@@ -1080,10 +1080,14 @@ static void dropLostBond(CentralPeer* peer, uint16_t conn_handle) {
     if (ble_gap_conn_find(conn_handle, &desc) == 0 && ble_bonds_find(desc.peer_id_addr.val, &bonded)) {
         LOG_W(TAG, "%s lost its bond", peer->deviceName);
         peer->bondLost.store(true);
-        ble_bonds_remove(desc.peer_id_addr.val, false);
         // It may have changed its database while it had no bond
         forgetDatabase(desc.peer_id_addr.val);
-        firePairResult(peer->addr, BT_PAIR_RESULT_BOND_LOST);
+        if (ble_bonds_remove(desc.peer_id_addr.val, false)) {
+            firePairResult(peer->addr, BT_PAIR_RESULT_BOND_LOST);
+        } else {
+            // The device stays saved, so this is tried again at the next connection
+            LOG_E(TAG, "%s: could not remove the bond", peer->deviceName);
+        }
     }
     terminate(peer);
 }

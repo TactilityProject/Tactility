@@ -574,6 +574,10 @@ bool ble_bonds_remove(const uint8_t addr[BT_ADDR_LEN], bool radio_off) {
     if (radio_off) {
         ble_store_config_init();
     }
+    // First, as it would be installed again when the radio turns on. The bond is still found when this fails, so it can be tried again.
+    if (!ble_central_bonds_remove(addr)) {
+        return false;
+    }
     bool removed = true;
     for (const uint8_t type : {BLE_ADDR_PUBLIC, BLE_ADDR_RANDOM}) {
         ble_addr_t peer_addr = {};
@@ -581,8 +585,7 @@ bool ble_bonds_remove(const uint8_t addr[BT_ADDR_LEN], bool radio_off) {
         memcpy(peer_addr.val, addr, BT_ADDR_LEN);
         removed = (radio_off ? delete_stored_peer(peer_addr) : ble_store_util_delete_peer(&peer_addr) == 0) && removed;
     }
-    // A central bond that stays would be installed again when the radio turns on
-    return ble_central_bonds_remove(addr) && removed;
+    return removed;
 }
 
 bool ble_bonds_find(const uint8_t addr[BT_ADDR_LEN], ble_addr_t* out_addr) {

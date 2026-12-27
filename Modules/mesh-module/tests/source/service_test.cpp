@@ -152,7 +152,18 @@ void loopbackOnTransmitDone(void* backend, MeshTransmitResult result) {
     mesh_tx_queue_on_transmit_done(queueOf(backend), result);
 }
 
-void loopbackCancelSend(void* backend, uint32_t seq) { mesh_tx_queue_cancel(queueOf(backend), seq); }
+// Reports a message as if its backend didn't know yet that it was cancelled
+std::atomic<bool> reportAfterCancel = false;
+
+void loopbackCancelSend(void* backend, uint32_t seq) {
+    if (reportAfterCancel) {
+        mesh_host_set_retry(hostOf(backend), seq, 1, 2);
+        mesh_host_set_repeats(hostOf(backend), seq, 1);
+        mesh_host_set_delivery(hostOf(backend), seq, MESH_DELIVERY_DELIVERED);
+        reportAfterCancel = false;
+    }
+    mesh_tx_queue_cancel(queueOf(backend), seq);
+}
 
 error_t loopbackSendRaw(void* backend, const uint8_t* data, size_t length) { return mesh_tx_queue_add(queueOf(backend), data, length, 0); }
 
@@ -1042,8 +1053,16 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
         CHECK_EQ(after.frames_failed, before.frames_failed + 1);
 
-        reportBusy = false;
         cancelWhileTransmitting = false;
+
+        // The backend can report a message before it hears that it was cancelled
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "late report", &seq), ERROR_NONE);
+        reportAfterCancel = true;
+        REQUIRE_EQ(mesh_cancel(seq), ERROR_NONE);
+        CHECK(waitFor([] { return !reportAfterCancel; }));
+        CHECK_EQ(getDelivery(seq), MESH_DELIVERY_CANCELLED);
+
+        reportBusy = false;
     }
 
     SUBCASE("messages are stored before the power goes") {

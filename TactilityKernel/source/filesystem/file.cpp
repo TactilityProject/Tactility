@@ -345,8 +345,13 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
         }
     }
     // Created exclusively when it doesn't exist, so a target that another task creates meanwhile is never truncated
-    const bool create = !overwrite || !target_exists;
-    const int target_file = open(copy_path, O_WRONLY | O_CREAT | (create ? O_EXCL : O_TRUNC), 0666);
+    bool create = !overwrite || !target_exists;
+    int target_file = open(copy_path, O_WRONLY | O_CREAT | (create ? O_EXCL : O_TRUNC), 0666);
+    if (target_file < 0 && create && overwrite && errno == EEXIST) {
+        // A link to a missing file, or a file that another task just created
+        create = false;
+        target_file = open(copy_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    }
     if (target_file < 0) {
         const error_t error = (create && errno == EEXIST) ? ERROR_ALREADY_EXISTS : ERROR_RESOURCE;
         close(source_file);

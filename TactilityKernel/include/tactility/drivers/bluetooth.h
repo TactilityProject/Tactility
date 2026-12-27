@@ -128,7 +128,7 @@ enum BtPairResult {
     BT_PAIR_RESULT_SUCCESS,
     BT_PAIR_RESULT_FAILED,
     BT_PAIR_RESULT_REJECTED,
-    /** The peer lost its keys, so the bond is removed. A peripheral only pairs again when it is connected again by the user. */
+    /** The peer lost its keys, so the bond is removed. A peripheral that this device connected to only pairs again when the user connects it again. */
     BT_PAIR_RESULT_BOND_LOST,
 };
 

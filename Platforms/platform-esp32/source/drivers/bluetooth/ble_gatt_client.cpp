@@ -91,7 +91,7 @@ static bool secureLink(GattClient* client, bool wasEncrypted) {
             return false;
         }
         vTaskDelay(client->encryptedSettleTime);
-        return true;
+        return client->connected.load();
     }
     client->securityFailed.store(false);
     const GattStatus status = client->api->initiate_security(client->connHandle.load());
@@ -107,7 +107,7 @@ static bool secureLink(GattClient* client, bool wasEncrypted) {
         return false;
     }
     vTaskDelay(client->encryptedSettleTime);
-    return true;
+    return client->connected.load();
 }
 
 bool gatt_client_secure(GattClient* client) {

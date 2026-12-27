@@ -594,7 +594,8 @@ void exit_app_after_abort(const char* what) {
 } // namespace
 
 void app_symbols_on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
-    if (phase != APP_INSTANCE_PHASE_ENDED) {
+    // Static destructors can create keys while the code is unloaded
+    if (phase != APP_INSTANCE_PHASE_ENDED && phase != APP_INSTANCE_PHASE_UNLOADED) {
         return;
     }
     std::lock_guard lock(thread_keys_mutex);
