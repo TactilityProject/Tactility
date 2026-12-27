@@ -343,6 +343,42 @@ TEST_CASE("shell: subshell isolation and groups") {
     CHECK_EQ(sh.var("b"), "4");
 }
 
+TEST_CASE("shell: command substitution runs in a subshell") {
+    Shell sh;
+    sh.run(
+        "mkdir -p $TMP/sub; cd $TMP; before=$PWD; f() { r=old; }; set -- one two\n"
+        "y=1; z=$(y=2; cd sub; f() { r=new; }; g() { :; }; shift; set -u; echo $y $1)\n"
+        "f; [ \"$PWD\" = \"$before\" ]; cwd=$?; first=$1; g 2>/dev/null; g=$?; u=$unset_variable; done=1; cd /; rmdir $TMP/sub"
+    );
+    CHECK_EQ(sh.var("z"), "2 two");
+    CHECK_EQ(sh.var("y"), "1");
+    CHECK_EQ(sh.var("r"), "old");
+    CHECK_EQ(sh.var("cwd"), "0");
+    CHECK_EQ(sh.var("first"), "one");
+    CHECK_EQ(sh.var("g"), "127");
+    CHECK_EQ(sh.var("done"), "1");
+}
+
+TEST_CASE("shell: command substitution keeps its exit status") {
+    Shell sh;
+    sh.run("x=$(y=2; exit 3); s=$?");
+    CHECK_EQ(sh.var("s"), "3");
+}
+
+TEST_CASE("shell: a subshell isolates functions and local variables") {
+    Shell sh;
+    sh.run("f() { r=old; }; ( f() { r=new; }; unset -f h ); f; x=1; g() { (x=2; local x=3); }; g");
+    CHECK_EQ(sh.var("r"), "old");
+    CHECK_EQ(sh.var("x"), "1");
+}
+
+TEST_CASE("shell: a function that is running can be redefined in a command substitution") {
+    Shell sh;
+    sh.run("f() { x=$(f() { echo new; }; f); y=old; }; f; f");
+    CHECK_EQ(sh.var("x"), "new");
+    CHECK_EQ(sh.var("y"), "old");
+}
+
 TEST_CASE("shell: nested command substitution") {
     Shell sh;
     sh.run("x=$(echo $(echo $(echo deep))); y=$(echo a; echo; echo); z=`echo tick`");
@@ -413,6 +449,15 @@ TEST_CASE("shell: pipelines") {
     sh.run("x=$(echo a b c | { read p q; echo $q; }); echo hello | read v; r=$v");
     CHECK_EQ(sh.var("x"), "b c");
     CHECK_EQ(sh.var("r"), "hello");
+}
+
+TEST_CASE("shell: only the last stage of a pipeline changes the shell") {
+    Shell sh;
+    sh.run("a=1; b=1; c=1; { a=2; echo x; } | { b=2; read d; echo $d; } | { c=2; read e; }");
+    CHECK_EQ(sh.var("a"), "1");
+    CHECK_EQ(sh.var("b"), "1");
+    CHECK_EQ(sh.var("c"), "2");
+    CHECK_EQ(sh.var("e"), "x");
 }
 
 // endregion
