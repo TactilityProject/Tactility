@@ -114,6 +114,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(xQueueGenericReset),
     DEFINE_MODULE_SYMBOL(xQueueGenericSend),
     DEFINE_MODULE_SYMBOL(xQueueGenericSendFromISR),
+    DEFINE_MODULE_SYMBOL(xQueueGiveFromISR),
     DEFINE_MODULE_SYMBOL(xQueueSemaphoreTake),
     DEFINE_MODULE_SYMBOL(xQueueReceive),
     DEFINE_MODULE_SYMBOL(xQueuePeek),
@@ -143,6 +144,9 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(vTimerSetTimerNumber),
     // portmacro.h
     DEFINE_MODULE_SYMBOL(vPortYield),
+#if defined(__riscv)
+    DEFINE_MODULE_SYMBOL(vPortYieldFromISR),
+#endif
     DEFINE_MODULE_SYMBOL(vPortEnterCritical),
     DEFINE_MODULE_SYMBOL(vPortExitCritical),
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32S31)

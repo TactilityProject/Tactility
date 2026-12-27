@@ -2,6 +2,8 @@
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/lvgl/Style.h>
 #include <Tactility/app/shutdown/Shutdown.h>
+#include <Tactility/hal/usb/UsbHost.h>
+#include <Tactility/settings/PowerSettings.h>
 
 #include <app/event.h>
 #include <app/manifest.h>
@@ -47,6 +49,7 @@ struct DeviceEntry {
     ::Device* device = nullptr;
     lv_obj_t* enableSwitch = nullptr;
     lv_obj_t* quickChargeSwitch = nullptr;
+    lv_obj_t* powerOutputSwitch = nullptr;
     std::vector<PropertyWidget> propertyWidgets;
 };
 
@@ -97,7 +100,7 @@ void updatePropertyLabel(::Device* device, PowerSupplyProperty property, lv_obj_
 void releaseDevice(DeviceEntry& entry) {
     device_put(entry.device);
     entry.device = nullptr;
-    for (auto* widget : { entry.enableSwitch, entry.quickChargeSwitch }) {
+    for (auto* widget : { entry.enableSwitch, entry.quickChargeSwitch, entry.powerOutputSwitch }) {
         if (widget != nullptr) {
             lv_obj_add_state(widget, LV_STATE_DISABLED);
         }
@@ -126,6 +129,10 @@ void updateUi(Context* ctx) {
             lv_obj_set_state(entry.quickChargeSwitch, LV_STATE_CHECKED, power_supply_is_quick_charge_enabled(entry.device));
         }
 
+        if (entry.powerOutputSwitch != nullptr) {
+            lv_obj_set_state(entry.powerOutputSwitch, LV_STATE_CHECKED, power_supply_is_power_output_enabled(entry.device));
+        }
+
         for (auto& widget : entry.propertyWidgets) {
             updatePropertyLabel(entry.device, widget.property, widget.label);
         }
@@ -141,7 +148,9 @@ void onPowerEnabledChanged(lv_event_t* event) {
         bool is_on = lv_obj_has_state(enable_switch, LV_STATE_CHECKED);
 
         if (power_supply_is_allowed_to_charge(device) != is_on) {
-            power_supply_set_allowed_to_charge(device, is_on);
+            if (power_supply_set_allowed_to_charge(device, is_on) == ERROR_NONE) {
+                settings::power::saveDevice(device);
+            }
             updateUi(ctx);
         }
     }
@@ -156,7 +165,32 @@ void onQuickChargeChanged(lv_event_t* event) {
         bool is_on = lv_obj_has_state(qc_switch, LV_STATE_CHECKED);
 
         if (power_supply_is_quick_charge_enabled(device) != is_on) {
-            power_supply_set_quick_charge_enabled(device, is_on);
+            if (power_supply_set_quick_charge_enabled(device, is_on) == ERROR_NONE) {
+                settings::power::saveDevice(device);
+            }
+            updateUi(ctx);
+        }
+    }
+}
+
+void onPowerOutputChanged(lv_event_t* event) {
+    lv_event_code_t code = lv_event_get_code(event);
+    auto* output_switch = lv_event_get_target_obj(event);
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    auto* device = static_cast<::Device*>(lv_obj_get_user_data(output_switch));
+    if (code == LV_EVENT_VALUE_CHANGED) {
+        bool is_on = lv_obj_has_state(output_switch, LV_STATE_CHECKED);
+
+        if (power_supply_is_power_output_enabled(device) != is_on) {
+            const bool usb_host_was_enabled = hal::usbhost::isEnabled();
+            if (hal::usbhost::suspend()) {
+                if (power_supply_set_power_output_enabled(device, is_on) == ERROR_NONE) {
+                    settings::power::saveDevice(device);
+                }
+                if (usb_host_was_enabled) {
+                    hal::usbhost::resume();
+                }
+            }
             updateUi(ctx);
         }
     }
@@ -243,6 +277,28 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
             lv_obj_add_event_cb(qc_switch, onQuickChargeChanged, LV_EVENT_VALUE_CHANGED, ctx);
             lv_obj_set_state(qc_switch, LV_STATE_CHECKED, power_supply_is_quick_charge_enabled(device));
             entry.quickChargeSwitch = qc_switch;
+        }
+
+        if (power_supply_supports_power_output(device)) {
+            lv_obj_t* output_container = lv_obj_create(card);
+            lv_obj_set_width(output_container, LV_PCT(100));
+            lv_obj_set_height(output_container, LV_SIZE_CONTENT);
+            lv_obj_set_flex_flow(output_container, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(output_container, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_scrollable(output_container, false);
+            lv_obj_set_style_pad_all(output_container, 0, 0);
+            lv_obj_set_style_pad_gap(output_container, 0, 0);
+            lvgl::obj_set_style_bg_invisible(output_container);
+
+            lv_obj_t* label = lv_label_create(output_container);
+            lv_label_set_text(label, tr("Power output"));
+            lv_obj_set_flex_grow(label, 1);
+
+            lv_obj_t* output_switch = lv_switch_create(output_container);
+            lv_obj_set_user_data(output_switch, device);
+            lv_obj_add_event_cb(output_switch, onPowerOutputChanged, LV_EVENT_VALUE_CHANGED, ctx);
+            lv_obj_set_state(output_switch, LV_STATE_CHECKED, power_supply_is_power_output_enabled(device));
+            entry.powerOutputSwitch = output_switch;
         }
 
         if (i == 0 && power_off_supported) {

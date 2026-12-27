@@ -32,3 +32,6 @@ msgstr "否"
 
 msgid "yes"
 msgstr "是"
+
+msgid "Power output"
+msgstr "电源输出"

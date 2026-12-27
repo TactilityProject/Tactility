@@ -53,6 +53,7 @@
 #include <Tactility/settings/BootSettings.h>
 #include <Tactility/settings/DisplaySettings.h>
 #include <Tactility/settings/GrovePortSettings.h>
+#include <Tactility/settings/PowerSettings.h>
 #include <Tactility/settings/VibrationSettings.h>
 
 
@@ -574,6 +575,19 @@ bool bootInit(TickType_t startTime) {
 
     LOG_I(TAG, "Prepare file systems");
     prepareFileSystems();
+
+    LOG_I(TAG, "Init power settings");
+    // Switching port power off while the host is active can trip an assert in the USB host
+    // library when a device is attached or enumerating, so stop the host first.
+    const bool usb_host_was_enabled = hal::usbhost::isEnabled();
+    if (hal::usbhost::suspend()) {
+        settings::power::applyAll();
+        if (usb_host_was_enabled) {
+            hal::usbhost::resume();
+        }
+    } else {
+        LOG_W(TAG, "Skipped power settings: USB host is still running");
+    }
 
     LOG_I(TAG, "Init USB host");
     hal::usbhost::systemStart();

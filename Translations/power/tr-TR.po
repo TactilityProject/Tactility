@@ -35,3 +35,6 @@ msgstr "hayır"
 
 msgid "yes"
 msgstr "evet"
+
+msgid "Power output"
+msgstr "Güç çıkışı"

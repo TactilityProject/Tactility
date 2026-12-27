@@ -32,3 +32,6 @@ msgstr "아니요"
 
 msgid "yes"
 msgstr "예"
+
+msgid "Power output"
+msgstr "전원 출력"

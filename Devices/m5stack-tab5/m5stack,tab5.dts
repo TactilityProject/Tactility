@@ -155,12 +155,6 @@
 		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
 	};
 
-	exp1_usb_a_5v_enable {
-		compatible = "gpio-hog";
-		pin = <&io_expander1 3 GPIO_FLAG_NONE>;
-		mode = <GPIO_HOG_MODE_OUTPUT_HIGH>;
-	};
-
 	exp1_ip2326_chg_stat_led {
 		compatible = "gpio-hog";
 		pin = <&io_expander1 6 GPIO_FLAG_NONE>;
