@@ -14,6 +14,8 @@
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 
+#include <utility>
+
 #define TAG "service_registration"
 
 // Defined in service_instance.cpp. Internal-only: lets the registry drive state
@@ -30,6 +32,8 @@ struct ManifestLedger {
 };
 
 struct InstanceEntry {
+    /** Tells apart services that used the same id. Can point to unloaded code. */
+    const ServiceManifest* manifest;
     /** NULL while its data is created or destroyed */
     ServiceInstance* instance;
     ServiceState state;
@@ -63,27 +67,45 @@ static InstanceLedger& get_instance_ledger() {
 #define manifest_ledger get_manifest_ledger()
 #define instance_ledger get_instance_ledger()
 
-/** Changes the entry of a service that the calling task starts or stops. */
-static void set_entry(const char* id, ServiceInstance* instance, ServiceState state) {
+/** Requires the lock of the instances. @return the entry, or the end when the service has none or when another service uses its id */
+static auto find_entry(const char* id, const ServiceManifest* manifest) {
+    const auto iterator = instance_ledger.entries.find(id);
+    return (iterator != instance_ledger.entries.end() && iterator->second.manifest == manifest) ? iterator : instance_ledger.entries.end();
+}
+
+/**
+ * Changes the entry of a service that the calling task starts or stops.
+ * @return false when service_manager_remove_range() removed the service, so its code can be unloaded
+ */
+static bool set_entry(const char* id, const ServiceManifest* manifest, ServiceInstance* instance, ServiceState state) {
     mutex_lock(&instance_ledger.mutex);
-    instance_ledger.entries[id] = InstanceEntry { .instance = instance, .state = state };
-    if (instance != nullptr) {
-        service_instance_set_state(instance, state);
+    const auto iterator = find_entry(id, manifest);
+    const bool found = iterator != instance_ledger.entries.end();
+    if (found) {
+        iterator->second.instance = instance;
+        iterator->second.state = state;
+        if (instance != nullptr) {
+            service_instance_set_state(instance, state);
+        }
+    }
+    mutex_unlock(&instance_ledger.mutex);
+    return found;
+}
+
+static void remove_entry(const char* id, const ServiceManifest* manifest) {
+    mutex_lock(&instance_ledger.mutex);
+    const auto iterator = find_entry(id, manifest);
+    if (iterator != instance_ledger.entries.end()) {
+        instance_ledger.entries.erase(iterator);
     }
     mutex_unlock(&instance_ledger.mutex);
 }
 
-static void remove_entry(const char* id) {
-    mutex_lock(&instance_ledger.mutex);
-    instance_ledger.entries.erase(id);
-    mutex_unlock(&instance_ledger.mutex);
-}
-
 /** @return false while another task starts or stops the service */
-static bool try_discard(const tt::std::string& id, bool force) {
+static bool try_discard(const char* id, const ServiceManifest* manifest, bool force) {
     ServiceInstance* instance = nullptr;
     mutex_lock(&instance_ledger.mutex);
-    const auto iterator = instance_ledger.entries.find(id);
+    const auto iterator = find_entry(id, manifest);
     if (iterator != instance_ledger.entries.end()) {
         const bool started = iterator->second.state == SERVICE_STATE_STARTED;
         if (!started && !force) {
@@ -103,12 +125,14 @@ static bool try_discard(const tt::std::string& id, bool force) {
 }
 
 /** The entry is removed last, so the service can't be started again and its manifest can't be removed before the data is destroyed. */
-static void destroy_instance(const char* id, ServiceInstance* instance) {
-    set_entry(id, nullptr, SERVICE_STATE_STOPPING);
+static void destroy_instance(const char* id, const ServiceManifest* manifest, ServiceInstance* instance) {
+    if (!set_entry(id, manifest, nullptr, SERVICE_STATE_STOPPING)) {
+        return;
+    }
     service_instance_set_state(instance, SERVICE_STATE_STOPPED);
     service_instance_destruct(instance);
     tt::deleteObject(instance);
-    remove_entry(id);
+    remove_entry(id, manifest);
 }
 
 extern "C" {
@@ -163,7 +187,7 @@ error_t service_manager_start(const char* id) {
     const ServiceManifest* manifest = manifest_iterator->second;
     // The manifest can't be removed while the service has an entry
     mutex_lock(&instance_ledger.mutex);
-    const bool added = instance_ledger.entries.try_emplace(id, InstanceEntry { .instance = nullptr, .state = SERVICE_STATE_STARTING }).second;
+    const bool added = instance_ledger.entries.try_emplace(id, InstanceEntry { .manifest = manifest, .instance = nullptr, .state = SERVICE_STATE_STARTING }).second;
     mutex_unlock(&instance_ledger.mutex);
     mutex_unlock(&manifest_ledger.mutex);
     if (!added) {
@@ -172,32 +196,36 @@ error_t service_manager_start(const char* id) {
 
     auto* instance = tt::newObject<ServiceInstance>(ServiceInstance { .manifest = nullptr, .data = nullptr, .internal = nullptr });
     if (instance == nullptr) {
-        remove_entry(id);
+        remove_entry(id, manifest);
         return ERROR_OUT_OF_MEMORY;
     }
 
     error_t error = service_instance_construct(instance, manifest);
     if (error != ERROR_NONE) {
         tt::deleteObject(instance);
-        remove_entry(id);
+        remove_entry(id, manifest);
         return error;
     }
 
     // Set before on_start() so a service can find itself while starting.
-    set_entry(id, instance, SERVICE_STATE_STARTING);
+    if (!set_entry(id, manifest, instance, SERVICE_STATE_STARTING)) {
+        return ERROR_INVALID_STATE;
+    }
 
     LOG_I(TAG, "start %s", id);
     error = (manifest->on_start != nullptr) ? manifest->on_start(instance, instance->data) : ERROR_NONE;
 
     if (error == ERROR_NONE) {
-        set_entry(id, instance, SERVICE_STATE_STARTED);
+        if (!set_entry(id, manifest, instance, SERVICE_STATE_STARTED)) {
+            return ERROR_INVALID_STATE;
+        }
         ServiceStartedEvent start_event = { .id = id };
         system_event_emit(KERNEL_EVENT_SERVICE_STARTED, &start_event, sizeof(start_event));
         return ERROR_NONE;
     }
 
     LOG_E(TAG, "Failed to start %s: %s", id, error_to_string(error));
-    destroy_instance(id, instance);
+    destroy_instance(id, manifest, instance);
     return ERROR_RESOURCE;
 }
 
@@ -213,17 +241,18 @@ error_t service_manager_stop(const char* id) {
         return ERROR_INVALID_STATE;
     }
     ServiceInstance* instance = iterator->second.instance;
+    const ServiceManifest* manifest = iterator->second.manifest;
     iterator->second.state = SERVICE_STATE_STOPPING;
     service_instance_set_state(instance, SERVICE_STATE_STOPPING);
     mutex_unlock(&instance_ledger.mutex);
 
     LOG_I(TAG, "stop %s", id);
 
-    if (instance->manifest->on_stop != nullptr) {
-        instance->manifest->on_stop(instance, instance->data);
+    if (manifest->on_stop != nullptr) {
+        manifest->on_stop(instance, instance->data);
     }
 
-    destroy_instance(id, instance);
+    destroy_instance(id, manifest, instance);
 
     ServiceStoppedEvent stop_event = { .id = id };
     system_event_emit(KERNEL_EVENT_SERVICE_STOPPED, &stop_event, sizeof(stop_event));
@@ -256,11 +285,11 @@ ServiceInstance* service_manager_find_instance(const char* id) {
 }
 
 size_t service_manager_remove_range(const CodeRange* code, uint32_t grace_ms) {
-    tt::std::vector<tt::std::string> ids;
+    tt::std::vector<::std::pair<tt::std::string, const ServiceManifest*>> removed;
     mutex_lock(&manifest_ledger.mutex);
     for (auto iterator = manifest_ledger.manifests.begin(); iterator != manifest_ledger.manifests.end();) {
         if (code_range_contains(code, reinterpret_cast<const void*>(iterator->second->create_service))) {
-            ids.push_back(iterator->first);
+            removed.emplace_back(iterator->first, iterator->second);
             iterator = manifest_ledger.manifests.erase(iterator);
         } else {
             ++iterator;
@@ -269,13 +298,13 @@ size_t service_manager_remove_range(const CodeRange* code, uint32_t grace_ms) {
     mutex_unlock(&manifest_ledger.mutex);
 
     const TickType_t start = get_ticks();
-    for (const auto& id : ids) {
-        while (!try_discard(id, get_ticks() - start >= pdMS_TO_TICKS(grace_ms))) {
+    for (const auto& [id, manifest] : removed) {
+        while (!try_discard(id.c_str(), manifest, get_ticks() - start >= pdMS_TO_TICKS(grace_ms))) {
             delay_millis(1);
         }
         LOG_W(TAG, "Removed %s, as its code is unloaded", id.c_str());
     }
-    return ids.size();
+    return removed.size();
 }
 
 } // extern "C"

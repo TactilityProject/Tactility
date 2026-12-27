@@ -401,6 +401,68 @@ TEST_CASE("Services of unloaded code are removed after another task stopped them
     CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STOPPED);
 }
 
+TEST_CASE("Removing services of unloaded code keeps a new service with the same id") {
+    static Gate gate;
+    static const ServiceManifest manifest = {
+        .id = "replaced-test",
+        .create_service = [](const ServiceManifest*) -> void* { return nullptr; },
+        .destroy_service = [](const ServiceManifest*, void*) { gate.pass(); },
+        .on_start = nullptr,
+        .on_stop = nullptr
+    };
+    static const ServiceManifest replacement = {
+        .id = "replaced-test",
+        .create_service = test_create_service,
+        .destroy_service = test_destroy_service,
+        .on_start = nullptr,
+        .on_stop = nullptr
+    };
+    const auto address = reinterpret_cast<uintptr_t>(manifest.create_service);
+    static const CodeRange code { address, address + 1 };
+    REQUIRE_EQ(service_manager_add(&manifest, true), ERROR_NONE);
+    TestThread stopper([] { service_manager_stop(manifest.id); }, &gate);
+    CHECK(gate.awaitEntered());
+    TestThread remover([] { service_manager_remove_range(&code, 5000); }, &gate);
+    for (int i = 0; i < 2000 && service_manager_find_manifest(manifest.id) != nullptr; i++) {
+        delay_millis(1);
+    }
+    CHECK_EQ(service_manager_add(&replacement, false), ERROR_NONE);
+    gate.released = true;
+    error_t error = ERROR_INVALID_STATE;
+    for (int i = 0; i < 1000000 && error == ERROR_INVALID_STATE; i++) {
+        error = service_manager_start(replacement.id);
+        taskYIELD();
+    }
+    CHECK_EQ(error, ERROR_NONE);
+    remover.join();
+    stopper.join();
+    CHECK_EQ(service_manager_get_state(replacement.id), SERVICE_STATE_STARTED);
+    CHECK_EQ(service_manager_stop(replacement.id), ERROR_NONE);
+    CHECK_EQ(service_manager_remove(replacement.id), ERROR_NONE);
+}
+
+TEST_CASE("A start that takes too long doesn't bring back a removed service") {
+    static Gate gate;
+    static const ServiceManifest manifest = {
+        .id = "abandoned-test",
+        .create_service = [](const ServiceManifest*) -> void* { return nullptr; },
+        .destroy_service = test_destroy_service,
+        .on_start = [](ServiceInstance*, void*) { gate.pass(); return ERROR_NONE; },
+        .on_stop = nullptr
+    };
+    const auto address = reinterpret_cast<uintptr_t>(manifest.create_service);
+    const CodeRange code { address, address + 1 };
+    REQUIRE_EQ(service_manager_add(&manifest, false), ERROR_NONE);
+    error_t start_result = ERROR_UNDEFINED;
+    TestThread starter([&start_result] { start_result = service_manager_start(manifest.id); }, &gate);
+    CHECK(gate.awaitEntered());
+    CHECK_EQ(service_manager_remove_range(&code, 10), 1);
+    gate.released = true;
+    starter.join();
+    CHECK_EQ(start_result, ERROR_INVALID_STATE);
+    CHECK_EQ(service_manager_get_state(manifest.id), SERVICE_STATE_STOPPED);
+}
+
 TEST_CASE("A service can be started, stopped and queried from several tasks") {
     static std::atomic<int> alive = 0;
     static std::atomic<int> most_alive = 0;

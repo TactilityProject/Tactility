@@ -475,13 +475,14 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     const uint32_t waited_ms = pdTICKS_TO_MS(get_ticks() - end_start);
     app_resources_release_tasks(ctx->app_instance_id, waited_ms < APP_CLEANUP_TASK_GRACE_MS ? APP_CLEANUP_TASK_GRACE_MS - waited_ms : 0);
     threads += code.end != 0 ? code_range_end_threads(&code, 0) : 0;
-    if (code.end != 0) {
-        service_manager_remove_range(&code, APP_CLEANUP_TASK_GRACE_MS);
-    }
 
     // Before the windows, because the callbacks can use their widgets
     app_resources_stop_timers(ctx->app_instance_id);
     CodeRangeLeftovers leftovers = disarm_code(code, ctx->app_instance_id);
+    // After the callbacks, as those can use the instances of the services
+    if (code.end != 0) {
+        service_manager_remove_range(&code, APP_CLEANUP_TASK_GRACE_MS);
+    }
     call_listeners(ctx->app_instance_id, ctx->app_id, code, APP_INSTANCE_PHASE_ENDED);
     // The callbacks of the windows could still register new ones
     app_resources_stop_timers(ctx->app_instance_id);
