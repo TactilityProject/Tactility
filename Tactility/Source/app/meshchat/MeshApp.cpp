@@ -441,7 +441,7 @@ tt::std::string formatMessage(const Context* ctx, uint32_t seq) {
     if (mesh_message_get(seq, message) == ERROR_NONE) {
         tt::std::string target = addressToHex(message->peer).substr(0, 8).c_str();
         if (message->peer.length == 0) {
-            target = tt::std::string("channel ") + ::std::to_string(message->channel).c_str();
+            target = message->channel == MESH_CHANNEL_NONE ? "left channel" : tt::std::string("channel ") + ::std::to_string(message->channel).c_str();
             for (const auto& channel : ctx->channels) {
                 if (channel.index == message->channel) {
                     target = channel.name;

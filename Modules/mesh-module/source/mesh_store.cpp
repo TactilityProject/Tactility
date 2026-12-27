@@ -31,6 +31,7 @@ constexpr size_t RECORD_HEADER_SIZE = 6;
 constexpr uint8_t RECORD_TYPE_MESSAGE = 1;
 constexpr uint8_t RECORD_TYPE_DELIVERY = 2;
 constexpr uint8_t RECORD_TYPE_DELETE_CONVERSATION = 3;
+constexpr uint8_t RECORD_TYPE_CHANNEL_ID = 4;
 constexpr size_t MESSAGE_PAYLOAD_MAX_SIZE = 512;
 constexpr auto* SEGMENT_PREFIX = "seg-";
 constexpr auto* SEGMENT_SUFFIX = ".log";
@@ -156,10 +157,13 @@ public:
         target[stringLength] = '\0';
     }
 
+    /** A value that records of older versions don't have. @return 0 when it's missing. */
+    uint32_t optionalU32() { return position + 4 <= length ? u32() : 0; }
+
     bool ok() const { return !failed; }
 };
 
-size_t serializeMessage(const MeshMessage& message, uint8_t* payload, size_t capacity) {
+size_t serializeMessage(const MeshMessage& message, uint32_t channelId, uint8_t* payload, size_t capacity) {
     Writer writer(payload, capacity);
     writer.u32(message.seq);
     writer.string(message.backend, MESH_BACKEND_ID_MAX_LENGTH);
@@ -175,10 +179,11 @@ size_t serializeMessage(const MeshMessage& message, uint8_t* payload, size_t cap
     writer.f32(message.rssi);
     writer.f32(message.snr);
     writer.string(message.text, MESH_TEXT_MAX_LENGTH);
+    writer.u32(channelId);
     return writer.overflowed() ? 0 : writer.size();
 }
 
-bool deserializeMessage(const uint8_t* payload, size_t length, MeshMessage* message) {
+bool deserializeMessage(const uint8_t* payload, size_t length, MeshMessage* message, uint32_t* channelId = nullptr) {
     Reader reader(payload, length);
     *message = {};
     message->seq = reader.u32();
@@ -198,6 +203,9 @@ bool deserializeMessage(const uint8_t* payload, size_t length, MeshMessage* mess
     message->rssi = reader.f32();
     message->snr = reader.f32();
     reader.string(message->text, MESH_TEXT_MAX_LENGTH);
+    if (channelId != nullptr) {
+        *channelId = reader.optionalU32();
+    }
     return reader.ok();
 }
 
@@ -385,13 +393,14 @@ uint8_t MeshStore::internBackend(const char* backend) {
     return (uint8_t)(backends.size() - 1);
 }
 
-MeshStore::IndexEntry MeshStore::makeIndexEntry(const MeshMessage& message, uint32_t segment, uint32_t offset) {
+MeshStore::IndexEntry MeshStore::makeIndexEntry(const MeshMessage& message, uint32_t channelId, uint32_t segment, uint32_t offset) {
     return {
         .seq = message.seq,
         .segment = segment,
         .offset = offset,
         .delivery = message.delivery,
         .channel = message.channel,
+        .channelId = channelId,
         .peerHash = hashPeer(message.peer),
         .backend = internBackend(message.backend),
         .outgoing = message.outgoing,
@@ -405,9 +414,10 @@ uint64_t MeshStore::hashPeerAddress(const MeshAddress* peer) {
 void MeshStore::applyRecord(uint8_t type, const uint8_t* payload, size_t length, uint32_t segment, uint32_t offset) {
     if (type == RECORD_TYPE_MESSAGE) {
         MeshMessage message;
+        uint32_t channelId = 0;
         // A write that failed halfway is repeated in the next segment, so a message can be stored twice
-        if (deserializeMessage(payload, length, &message) && message.seq >= nextSeq) {
-            index.push_back(makeIndexEntry(message, segment, offset));
+        if (deserializeMessage(payload, length, &message, &channelId) && message.seq >= nextSeq) {
+            index.push_back(makeIndexEntry(message, channelId, segment, offset));
             nextSeq = message.seq + 1;
         }
     } else if (type == RECORD_TYPE_DELETE_CONVERSATION) {
@@ -422,10 +432,21 @@ void MeshStore::applyRecord(uint8_t type, const uint8_t* payload, size_t length,
         reader.bytes(peer.bytes, peer.length);
         const uint8_t channel = reader.u8();
         const uint32_t lastSeq = reader.u32();
+        const uint32_t channelId = reader.optionalU32();
         if (reader.ok()) {
             // Retention can remove all messages that had this sequence number, which still can't be used again
             nextSeq = std::max(nextSeq, lastSeq + 1);
-            eraseConversation(backend, peer.length > 0 ? &peer : nullptr, channel, lastSeq);
+            eraseConversation(backend, peer.length > 0 ? &peer : nullptr, { channel, channelId }, lastSeq);
+        }
+    } else if (type == RECORD_TYPE_CHANNEL_ID) {
+        Reader reader(payload, length);
+        char backend[MESH_BACKEND_ID_MAX_LENGTH + 1];
+        reader.string(backend, MESH_BACKEND_ID_MAX_LENGTH);
+        const uint8_t channel = reader.u8();
+        const uint32_t channelId = reader.u32();
+        const uint32_t lastSeq = reader.u32();
+        if (reader.ok()) {
+            setChannelId(backend, { channel, channelId }, lastSeq);
         }
     } else if (type == RECORD_TYPE_DELIVERY && length >= 5) {
         Reader reader(payload, length);
@@ -437,32 +458,85 @@ void MeshStore::applyRecord(uint8_t type, const uint8_t* payload, size_t length,
     }
 }
 
-void MeshStore::eraseConversation(const char* backend, const MeshAddress* peer, uint8_t channel, uint32_t lastSeq) {
+void MeshStore::setChannelId(const char* backend, ChannelKey channel, uint32_t lastSeq) {
+    const uint8_t backendId = findBackend(backend);
+    if (backendId == NO_BACKEND) {
+        return;
+    }
+    for (auto& entry : index) {
+        if (entry.seq <= lastSeq && entry.backend == backendId && entry.peerHash == 0 && entry.channelId == 0 && entry.channel == channel.index) {
+            entry.channelId = channel.id;
+        }
+    }
+}
+
+error_t MeshStore::assignChannelIds(const char* backend, const tt::std::vector<ChannelKey>& channels) {
+    const uint8_t backendId = findBackend(backend);
+    if (backendId == NO_BACKEND) {
+        return ERROR_NONE;
+    }
+    tt::std::vector<ChannelKey> assigned;
+    for (const auto& entry : index) {
+        if (entry.backend != backendId || entry.peerHash != 0 || entry.channelId != 0) {
+            continue;
+        }
+        const auto hasIndex = [&entry](const ChannelKey& key) { return key.index == entry.channel; };
+        if (std::any_of(assigned.begin(), assigned.end(), hasIndex)) {
+            continue;
+        }
+        const auto channel = std::find_if(channels.begin(), channels.end(), hasIndex);
+        assigned.push_back({ entry.channel, channel != channels.end() ? channel->id : LEFT_CHANNEL_ID });
+    }
+    const uint32_t lastSeq = nextSeq - 1;
+    for (const auto& channel : assigned) {
+        uint8_t payload[1 + MESH_BACKEND_ID_MAX_LENGTH + 1 + 4 + 4];
+        Writer writer(payload, sizeof(payload));
+        writer.string(backend, MESH_BACKEND_ID_MAX_LENGTH);
+        writer.u8(channel.index);
+        writer.u32(channel.id);
+        writer.u32(lastSeq);
+        const error_t result = appendRecord(RECORD_TYPE_CHANNEL_ID, payload, writer.size(), 0);
+        if (result != ERROR_NONE) {
+            return result;
+        }
+        setChannelId(backend, channel, lastSeq);
+    }
+    return ERROR_NONE;
+}
+
+uint32_t MeshStore::getChannelId(uint32_t seq) const {
+    const auto* entry = findEntry(seq);
+    return entry != nullptr ? entry->channelId : 0;
+}
+
+void MeshStore::eraseConversation(const char* backend, const MeshAddress* peer, ChannelKey channel, uint32_t lastSeq) {
     const uint64_t peerHash = hashPeerAddress(peer);
     const uint8_t backendId = findBackend(backend);
     if (backendId == NO_BACKEND) {
         return;
     }
     std::erase_if(index, [&](const IndexEntry& entry) {
-        return entry.seq <= lastSeq && entry.backend == backendId && entry.peerHash == peerHash && (peer != nullptr || entry.channel == channel);
+        return entry.seq <= lastSeq && entry.backend == backendId && entry.peerHash == peerHash &&
+            (peer != nullptr || (channel.id != 0 ? entry.channelId == channel.id : entry.channel == channel.index));
     });
 }
 
-error_t MeshStore::removeConversation(const char* backend, const MeshAddress* peer, uint8_t channel) {
+error_t MeshStore::removeConversation(const char* backend, const MeshAddress* peer, ChannelKey channel) {
     // A zero-length address means a channel conversation
     if (peer != nullptr && peer->length == 0) {
         peer = nullptr;
     }
     const uint32_t lastSeq = nextSeq - 1;
-    uint8_t payload[1 + MESH_BACKEND_ID_MAX_LENGTH + 1 + MESH_ADDRESS_MAX_LENGTH + 1 + 4];
+    uint8_t payload[1 + MESH_BACKEND_ID_MAX_LENGTH + 1 + MESH_ADDRESS_MAX_LENGTH + 1 + 4 + 4];
     Writer writer(payload, sizeof(payload));
     writer.string(backend, MESH_BACKEND_ID_MAX_LENGTH);
     writer.u8(peer != nullptr ? peer->length : 0);
     if (peer != nullptr) {
         writer.bytes(peer->bytes, std::min<size_t>(peer->length, MESH_ADDRESS_MAX_LENGTH));
     }
-    writer.u8(channel);
+    writer.u8(channel.index);
     writer.u32(lastSeq);
+    writer.u32(channel.id);
     // The record comes first: deleting from the index without it would bring the messages back at the next open
     const error_t result = appendRecord(RECORD_TYPE_DELETE_CONVERSATION, payload, writer.size(), 0);
     if (result != ERROR_NONE) {
@@ -509,8 +583,9 @@ error_t MeshStore::appendRecord(uint8_t type, const uint8_t* payload, size_t len
 
     if (type == RECORD_TYPE_MESSAGE) {
         MeshMessage message;
-        deserializeMessage(payload, length, &message);
-        index.push_back(makeIndexEntry(message, PENDING, (uint32_t)bufferUsed));
+        uint32_t channelId = 0;
+        deserializeMessage(payload, length, &message, &channelId);
+        index.push_back(makeIndexEntry(message, channelId, PENDING, (uint32_t)bufferUsed));
     }
 
     if (bufferUsed == 0) {
@@ -520,10 +595,10 @@ error_t MeshStore::appendRecord(uint8_t type, const uint8_t* payload, size_t len
     return ERROR_NONE;
 }
 
-error_t MeshStore::add(MeshMessage* message) {
+error_t MeshStore::add(MeshMessage* message, uint32_t channelId) {
     message->seq = nextSeq++;
     uint8_t payload[MESSAGE_PAYLOAD_MAX_SIZE];
-    const size_t length = serializeMessage(*message, payload, sizeof(payload));
+    const size_t length = serializeMessage(*message, message->peer.length == 0 ? channelId : 0, payload, sizeof(payload));
     if (length == 0) {
         return ERROR_BUFFER_OVERFLOW;
     }
@@ -622,14 +697,15 @@ error_t MeshStore::get(uint32_t seq, MeshMessage* message) const {
     return readEntry(*entry, message);
 }
 
-size_t MeshStore::getConversation(const char* backend, const MeshAddress* peer, uint8_t channel, uint32_t beforeSeq, MeshMessage* messages, size_t maxCount) const {
+size_t MeshStore::getConversation(const char* backend, const MeshAddress* peer, ChannelKey channel, uint32_t beforeSeq, MeshMessage* messages, size_t maxCount) const {
     const uint64_t peerHash = hashPeerAddress(peer);
     size_t count = 0;
     for (auto iterator = index.rbegin(); iterator != index.rend() && count < maxCount; ++iterator) {
         if (beforeSeq != 0 && iterator->seq >= beforeSeq) {
             continue;
         }
-        if (iterator->peerHash != peerHash || (peer == nullptr && iterator->channel != channel)) {
+        if (iterator->peerHash != peerHash ||
+            (peer == nullptr && (channel.id != 0 ? iterator->channelId != channel.id : iterator->channel != channel.index))) {
             continue;
         }
         MeshMessage* message = &messages[count];

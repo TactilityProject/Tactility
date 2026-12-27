@@ -28,6 +28,8 @@ extern "C" {
 #define MESH_NAME_MAX_LENGTH 31
 #define MESH_TEXT_MAX_LENGTH 200
 #define MESH_CHANNEL_KEY_MAX_LENGTH 32
+/** The channel of a stored message whose channel was left */
+#define MESH_CHANNEL_NONE UINT8_MAX
 
 enum MeshState {
     /** The service is not running */
@@ -88,6 +90,7 @@ struct MeshMessage {
     enum MeshDeliveryState delivery;
     /** Sender of an incoming message, recipient of an outgoing one. Empty for channel messages. */
     struct MeshAddress peer;
+    /** The index that the channel has now, or MESH_CHANNEL_NONE when it was left */
     uint8_t channel;
     char sender_name[MESH_NAME_MAX_LENGTH + 1];
     /** Seconds since the Unix epoch, see time_source */
@@ -408,6 +411,7 @@ error_t mesh_get_info(struct MeshInfo* info);
  * @param[in] text the text, at most MESH_TEXT_MAX_LENGTH bytes
  * @param[out] seq the sequence number of the stored message (optional)
  * @retval ERROR_INVALID_STATE when the service is not on
+ * @retval ERROR_NOT_FOUND when there is no such channel
  * @retval ERROR_OUT_OF_RANGE when the text is too long
  */
 error_t mesh_send_text(const struct MeshAddress* to, uint8_t channel, const char* text, uint32_t* seq);
@@ -662,7 +666,7 @@ error_t mesh_set_channel(const struct MeshChannel* channel);
 error_t mesh_get_channel_uri(uint8_t index, char* uri, size_t uri_size);
 
 /**
- * Leave a channel. The stored messages remain.
+ * Leave a channel. The stored messages remain, and show up again when a channel with the same name is joined.
  * @retval ERROR_NOT_FOUND when there is no such channel
  * @retval ERROR_INVALID_ARGUMENT when the backend can't do without the channel, e.g. the primary channel of Meshtastic
  * @retval ERROR_NOT_SUPPORTED when the backend has no channels
