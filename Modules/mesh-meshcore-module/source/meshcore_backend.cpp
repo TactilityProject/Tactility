@@ -968,6 +968,12 @@ protected:
     }
 
     bool onPeerPathRecv(mesh::Packet*, int index, const uint8_t*, uint8_t* path, uint8_t pathLength, uint8_t extraType, uint8_t* extra, uint8_t extraLength) override {
+        // The library doesn't check that the packet contains the whole path. The extra length wraps around when it doesn't.
+        const size_t pathBytes = static_cast<size_t>(pathLength & 63) * ((pathLength >> 6) + 1);
+        if (1 + pathBytes + 1 + extraLength > MAX_PACKET_PAYLOAD) {
+            LOG_W(TAG, "Ignoring a path that is longer than its packet");
+            return false;
+        }
         const Contact contact = senders[index];
         learnPath(backend, contact.publicKey, path, pathLength);
         if (extraType == PAYLOAD_TYPE_ACK && extraLength >= 4) {
