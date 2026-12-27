@@ -356,7 +356,8 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
 
     for (size_t i = 0; i < binding_count; i++) {
         error_t bind_result = app_stream_subscribe(bindings[i].stream, bindings[i].buffer, bindings[i].buffer_capacity, bindings[i].event_group, target_id, bindings[i].producer_fd);
-        if (bind_result == ERROR_NONE) {
+        const bool is_subscribed = bind_result == ERROR_NONE;
+        if (is_subscribed) {
             // Before app_scheduler_start() below creates the task, so the child can never
             // observe this stream's window size as unset (see AppStreamBinding::window_size).
             app_stream_set_window_size(bindings[i].stream, bindings[i].window_size.columns, bindings[i].window_size.rows);
@@ -366,9 +367,10 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         }
         if (bind_result != ERROR_NONE) {
             LOG_E(TAG, "[instance %d] Failed to bind stream at fd %d: %s", target_id, bindings[i].producer_fd, error_to_string(bind_result));
-            // Undo bindings[0..i): teardown() below only closes the fd, not the event bits
-            // or mutex app_stream_subscribe() claimed; only app_stream_unsubscribe() does.
-            for (size_t j = 0; j < i; j++) {
+            // app_instance_finish() below only closes the fds. The event bits and the mutex that
+            // app_stream_subscribe() claimed are only released by app_stream_unsubscribe().
+            const size_t subscribed_count = is_subscribed ? i + 1 : i;
+            for (size_t j = 0; j < subscribed_count; j++) {
                 app_stream_unsubscribe(bindings[j].stream);
             }
             app_instance_finish(target_id);

@@ -400,6 +400,10 @@ void deliver_result_to_parent_if_any(AppInstanceId app_instance_id, int32_t resu
 void finish_app_task(TaskContext* ctx, int32_t result, bool exiting);
 
 void app_task_main(void* context) {
+    // app_scheduler_start() records this task in the ledger first, because this task can use or remove that entry
+    while (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == 0) {
+    }
+
     auto* ctx = static_cast<TaskContext*>(context);
 #ifndef ESP_PLATFORM
     UnwindGuard unwind_guard;
@@ -712,14 +716,11 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
     char task_name[16];
     snprintf(task_name, sizeof(task_name), "app_%lu", static_cast<unsigned long>(app_instance_id));
 
-    // Created at idle priority so it can't preempt us before vTaskSuspend() below runs, then suspended immediately -
-    // the ledger must record the handle (set_task()) before the task can possibly observe or erase its own entry.
-    // (see app_scheduler_stop()'s liveness check and app_task_main()'s exit path)
 #ifdef ESP_PLATFORM
-    TaskHandle_t task_handle = xTaskCreateStatic(app_task_main, task_name, effective_stack_depth, context, tskIDLE_PRIORITY, stack_buffer, task_tcb);
+    TaskHandle_t task_handle = xTaskCreateStatic(app_task_main, task_name, effective_stack_depth, context, APP_TASK_PRIORITY, stack_buffer, task_tcb);
 #else
     TaskHandle_t task_handle = nullptr;
-    if (xTaskCreate(app_task_main, task_name, effective_stack_depth, context, tskIDLE_PRIORITY, &task_handle) != pdPASS) {
+    if (xTaskCreate(app_task_main, task_name, effective_stack_depth, context, APP_TASK_PRIORITY, &task_handle) != pdPASS) {
         task_handle = nullptr;
     }
 #endif
@@ -734,11 +735,9 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
         app_arguments_free(argc, argv);
         return ERROR_OUT_OF_MEMORY;
     }
-    vTaskSuspend(task_handle);
 
     set_task(app_instance_id, task_handle);
-    vTaskPrioritySet(task_handle, APP_TASK_PRIORITY);
-    vTaskResume(task_handle);
+    xTaskNotifyGive(task_handle);
 
     memory_log_stats();
 

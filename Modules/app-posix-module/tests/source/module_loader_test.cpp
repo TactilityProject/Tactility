@@ -34,6 +34,8 @@ std::atomic<int> g_starts { 0 };
 std::atomic<int> g_stops { 0 };
 // The app that tracked resources are attributed to while the module starts or stops
 AppInstanceId g_owner_in_module = 0;
+// Its next start fails, with a reference that keeps it loaded
+Module* g_stuck_module = nullptr;
 
 const AppLoaderApi& path_loader() {
     if (service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID) == nullptr) {
@@ -56,9 +58,14 @@ Module* hold_fixture(AppRuntime* out_runtime) {
 } // namespace
 
 // Called by the dlopen()ed module fixture
-extern "C" void module_fixture_event(bool started) {
+extern "C" bool module_fixture_event(bool started) {
     (started ? g_starts : g_stops)++;
     g_owner_in_module = app_resources_current_app();
+    if (started && g_stuck_module != nullptr) {
+        CHECK_EQ(module_get_code(g_stuck_module), ERROR_NONE);
+        return false;
+    }
+    return true;
 }
 
 TEST_CASE("loader get_module returns the module main() returned") {
@@ -152,15 +159,16 @@ static AppPackage find_registered_package(const char* package_id) {
     return search.out;
 }
 
-static int count_failures(const char* package_id) {
+static int count_failures(const char* package_id, const char* binary = "missing") {
     struct Search {
         const char* package_id;
+        const char* binary;
         int count;
-    } search { package_id, 0 };
+    } search { package_id, binary, 0 };
     app_module_for_each_failure([](const AppModuleFailure* failure, void* context) {
         auto* search = static_cast<Search*>(context);
         if (strcmp(failure->package_id, search->package_id) == 0) {
-            CHECK_EQ(std::string(failure->binary), "missing");
+            CHECK_EQ(std::string(failure->binary), search->binary);
             CHECK_NE(failure->error, ERROR_NONE);
             search->count++;
         }
@@ -183,6 +191,25 @@ TEST_CASE("module loader leaves nothing running when a binary is missing") {
     CHECK_EQ(app_module_loader_load_package("test.module.partial", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_NONE);
     CHECK_EQ(count_failures("test.module.partial"), 0);
     app_module_loader_unload_package("test.module.partial");
+}
+
+TEST_CASE("module loader keeps a module that doesn't start and that can't be unloaded") {
+    path_loader();
+    AppRuntime holder = nullptr;
+    Module* module = hold_fixture(&holder);
+
+    g_stuck_module = module;
+    CHECK_EQ(app_module_loader_load_package("test.module.stuck", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_RESOURCE);
+    g_stuck_module = nullptr;
+    CHECK_EQ(count_failures("test.module.stuck", "module_fixture"), 1);
+    CHECK_EQ(app_module_loader_unload_package("test.module.stuck"), ERROR_RESOURCE_BUSY);
+
+    module_put_code(module);
+    CHECK_EQ(app_module_loader_unload_package("test.module.stuck"), ERROR_NONE);
+    CHECK_EQ(module->internal, nullptr);
+    CHECK_EQ(count_failures("test.module.stuck"), 0);
+
+    path_loader().unload(holder);
 }
 
 TEST_CASE("app_module_for_each visits the modules of loaded packages only") {

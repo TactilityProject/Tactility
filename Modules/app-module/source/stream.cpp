@@ -127,7 +127,8 @@ ssize_t stream_file_write(void* object, const void* buffer, size_t size) {
         bool is_closed = stream->closed;
         mutex_unlock(&stream->mutex);
         if (is_closed) {
-            return -1; // broken pipe
+            errno = EPIPE;
+            return -1;
         }
         // Woke writable on a stale event while the buffer is full. Re-await rather than report a short write.
     }
