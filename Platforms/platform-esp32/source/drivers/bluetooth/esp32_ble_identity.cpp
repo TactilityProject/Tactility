@@ -14,6 +14,7 @@
 #include <host/ble_hs.h>
 #include <host/ble_store.h>
 #include <nvs.h>
+#include <store/config/ble_store_config.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,9 @@
  */
 
 constexpr auto* TAG = "esp32_ble_id";
+
+// Not declared in the public header in some IDF versions
+extern "C" void ble_store_config_init(void);
 
 namespace {
 
@@ -495,6 +499,26 @@ bool ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]) {
 
 namespace {
 
+/** Removes the records of a peer from the store without the host, which isn't initialized while the radio is off */
+bool delete_stored_peer(const ble_addr_t& addr) {
+    ble_store_key key = {};
+    key.sec.peer_addr = addr;
+    for (const int type : {BLE_STORE_OBJ_TYPE_OUR_SEC, BLE_STORE_OBJ_TYPE_PEER_SEC, BLE_STORE_OBJ_TYPE_CCCD}) {
+        if (type == BLE_STORE_OBJ_TYPE_CCCD) {
+            key = {};
+            key.cccd.peer_addr = addr;
+        }
+        int rc;
+        do {
+            rc = ble_store_config_delete(type, &key);
+        } while (rc == 0);
+        if (rc != BLE_HS_ENOENT) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /** Before the host is synced only the store is written, as the host adds the stored IRKs to the resolving list when it syncs */
 int write_peer_record(const ble_store_value_sec& record) {
     if (ble_hs_synced()) {
@@ -545,6 +569,39 @@ void install_central_bonds(void*) {
 } // namespace
 
 // endregion
+
+bool ble_bonds_remove(const uint8_t addr[BT_ADDR_LEN], bool radio_off) {
+    if (radio_off) {
+        ble_store_config_init();
+    }
+    // First, as it would be installed again when the radio turns on. The bond is still found when this fails, so it can be tried again.
+    if (!ble_central_bonds_remove(addr)) {
+        return false;
+    }
+    bool removed = true;
+    for (const uint8_t type : {BLE_ADDR_PUBLIC, BLE_ADDR_RANDOM}) {
+        ble_addr_t peer_addr = {};
+        peer_addr.type = type;
+        memcpy(peer_addr.val, addr, BT_ADDR_LEN);
+        removed = (radio_off ? delete_stored_peer(peer_addr) : ble_store_util_delete_peer(&peer_addr) == 0) && removed;
+    }
+    return removed;
+}
+
+bool ble_bonds_find(const uint8_t addr[BT_ADDR_LEN], ble_addr_t* out_addr) {
+    ble_addr_t bonded[CONFIG_BT_NIMBLE_MAX_BONDS];
+    int count = 0;
+    if (ble_store_util_bonded_peers(bonded, &count, CONFIG_BT_NIMBLE_MAX_BONDS) != 0) {
+        return false;
+    }
+    for (int i = 0; i < count; i++) {
+        if (memcmp(bonded[i].val, addr, BT_ADDR_LEN) == 0) {
+            *out_addr = bonded[i];
+            return true;
+        }
+    }
+    return false;
+}
 
 void ble_central_bonds_install() {
     if (!ble_run_file_operation(install_central_bonds, nullptr)) {

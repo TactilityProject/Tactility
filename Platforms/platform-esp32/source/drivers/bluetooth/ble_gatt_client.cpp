@@ -91,22 +91,27 @@ static bool secureLink(GattClient* client, bool wasEncrypted) {
             return false;
         }
         vTaskDelay(client->encryptedSettleTime);
-        return true;
+        return client->connected.load();
     }
+    client->securityFailed.store(false);
     const GattStatus status = client->api->initiate_security(client->connHandle.load());
     if (status != GattStatus::Ok && status != GattStatus::Busy) {
         LOG_W(TAG, "Security initiation failed");
         return false;
     }
     const TickType_t start = xTaskGetTickCount();
-    while (!client->encrypted.load() && client->connected.load() && xTaskGetTickCount() - start < client->securityTimeout) {
+    while (!client->encrypted.load() && !client->securityFailed.load() && client->connected.load() && xTaskGetTickCount() - start < client->securityTimeout) {
         vTaskDelay(SECURITY_POLL_INTERVAL);
     }
     if (!client->encrypted.load()) {
         return false;
     }
     vTaskDelay(client->encryptedSettleTime);
-    return true;
+    return client->connected.load();
+}
+
+bool gatt_client_secure(GattClient* client) {
+    return secureLink(client, false);
 }
 
 /** Runs a procedure, and once more after securing the link when the peer requires it */

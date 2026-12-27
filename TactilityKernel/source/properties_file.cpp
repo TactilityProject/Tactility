@@ -2,31 +2,31 @@
 #include <tactility/properties_file.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/log.h>
+#include <tactility/std/map.hpp>
+#include <tactility/std/string.hpp>
 
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <new>
-#include <string>
-#include <unordered_map>
 
 constexpr auto* TAG = "properties_file";
 
 namespace {
 
-std::string trim(const std::string& value, const char* chars) {
+tt::std::string trim(const tt::std::string& value, const char* chars) {
     size_t start = value.find_first_not_of(chars);
-    if (start == std::string::npos) {
+    if (start == tt::std::string::npos) {
         return "";
     }
     size_t end = value.find_last_not_of(chars);
     return value.substr(start, end - start + 1);
 }
 
-bool split_key_value(const std::string& line, std::string& key, std::string& value) {
+bool split_key_value(const tt::std::string& line, tt::std::string& key, tt::std::string& value) {
     size_t index = line.find('=');
-    if (index == std::string::npos) {
+    if (index == tt::std::string::npos) {
         return false;
     }
     key = line.substr(0, index);
@@ -39,8 +39,14 @@ bool split_key_value(const std::string& line, std::string& key, std::string& val
 // Definition of the opaque handle declared in tactility/properties_file.h - C callers only
 // ever see it through a PropertiesFile* pointer, never its members.
 struct PropertiesFile {
-    std::string path;
-    std::unordered_map<std::string, std::string> entries;
+    struct Entry {
+        tt::std::string value;
+        /** The length of the "[section]" line that the key starts with, or 0 */
+        size_t section_length;
+    };
+
+    tt::std::string path;
+    tt::std::map<tt::std::string, Entry> entries;
     bool changed = false;
 };
 
@@ -73,13 +79,13 @@ bool load_from_file(PropertiesFile* file) {
         return false;
     }
 
-    std::string key_prefix;
-    std::string raw_line;
+    tt::std::string key_prefix;
+    tt::std::string raw_line;
     uint32_t line_number = 0;
 
     auto flush_line = [&]() {
         line_number++;
-        std::string trimmed_line = trim(raw_line, " \t\r\n");
+        tt::std::string trimmed_line = trim(raw_line, " \t\r\n");
         raw_line.clear();
 
         if (trimmed_line.empty() || trimmed_line.starts_with("#")) {
@@ -90,12 +96,12 @@ bool load_from_file(PropertiesFile* file) {
             return;
         }
 
-        std::string key, value;
+        tt::std::string key, value;
         if (!split_key_value(trimmed_line, key, value)) {
             LOG_E(TAG, "Failed to parse line %u of %s (skipped)", line_number, file->path.c_str());
             return;
         }
-        file->entries[key_prefix + trim(key, " \t")] = trim(value, " \t");
+        file->entries[key_prefix + trim(key, " \t")] = { trim(value, " \t"), key_prefix.size() };
     };
 
     int c;
@@ -118,9 +124,17 @@ bool load_from_file(PropertiesFile* file) {
 }
 
 bool save_to_file(const PropertiesFile* file) {
-    std::string contents;
-    for (const auto& [key, value] : file->entries) {
-        contents.append(key).append("=").append(value).append("\n");
+    // Sorted, so the entries without a section come before the first section line
+    tt::std::map<tt::std::string, tt::std::string> sections;
+    for (const auto& [key, entry] : file->entries) {
+        sections[key.substr(0, entry.section_length)].append(key, entry.section_length).append("=").append(entry.value).append("\n");
+    }
+    tt::std::string contents;
+    for (const auto& [section, lines] : sections) {
+        if (!section.empty()) {
+            contents.append(section).append("\n");
+        }
+        contents.append(lines);
     }
     return file_write_binary(file->path.c_str(), contents.data(), contents.size()) == ERROR_NONE;
 }
@@ -165,7 +179,7 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
     if (entry == file->entries.end()) {
         return ERROR_NOT_FOUND;
     }
-    const std::string& value = entry->second;
+    const tt::std::string& value = entry->second.value;
     if (value.size() + 1 > out_value_size) {
         return ERROR_BUFFER_OVERFLOW;
     }
@@ -174,11 +188,14 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
 }
 
 void properties_file_set(PropertiesFile* file, const char* key, const char* value) {
-    const auto [entry, added] = file->entries.try_emplace(key, value);
-    if (added) {
+    const auto entry = file->entries.find(key);
+    if (entry == file->entries.end()) {
+        const char* section_end = key[0] == '[' ? std::strchr(key, ']') : nullptr;
+        const size_t section_length = section_end != nullptr ? section_end - key + 1 : 0;
+        file->entries[key] = { value, section_length };
         file->changed = true;
-    } else if (entry->second != value) {
-        entry->second = value;
+    } else if (entry->second.value != value) {
+        entry->second.value = value;
         file->changed = true;
     }
 }
@@ -190,8 +207,8 @@ void properties_file_remove(PropertiesFile* file, const char* key) {
 }
 
 void properties_file_for_each(const PropertiesFile* file, PropertiesFileVisitorFn visitor, void* context) {
-    for (const auto& [key, value] : file->entries) {
-        visitor(key.c_str(), value.c_str(), context);
+    for (const auto& [key, entry] : file->entries) {
+        visitor(key.c_str(), entry.value.c_str(), context);
     }
 }
 

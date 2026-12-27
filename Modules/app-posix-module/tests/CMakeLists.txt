@@ -30,6 +30,7 @@ set_target_properties(leak_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(leftovers_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/leftovers_fixture.cpp)
 target_include_directories(leftovers_fixture PRIVATE
     ${CMAKE_SOURCE_DIR}/Modules/app-module/include
+    ${CMAKE_SOURCE_DIR}/Modules/service-module/include
     ${CMAKE_SOURCE_DIR}/TactilityKernel/include
     $<TARGET_PROPERTY:freertos_kernel,INTERFACE_INCLUDE_DIRECTORIES>
 )

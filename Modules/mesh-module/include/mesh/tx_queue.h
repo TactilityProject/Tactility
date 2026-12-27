@@ -17,14 +17,14 @@ extern "C" {
 struct MeshTxQueue;
 
 /**
- * Called when a frame with a @a seq other than 0 left the queue. The queue already reported it with
- * mesh_host_message_transmitted().
+ * Called when a frame with a @a seq other than 0 was transmitted or failed, also during mesh_tx_queue_add(). Not called for
+ * a cancelled frame. The backend reports the message with mesh_host_message_transmitted(), or sends the frame again later.
  */
 typedef void (*MeshTxQueueDoneCallback)(void* context, uint32_t seq, bool transmitted);
 
 /**
  * @param[in] limit the number of frames that can wait
- * @param[in] on_done optional
+ * @param[in] on_done optional. Without it, the queue reports messages with mesh_host_message_transmitted().
  * @return NULL when out of memory
  */
 struct MeshTxQueue* mesh_tx_queue_create(struct MeshHost* host, size_t limit, MeshTxQueueDoneCallback on_done, void* context);

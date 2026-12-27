@@ -33,11 +33,14 @@
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
+#include <tactility/event.h>
 #include <tactility/file_ops.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/paths.h>
+#include <tactility/power.h>
+#include <tactility/system_event.h>
 #include <tactility/time.h>
 
 #include <algorithm>
@@ -62,6 +65,8 @@ constexpr size_t MAX_BACKENDS = 4;
 constexpr size_t MAX_NODES = 128;
 constexpr uint64_t TICK_INTERVAL_MS = 1000;
 constexpr uint64_t FLUSH_MAX_AGE_MS = 30000;
+/** How long a power action waits for the changes to be written */
+constexpr uint32_t POWER_FLUSH_TIMEOUT_MS = 5000;
 constexpr size_t MAX_UNREAD_ENTRIES = 256;
 /** Unread messages are counted up to this number, which is shown as "99+" */
 constexpr size_t UNREAD_COUNT_LIMIT = MESH_UNREAD_COUNT_LIMIT;
@@ -418,6 +423,7 @@ struct MeshHost {
     uint32_t callBit = 0;
     EventSubscription* rxSubscription = nullptr;
     EventSubscription* txSubscription = nullptr;
+    EventSubscription* powerSubscription = nullptr;
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
     const MeshBackendApi* api = nullptr;
@@ -446,6 +452,7 @@ extern "C" {
 static void restoreMessageNotification(MeshHost* host);
 static void preloadStored();
 static void queueUnreadFlush();
+static void flushUnread(void*);
 }
 
 namespace {
@@ -692,6 +699,12 @@ void setDelivery(MeshHost* host, uint32_t seq, MeshDeliveryState delivery) {
     if (host->store.setDelivery(seq, delivery) == ERROR_NONE) {
         emitEvent(MESH_EVENT_DELIVERY, host->state, seq, delivery);
     }
+}
+
+/** Requires the global lock. The backend only hears about a cancellation later, so what it reports until then must not undo it. */
+bool isCancelled(MeshHost* host, uint32_t seq) {
+    MeshDeliveryState delivery;
+    return host->store.getDelivery(seq, &delivery) == ERROR_NONE && delivery == MESH_DELIVERY_CANCELLED;
 }
 
 /** Queue work for the service thread. Requires the global lock. */
@@ -1138,6 +1151,10 @@ void onTxEvent(MeshHost* host, const RadioTxEvent& event) {
             result = MESH_TRANSMIT_DONE;
             break;
         case RADIO_TRANSMISSION_STATE_CHANNEL_BUSY:
+            // Nothing was sent, so it doesn't count for the duty cycle
+            if (!host->airtime.empty()) {
+                host->airtime.pop_back();
+            }
             result = MESH_TRANSMIT_CHANNEL_BUSY;
             break;
         case RADIO_TRANSMISSION_STATE_TIMEOUT:
@@ -1430,6 +1447,48 @@ void migrateSharedStorage() {
     }
 }
 
+/** Work for the file operations task: writes every change that is still in RAM */
+void flushAll(void*) {
+    lock();
+    // Without a storage backend, the store can be opening
+    if (service != nullptr && service->storageBackend[0] != '\0') {
+        service->storeFlushPending = true;
+        service->contactsDirty = service->contactsDirty || service->contactsFailed;
+    }
+    unlock();
+    // The messages last, so that one that arrives meanwhile is stored too
+    flushUnread(nullptr);
+    writeHostData(nullptr);
+}
+
+void onPowerPrepare(const void*, const void* data, size_t, void*) {
+    const auto action = static_cast<const PowerEvent*>(data)->action;
+    if (action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP) {
+        // The RAM is kept
+        return;
+    }
+    if (file_ops_is_worker()) {
+        flushAll(nullptr);
+        return;
+    }
+    TaskEventGroup group {};
+    task_event_group_construct(&group);
+    FileOpsSubscription subscription {};
+    file_ops_tag(&subscription, "mesh_power");
+    error_t error = file_ops_subscribe(&subscription, &group);
+    if (error == ERROR_NONE) {
+        error = file_ops_queue(flushAll, nullptr, &subscription);
+        if (error == ERROR_NONE) {
+            error = file_ops_await(&subscription, pdMS_TO_TICKS(POWER_FLUSH_TIMEOUT_MS));
+        }
+        file_ops_unsubscribe(&subscription);
+    }
+    task_event_group_destruct(&group);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to store the changes before the power action: %s", error_to_string(error));
+    }
+}
+
 error_t onStart(ServiceInstance*, void* data) {
     auto* host = static_cast<MeshHost*>(data);
 
@@ -1478,11 +1537,20 @@ error_t onStart(ServiceInstance*, void* data) {
         releaseResources(host);
         return ERROR_RESOURCE;
     }
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_POWER_PREPARE), nullptr, onPowerPrepare, nullptr, &host->powerSubscription) != ERROR_NONE) {
+        LOG_W(TAG, "Failed to subscribe to power events");
+        host->powerSubscription = nullptr;
+    }
     return ERROR_NONE;
 }
 
 void onStop(ServiceInstance*, void* data) {
     auto* host = static_cast<MeshHost*>(data);
+
+    if (host->powerSubscription != nullptr) {
+        event_unsubscribe(host->powerSubscription);
+        host->powerSubscription = nullptr;
+    }
 
     // No new work can be posted from here on, and the thread drains what was posted before
     lock();
@@ -2122,13 +2190,15 @@ uint32_t mesh_host_receive_text(
 
 void mesh_host_set_delivery(MeshHost* host, uint32_t seq, MeshDeliveryState delivery) {
     lock();
-    setDelivery(host, seq, delivery);
+    if (!isCancelled(host, seq)) {
+        setDelivery(host, seq, delivery);
+    }
     unlock();
 }
 
 void mesh_host_set_retry(MeshHost* host, uint32_t seq, uint8_t attempt, uint8_t max) {
     lock();
-    if (host->store.setDelivery(seq, MESH_DELIVERY_RETRYING) == ERROR_NONE) {
+    if (!isCancelled(host, seq) && host->store.setDelivery(seq, MESH_DELIVERY_RETRYING) == ERROR_NONE) {
         MeshEvent event {};
         event.timestamp = get_micros_since_boot();
         event.type = MESH_EVENT_DELIVERY;
@@ -2144,7 +2214,7 @@ void mesh_host_set_retry(MeshHost* host, uint32_t seq, uint8_t attempt, uint8_t 
 
 void mesh_host_set_repeats(MeshHost* host, uint32_t seq, uint8_t count) {
     lock();
-    if (host->store.setDelivery(seq, MESH_DELIVERY_REPEATED) == ERROR_NONE) {
+    if (!isCancelled(host, seq) && host->store.setDelivery(seq, MESH_DELIVERY_REPEATED) == ERROR_NONE) {
         MeshEvent event {};
         event.timestamp = get_micros_since_boot();
         event.type = MESH_EVENT_DELIVERY;

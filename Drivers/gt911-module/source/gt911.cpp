@@ -23,11 +23,18 @@
 constexpr auto* TAG = "GT911";
 #define GET_CONFIG(device) (static_cast<const Gt911Config*>((device)->config))
 
+// X and Y resolution in the controller's configuration, both 16 bit little endian
+constexpr int REG_RESOLUTION = 0x8048;
+
 struct Gt911Internal {
+    const Gt911Config* config;
     esp_lcd_panel_io_handle_t io_handle;
     esp_lcd_touch_handle_t touch_handle;
     /** The controller only leaves sleep mode on a pulse of the interrupt pin, which esp_lcd_touch drives when it has the pin */
     bool can_wake;
+    /** Resolution that coordinates are scaled from, or 0 when they aren't scaled to x_max and y_max */
+    uint16_t controller_x_max;
+    uint16_t controller_y_max;
 };
 
 static gpio_num_t pin_or_nc(const GpioPinSpec& pin) {
@@ -243,7 +250,26 @@ static esp_err_t create_io_handle(Device* parent, esp_lcd_panel_io_handle_t* out
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-// Applies the per-device affine calibration (offset + per-mille scale) in the esp_lcd_touch
+static void read_controller_resolution(Gt911Internal* internal) {
+    uint8_t data[4] = {};
+    if (esp_lcd_panel_io_rx_param(internal->io_handle, REG_RESOLUTION, data, sizeof(data)) != ESP_OK) {
+        LOG_W(TAG, "Failed to read resolution, coordinates won't be scaled");
+        return;
+    }
+
+    const uint16_t x = data[0] | (data[1] << 8);
+    const uint16_t y = data[2] | (data[3] << 8);
+    LOG_I(TAG, "Controller resolution: %ux%u", x, y);
+    if (x == 0 || y == 0) {
+        LOG_W(TAG, "Invalid resolution, coordinates won't be scaled");
+        return;
+    }
+
+    internal->controller_x_max = x;
+    internal->controller_y_max = y;
+}
+
+// Applies the optional scaling to x_max and y_max, then the per-device affine calibration (offset + per-mille scale) in the esp_lcd_touch
 // framework's own coordinate hook, so downstream consumers always receive panel-space coords.
 // Called before mirror/swap in esp_lcd_touch_get_coordinates().
 static void gt911_process_coordinates(
@@ -256,14 +282,18 @@ static void gt911_process_coordinates(
 ) {
     (void)strength;
     (void)max_point_count;
-    auto* config = static_cast<const Gt911Config*>(tp->config.user_data);
-    if (config == nullptr) {
-        return;
-    }
+    auto* internal = static_cast<const Gt911Internal*>(tp->config.user_data);
+    const auto* config = internal->config;
 
     for (uint8_t i = 0; i < *point_count; i++) {
-        int32_t mapped_x = (static_cast<int32_t>(x[i]) + config->x_offset) * config->x_scale / 1000;
-        int32_t mapped_y = (static_cast<int32_t>(y[i]) + config->y_offset) * config->y_scale / 1000;
+        int32_t mapped_x = x[i];
+        int32_t mapped_y = y[i];
+        if (internal->controller_x_max != 0) {
+            mapped_x = mapped_x * config->x_max / internal->controller_x_max;
+            mapped_y = mapped_y * config->y_max / internal->controller_y_max;
+        }
+        mapped_x = (mapped_x + config->x_offset) * config->x_scale / 1000;
+        mapped_y = (mapped_y + config->y_offset) * config->y_scale / 1000;
         x[i] = static_cast<uint16_t>(mapped_x < 0 ? 0 : (mapped_x > config->x_max ? config->x_max : mapped_x));
         y[i] = static_cast<uint16_t>(mapped_y < 0 ? 0 : (mapped_y > config->y_max ? config->y_max : mapped_y));
     }
@@ -279,6 +309,9 @@ static error_t start(Device* device) {
     if (internal == nullptr) {
         return ERROR_OUT_OF_MEMORY;
     }
+    internal->config = config;
+    internal->controller_x_max = 0;
+    internal->controller_y_max = 0;
 
     bool expander_pins = is_expander_pin(config->pin_reset) || is_expander_pin(config->pin_interrupt);
     if (config->reset_int_low && expander_pins) {
@@ -322,7 +355,7 @@ static error_t start(Device* device) {
         },
         .process_coordinates = gt911_process_coordinates,
         .interrupt_callback = nullptr,
-        .user_data = (void*)config,
+        .user_data = internal,
         .driver_data = nullptr,
     };
 
@@ -333,6 +366,10 @@ static error_t start(Device* device) {
         esp_lcd_panel_io_del(internal->io_handle);
         free(internal);
         return ERROR_RESOURCE;
+    }
+
+    if (config->scale_to_max) {
+        read_controller_resolution(internal);
     }
 
     device_set_driver_data(device, internal);

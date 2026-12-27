@@ -76,3 +76,10 @@ properties:
       not to touch the reset/interrupt pins. Some panels do not start scanning without this.
       Only supported when both reset and interrupt use native GPIO pins; expander pins are
       rejected because they cannot provide the required pull-up and hold timing.
+  scale-to-max:
+    type: boolean
+    default: false
+    description: |
+      Scale coordinates from the resolution in the controller's configuration to x-max and y-max,
+      before the offsets and scales are applied. For panels whose controller can be configured
+      with a resolution that differs from the display (e.g. 480x272 on an 800x480 display).

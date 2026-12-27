@@ -76,3 +76,49 @@ TEST_CASE("file_copy keeps files that have the name of its temporary file") {
     CHECK_EQ(file_copy(directory.file("missing").c_str(), target.c_str(), true), ERROR_NOT_FOUND);
     CHECK_FALSE(std::filesystem::exists(directory.file("target.tt_copy1")));
 }
+
+TEST_CASE("file_copy copies files that are larger than its buffer") {
+    ScratchDirectory directory;
+    const auto source = directory.file("source");
+    const auto target = directory.file("target");
+    const auto read = [](const std::string& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    for (const size_t size : { 4095, 4096, 4097, 100000 }) {
+        std::string contents(size, '\0');
+        for (size_t i = 0; i < size; i++) {
+            contents[i] = static_cast<char>(i * 31 + i / 256);
+        }
+        std::ofstream(source, std::ios::binary) << contents;
+        CHECK_EQ(file_copy(source.c_str(), target.c_str(), true), ERROR_NONE);
+        CHECK(read(target) == contents);
+    }
+}
+
+TEST_CASE("file_copy doesn't leave a new target behind when it fails") {
+    ScratchDirectory directory;
+    const auto target = directory.file("target");
+    // Opening a directory works, but reading it fails
+    CHECK_EQ(file_copy(directory.file("music").c_str(), target.c_str(), true), ERROR_RESOURCE);
+    CHECK_FALSE(std::filesystem::exists(target));
+}
+
+TEST_CASE("file_copy writes to a device") {
+    ScratchDirectory directory;
+    CHECK_EQ(file_copy(directory.file("music/album/song").c_str(), "/dev/null", true), ERROR_NONE);
+    CHECK_EQ(file_copy(directory.file("music/album/song").c_str(), "/dev/full", true), ERROR_RESOURCE);
+}
+
+TEST_CASE("file_copy creates the missing file that a link points to") {
+    ScratchDirectory directory;
+    const auto link = directory.file("link");
+    const auto missing = directory.file("missing");
+    std::filesystem::create_symlink(missing, link);
+    const auto source = directory.file("music/album/song");
+    CHECK_EQ(file_copy(source.c_str(), link.c_str(), false), ERROR_ALREADY_EXISTS);
+    CHECK_FALSE(std::filesystem::exists(missing));
+    CHECK_EQ(file_copy(source.c_str(), link.c_str(), true), ERROR_NONE);
+    CHECK(std::filesystem::exists(missing));
+    CHECK(std::filesystem::is_symlink(link));
+}

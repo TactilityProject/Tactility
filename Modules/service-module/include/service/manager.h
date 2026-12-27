@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <service/instance.h>
 #include <service/manifest.h>
+#include <tactility/code_range.h>
 #include <tactility/error.h>
 
 #ifdef __cplusplus
@@ -24,7 +25,7 @@ extern "C" {
 /**
  * @brief Unregister a previously-added manifest.
  * @param[in] id non-null service id
- * @retval ERROR_INVALID_STATE if the service is still running
+ * @retval ERROR_INVALID_STATE if the service is running, starting or stopping
  * @retval ERROR_NOT_FOUND if no manifest with this id is registered
  * @retval ERROR_NONE on success
  */
@@ -41,7 +42,7 @@ const struct ServiceManifest* service_manager_find_manifest(const char* id);
  * @brief Start a registered service by id.
  * @param[in] id non-null service id
  * @retval ERROR_NOT_FOUND if no manifest with this id is registered
- * @retval ERROR_INVALID_STATE if the service is already running
+ * @retval ERROR_INVALID_STATE if the service is already running, starting or stopping
  * @retval ERROR_RESOURCE if the service's on_start callback failed
  * @retval ERROR_NONE on success
  */
@@ -51,6 +52,7 @@ error_t service_manager_start(const char* id);
  * @brief Stop a running service by id.
  * @param[in] id non-null service id
  * @retval ERROR_NOT_FOUND if no service with this id is running
+ * @retval ERROR_INVALID_STATE if the service is still starting, or if another task is stopping it
  * @retval ERROR_NONE on success
  */
 error_t service_manager_stop(const char* id);
@@ -64,10 +66,21 @@ ServiceState service_manager_get_state(const char* id);
 
 /**
  * @brief Find the service instance
+ * @warning The instance is deleted when the service stops. Only use it when the service can't be stopped in the meantime.
  * @param[in] id non-null service id
  * @return the instance when found, otherwise return NULL
  */
 struct ServiceInstance* service_manager_find_instance(const char* id);
+
+/**
+ * @brief Unregister the services whose create_service function is in the range, before that code is unloaded.
+ * Their callbacks aren't called, so running services don't release what they use. Call it when the tasks of the code have ended,
+ * and its timers and event callbacks were stopped.
+ * @param[in] code non-null range of loaded code
+ * @param[in] grace_ms how long to wait for services that another task is starting or stopping
+ * @return the number of services that were unregistered
+ */
+size_t service_manager_remove_range(const struct CodeRange* code, uint32_t grace_ms);
 
 #ifdef __cplusplus
 }

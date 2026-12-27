@@ -50,9 +50,13 @@ void finish(MeshTxQueue* queue, const Frame& frame, bool transmitted) {
     if (frame.seq == 0) {
         return;
     }
-    mesh_host_message_transmitted(queue->host, frame.seq, transmitted);
     if (queue->onDone != nullptr) {
-        queue->onDone(queue->context, frame.seq, transmitted);
+        // The backend cancelled it, so it may have reported another state for the message
+        if (!frame.cancelled) {
+            queue->onDone(queue->context, frame.seq, transmitted);
+        }
+    } else {
+        mesh_host_message_transmitted(queue->host, frame.seq, transmitted);
     }
 }
 

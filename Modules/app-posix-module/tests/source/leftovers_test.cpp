@@ -130,6 +130,8 @@ void check_nothing_left(AppInstanceId id) {
     CHECK(code_was_loaded_when_ended);
     CHECK_FALSE(is_loaded());
     CHECK_EQ(app_event_emit_close(id), ERROR_NOT_FOUND);
+    CHECK_EQ(service_manager_find_manifest("leftover"), nullptr);
+    CHECK_EQ(service_manager_get_state("leftover"), SERVICE_STATE_STOPPED);
     // Would run unloaded code
     const int calls = leftovers_calls;
     for (int i = 0; i < 30; i++) {
