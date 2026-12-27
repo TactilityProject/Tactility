@@ -20,6 +20,10 @@ void app_posix_set_plain_thread() {
     is_plain_thread = true;
 }
 
+bool app_posix_is_plain_thread() {
+    return is_plain_thread;
+}
+
 extern "C" {
 
 void app_resources_lock() {

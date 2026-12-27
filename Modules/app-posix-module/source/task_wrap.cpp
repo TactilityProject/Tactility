@@ -237,7 +237,10 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*
 }
 
 void pthread_exit(void* result) {
-    app_resources_untrack_task(thread_key(pthread_self()));
+    // FreeRTOS calls this too, on the thread of a task that it deleted. Such a thread can't use FreeRTOS anymore.
+    if (app_posix_is_plain_thread()) {
+        app_resources_untrack_task(thread_key(pthread_self()));
+    }
     static auto real = reinterpret_cast<void (*)(void*)>(dlsym(RTLD_NEXT, "pthread_exit"));
     real(result);
     __builtin_unreachable();
