@@ -58,6 +58,10 @@ struct Esp32WifiCtx {
     WifiAccessPointState accessPointState = WIFI_ACCESS_POINT_STATE_STOPPED;
     bool scanning = false;
     char targetSsid[33] = {};
+    /** The access point that the station is associated with, or empty */
+    char associatedSsid[33] = {};
+    /** Set while the disconnect that api_station_connect() requested for the previous connection is expected */
+    bool replacingConnection = false;
     esp_netif_ip_info_t ipInfo{};
     wifi_ap_record_t scanResults[WIFI_SCAN_RECORD_LIMIT] = {};
     uint16_t scanResultCount = 0;
@@ -261,6 +265,20 @@ bool roam_reconnect(Esp32WifiCtx* ctx) {
 
 // ---- ESP-IDF event handling (runs on the esp_event task) ----
 
+/**
+ * Whether a disconnect ended the connection that the pending one replaces, instead of the pending one.
+ * Requires the mutex.
+ */
+bool is_replaced_connection(const Esp32WifiCtx* ctx, const wifi_event_sta_disconnected_t* disconnected) {
+    if (ctx->stationState != WIFI_STATION_STATE_CONNECTION_PENDING || disconnected == nullptr) {
+        return false;
+    }
+    const size_t length = strlen(ctx->targetSsid);
+    const bool is_target = disconnected->ssid_len == length && memcmp(disconnected->ssid, ctx->targetSsid, length) == 0;
+    return (disconnected->ssid_len > 0 && !is_target) ||
+        (ctx->replacingConnection && disconnected->reason == WIFI_REASON_ASSOC_LEAVE);
+}
+
 void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
     auto* ctx = static_cast<Esp32WifiCtx*>(arg);
 
@@ -301,8 +319,13 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         }
 
         mutex_lock(&ctx->mutex);
-        bool was_pending = ctx->stationState == WIFI_STATION_STATE_CONNECTION_PENDING;
-        ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+        const bool is_replaced = is_replaced_connection(ctx, static_cast<wifi_event_sta_disconnected_t*>(event_data));
+        const bool was_pending = ctx->stationState == WIFI_STATION_STATE_CONNECTION_PENDING;
+        if (!is_replaced) {
+            ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+        }
+        ctx->replacingConnection = false;
+        ctx->associatedSsid[0] = '\0';
         memset(&ctx->ipInfo, 0, sizeof(ctx->ipInfo));
         mutex_unlock(&ctx->mutex);
 
@@ -311,7 +334,10 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         state_event.station_state = WIFI_STATION_STATE_DISCONNECTED;
         fire_event(ctx, state_event);
 
-        if (was_pending) {
+        if (is_replaced) {
+            state_event.station_state = WIFI_STATION_STATE_CONNECTION_PENDING;
+            fire_event(ctx, state_event);
+        } else if (was_pending) {
             WifiEvent result_event = {};
             result_event.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
             result_event.connection_error = WIFI_STATION_CONNECTION_ERROR_TARGET_NOT_FOUND;
@@ -325,6 +351,11 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         if (event_data != nullptr) {
             const auto* connected = static_cast<wifi_event_sta_connected_t*>(event_data);
             LOG_I(TAG, "Associated with '%.*s' on channel %d, auth mode %d", static_cast<int>(connected->ssid_len), connected->ssid, static_cast<int>(connected->channel), static_cast<int>(connected->authmode));
+            mutex_lock(&ctx->mutex);
+            const size_t length = std::min<size_t>(connected->ssid_len, sizeof(ctx->associatedSsid) - 1);
+            memcpy(ctx->associatedSsid, connected->ssid, length);
+            ctx->associatedSsid[length] = '\0';
+            mutex_unlock(&ctx->mutex);
         }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_BSS_RSSI_LOW) {
         start_roam_scan(ctx);
@@ -332,8 +363,14 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         auto* got_ip = static_cast<ip_event_got_ip_t*>(event_data);
 
         mutex_lock(&ctx->mutex);
+        if (ctx->associatedSsid[0] != '\0' && strcmp(ctx->associatedSsid, ctx->targetSsid) != 0) {
+            // The address is for a connection that is being replaced
+            mutex_unlock(&ctx->mutex);
+            return;
+        }
         ctx->ipInfo = got_ip->ip_info;
         ctx->stationState = WIFI_STATION_STATE_CONNECTED;
+        ctx->replacingConnection = false;
         mutex_unlock(&ctx->mutex);
 
         WifiEvent state_event = {};
@@ -578,16 +615,20 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     if (ctx == nullptr || ssid == nullptr) return ERROR_INVALID_ARGUMENT;
 
     mutex_lock(&ctx->mutex);
-    bool radio_on = ctx->radioState == WIFI_RADIO_STATE_ON;
-    bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
-    ctx->roamReconnectPending = false;
-    mutex_unlock(&ctx->mutex);
-
-    if (!radio_on) {
+    if (ctx->radioState != WIFI_RADIO_STATE_ON) {
+        mutex_unlock(&ctx->mutex);
         return ERROR_INVALID_STATE;
     }
+    const bool was_active = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
+    ctx->roamReconnectPending = false;
+    // Set before disconnecting, so the event handler can tell the disconnect of the previous connection apart
+    strncpy(ctx->targetSsid, ssid, sizeof(ctx->targetSsid) - 1);
+    ctx->targetSsid[sizeof(ctx->targetSsid) - 1] = '\0';
+    ctx->stationState = WIFI_STATION_STATE_CONNECTION_PENDING;
+    ctx->replacingConnection = was_active;
+    mutex_unlock(&ctx->mutex);
 
-    if (was_connected) {
+    if (was_active) {
         esp_wifi_disconnect();
     }
 
@@ -605,26 +646,23 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     }
 
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
-    if (err != ESP_OK) {
-        return esp_err_to_error(err);
+    if (err == ESP_OK) {
+        err = esp_wifi_connect();
     }
-
-    mutex_lock(&ctx->mutex);
-    strncpy(ctx->targetSsid, ssid, sizeof(ctx->targetSsid) - 1);
-    ctx->targetSsid[sizeof(ctx->targetSsid) - 1] = '\0';
-    ctx->stationState = WIFI_STATION_STATE_CONNECTION_PENDING;
-    mutex_unlock(&ctx->mutex);
-
-    err = esp_wifi_connect();
+    WifiEvent event = {};
+    event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
     if (err != ESP_OK) {
         mutex_lock(&ctx->mutex);
         ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+        ctx->replacingConnection = false;
         mutex_unlock(&ctx->mutex);
+        if (was_active) {
+            event.station_state = WIFI_STATION_STATE_DISCONNECTED;
+            fire_event(ctx, event);
+        }
         return esp_err_to_error(err);
     }
 
-    WifiEvent event = {};
-    event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
     event.station_state = WIFI_STATION_STATE_CONNECTION_PENDING;
     fire_event(ctx, event);
     return ERROR_NONE;
@@ -637,6 +675,7 @@ error_t api_station_disconnect(Device* device) {
     mutex_lock(&ctx->mutex);
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
     ctx->roamReconnectPending = false;
+    ctx->replacingConnection = false;
     mutex_unlock(&ctx->mutex);
 
     if (!was_connected) {
