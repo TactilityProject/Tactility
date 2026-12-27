@@ -187,7 +187,13 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
     return ERROR_NONE;
 }
 
-void properties_file_set(PropertiesFile* file, const char* key, const char* value) {
+void properties_file_set(PropertiesFile* file, const char* key, const char* text) {
+    tt::std::string value = text;
+    for (char& character : value) {
+        if (character == '\n' || character == '\r') {
+            character = ' ';
+        }
+    }
     const auto entry = file->entries.find(key);
     if (entry == file->entries.end()) {
         const char* section_end = key[0] == '[' ? std::strchr(key, ']') : nullptr;

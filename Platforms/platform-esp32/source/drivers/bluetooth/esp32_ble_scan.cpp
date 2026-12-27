@@ -138,6 +138,7 @@ int ble_gap_disc_event_handler(struct ble_gap_event* event, void* arg) {
                     size_t copy_len = std::min<size_t>(fields.name_len, BT_NAME_MAX);
                     memcpy(record.name, fields.name, copy_len);
                     record.name[copy_len] = '\0';
+                    std::replace_if(record.name, record.name + copy_len, [](char c) { return static_cast<uint8_t>(c) < ' ' || c == 0x7F; }, ' ');
                 }
                 parse_advertisement(fields, record);
             }
