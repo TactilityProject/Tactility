@@ -198,6 +198,7 @@ error_t i2c_controller_register8_get(struct Device* device, uint8_t address, uin
 
 /**
  * @brief Sets specific bits in an 8-bit register of an I2C device.
+ *        Safe to call from several tasks for the same register. Functions that write a whole register can still undo the change.
  * @param[in] device the I2C controller device
  * @param[in] address the 7-bit I2C address of the slave device
  * @param[in] reg the register address
@@ -209,6 +210,7 @@ error_t i2c_controller_register8_set_bits(struct Device* device, uint8_t address
 
 /**
  * @brief Resets specific bits in an 8-bit register of an I2C device.
+ *        Safe to call from several tasks for the same register. Functions that write a whole register can still undo the change.
  * @param[in] device the I2C controller device
  * @param[in] address the 7-bit I2C address of the slave device
  * @param[in] reg the register address

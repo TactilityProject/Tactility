@@ -84,6 +84,8 @@ struct Context {
     /** The mesh network can share the channel with other apps, as a URI */
     MeshAddress peer {};
     uint8_t channel = 0;
+    /** The mesh network of the conversation. The peer and channel mean something else in another one. */
+    ::std::string backend;
     ::std::string title;
     /** Oldest first */
     tt::std::deque<MeshMessage> messages;
@@ -178,9 +180,13 @@ lv_color_t getSenderColor(lv_obj_t* obj, const MeshMessage& message) {
     return darkTheme ? lv_color_darken(color, LV_OPA_40) : lv_color_lighten(color, LV_OPA_50);
 }
 
-bool belongsToConversation(const Context* ctx, const MeshMessage& message) {
+::std::string getActiveBackend() {
     char backend[MESH_BACKEND_ID_MAX_LENGTH + 1];
-    if (mesh_get_backend(backend, sizeof(backend)) != ERROR_NONE || strncmp(message.backend, backend, MESH_BACKEND_ID_MAX_LENGTH) != 0) {
+    return mesh_get_backend(backend, sizeof(backend)) == ERROR_NONE ? backend : "";
+}
+
+bool belongsToConversation(const Context* ctx, const MeshMessage& message) {
+    if (ctx->backend != message.backend) {
         return false;
     }
     if (ctx->isContact) {
@@ -1053,6 +1059,7 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.isPrivateChannel = ctx.channel != 0 && getChannel(&ctx, &channel) && channel.name[0] != '#';
     }
     ctx.title = argv[2];
+    ctx.backend = getActiveBackend();
 
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
@@ -1127,7 +1134,10 @@ int32_t appMain(int argc, char* argv[]) {
                     onDelivery(&ctx, meshEvent.seq, meshEvent.delivery, meshEvent.retry_attempt, meshEvent.retry_max, meshEvent.repeat_count);
                     break;
                 case MESH_EVENT_STATE:
-                    if (beginUpdate(&ctx)) {
+                    if (getActiveBackend() != ctx.backend) {
+                        LOG_I(TAG, "Closing, as the mesh network changed");
+                        shouldClose = true;
+                    } else if (beginUpdate(&ctx)) {
                         updateStatus(&ctx);
                         window_manager_end(ctx.window);
                     }

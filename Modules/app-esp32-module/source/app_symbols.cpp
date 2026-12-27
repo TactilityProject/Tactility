@@ -378,12 +378,22 @@ BaseType_t app_xTaskCreateWithCaps(TaskFunction_t function, const char* name, co
     return app_xTaskCreatePinnedToCoreWithCaps(function, name, stack_depth, parameter, priority, out_handle, tskNO_AFFINITY, memory_caps);
 }
 
+/** Deleting the main task of an app ends the app */
+void exit_app_when_deleting_main_task(TaskHandle_t handle) {
+    if (handle == nullptr || handle == xTaskGetCurrentTaskHandle()) {
+        // Returns on any other task
+        app_scheduler_exit_current(0);
+    }
+}
+
 void app_vTaskDelete(TaskHandle_t handle) {
+    exit_app_when_deleting_main_task(handle);
     app_resources_untrack_task(handle != nullptr ? handle : xTaskGetCurrentTaskHandle());
     vTaskDelete(handle);
 }
 
 void app_vTaskDeleteWithCaps(TaskHandle_t handle) {
+    exit_app_when_deleting_main_task(handle);
     app_resources_untrack_task(handle != nullptr ? handle : xTaskGetCurrentTaskHandle());
     vTaskDeleteWithCaps(handle);
 }
@@ -523,6 +533,7 @@ int app_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void
 }
 
 void app_pthread_exit(void* result) {
+    exit_app_when_deleting_main_task(nullptr);
     thread_ended();
     pthread_exit(result);
 }
