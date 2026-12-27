@@ -2,10 +2,16 @@
 #include "doctest.h"
 
 #include <app/install.h>
+#include <app/loader.h>
 #include <app/manager.h>
+#include <app/start.h>
 
+#include <service/manager.h>
+
+#include <tactility/delay.h>
 #include <tactility/paths.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,7 +20,38 @@
 #include <utility>
 #include <vector>
 
+extern ServiceManifest app_internal_loader_service_manifest;
+
 namespace {
+
+std::atomic<bool> stubborn_app_can_end { false };
+
+/** Ignores that it's asked to close */
+int32_t stubborn_app_main(int, char*[]) {
+    while (!stubborn_app_can_end) {
+        delay_millis(5);
+    }
+    return 0;
+}
+
+/** Runs stubborn_app_main() as an app of the package that MANIFEST describes */
+AppInstanceId start_stubborn_app() {
+    if (service_manager_find_instance(APP_LOADER_MEMORY_SERVICE_ID) == nullptr) {
+        service_manager_add(&app_internal_loader_service_manifest, /*auto_start=*/true);
+    }
+    stubborn_app_can_end = false;
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.platform.app", &context), ERROR_NONE);
+    context.location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(stubborn_app_main) };
+    AppInstanceId id = 0;
+    REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
+    return id;
+}
+
+void end_stubborn_app(AppInstanceId id) {
+    stubborn_app_can_end = true;
+    CHECK_EQ(app_manager_stop(id), ERROR_NONE);
+}
 
 /** A ustar archive with the files, in their order. A name that ends with '/' is a directory. */
 std::string make_tar(const std::vector<std::pair<std::string, std::string>>& files) {
@@ -172,6 +209,37 @@ TEST_CASE("app_install refuses a package with modules for another SDK version an
     }
 
     CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+}
+
+TEST_CASE("a package with an app that doesn't stop isn't updated or uninstalled") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    const std::string installed_path = root.path + "/tactility/app/test.platform";
+    write_package(package_path, make_tar({ { "manifest.properties", MANIFEST }, { "old", "old" } }));
+    AppManifest manifest {};
+
+    SUBCASE("installed") {
+        REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    }
+    SUBCASE("found by a scan") {
+        std::filesystem::create_directories(installed_path);
+        write_package(installed_path + "/manifest.properties", MANIFEST);
+        write_package(installed_path + "/old", "old");
+        REQUIRE_EQ(app_manager_install_path_add((root.path + "/tactility/app").c_str()), ERROR_NONE);
+        app_manager_install_path_scan();
+    }
+    REQUIRE_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
+
+    const AppInstanceId id = start_stubborn_app();
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_RESOURCE_BUSY);
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_RESOURCE_BUSY);
+    CHECK(std::filesystem::exists(installed_path + "/old"));
+    CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
+
+    end_stubborn_app(id);
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+    CHECK_FALSE(std::filesystem::exists(installed_path));
+    CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NOT_FOUND);
 }
 
 TEST_CASE("app_install_package refuses a package with another id and keeps the installed one") {

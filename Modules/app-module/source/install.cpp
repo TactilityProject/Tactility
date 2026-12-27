@@ -360,7 +360,8 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
 // releasing it: that call bound-joins the instance's thread, which must not happen while the
 // ledger mutex (also taken by the instance's own thread_main()) is held, or the two threads would
 // deadlock each other.
-void stop_all_instances_of(const char* manifest_id) {
+// Returns ERROR_RESOURCE_BUSY when one of them keeps running.
+error_t stop_all_instances_of(const char* manifest_id) {
     std::vector<uint32_t> instance_ids;
 
     auto& ledger = app_ledger();
@@ -372,9 +373,14 @@ void stop_all_instances_of(const char* manifest_id) {
     }
     mutex_unlock(&ledger.mutex);
 
+    error_t result = ERROR_NONE;
     for (uint32_t id: instance_ids) {
-        app_manager_stop(id);
+        if (app_manager_stop(id) != ERROR_NONE) {
+            LOG_E(TAG, "App %s is still running", manifest_id);
+            result = ERROR_RESOURCE_BUSY;
+        }
     }
+    return result;
 }
 
 /**
@@ -392,7 +398,9 @@ error_t unregister_locked(const std::string& package_id, std::string& path) {
 
     // First, because the apps of a package can use its modules
     for (const auto& manifest : iterator->second->owned.manifests) {
-        stop_all_instances_of(manifest.id);
+        if (stop_all_instances_of(manifest.id) != ERROR_NONE) {
+            return ERROR_RESOURCE_BUSY;
+        }
     }
 
     // Before the rest, because a module that is in use makes this fail before anything is removed
@@ -401,13 +409,18 @@ error_t unregister_locked(const std::string& package_id, std::string& path) {
         return unload_result;
     }
 
+    // An app can be started again while the modules are unloaded
+    for (const auto& manifest : iterator->second->owned.manifests) {
+        if (stop_all_instances_of(manifest.id) != ERROR_NONE) {
+            return ERROR_RESOURCE_BUSY;
+        }
+    }
+
     for (const auto& manifest : iterator->second->owned.manifests) {
         // Can't uninstall in-memory apps
         if (manifest.location.type != APP_LOCATION_PATH) {
             continue;
         }
-        // An app can be started again while the modules are unloaded
-        stop_all_instances_of(manifest.id);
         app_manager_remove(manifest.id);
     }
     app_manager_remove_package(package_id.c_str());

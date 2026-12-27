@@ -55,7 +55,7 @@ void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding
  * @param[out] path the directory of the package
  * @retval ERROR_NOT_FOUND no scan registered this package
  * @retval ERROR_NONE on success
- * @return otherwise the reason why its modules can't be unloaded, with its registrations still in place
+ * @return otherwise the reason why its apps can't be stopped or its modules can't be unloaded, with its registrations still in place
  */
 error_t app_manager_install_path_release(const char* package_id, std::string& path);
 

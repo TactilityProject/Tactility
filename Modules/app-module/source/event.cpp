@@ -11,11 +11,18 @@
 
 #include <signal.h>
 
+struct OverflowEvent {
+    AppEvent event;
+    OverflowEvent* next;
+};
+
 /** Separate from AppEventSubscription, because that can be on the stack of an app that ended without unsubscribing */
 struct SubscriptionNode {
     AppEventSubscription* subscription;
     AppInstanceId app_instance_id;
     SubscriptionNode* next;
+    /** Events that didn't fit in the queue of the subscription, oldest first. The queue is full while there are any. */
+    OverflowEvent* overflow = nullptr;
 };
 
 /**
@@ -26,6 +33,57 @@ struct SubscriptionNode {
 static SubscriptionNode* subscriptions = nullptr;
 
 static tt::OwnedMutex subscriptions_mutex;
+
+static void delete_node(SubscriptionNode* node) {
+    while (node->overflow != nullptr) {
+        OverflowEvent* next = node->overflow->next;
+        tt::deleteObject(node->overflow);
+        node->overflow = next;
+    }
+    tt::deleteObject(node);
+}
+
+/** Requires subscriptions_mutex */
+static bool is_close_queued(const SubscriptionNode* node) {
+    const auto& internal = node->subscription->internal;
+    for (uint8_t i = 0; i < internal.count; i++) {
+        if (internal.queue[(internal.head + i) % APP_EVENT_QUEUE_CAPACITY].type == APP_EVENT_CLOSE) {
+            return true;
+        }
+    }
+    for (const auto* current = node->overflow; current != nullptr; current = current->next) {
+        if (current->event.type == APP_EVENT_CLOSE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Keeps an event that doesn't fit in the queue, unless it's a signal. Requires subscriptions_mutex. */
+static error_t add_overflow(SubscriptionNode* node, const AppEvent& event) {
+    if (event.type == APP_EVENT_SIGNAL) {
+        return ERROR_RESOURCE;
+    }
+    if (event.type == APP_EVENT_CLOSE && is_close_queued(node)) {
+        return ERROR_NONE;
+    }
+    auto* overflow = tt::newObject<OverflowEvent>(OverflowEvent { event, nullptr });
+    if (overflow == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    OverflowEvent** link = &node->overflow;
+    while (*link != nullptr) {
+        link = &(*link)->next;
+    }
+    *link = overflow;
+    return ERROR_NONE;
+}
+
+static void push(AppEventSubscription* sub, const AppEvent& event) {
+    const uint8_t tail = (sub->internal.head + sub->internal.count) % APP_EVENT_QUEUE_CAPACITY;
+    sub->internal.queue[tail] = event;
+    sub->internal.count++;
+}
 
 extern "C" {
 
@@ -88,7 +146,7 @@ error_t app_event_unsubscribe(AppEventSubscription* sub) {
     if (node == nullptr) {
         return ERROR_NOT_FOUND;
     }
-    tt::deleteObject(node);
+    delete_node(node);
     task_event_group_release_bit(sub->internal.event_group, sub->bit);
     return ERROR_NONE;
 }
@@ -101,7 +159,7 @@ size_t app_event_remove_all(AppInstanceId app_instance_id) {
         SubscriptionNode* node = *link;
         if (node->app_instance_id == app_instance_id) {
             *link = node->next;
-            tt::deleteObject(node);
+            delete_node(node);
             count++;
         } else {
             link = &node->next;
@@ -118,20 +176,20 @@ error_t app_event_emit(AppInstanceId app_instance_id, const AppEvent* event) {
     error_t result = ERROR_NOT_FOUND;
 
     mutex_lock(&subscriptions_mutex.handle);
-    for (const auto* node = subscriptions; node != nullptr; node = node->next) {
+    for (auto* node = subscriptions; node != nullptr; node = node->next) {
         if (node->app_instance_id != app_instance_id) {
             continue;
         }
         AppEventSubscription* sub = node->subscription;
 
         if (sub->internal.count >= APP_EVENT_QUEUE_CAPACITY) {
-            result = ERROR_RESOURCE;
-            continue;
+            if (add_overflow(node, stamped_event) != ERROR_NONE) {
+                result = ERROR_RESOURCE;
+                continue;
+            }
+        } else {
+            push(sub, stamped_event);
         }
-
-        uint8_t tail = (sub->internal.head + sub->internal.count) % APP_EVENT_QUEUE_CAPACITY;
-        sub->internal.queue[tail] = stamped_event;
-        sub->internal.count++;
         if (result != ERROR_RESOURCE) {
             result = ERROR_NONE;
         }
@@ -149,6 +207,15 @@ static bool try_pop(AppEventSubscription* sub, AppEvent* out_event) {
         *out_event = sub->internal.queue[sub->internal.head];
         sub->internal.head = (sub->internal.head + 1) % APP_EVENT_QUEUE_CAPACITY;
         sub->internal.count--;
+        for (auto* node = subscriptions; node != nullptr; node = node->next) {
+            if (node->subscription == sub && node->overflow != nullptr) {
+                OverflowEvent* overflow = node->overflow;
+                node->overflow = overflow->next;
+                push(sub, overflow->event);
+                tt::deleteObject(overflow);
+                break;
+            }
+        }
     }
     mutex_unlock(&subscriptions_mutex.handle);
     return has_event;

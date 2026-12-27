@@ -681,7 +681,7 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
 
     // Mirrors stop_all_instances_of() in app_install.cpp. Collect under ledger.mutex, stop
     // outside it: app_manager_stop() bound-joins the thread, which itself takes ledger.mutex.
-    const auto stop_all_instances = [manifests] {
+    const auto stop_all_instances = [manifests, app_id]() -> error_t {
         std::vector<uint32_t> instance_ids;
         auto& ledger = app_ledger();
         mutex_lock(&ledger.mutex);
@@ -695,11 +695,18 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
         }
         mutex_unlock(&ledger.mutex);
 
+        error_t result = ERROR_NONE;
         for (uint32_t id : instance_ids) {
-            app_manager_stop(id);
+            if (app_manager_stop(id) != ERROR_NONE) {
+                LOG_E(TAG, "An app of package %s is still running", app_id);
+                result = ERROR_RESOURCE_BUSY;
+            }
         }
+        return result;
     };
-    stop_all_instances();
+    if (stop_all_instances() != ERROR_NONE) {
+        return ERROR_RESOURCE_BUSY;
+    }
 
     // After the apps of the package, which can use its modules. A module that is in use makes the uninstall fail before anything is removed.
     error_t unload_result = app_module_loader_unload_package(app_id);
@@ -708,7 +715,9 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
     }
 
     // An app can be started again while the modules are unloaded
-    stop_all_instances();
+    if (stop_all_instances() != ERROR_NONE) {
+        return ERROR_RESOURCE_BUSY;
+    }
 
     // app_manager_remove() takes ledger.mutex; call outside registry.mutex too, matching
     // the lock order in app_manager_install_path_scan().
