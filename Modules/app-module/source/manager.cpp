@@ -256,6 +256,16 @@ void app_manager_set_package_modules_failed(const char* package_id) {
     notify_package_listeners();
 }
 
+void app_manager_set_package_starts_blocked(const char* package_id, bool blocked) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.packages.find(package_id);
+    if (iterator != ledger.packages.end()) {
+        iterator->second.starts_blocked = blocked;
+    }
+    mutex_unlock(&ledger.mutex);
+}
+
 error_t app_manager_remove_package(const char* package_id) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
@@ -310,23 +320,24 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
 
     auto& ledger = app_ledger();
 
-    // Packages that were installed before an OS update can have become incompatible
+    // Locked until the instance is in the ledger, so app_manager_set_package_starts_blocked() can't miss it
     mutex_lock(&ledger.mutex);
     for (const auto& record : ledger.packages | std::views::values) {
-        if ((!record.runnable || record.modules_failed) && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
+        // Packages that were installed before an OS update can have become incompatible
+        const bool is_unusable = !record.runnable || record.modules_failed;
+        if ((is_unusable || record.starts_blocked) && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
             mutex_unlock(&ledger.mutex);
-            LOG_E(TAG, "%s is not compatible with this device", context->id);
-            return ERROR_NOT_SUPPORTED;
+            LOG_E(TAG, "%s %s", context->id, is_unusable ? "is not compatible with this device" : "is being removed");
+            return is_unusable ? ERROR_NOT_SUPPORTED : ERROR_RESOURCE_BUSY;
         }
     }
-    mutex_unlock(&ledger.mutex);
 
     AppCompletionSignal* completion = app_completion_create();
     if (completion == nullptr) {
+        mutex_unlock(&ledger.mutex);
         return ERROR_OUT_OF_MEMORY;
     }
 
-    mutex_lock(&ledger.mutex);
     AppInstanceId target_id = ledger.next_instance_id++;
     AppInstanceRecord record {
         .id = target_id,
@@ -704,19 +715,15 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
         }
         return result;
     };
-    if (stop_all_instances() != ERROR_NONE) {
-        return ERROR_RESOURCE_BUSY;
+    app_manager_set_package_starts_blocked(app_id, true);
+    error_t result = stop_all_instances();
+    if (result == ERROR_NONE) {
+        // After the apps of the package, which can use its modules. A module that is in use makes the uninstall fail before anything is removed.
+        result = app_module_loader_unload_package(app_id);
     }
-
-    // After the apps of the package, which can use its modules. A module that is in use makes the uninstall fail before anything is removed.
-    error_t unload_result = app_module_loader_unload_package(app_id);
-    if (unload_result != ERROR_NONE) {
-        return unload_result;
-    }
-
-    // An app can be started again while the modules are unloaded
-    if (stop_all_instances() != ERROR_NONE) {
-        return ERROR_RESOURCE_BUSY;
+    if (result != ERROR_NONE) {
+        app_manager_set_package_starts_blocked(app_id, false);
+        return result;
     }
 
     // app_manager_remove() takes ledger.mutex; call outside registry.mutex too, matching

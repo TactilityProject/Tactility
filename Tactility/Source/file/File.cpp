@@ -165,7 +165,7 @@ FileData readBinary(const std::string& filepath, size_t& outSize) {
     return readBinaryInternal(filepath, outSize);
 }
 
-FileData readString(const std::string& filepath) {
+FileData readString(const std::string& filepath, size_t* outSize) {
     size_t size = 0;
     auto data = readBinaryInternal(filepath, size, 1);
     if (data == nullptr) {
@@ -173,6 +173,9 @@ FileData readString(const std::string& filepath) {
     }
 
     data.get()[size] = 0; // Append null terminator
+    if (outSize != nullptr) {
+        *outSize = size;
+    }
     return data;
 }
 

@@ -109,6 +109,8 @@ struct AppPackageRecord {
     bool runnable;
     /** The modules of the package failed to load, so its apps can't start until an update replaces it. */
     bool modules_failed;
+    /** The package is being removed, so its apps can't start. */
+    bool starts_blocked = false;
     // OptExternalAllocator: matches AppLedger::packages, not on the app start/stop hot path.
     std::vector<std::string, tt::OptExternalAllocator<std::string>> app_ids;
 };

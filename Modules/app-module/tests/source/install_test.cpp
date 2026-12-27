@@ -236,6 +236,9 @@ TEST_CASE("a package with an app that doesn't stop isn't updated or uninstalled"
     CHECK(std::filesystem::exists(installed_path + "/old"));
     CHECK_EQ(app_manager_find_manifest("test.platform.app", &manifest), ERROR_NONE);
 
+    // The package still works
+    const AppInstanceId second_id = start_stubborn_app();
+    end_stubborn_app(second_id);
     end_stubborn_app(id);
     CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
     CHECK_FALSE(std::filesystem::exists(installed_path));

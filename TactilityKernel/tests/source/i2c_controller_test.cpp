@@ -11,6 +11,7 @@
 namespace {
 
 std::atomic<uint8_t> reg_value { 0 };
+std::atomic<TickType_t> write_timeout { 0 };
 
 error_t read_register(Device*, uint8_t, uint8_t, uint8_t* data, size_t, TickType_t) {
     *data = reg_value;
@@ -19,8 +20,9 @@ error_t read_register(Device*, uint8_t, uint8_t, uint8_t* data, size_t, TickType
     return ERROR_NONE;
 }
 
-error_t write_register(Device*, uint8_t, uint8_t, const uint8_t* data, uint16_t, TickType_t) {
+error_t write_register(Device*, uint8_t, uint8_t, const uint8_t* data, uint16_t, TickType_t timeout) {
     reg_value = *data;
+    write_timeout = timeout;
     return ERROR_NONE;
 }
 
@@ -79,6 +81,14 @@ TEST_CASE("bit updates of one register from several tasks don't undo each other"
     CHECK_EQ(updaters[0].lost, 0);
     CHECK_EQ(updaters[1].lost, 0);
     CHECK_EQ(reg_value.load(), 0x80);
+    CHECK_EQ(write_timeout.load(), portMAX_DELAY);
+
+    // The read takes a tick of the timeout
+    CHECK_EQ(i2c_controller_register8_set_bits(&device, 0x20, 0, 0x01, 1), ERROR_TIMEOUT);
+    CHECK_EQ(reg_value.load(), 0x80);
+    CHECK_EQ(i2c_controller_register8_set_bits(&device, 0x20, 0, 0x01, 1000), ERROR_NONE);
+    CHECK_EQ(reg_value.load(), 0x81);
+    CHECK_LT(write_timeout.load(), 1000);
 
     CHECK_EQ(device_stop(&device), ERROR_NONE);
     CHECK_EQ(device_remove(&device), ERROR_NONE);

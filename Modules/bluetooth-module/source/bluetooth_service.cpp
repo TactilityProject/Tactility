@@ -74,6 +74,8 @@ struct BluetoothService {
     // Peripherals that the user disconnected. They aren't connected automatically until the user connects them
     // or the radio restarts.
     tt::std::vector<PeerAddress> paused_peers;
+    // Peripherals to connect to when a scan finds them, so they stay in scan_results
+    tt::std::vector<PeerAddress> wanted_peers;
 
     // Only used by the service thread
     bool auto_scan_enabled = false;
@@ -81,7 +83,7 @@ struct BluetoothService {
     TickType_t next_auto_scan_tick = 0;
     // The driver waits for saved peripherals to advertise, which a scan would cancel
     bool connect_any_pending = false;
-    // An auto-connect setting changed, so the peripherals that are waited for change too
+    // The peripherals to wait for changed without an event of the driver
     std::atomic<bool> auto_connect_changed { false };
     TickType_t next_resync_tick = 0;
     // A difference is fixed when the next comparison finds it too, as events that were queued meanwhile can explain it
@@ -105,6 +107,15 @@ static bool addr_equals(const BtAddr a, const BtAddr b) {
 static void copy_name(char* destination, const char* source) {
     strncpy(destination, source, BT_NAME_MAX);
     destination[BT_NAME_MAX] = '\0';
+}
+
+static bool contains_peer(const tt::std::vector<PeerAddress>& peers, const BtAddr addr) {
+    for (const auto& peer : peers) {
+        if (addr_equals(peer.addr, addr)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // region Scan results
@@ -137,9 +148,12 @@ static void cache_peer(BluetoothService* data, const BtPeerRecord& record) {
     if (data->scan_results.size() < MAX_SCAN_RESULTS) {
         data->scan_results.push_back(peer);
     } else {
-        // The nearest ones are the most useful
-        auto& weakest = *std::ranges::min_element(data->scan_results, {}, &BluetoothPeer::rssi);
-        if (peer.rssi > weakest.rssi) {
+        // The nearest ones are the most useful, after the ones to connect to
+        const auto rank = [data](const BluetoothPeer& ranked) {
+            return std::pair(contains_peer(data->wanted_peers, ranked.addr), ranked.rssi);
+        };
+        auto& weakest = *std::ranges::min_element(data->scan_results, {}, rank);
+        if (rank(peer) > rank(weakest)) {
             weakest = peer;
         }
     }
@@ -158,15 +172,6 @@ static void clear_scan_results(BluetoothService* data) {
     mutex_lock(&data->mutex);
     data->scan_results.clear();
     mutex_unlock(&data->mutex);
-}
-
-static bool contains_peer(const tt::std::vector<PeerAddress>& peers, const BtAddr addr) {
-    for (const auto& peer : peers) {
-        if (addr_equals(peer.addr, addr)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 static bool find_scanned_name(BluetoothService* data, const BtAddr addr, char* out_name) {
@@ -269,6 +274,7 @@ static tt::std::vector<PeerAddress> get_unconnected_central_peers(BluetoothServi
     std::erase_if(query.central, [data](const PeerAddress& peer) {
         return contains_peer(data->connected_peers, peer.addr) || contains_peer(data->paused_peers, peer.addr);
     });
+    data->wanted_peers = query.central;
     mutex_unlock(&data->mutex);
     return std::move(query.central);
 }
@@ -443,10 +449,10 @@ static void on_bluetooth_event(BluetoothService* data, const BtEvent& event) {
                 BtRadioState current = BT_RADIO_STATE_OFF;
                 if (bluetooth_get_radio_state(data->device, &current) != ERROR_NONE || current == BT_RADIO_STATE_OFF) {
                     data->managed = false;
+                    resume_all_peers(data);
                 }
                 data->connect_any_pending = false;
                 clear_scan_results(data);
-                resume_all_peers(data);
             }
             break;
 
@@ -1022,6 +1028,10 @@ error_t bluetooth_service_set_radio_enabled(bool enabled) {
         // so the claim can't be cleared by a thread that read the state before it.
         mutex_lock(&service->thread_mutex);
         service->managed = true;
+        BtRadioState state = BT_RADIO_STATE_ON;
+        if (bluetooth_get_radio_state(service->device, &state) == ERROR_NONE && state != BT_RADIO_STATE_ON) {
+            resume_all_peers(service);
+        }
         error = bluetooth_set_radio_enabled(service->device, true);
         mutex_unlock(&service->thread_mutex);
     } else {
@@ -1073,6 +1083,16 @@ error_t bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile) {
     return error;
 }
 
+/** Lets the thread update the peripherals that the driver waits for */
+static void refresh_auto_connect(BluetoothService* data) {
+    data->auto_connect_changed.store(true);
+    mutex_lock(&data->thread_mutex);
+    if (data->thread_active) {
+        task_event_group_signal(&data->event_group, data->stop_bit);
+    }
+    mutex_unlock(&data->thread_mutex);
+}
+
 error_t bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile) {
     if (service == nullptr) {
         return ERROR_INVALID_STATE;
@@ -1084,6 +1104,10 @@ error_t bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile
             // Before the disconnect, as its event connects the saved peripherals again
             pause_peer(service, addr);
             error = bluetooth_host_disconnect(service->device, addr);
+            if (error != ERROR_NONE) {
+                // Without a disconnect event, a wait for saved peripherals would still connect this one
+                refresh_auto_connect(service);
+            }
             break;
         case BT_PROFILE_HID_DEVICE:
             if (Device* hid_device = bluetooth_hid_device_get()) {
@@ -1123,12 +1147,7 @@ void bluetooth_service_set_auto_connect(const BtAddr addr, bool enabled) {
             resume_peer(service, addr);
         }
         // The thread reads the saved devices after the save, which runs on the same task
-        service->auto_connect_changed.store(true);
-        mutex_lock(&service->thread_mutex);
-        if (service->thread_active) {
-            task_event_group_signal(&service->event_group, service->stop_bit);
-        }
-        mutex_unlock(&service->thread_mutex);
+        refresh_auto_connect(service);
     }
 }
 

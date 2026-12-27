@@ -679,6 +679,7 @@ void removeUnusedIcons() {
         return;
     }
     tt::std::vector<tt::std::string> files;
+    file_replace_recover_directory(directory);
     directory_list(directory, &files, [](const DirectoryEntry* entry, void* context) {
         // Other files can be downloads that are still running
         if (!entry->is_directory && std::string_view(entry->name).ends_with(".svg")) {
@@ -705,7 +706,7 @@ void removeUnusedIcons() {
         return;
     }
     for (const auto& file : files) {
-        file_remove((tt::std::string(directory) + "/" + file).c_str());
+        file_replace_remove((tt::std::string(directory) + "/" + file).c_str());
     }
 }
 

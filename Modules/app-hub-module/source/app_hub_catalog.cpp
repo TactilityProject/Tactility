@@ -422,6 +422,10 @@ bool app_hub_catalog_for_each(const char* catalog_path, AppHubCatalogVisitor vis
             break;
         }
     }
+    if (ferror(file) != 0) {
+        LOG_E(TAG, "Failed to read %s", catalog_path);
+        success = false;
+    }
     fclose(file);
     return success;
 }

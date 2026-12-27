@@ -55,6 +55,11 @@ struct LocalState {
     uint16_t listed_count = 0;
     // The descriptor item of the first listed usage
     const uint8_t* first_item = nullptr;
+    // The usage page that applies at first_item
+    uint16_t first_item_page = 0;
+    // The lowest and highest listed usage on the page of the first one
+    uint16_t listed_min = 0;
+    uint16_t listed_max = 0;
     uint32_t usage_min = 0;
     uint32_t usage_max = 0;
     bool has_min = false;
@@ -91,6 +96,24 @@ uint32_t extended_usage(const Parser& parser, uint32_t value, uint8_t size) {
     return size == 4 ? value : HID_USAGE_ID(parser.global.usage_page, value);
 }
 
+void add_listed_usage(Parser& parser, const uint8_t* item, uint32_t usage) {
+    auto& local = parser.local;
+    const auto id = static_cast<uint16_t>(usage);
+    if (local.usage_count < MAX_USAGES) {
+        local.usages[local.usage_count++] = usage;
+    }
+    if (local.listed_count == 0) {
+        local.first_item = item;
+        local.first_item_page = parser.global.usage_page;
+        local.listed_min = id;
+        local.listed_max = id;
+    } else if (id != 0 && (usage >> 16) == (local.usages[0] >> 16)) {
+        local.listed_min = std::min(local.listed_min, id);
+        local.listed_max = std::max(local.listed_max, id);
+    }
+    local.listed_count++;
+}
+
 uint32_t* find_offset(Parser& parser, HidReportType type, uint8_t report_id) {
     for (size_t i = 0; i < parser.offset_count; i++) {
         if (parser.offsets[i].type == type && parser.offsets[i].report_id == report_id) {
@@ -123,6 +146,7 @@ void add_field(HidField* out, size_t max, size_t& count, const HidField& field) 
 uint16_t get_listed_usage(const HidField& field, uint16_t index) {
     // The parser found this number of usages, so the list ends before the descriptor does
     const uint8_t* item = field.usage_items;
+    uint16_t page = field.usage_items_page;
     while (true) {
         const uint8_t prefix = item[0];
         if (prefix == 0xFE) {
@@ -130,11 +154,14 @@ uint16_t get_listed_usage(const HidField& field, uint16_t index) {
             continue;
         }
         const uint8_t size = (prefix & 0x03) == 3 ? 4 : (prefix & 0x03);
-        if (((prefix >> 2) & 0x03) == ITEM_TYPE_LOCAL && (prefix >> 4) == LOCAL_USAGE && index-- == 0) {
-            if (size == 4 && (item[3] | (item[4] << 8)) != field.usage_page) {
-                return 0;
-            }
-            return static_cast<uint16_t>((size > 0 ? item[1] : 0) | (size > 1 ? item[2] << 8 : 0));
+        const uint8_t type = (prefix >> 2) & 0x03;
+        const uint8_t tag = prefix >> 4;
+        const auto value = static_cast<uint16_t>((size > 0 ? item[1] : 0) | (size > 1 ? item[2] << 8 : 0));
+        if (type == ITEM_TYPE_GLOBAL && tag == GLOBAL_USAGE_PAGE) {
+            page = value;
+        } else if (type == ITEM_TYPE_LOCAL && tag == LOCAL_USAGE && index-- == 0) {
+            const uint16_t usage_page = size == 4 ? static_cast<uint16_t>(item[3] | (item[4] << 8)) : page;
+            return usage_page == field.usage_page ? value : 0;
         }
         item += 1 + size;
     }
@@ -207,13 +234,9 @@ void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidFiel
     if (!has_range && local.listed_count > 0) {
         field.usage_items = local.first_item;
         field.usage_item_count = local.listed_count;
-        for (uint16_t i = 0; i < local.listed_count; i++) {
-            const uint16_t usage = get_listed_usage(field, i);
-            if (usage != 0) {
-                field.usage_min = std::min(field.usage_min, usage);
-                field.usage_max = std::max(field.usage_max, usage);
-            }
-        }
+        field.usage_items_page = local.first_item_page;
+        field.usage_min = local.listed_min;
+        field.usage_max = local.listed_max;
     }
     field.bit_offset = static_cast<uint16_t>(start);
     field.count = global.report_count;
@@ -292,9 +315,7 @@ size_t parse(Parser& parser, const uint8_t* descriptor, size_t length, HidField*
             auto& local = parser.local;
             switch (tag) {
                 case LOCAL_USAGE:
-                    if (local.usage_count < MAX_USAGES) local.usages[local.usage_count++] = extended_usage(parser, value, size);
-                    if (local.listed_count == 0) local.first_item = item;
-                    local.listed_count++;
+                    add_listed_usage(parser, item, extended_usage(parser, value, size));
                     break;
                 case LOCAL_USAGE_MIN:
                     local.usage_min = extended_usage(parser, value, size);

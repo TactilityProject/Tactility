@@ -4,6 +4,7 @@
 #include <tactility/device_internal.h>
 #include <tactility/error.h>
 #include <tactility/OwnedMutex.hpp>
+#include <tactility/time.h>
 
 #define I2C_DRIVER_API(driver) ((struct I2cControllerApi*)driver->api)
 
@@ -11,16 +12,23 @@
 // Shared by all controllers.
 static tt::OwnedMutex register_update_mutex;
 
+static TickType_t get_remaining_ticks(TickType_t timeout, TickType_t start_time) {
+    return timeout == portMAX_DELAY ? portMAX_DELAY : get_timeout_remaining_ticks(timeout, start_time);
+}
+
 static error_t update_register8(Device* device, uint8_t address, uint8_t reg, uint8_t bits_to_reset, uint8_t bits_to_set, TickType_t timeout) {
     const DeviceCall call(device);
     if (call.error != ERROR_NONE) return call.error;
     const auto* api = I2C_DRIVER_API(device_get_driver(device));
+    const TickType_t start_time = get_ticks();
     if (!mutex_try_lock(&register_update_mutex.handle, timeout)) return ERROR_TIMEOUT;
     uint8_t data = 0;
-    auto error = api->read_register(device, address, reg, &data, 1, timeout);
+    TickType_t remaining = get_remaining_ticks(timeout, start_time);
+    error_t error = remaining > 0 ? api->read_register(device, address, reg, &data, 1, remaining) : ERROR_TIMEOUT;
     if (error == ERROR_NONE) {
         data = (data & ~bits_to_reset) | bits_to_set;
-        error = api->write_register(device, address, reg, &data, 1, timeout);
+        remaining = get_remaining_ticks(timeout, start_time);
+        error = remaining > 0 ? api->write_register(device, address, reg, &data, 1, remaining) : ERROR_TIMEOUT;
     }
     mutex_unlock(&register_update_mutex.handle);
     return error;

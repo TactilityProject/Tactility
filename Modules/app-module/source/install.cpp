@@ -396,24 +396,22 @@ error_t unregister_locked(const std::string& package_id, std::string& path) {
         return app_manager_install_path_release(package_id.c_str(), path);
     }
 
+    app_manager_set_package_starts_blocked(package_id.c_str(), true);
     // First, because the apps of a package can use its modules
+    error_t result = ERROR_NONE;
     for (const auto& manifest : iterator->second->owned.manifests) {
-        if (stop_all_instances_of(manifest.id) != ERROR_NONE) {
-            return ERROR_RESOURCE_BUSY;
+        result = stop_all_instances_of(manifest.id);
+        if (result != ERROR_NONE) {
+            break;
         }
     }
-
-    // Before the rest, because a module that is in use makes this fail before anything is removed
-    error_t unload_result = app_module_loader_unload_package(package_id);
-    if (unload_result != ERROR_NONE) {
-        return unload_result;
+    if (result == ERROR_NONE) {
+        // Before the rest, because a module that is in use makes this fail before anything is removed
+        result = app_module_loader_unload_package(package_id);
     }
-
-    // An app can be started again while the modules are unloaded
-    for (const auto& manifest : iterator->second->owned.manifests) {
-        if (stop_all_instances_of(manifest.id) != ERROR_NONE) {
-            return ERROR_RESOURCE_BUSY;
-        }
+    if (result != ERROR_NONE) {
+        app_manager_set_package_starts_blocked(package_id.c_str(), false);
+        return result;
     }
 
     for (const auto& manifest : iterator->second->owned.manifests) {
@@ -676,6 +674,9 @@ static error_t install_package(const char* source_path, const char* expected_pac
                     LOG_E(TAG, "Install failed: modules of %s did not load", package.id);
                     std::string failed_path;
                     is_registered = unregister_locked(package.id, failed_path) != ERROR_NONE;
+                    if (is_registered) {
+                        app_manager_set_package_modules_failed(package.id);
+                    }
                 }
             }
         }

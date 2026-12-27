@@ -93,6 +93,9 @@ error_t hostConnect(Device* device, const BtAddr) {
 }
 
 error_t hostDisconnect(Device* device, const BtAddr) {
+    if (!radio.connected) {
+        return ERROR_NOT_FOUND;
+    }
     setConnected(device, false);
     return ERROR_NONE;
 }
@@ -237,6 +240,47 @@ TEST_CASE("a peripheral that the user disconnected isn't connected automatically
         REQUIRE_EQ(bluetooth_service_set_radio_enabled(true), ERROR_NONE);
         CHECK(waitUntil([] { return radio.waiting.load(); }));
     }
+}
+
+TEST_CASE("the driver stops waiting for a peripheral that the user disconnects before it connected") {
+    auto fixture = std::make_unique<Fixture>();
+    REQUIRE_EQ(bluetooth_service_set_radio_enabled(true), ERROR_NONE);
+    CHECK(waitUntil([] { return radio.waiting.load(); }));
+    settle();
+    CHECK_EQ(bluetooth_service_disconnect(PERIPHERAL, BT_PROFILE_CENTRAL), ERROR_NOT_FOUND);
+    CHECK(waitUntil([] { return !radio.waiting; }));
+
+    // An event from before the radio was on doesn't allow the peripheral to connect again
+    BtEvent event {};
+    event.type = BT_EVENT_RADIO_STATE_CHANGED;
+    event.radio_state = BT_RADIO_STATE_OFF;
+    bluetooth_event_emit(&fixture->device, &event);
+    emitEvent(&fixture->device, BT_EVENT_RADIO_STATE_CHANGED);
+    settle();
+    CHECK_FALSE(radio.waiting);
+}
+
+TEST_CASE("a saved peripheral with a weak signal is connected when many others are in range") {
+    auto fixture = std::make_unique<Fixture>();
+    radio.waitResult = ERROR_NOT_SUPPORTED;
+    REQUIRE_EQ(bluetooth_service_set_radio_enabled(true), ERROR_NONE);
+    CHECK(waitUntil([] { return radio.scanCount > 0; }));
+    settle();
+    BtEvent event {};
+    event.type = BT_EVENT_PEER_FOUND;
+    memcpy(event.peer.addr, PERIPHERAL, BT_ADDR_LEN);
+    event.peer.rssi = -90;
+    bluetooth_event_emit(&fixture->device, &event);
+    for (uint8_t i = 0; i < 70; i++) {
+        event = {};
+        event.type = BT_EVENT_PEER_FOUND;
+        event.peer.addr[0] = 100 + i;
+        event.peer.rssi = -50;
+        delay_millis(5);
+        bluetooth_event_emit(&fixture->device, &event);
+    }
+    emitEvent(&fixture->device, BT_EVENT_SCAN_FINISHED);
+    CHECK(waitUntil([] { return radio.connected.load(); }));
 }
 
 TEST_CASE("a peripheral that the driver doesn't wait for yet isn't connected after a scan") {

@@ -239,6 +239,8 @@ struct HidField {
     /** The usage list of an Array item in the report descriptor, or NULL. For hid_field_get_usage(). */
     const uint8_t* usage_items;
     uint16_t usage_item_count;
+    /** The usage page that applies at usage_items */
+    uint16_t usage_items_page;
 };
 
 /**

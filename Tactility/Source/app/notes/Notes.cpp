@@ -131,13 +131,14 @@ const char* openFile(Context* ctx, const ::std::string& path) {
         LOG_E(TAG, "%s is too large", path.c_str());
         return tr("This file is too large to open.");
     }
-    const auto data = file::readString(path);
+    size_t size = 0;
+    const auto data = file::readString(path, &size);
     if (data == nullptr) {
         return tr("The note couldn't be opened.");
     }
     const char* text = reinterpret_cast<const char*>(data.get());
     // The text ends at a zero byte, so saving would lose what follows
-    if (strlen(text) != static_cast<size_t>(info.st_size)) {
+    if (strlen(text) != size) {
         LOG_E(TAG, "%s isn't a text file", path.c_str());
         return tr("This isn't a text file.");
     }

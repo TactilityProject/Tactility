@@ -314,5 +314,7 @@ TEST_CASE("app hub: only the icons of app versions that aren't in the catalog re
     CHECK_EQ(files, tt::std::vector<tt::std::string> { "test.a-1-icon.svg", "test.c-1-icon-mono.svg" });
     remove(CATALOG_PATH.c_str());
     CHECK_FALSE(app_hub_catalog_exclude_icon_files(CATALOG_PATH.c_str(), files));
+    // Reading a directory fails with an I/O error
+    CHECK_FALSE(app_hub_catalog_exclude_icon_files("/tmp", files));
     remove(path.c_str());
 }

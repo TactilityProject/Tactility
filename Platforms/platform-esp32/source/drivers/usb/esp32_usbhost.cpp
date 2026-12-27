@@ -59,6 +59,8 @@ struct UsbHostContext {
     std::atomic<bool> lib_stopping { false };
     // Backend contexts indexed by UsbClass, nullptr when not running
     void* backends[USB_HOST_CLASS_COUNT] = {};
+    // Indexed by UsbClass: the backend failed to stop, so it doesn't work anymore but still holds resources
+    bool backend_stopping[USB_HOST_CLASS_COUNT] = {};
     Esp32UsbHostBus* bus = nullptr;
     // Indexed by UsbClass, for the classes without a backend: their drivers are on the bus
     bool bus_class_enabled[USB_HOST_CLASS_COUNT] = {};
@@ -448,9 +450,11 @@ static error_t stop_backend(UsbHostContext* ctx, UsbClass usb_class) {
     error_t error = get_backend(usb_class)->stop(ctx->backends[usb_class]);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "failed to stop class %d: %s", usb_class, error_to_string(error));
+        ctx->backend_stopping[usb_class] = true;
         return error;
     }
     ctx->backends[usb_class] = nullptr;
+    ctx->backend_stopping[usb_class] = false;
     return ERROR_NONE;
 }
 
@@ -469,7 +473,7 @@ static error_t is_class_enabled(struct Device* device, enum UsbClass usb_class, 
     xSemaphoreTake(get_backends_mutex(), portMAX_DELAY);
     auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(device));
     if (ctx != nullptr) {
-        *enabled = is_bus_class(usb_class) ? ctx->bus_class_enabled[usb_class] : ctx->backends[usb_class] != nullptr;
+        *enabled = is_bus_class(usb_class) ? ctx->bus_class_enabled[usb_class] : ctx->backends[usb_class] != nullptr && !ctx->backend_stopping[usb_class];
     }
     xSemaphoreGive(get_backends_mutex());
     return ctx != nullptr ? ERROR_NONE : ERROR_INVALID_STATE;
@@ -490,9 +494,14 @@ static error_t set_class_enabled(struct Device* device, enum UsbClass usb_class,
     } else if (is_bus_class(usb_class)) {
         ctx->bus_class_enabled[usb_class] = enabled;
         error = esp32_usbhost_bus_set_class_enabled(ctx->bus, usb_class, enabled);
-    } else if (enabled && ctx->backends[usb_class] == nullptr) {
-        error = start_backend(device, ctx, usb_class);
-    } else if (!enabled && ctx->backends[usb_class] != nullptr) {
+    } else if (enabled) {
+        if (ctx->backend_stopping[usb_class]) {
+            error = stop_backend(ctx, usb_class);
+        }
+        if (error == ERROR_NONE && ctx->backends[usb_class] == nullptr) {
+            error = start_backend(device, ctx, usb_class);
+        }
+    } else if (ctx->backends[usb_class] != nullptr) {
         error = stop_backend(ctx, usb_class);
     }
     xSemaphoreGive(get_backends_mutex());

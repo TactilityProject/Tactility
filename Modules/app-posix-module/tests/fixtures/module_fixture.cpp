@@ -5,16 +5,18 @@
 
 // Deliberately not linked against the test binary: this stays undefined until dlopen() resolves it
 // against the loading process, which records the module's lifecycle.
-extern "C" bool module_fixture_event(bool started);
+extern "C" bool module_fixture_event(Module* module, bool started);
 
 namespace {
 
+extern Module module;
+
 error_t start() {
-    return module_fixture_event(true) ? ERROR_NONE : ERROR_RESOURCE;
+    return module_fixture_event(&module, true) ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 error_t stop() {
-    module_fixture_event(false);
+    module_fixture_event(&module, false);
     return ERROR_NONE;
 }
 

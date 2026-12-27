@@ -1059,7 +1059,6 @@ int32_t appMain(int argc, char* argv[]) {
         ctx.isPrivateChannel = ctx.channel != 0 && getChannel(&ctx, &channel) && channel.name[0] != '#';
     }
     ctx.title = argv[2];
-    ctx.backend = getActiveBackend();
 
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
@@ -1075,6 +1074,8 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
     MeshEventSubscription meshEvents {};
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
+    // After subscribing, so an event reports every later change
+    ctx.backend = getActiveBackend();
 
     // The window shows up first, and the history follows
     // Without a window the app has no way to close, so it ends
@@ -1133,8 +1134,13 @@ int32_t appMain(int argc, char* argv[]) {
                 case MESH_EVENT_DELIVERY:
                     onDelivery(&ctx, meshEvent.seq, meshEvent.delivery, meshEvent.retry_attempt, meshEvent.retry_max, meshEvent.repeat_count);
                     break;
-                case MESH_EVENT_STATE:
-                    if (getActiveBackend() != ctx.backend) {
+                case MESH_EVENT_STATE: {
+                    // Empty while mesh is off and the user never selected a network
+                    const auto backend = getActiveBackend();
+                    if (ctx.backend.empty()) {
+                        ctx.backend = backend;
+                    }
+                    if (!backend.empty() && backend != ctx.backend) {
                         LOG_I(TAG, "Closing, as the mesh network changed");
                         shouldClose = true;
                     } else if (beginUpdate(&ctx)) {
@@ -1142,6 +1148,7 @@ int32_t appMain(int argc, char* argv[]) {
                         window_manager_end(ctx.window);
                     }
                     break;
+                }
                 default:
                     break;
             }

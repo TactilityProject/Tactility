@@ -402,7 +402,12 @@ TEST_CASE("A report that is longer than a packet is passed on when all its packe
         0x85, 0x06, 0x95, 0x07, 0x09, 0x01, 0x81, 0x02, 0xC0,
     };
     CaptureDriverGuard capture;
-    UsbDevice usb(CAPTURE_VENDOR_ID, COMPOSITE_KEYBOARD_CONFIGURATION, sizeof(COMPOSITE_KEYBOARD_CONFIGURATION));
+    std::vector<uint8_t> configuration(std::begin(COMPOSITE_KEYBOARD_CONFIGURATION), std::end(COMPOSITE_KEYBOARD_CONFIGURATION));
+    // The report descriptor length of the HID descriptor of interface 1, which precedes the last endpoint
+    uint8_t& descriptor_length = configuration[configuration.size() - 7 - 2];
+    REQUIRE_EQ(descriptor_length, sizeof(MEDIA_REPORT_DESCRIPTOR));
+    descriptor_length = sizeof(descriptor);
+    UsbDevice usb(CAPTURE_VENDOR_ID, configuration.data(), configuration.size());
     usb.setReportDescriptor(0, KEYBOARD_REPORT_DESCRIPTOR, sizeof(KEYBOARD_REPORT_DESCRIPTOR));
     usb.setReportDescriptor(1, descriptor, sizeof(descriptor));
     REQUIRE_EQ(usb.addStart(), ERROR_NONE);

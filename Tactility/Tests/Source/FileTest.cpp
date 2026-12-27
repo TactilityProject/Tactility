@@ -70,7 +70,9 @@ TEST_CASE("readBinary and readString read a file") {
     file.writeData("");
     CHECK(file::readBinary(file.getPath(), size) != nullptr);
     CHECK_EQ(size, 0);
-    const auto text = file::readString(file.getPath());
+    size_t textSize = 0;
+    const auto text = file::readString(file.getPath(), &textSize);
+    CHECK_EQ(textSize, size);
     REQUIRE(text != nullptr);
     CHECK_EQ(text[0], '\0');
 }

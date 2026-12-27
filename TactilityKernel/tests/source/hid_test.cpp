@@ -126,6 +126,23 @@ TEST_CASE("The values of an array field with a usage list select the listed usag
     CHECK_EQ(hid_field_get_usage(&field, 0, 21), 0);
 }
 
+TEST_CASE("Usages of an array field that are listed after a usage page change are on that page") {
+    // Values 1 to 4 select Mute, the X axis of the Generic Desktop page, a long Volume Up and Volume Down
+    const uint8_t descriptor[] = {
+        0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x15, 0x01, 0x25, 0x04, 0x75, 0x08, 0x95, 0x01,
+        0x09, 0xE2, 0x05, 0x01, 0x09, 0x30, 0x0B, 0xE9, 0x00, 0x0C, 0x00, 0x05, 0x0C, 0x09, 0xEA, 0x81, 0x00, 0xC0,
+    };
+    HidField field;
+    REQUIRE_EQ(hid_descriptor_parse(descriptor, sizeof(descriptor), &field, 1), 1);
+    CHECK_EQ(field.usage_page, HID_PAGE_CONSUMER);
+    CHECK_EQ(field.usage_min, 0xE2);
+    CHECK_EQ(field.usage_max, 0xEA);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 1), 0xE2);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 2), 0);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 3), 0xE9);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 4), 0xEA);
+}
+
 TEST_CASE("hid_descriptor_parse returns the full count when the output is too small") {
     HidField fields[1];
     CHECK_EQ(hid_descriptor_parse(MOUSE_CONSUMER_DESCRIPTOR, sizeof(MOUSE_CONSUMER_DESCRIPTOR), fields, 1), 5);
