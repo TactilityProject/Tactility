@@ -6,7 +6,7 @@
 #include <app/private/signal.h>
 #include <app/scheduler.h>
 
-#include <tactility/delay.h>
+#include <tactility/freertos/task.h>
 #include <tactility/time.h>
 
 #include <cerrno>
@@ -63,8 +63,11 @@ bool is_app_ending() {
     if (!app_is_ending()) {
         return false;
     }
-    // Keeps a task that tries again from using all processor time
-    delay_ticks(1);
+    // Keeps a task that tries again from using processor time that others need. It doesn't wait here, because a task that
+    // prints holds the lock of stdout, and would hold it nearly always while the task is about to be deleted.
+    if (uxTaskPriorityGet(nullptr) != tskIDLE_PRIORITY) {
+        vTaskPrioritySet(nullptr, tskIDLE_PRIORITY);
+    }
     errno = EINTR;
     return true;
 }

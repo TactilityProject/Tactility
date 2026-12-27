@@ -13,6 +13,7 @@
 
 #include <service/manager.h>
 
+#include <tactility/concurrent/task_suspend.h>
 #include <tactility/delay.h>
 
 #include <fcntl.h>
@@ -481,8 +482,12 @@ int32_t app_with_stdio_task(int, char*[]) {
     const auto create = [](void* context, void** out_handle) {
         return xTaskCreate(keep_using_stdio, "stdio", 4096, context, 1, reinterpret_cast<TaskHandle_t*>(out_handle)) == pdPASS;
     };
-    const auto end = [](void* handle, bool) {
-        vTaskDelete(static_cast<TaskHandle_t>(handle));
+    const auto end = [](void* handle, bool force) {
+        const auto task = static_cast<TaskHandle_t>(handle);
+        if (!task_suspend_unless_locked(task) && !force) {
+            return false;
+        }
+        vTaskDelete(task);
         return true;
     };
     stdio_task_created = app_resources_register(id, {}, false) == ERROR_NONE
