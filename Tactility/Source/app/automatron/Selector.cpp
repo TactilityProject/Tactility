@@ -19,7 +19,6 @@ namespace tt::app::automatron {
 
 namespace {
 
-constexpr size_t TEXT_BUFFER_SIZE = 128;
 
 class Parser {
     const char* text;
@@ -248,7 +247,7 @@ bool textMatches(const char* text, const Filter& filter) {
 }
 
 bool filterMatches(lv_obj_t* object, const Filter& filter) {
-    char buffer[TEXT_BUFFER_SIZE];
+    std::string buffer;
     bool result = false;
     switch (filter.kind) {
         case FilterKind::Checked:
@@ -270,10 +269,10 @@ bool filterMatches(lv_obj_t* object, const Filter& filter) {
         }
         case FilterKind::TextEquals:
         case FilterKind::TextContains:
-            result = textMatches(treeText(object, buffer, sizeof(buffer)), filter);
+            result = textMatches(treeText(object, buffer), filter);
             break;
         case FilterKind::OwnTextEquals:
-            result = textMatches(treeOwnText(object, buffer, sizeof(buffer)), filter);
+            result = textMatches(treeOwnText(object, buffer), filter);
             break;
     }
     return result != filter.negate;

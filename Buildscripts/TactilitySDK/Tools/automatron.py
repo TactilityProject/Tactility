@@ -6,6 +6,7 @@ import argparse
 import glob
 import os
 import re
+import shlex
 import struct
 import sys
 import time
@@ -110,8 +111,8 @@ def run_command(host, port, command, timeout):
     try:
         connection = shell.open_session(host, port, "shell", command=command)
         try:
-            while code is None:
-                frame_type, payload = connection.read_frame(max(deadline - time.monotonic(), 0.001))
+            while code is None and (remaining := deadline - time.monotonic()) > 0:
+                frame_type, payload = connection.read_frame(remaining)
                 if frame_type == shell.FRAME_DATA:
                     output += payload
                 elif frame_type == shell.FRAME_EXIT and len(payload) == 4:
@@ -144,7 +145,7 @@ def run_test(args, test, directory):
     remote = f"{directory}/{test.remote_name}"
     start = time.monotonic()
     push(args.host, args.port, test.path, remote)
-    code, output = run_command(args.host, args.port, f"automatron run '{remote}'", args.timeout)
+    code, output = run_command(args.host, args.port, f"automatron run {shlex.quote(remote)}", args.timeout)
     test.seconds = time.monotonic() - start
     if code == SHELL_NOT_FOUND:
         shell.fail("the firmware of the device has no automatron command")

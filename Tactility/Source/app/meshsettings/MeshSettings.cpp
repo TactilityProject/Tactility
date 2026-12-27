@@ -562,7 +562,8 @@ void applySharedRadioSetting(RadioSetting kind, int32_t value) {
 }
 
 void onAdvancedWarningResult(Context* ctx, int32_t result) {
-    ctx->showAdvanced = result == 0;
+    // The switch can be turned off before the warning covers it
+    ctx->showAdvanced = result == 0 && ctx->advancedRequest;
 }
 
 void onFrequencyDialogResult(Context* ctx) {

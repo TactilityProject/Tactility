@@ -8,7 +8,6 @@
 #include <Tactility/app/automatron/Actions.h>
 #include <Tactility/app/automatron/Escape.h>
 
-#include <tactility/delay.h>
 #include <tactility/drivers/keyboard.h>
 #include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
@@ -55,6 +54,9 @@ class Tokenizer {
         token.raw += text[position++];
         while (text[position] != '\0' && text[position] != '"') {
             if (text[position] == '\\' && text[position + 1] != '\0') {
+                if (text[position + 1] == '\n') {
+                    line++;
+                }
                 const size_t end = appendEscape(text, position, token.value);
                 token.raw.append(text + position, end - position);
                 position = end;
@@ -388,8 +390,7 @@ class Interpreter {
             if (count != 2 || !number(tokens[1], a) || a < 0) {
                 return usage("sleep <ms>");
             }
-            delay_millis(static_cast<uint32_t>(a));
-            return ERROR_NONE;
+            return sessionDelay(session, static_cast<uint32_t>(a));
         }
         if (strcmp(command, "click") == 0) {
             return count == 2 ? actionClick(session, tokens[1].raw.c_str()) : usage("click <selector>");
@@ -449,7 +450,10 @@ public:
         Tokens tokens;
         while (tokenizer.next(tokens, line)) {
             session->lastError[0] = '\0';
-            const error_t error = execute(tokens);
+            error_t error = sessionCheckStopped(session);
+            if (error == ERROR_NONE) {
+                error = execute(tokens);
+            }
             if (error != ERROR_NONE) {
                 printf("ERROR %s:%u: %s\n", source, static_cast<unsigned>(line), session->lastError[0] != '\0' ? session->lastError : error_to_string(error));
                 return error;

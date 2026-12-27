@@ -200,6 +200,10 @@ int runFiles(const StringList& files, bool closeApps) {
     unsigned filesFailed = 0;
     unsigned filesError = 0;
     for (const auto& file : files) {
+        if (sessionIsStopped()) {
+            total.error = true;
+            break;
+        }
         printf("RUN %s\n", file.c_str());
         std::string script;
         Result result;
@@ -271,6 +275,7 @@ int main(int argc, char* argv[]) {
         printf("error: can't create the input devices: %s\n", error_to_string(error));
         return EXIT_ERROR;
     }
+    sessionHandleSignals();
     int result;
     if (dumpTree) {
         result = exitCode(dump(dumpSelector));

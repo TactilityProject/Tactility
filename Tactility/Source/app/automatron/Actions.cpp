@@ -12,6 +12,7 @@
 #include <app/manager.h>
 #include <tactility/std/vector.hpp>
 #include <app/scheduler.h>
+#include <app/signal.h>
 #include <app/start.h>
 
 #include <lvgl.h>
@@ -25,6 +26,8 @@
 #include <tactility/time.h>
 
 #include <algorithm>
+#include <atomic>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -33,12 +36,22 @@ namespace tt::app::automatron {
 
 namespace {
 
-constexpr auto LVGL_LOCK_TIMEOUT = static_cast<uint32_t>(portMAX_DELAY);
+/** How long a wait for the lock of LVGL takes to notice that the app was asked to end */
+constexpr TickType_t LVGL_LOCK_INTERVAL = pdMS_TO_TICKS(100);
 constexpr uint32_t POLL_INTERVAL_MS = 50;
 constexpr uint32_t CLICK_HOLD_MS = 100;
 constexpr uint32_t LONG_PRESS_HOLD_MS = 1000;
 constexpr uint32_t AFTER_RELEASE_MS = 100;
 constexpr uint32_t SWIPE_STEP_MS = 20;
+
+constexpr uint32_t STOP_CHECK_INTERVAL_MS = 100;
+
+/** The last instance that was asked to end */
+::std::atomic<AppInstanceId> stoppedInstance { 0 };
+
+void onSignal(int) {
+    stoppedInstance = app_scheduler_current_app_id();
+}
 
 bool parseSelector(Session* session, const char* text, Selector& selector) {
     char error[96];
@@ -54,11 +67,13 @@ bool parseSelector(Session* session, const char* text, Selector& selector) {
  * The timeout counts from start. LVGL isn't locked when this fails.
  */
 error_t lockUi(Session* session, size_t start, uint32_t timeout) {
-    while (!lvgl_try_lock(LVGL_LOCK_TIMEOUT)) {
+    while (!lvgl_try_lock(LVGL_LOCK_INTERVAL)) {
         if (get_millis() - start >= timeout) {
-            return sessionFail(session, ERROR_INVALID_STATE, "the UI isn't running");
+            return sessionFail(session, ERROR_INVALID_STATE, "the UI isn't running or is busy");
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
     return ERROR_NONE;
 }
@@ -88,7 +103,9 @@ error_t waitPresent(Session* session, const char* text, const Selector& selector
         if (get_millis() - start >= session->timeoutMs) {
             return sessionFail(session, ERROR_NOT_FOUND, "nothing matches '%s'", text);
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
 }
 
@@ -151,34 +168,36 @@ error_t ensureInput(Session* session, bool touch) {
 }
 
 // LVGL rotates the points of touch devices with the display, so they are reported for the unrotated display
-void touchSet(Input* input, bool pressed, int32_t x, int32_t y) {
-    lv_display_rotation_t rotation = LV_DISPLAY_ROTATION_0;
-    int32_t right = 0;
-    int32_t bottom = 0;
-    if (lvgl_try_lock(LVGL_LOCK_TIMEOUT)) {
-        rotation = lv_display_get_rotation(nullptr);
-        right = lv_display_get_horizontal_resolution(nullptr) - 1;
-        bottom = lv_display_get_vertical_resolution(nullptr) - 1;
-        lvgl_unlock();
+error_t touchSet(Session* session, bool pressed, int32_t x, int32_t y) {
+    if (const error_t uiError = lockUi(session, get_millis(), session->timeoutMs); uiError != ERROR_NONE) {
+        return uiError;
     }
+    const lv_display_rotation_t rotation = lv_display_get_rotation(nullptr);
+    const int32_t right = lv_display_get_horizontal_resolution(nullptr) - 1;
+    const int32_t bottom = lv_display_get_vertical_resolution(nullptr) - 1;
+    lvgl_unlock();
+    Input* input = session->input;
     switch (rotation) {
         case LV_DISPLAY_ROTATION_90: inputTouchSet(input, pressed, y, right - x); break;
         case LV_DISPLAY_ROTATION_180: inputTouchSet(input, pressed, right - x, bottom - y); break;
         case LV_DISPLAY_ROTATION_270: inputTouchSet(input, pressed, bottom - y, x); break;
         default: inputTouchSet(input, pressed, x, y); break;
     }
+    return ERROR_NONE;
 }
 
 error_t press(Session* session, int32_t x, int32_t y, uint32_t holdMs) {
-    const error_t error = ensureInput(session, true);
-    if (error != ERROR_NONE) {
-        return error;
+    error_t error = ensureInput(session, true);
+    if (error == ERROR_NONE) {
+        error = touchSet(session, true, x, y);
     }
-    touchSet(session->input, true, x, y);
-    delay_millis(holdMs);
-    touchSet(session->input, false, x, y);
-    delay_millis(AFTER_RELEASE_MS);
-    return ERROR_NONE;
+    if (error == ERROR_NONE) {
+        error = sessionDelay(session, holdMs);
+    }
+    if (error == ERROR_NONE) {
+        error = touchSet(session, false, x, y);
+    }
+    return error != ERROR_NONE ? error : sessionDelay(session, AFTER_RELEASE_MS);
 }
 
 error_t queueKey(Session* session, uint32_t codepoint) {
@@ -189,7 +208,10 @@ error_t queueKey(Session* session, uint32_t codepoint) {
                 inputKeysClear(inputKeyboard());
                 return sessionFail(session, ERROR_TIMEOUT, "keys are not read");
             }
-            delay_millis(POLL_INTERVAL_MS);
+            if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+                inputKeysClear(inputKeyboard());
+                return stopError;
+            }
         }
     }
     return ERROR_NONE;
@@ -202,10 +224,12 @@ error_t waitKeysRead(Session* session) {
             inputKeysClear(inputKeyboard());
             return sessionFail(session, ERROR_TIMEOUT, "keys are not read");
         }
-        delay_millis(POLL_INTERVAL_MS / 2);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS / 2); stopError != ERROR_NONE) {
+            inputKeysClear(inputKeyboard());
+            return stopError;
+        }
     }
-    delay_millis(AFTER_RELEASE_MS);
-    return ERROR_NONE;
+    return sessionDelay(session, AFTER_RELEASE_MS);
 }
 
 /** Decodes one UTF-8 character. @return the codepoint, or 0 at the end */
@@ -246,6 +270,35 @@ error_t sessionFail(Session* session, error_t error, const char* format, ...) {
     vsnprintf(session->lastError, sizeof(session->lastError), format, arguments);
     va_end(arguments);
     return error;
+}
+
+void sessionHandleSignals() {
+    for (int sig : { SIGINT, SIGTERM, SIGHUP }) {
+        signal(sig, onSignal);
+    }
+}
+
+bool sessionIsStopped() {
+    app_signal_deliver_pending();
+    return stoppedInstance == app_scheduler_current_app_id();
+}
+
+error_t sessionCheckStopped(Session* session) {
+    return sessionIsStopped() ? sessionFail(session, ERROR_CANCELLED, "stopped") : ERROR_NONE;
+}
+
+error_t sessionDelay(Session* session, uint32_t milliseconds) {
+    const size_t start = get_millis();
+    while (true) {
+        if (const error_t error = sessionCheckStopped(session); error != ERROR_NONE) {
+            return error;
+        }
+        const size_t elapsed = get_millis() - start;
+        if (elapsed >= milliseconds) {
+            return ERROR_NONE;
+        }
+        delay_millis(static_cast<uint32_t>(::std::min<size_t>(milliseconds - elapsed, STOP_CHECK_INTERVAL_MS)));
+    }
 }
 
 error_t actionAppStart(Session* session, const char* appId, int argc, const char* const argv[]) {
@@ -334,7 +387,9 @@ error_t actionWaitApp(Session* session, const char* appId, uint32_t timeoutMs) {
         if (get_millis() - start >= timeout) {
             return sessionFail(session, ERROR_TIMEOUT, "app '%s' is not shown after %u ms", appId, static_cast<unsigned>(timeout));
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
     return ERROR_NONE;
 }
@@ -352,7 +407,9 @@ error_t actionWaitAppRunning(Session* session, const char* appId, bool running, 
             return sessionFail(session, ERROR_TIMEOUT, "app '%s' is %s after %u ms", appId, running ? "not running" : "still running",
                 static_cast<unsigned>(timeout));
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
     return ERROR_NONE;
 }
@@ -387,7 +444,9 @@ error_t actionCloseApps(Session* session) {
             return sessionFail(session, ERROR_TIMEOUT, "app '%s' didn't stop after %u ms", remaining->id,
                 static_cast<unsigned>(session->timeoutMs));
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
 }
 
@@ -417,14 +476,14 @@ error_t actionFindText(Session* session, const char* selectorText, const char* e
         return ERROR_INVALID_ARGUMENT;
     }
     ObjectList matches;
-    char buffer[sizeof(outInfo->text)];
+    std::string buffer;
     if (const error_t uiError = lockUi(session, get_millis(), session->timeoutMs); uiError != ERROR_NONE) {
         return uiError;
     }
     selectorMatch(selector, matches);
     if (!matches.empty()) {
         treeFillInfo(matches[0], outInfo);
-        const char* text = treeText(matches[0], buffer, sizeof(buffer));
+        const char* text = treeText(matches[0], buffer);
         *outEqual = strcmp(text != nullptr ? text : "", expected) == 0;
     }
     lvgl_unlock();
@@ -460,7 +519,9 @@ error_t actionWaitFor(Session* session, const char* selectorText, bool present, 
         if (get_millis() - start >= timeout) {
             return sessionFail(session, ERROR_TIMEOUT, "'%s' is %s after %u ms", selectorText, present ? "not shown" : "still shown", static_cast<unsigned>(timeout));
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
 }
 
@@ -491,7 +552,9 @@ error_t actionWaitSettled(Session* session, uint32_t quietMs, uint32_t timeoutMs
         if (now - start >= timeout) {
             return sessionFail(session, ERROR_TIMEOUT, "the UI didn't settle within %u ms", static_cast<unsigned>(timeout));
         }
-        delay_millis(POLL_INTERVAL_MS);
+        if (const error_t stopError = sessionDelay(session, POLL_INTERVAL_MS); stopError != ERROR_NONE) {
+            return stopError;
+        }
     }
 }
 
@@ -514,7 +577,7 @@ error_t actionTap(Session* session, int32_t x, int32_t y) {
 }
 
 error_t actionSwipe(Session* session, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t durationMs) {
-    const error_t error = ensureInput(session, true);
+    error_t error = ensureInput(session, true);
     if (error != ERROR_NONE) {
         return error;
     }
@@ -522,12 +585,16 @@ error_t actionSwipe(Session* session, int32_t x1, int32_t y1, int32_t x2, int32_
     for (uint32_t step = 0; step <= steps; step++) {
         const int32_t x = x1 + (x2 - x1) * static_cast<int32_t>(step) / static_cast<int32_t>(steps);
         const int32_t y = y1 + (y2 - y1) * static_cast<int32_t>(step) / static_cast<int32_t>(steps);
-        touchSet(session->input, true, x, y);
-        delay_millis(SWIPE_STEP_MS);
+        error = touchSet(session, true, x, y);
+        if (error == ERROR_NONE) {
+            error = sessionDelay(session, SWIPE_STEP_MS);
+        }
+        if (error != ERROR_NONE) {
+            return error;
+        }
     }
-    touchSet(session->input, false, x2, y2);
-    delay_millis(AFTER_RELEASE_MS);
-    return ERROR_NONE;
+    error = touchSet(session, false, x2, y2);
+    return error != ERROR_NONE ? error : sessionDelay(session, AFTER_RELEASE_MS);
 }
 
 error_t actionTypeText(Session* session, const char* text) {

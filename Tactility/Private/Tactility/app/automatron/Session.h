@@ -33,6 +33,18 @@ struct Session {
 /** Stores the reason of a failure in the session and returns @a error */
 error_t sessionFail(Session* session, error_t error, const char* format, ...) __attribute__((format(printf, 3, 4)));
 
+/** Lets the script stop instead of the app when it is asked to end, so the session is cleaned up */
+void sessionHandleSignals();
+
+/** @return true when the app was asked to end */
+bool sessionIsStopped();
+
+/** @return ERROR_CANCELLED when the app was asked to end */
+error_t sessionCheckStopped(Session* session);
+
+/** Waits for @a milliseconds. @return ERROR_CANCELLED when the app was asked to end, which also stops the wait */
+error_t sessionDelay(Session* session, uint32_t milliseconds);
+
 inline uint32_t sessionTimeout(const Session* session, uint32_t timeoutMs) {
     return timeoutMs != 0 ? timeoutMs : session->timeoutMs;
 }

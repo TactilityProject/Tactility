@@ -6,6 +6,7 @@
 #include <app/private/signal.h>
 #include <app/scheduler.h>
 
+#include <tactility/delay.h>
 #include <tactility/freertos/task.h>
 #include <tactility/time.h>
 
@@ -67,6 +68,10 @@ bool is_app_ending() {
     // prints holds the lock of stdout, and would hold it nearly always while the task is about to be deleted.
     if (uxTaskPriorityGet(nullptr) != tskIDLE_PRIORITY) {
         vTaskPrioritySet(nullptr, tskIDLE_PRIORITY);
+        // A task that holds a mutex keeps the priority of a task that waits for it
+        if (uxTaskPriorityGet(nullptr) != tskIDLE_PRIORITY) {
+            delay_ticks(1);
+        }
     }
     errno = EINTR;
     return true;

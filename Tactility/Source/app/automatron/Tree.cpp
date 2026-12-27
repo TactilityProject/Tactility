@@ -14,7 +14,6 @@ namespace tt::app::automatron {
 
 namespace {
 
-constexpr size_t TEXT_BUFFER_SIZE = 128;
 
 const char* stripPrefix(const char* name) {
     if (name == nullptr) {
@@ -81,7 +80,7 @@ bool treeIsType(const lv_obj_t* object, const char* type) {
     return false;
 }
 
-const char* treeOwnText(lv_obj_t* object, char* buffer, size_t bufferSize) {
+const char* treeOwnText(lv_obj_t* object, std::string& buffer) {
     if (treeIsType(object, "label")) {
         return lv_label_get_text(object);
     }
@@ -92,14 +91,15 @@ const char* treeOwnText(lv_obj_t* object, char* buffer, size_t bufferSize) {
         return lv_checkbox_get_text(object);
     }
     if (treeIsType(object, "dropdown")) {
-        lv_dropdown_get_selected_str(object, buffer, static_cast<uint32_t>(bufferSize));
-        return buffer;
+        buffer.resize(strlen(lv_dropdown_get_options(object)) + 1);
+        lv_dropdown_get_selected_str(object, buffer.data(), static_cast<uint32_t>(buffer.size()));
+        return buffer.c_str();
     }
     return nullptr;
 }
 
-const char* treeText(lv_obj_t* object, char* buffer, size_t bufferSize) {
-    const char* text = treeOwnText(object, buffer, bufferSize);
+const char* treeText(lv_obj_t* object, std::string& buffer) {
+    const char* text = treeOwnText(object, buffer);
     if (text != nullptr || !lv_obj_is_clickable(object)) {
         return text;
     }
@@ -108,7 +108,7 @@ const char* treeText(lv_obj_t* object, char* buffer, size_t bufferSize) {
     const uint32_t count = lv_obj_get_child_count(object);
     for (uint32_t i = 0; i < count; i++) {
         lv_obj_t* child = lv_obj_get_child(object, static_cast<int32_t>(i));
-        text = treeOwnText(child, buffer, bufferSize);
+        text = treeOwnText(child, buffer);
         if (text == nullptr || text[0] == '\0') {
             continue;
         }
@@ -148,8 +148,8 @@ bool treeVisibleArea(lv_obj_t* object, lv_area_t* outArea) {
 void treeFillInfo(lv_obj_t* object, ObjectInfo* info) {
     *info = {};
     snprintf(info->type, sizeof(info->type), "%s", treeTypeName(object));
-    char buffer[TEXT_BUFFER_SIZE];
-    const char* text = treeText(object, buffer, sizeof(buffer));
+    std::string buffer;
+    const char* text = treeText(object, buffer);
     snprintf(info->text, sizeof(info->text), "%s", text != nullptr ? text : "");
     lv_area_t area;
     lv_obj_get_coords(object, &area);
@@ -168,7 +168,7 @@ uint32_t treeSignature() {
     ObjectList roots;
     treeGetRoots(roots);
     uint32_t hash = 2166136261u;
-    char buffer[TEXT_BUFFER_SIZE];
+    std::string buffer;
     for (lv_obj_t* root : roots) {
         treeWalk(root, [&](lv_obj_t* object) {
             lv_area_t area;
@@ -179,8 +179,11 @@ uint32_t treeSignature() {
             const lv_state_t state = lv_obj_get_state(object);
             hash = hashBytes(hash, &objectClass, sizeof(objectClass));
             hash = hashBytes(hash, &area, sizeof(area));
+            // The visible area stays the same when an object scrolls that is larger than its parent
+            lv_obj_get_coords(object, &area);
+            hash = hashBytes(hash, &area, sizeof(area));
             hash = hashBytes(hash, &state, sizeof(state));
-            const char* text = treeOwnText(object, buffer, sizeof(buffer));
+            const char* text = treeOwnText(object, buffer);
             if (text != nullptr) {
                 hash = hashBytes(hash, text, strlen(text));
             }

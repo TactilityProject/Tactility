@@ -3,6 +3,7 @@
 
 #include <lvgl.h>
 
+#include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
 #include <cstdint>
@@ -38,11 +39,11 @@ const char* treeTypeName(const lv_obj_t* object);
 /** @return true when the class of @a object or one of its base classes has @a type as name (without "lv_") */
 bool treeIsType(const lv_obj_t* object, const char* type);
 
-/** Own text of labels, textareas, checkboxes and dropdowns. @return nullptr for other objects */
-const char* treeOwnText(lv_obj_t* object, char* buffer, size_t bufferSize);
+/** Own text of labels, textareas, checkboxes and dropdowns. The text can be in @a buffer. @return nullptr for other objects */
+const char* treeOwnText(lv_obj_t* object, std::string& buffer);
 
 /** Own text, or the text of the first direct child with text for a clickable object. @return nullptr when it has none */
-const char* treeText(lv_obj_t* object, char* buffer, size_t bufferSize);
+const char* treeText(lv_obj_t* object, std::string& buffer);
 
 /** The part of @a object that is shown: clipped by its ancestors and the display. @return false when nothing is shown */
 bool treeVisibleArea(lv_obj_t* object, lv_area_t* outArea);
