@@ -3,7 +3,7 @@
 #include <Tactility/service/Service.h>
 #include <Tactility/service/autorotate/OrientationMath.h>
 #include <Tactility/settings/DisplaySettings.h>
-#include <Tactility/Timer.h>
+#include <Tactility/WorkerTimer.h>
 
 #include <atomic>
 #include <memory>
@@ -11,7 +11,7 @@
 namespace tt::service::autorotate {
 
 class AutoRotateService final : public Service {
-    std::unique_ptr<Timer> timer;
+    std::unique_ptr<WorkerTimer> timer;
     OrientationMath orientationMath;
     settings::display::DisplaySettings cachedDisplaySettings;
     std::atomic<bool> settingsReloadRequested{false};

@@ -848,7 +848,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(timer_is_running),
     DEFINE_MODULE_SYMBOL(timer_get_expiry_time),
     DEFINE_MODULE_SYMBOL(timer_set_pending_callback),
-    DEFINE_MODULE_SYMBOL(timer_set_callback_priority),
     // error
     DEFINE_MODULE_SYMBOL(error_to_string),
     // check

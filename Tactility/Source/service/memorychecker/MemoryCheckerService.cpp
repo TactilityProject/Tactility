@@ -57,7 +57,6 @@ bool MemoryCheckerService::onStart(ServiceContext& service) {
     statusbarIconId = lvgl_statusbar_icon_add(LVGL_ICON_STATUSBAR_MEMORY, false);
     lvgl_statusbar_icon_set_visibility(statusbarIconId, false);
 
-    timer.setCallbackPriority(Thread::Priority::Lower);
     timer.start();
 
     return true;

@@ -1,7 +1,7 @@
 #include <lvgl/widgets/statusbar.h>
 
 #include <Tactility/Mutex.h>
-#include <Tactility/Timer.h>
+#include <Tactility/WorkerTimer.h>
 #include <Tactility/service/ServiceContext.h>
 #include <Tactility/service/ServicePaths.h>
 #include <Tactility/service/ServiceRegistration.h>
@@ -150,7 +150,7 @@ static const char* getPowerStatusIcon() {
 class StatusbarService final : public Service {
 
     Mutex mutex;
-    std::unique_ptr<Timer> updateTimer;
+    std::unique_ptr<WorkerTimer> updateTimer;
     int8_t gps_icon_id;
     const char* gps_last_icon = nullptr;
     bool notification_last_state = false;
@@ -449,11 +449,9 @@ public:
         // LVGL only counts as running after its start callback returned, which is what starts this service
         service->updateIcons();
 
-        updateTimer = std::make_unique<Timer>(Timer::Type::Periodic, pdMS_TO_TICKS(1000), [service] {
+        updateTimer = std::make_unique<WorkerTimer>(pdMS_TO_TICKS(1000), [service] {
             service->update();
         });
-
-        updateTimer->setCallbackPriority(Thread::Priority::Lower);
 
         // We want to try and scan more often in case of startup or scan lock failure
         updateTimer->start();

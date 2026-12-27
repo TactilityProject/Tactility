@@ -235,18 +235,6 @@ public:
             return xTimerPendFunctionCall(newCallback, callbackContext, callbackArg, timeout) == pdPASS;
         }
     }
-
-    /** Set callback priority
-     * @param[in] priority The priority
-     */
-    void setCallbackPriority(Thread::Priority priority) const {
-        assert(xPortInIsrContext() == pdFALSE);
-
-        TaskHandle_t task_handle = xTimerGetTimerDaemonTaskHandle();
-        assert(task_handle); // Don't call this method before timer task start
-
-        vTaskPrioritySet(task_handle, static_cast<UBaseType_t>(priority));
-    }
 };
 
 } // namespace
