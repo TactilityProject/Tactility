@@ -8,6 +8,7 @@
 
 #include <tactility/filesystem/fs.h>
 #include <tactility/freertos/freertos.h>
+#include <tactility/memory.h>
 #include <tactility/paths.h>
 
 #include <lvgl/lvgl.h>
@@ -39,6 +40,28 @@ bool getDefaultPath(char* out_path, size_t out_size) {
     return written > 0 && static_cast<size_t>(written) < out_size;
 }
 
+/**
+ * Draws the screen into memory that isn't managed by LVGL, so it stays valid without the LVGL lock.
+ * Requires the LVGL lock.
+ * @return the memory of the image, or null when it fails. Release it with memory_free().
+ */
+void* takeSnapshot(lv_draw_buf_t* snapshot) {
+    auto* screen = lv_screen_active();
+    lv_obj_update_layout(screen);
+    const uint32_t width = lv_obj_get_width(screen);
+    const uint32_t height = lv_obj_get_height(screen);
+    const uint32_t size = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB888) * height;
+    const MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = LV_DRAW_BUF_ALIGN };
+    void* data = memory_alloc_with_policy(size, &policy);
+    if (data != nullptr &&
+        (lv_draw_buf_init(snapshot, width, height, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO, data, size) != LV_RESULT_OK ||
+         lv_snapshot_take_to_draw_buf(screen, LV_COLOR_FORMAT_RGB888, snapshot) != LV_RESULT_OK)) {
+        memory_free(data);
+        data = nullptr;
+    }
+    return data;
+}
+
 int32_t main(int argc, char* argv[]) {
     if (argc > 2 || (argc == 2 && argv[1][0] != '/')) {
         printf("usage: screenshot [absolute path of the .png file]\n");
@@ -57,10 +80,18 @@ int32_t main(int argc, char* argv[]) {
         printf("screenshot: the display is busy\n");
         return 1;
     }
+    lv_draw_buf_t snapshot {};
+    void* data = takeSnapshot(&snapshot);
+    lvgl_unlock();
+    if (data == nullptr) {
+        printf("screenshot: failed to draw the screen\n");
+        return 1;
+    }
+
     // lv_screenshot writes through lv_fs, which requires the drive prefix
     const std::string lvgl_path = std::string(lvgl::PATH_PREFIX) + path;
-    const bool success = lv_screenshot_create(lv_screen_active(), LV_100ASK_SCREENSHOT_SV_PNG, lvgl_path.c_str());
-    lvgl_unlock();
+    const bool success = lv_screenshot_save(&snapshot, LV_100ASK_SCREENSHOT_SV_PNG, lvgl_path.c_str());
+    memory_free(data);
 
     if (!success) {
         printf("screenshot: failed to save %s\n", path);

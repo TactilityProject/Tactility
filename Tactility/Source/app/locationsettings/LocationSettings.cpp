@@ -69,6 +69,14 @@ struct Subscriber {
     bool operator==(const Subscriber&) const = default;
 };
 
+/** The persisted configurations of GPS devices. The index is the one of gps_settings_for_each_configuration(). */
+struct GpsConfigurationEntry {
+    ::std::string uartName;
+    size_t index;
+
+    bool operator==(const GpsConfigurationEntry&) const = default;
+};
+
 /** A GPS device that is backed by a persisted configuration */
 struct GpsConfigurationRow {
     ::std::string deviceName;
@@ -94,6 +102,8 @@ struct Context {
     lv_obj_t* statusLabel = nullptr;
     lv_obj_t* gpsDeviceList = nullptr;
     std::vector<GpsConfigurationRow> gpsConfigurationRows;
+    // Only used by the app's task
+    ::std::vector<GpsConfigurationEntry> gpsConfigurations;
     lv_obj_t* subscribersSection = nullptr;
     lv_obj_t* subscribersList = nullptr;
     // Filled by the app's task. The list shows shownSubscribers.
@@ -213,29 +223,38 @@ void onDeleteGpsPressed(lv_event_t* event) {
 }
 
 /**
+ * Reads the persisted configurations, which is a file operation.
+ * @return true when they changed
+ */
+bool readGpsConfigurations(Context* ctx) {
+    ::std::vector<GpsConfigurationEntry> configurations;
+    gps_settings_for_each_configuration(&configurations, [](const GpsConfiguration* configuration, size_t index, void* context) {
+        static_cast<::std::vector<GpsConfigurationEntry>*>(context)->push_back({ .uartName = configuration->uart_name, .index = index });
+    });
+    if (configurations == ctx->gpsConfigurations) {
+        return false;
+    }
+    ctx->gpsConfigurations = ::std::move(configurations);
+    return true;
+}
+
+/**
  * Finds the persisted configuration of a device by the name of its UART.
  * The index identifies the entry for gps_settings_remove_configuration_at(), even when entries are identical.
  */
-bool findConfigurationIndex(Device* device, size_t& outIndex) {
+bool findConfigurationIndex(const Context* ctx, Device* device, size_t& outIndex) {
     auto* parent = device_get_parent(device);
     if (parent == nullptr) {
         return false;
     }
 
-    struct FindContext {
-        const char* uartName;
-        size_t* outIndex;
-        bool found;
-    } findContext = { parent->name, &outIndex, false };
-
-    gps_settings_for_each_configuration(&findContext, [](const GpsConfiguration* configuration, size_t index, void* untypedContext) {
-        auto* context = static_cast<FindContext*>(untypedContext);
-        if (!context->found && strcmp(configuration->uart_name, context->uartName) == 0) {
-            *context->outIndex = index;
-            context->found = true;
+    for (const auto& configuration : ctx->gpsConfigurations) {
+        if (configuration.uartName == parent->name) {
+            outIndex = configuration.index;
+            return true;
         }
-    });
-    return findContext.found;
+    }
+    return false;
 }
 
 /** @return the bus name and speed, e.g. "ttyACM0 9600 bps" */
@@ -274,7 +293,7 @@ void createGpsDeviceRow(Context* ctx, Device* device) {
 
     // Devicetree devices have no persisted configuration and can't be deleted
     size_t configurationIndex;
-    if ((device->flags & DEVICE_FLAG_DYNAMIC) && findConfigurationIndex(device, configurationIndex)) {
+    if ((device->flags & DEVICE_FLAG_DYNAMIC) && findConfigurationIndex(ctx, device, configurationIndex)) {
         auto* deleteButton = lv_button_create(row);
         lv_obj_set_user_data(deleteButton, reinterpret_cast<void*>(ctx->gpsConfigurationRows.size()));
         lv_obj_add_event_cb(deleteButton, onDeleteGpsPressed, LV_EVENT_SHORT_CLICKED, ctx);
@@ -442,6 +461,9 @@ int32_t appMain(int argc, char* argv[]) {
     check(location_subscribe_with_precision(&ctx.locationEvents, &eventGroup, "Location settings", LOCATION_PRECISION_APPROXIMATE) == ERROR_NONE);
 
     readSubscribers(&ctx);
+    if (ctx.showGpsDevices) {
+        readGpsConfigurations(&ctx);
+    }
     WindowId window = 0;
     // Without a window the app has no way to close, so it ends
     bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
@@ -463,6 +485,7 @@ int32_t appMain(int argc, char* argv[]) {
             // The first button is "Yes"
             if (ctx.deleteResult == 0) {
                 gps_settings_remove_configuration_at(ctx.pendingDeleteIndex);
+                readGpsConfigurations(&ctx);
                 gpsDevicesChanged = true;
             }
         }
@@ -477,16 +500,25 @@ int32_t appMain(int argc, char* argv[]) {
 
         readSubscribers(&ctx);
 
-        WindowContent content {};
-        if (!shouldClose && window_manager_begin(window, &content)) {
-            if (content.is_new) {
-                createWidgets(content.root, &ctx);
-            } else if (gpsDevicesChanged) {
-                rebuildGpsDeviceList(&ctx);
+        bool refresh = !shouldClose;
+        while (refresh) {
+            refresh = false;
+            WindowContent content {};
+            if (window_manager_begin(window, &content)) {
+                if (content.is_new) {
+                    createWidgets(content.root, &ctx);
+                } else if (gpsDevicesChanged) {
+                    rebuildGpsDeviceList(&ctx);
+                }
+                gpsDevicesChanged = false;
+                updateWidgets(&ctx);
+                window_manager_end(window);
+                // The Add GPS app can have covered the window
+                if (content.is_new && ctx.showGpsDevices && readGpsConfigurations(&ctx)) {
+                    gpsDevicesChanged = true;
+                    refresh = true;
+                }
             }
-            gpsDevicesChanged = false;
-            updateWidgets(&ctx);
-            window_manager_end(window);
         }
     }
 
