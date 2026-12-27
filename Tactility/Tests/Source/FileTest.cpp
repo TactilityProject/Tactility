@@ -1,6 +1,8 @@
 #include "doctest.h"
 #include <Tactility/file/File.h>
 
+#include "TestFile.h"
+
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -54,4 +56,31 @@ TEST_CASE("deleteRecursively removes a link to a directory without touching the 
     CHECK_NE(stat("/tmp/test4/tree", &info), 0);
     CHECK_EQ(stat("/tmp/test4/outside/keep.txt", &info), 0);
     CHECK_EQ(file::deleteRecursively("/tmp/test4"), true);
+}
+
+TEST_CASE("readBinary and readString read a file") {
+    const TestFile file("/tmp/tactility_read_test");
+    file.writeData("text");
+    size_t size = 0;
+    const auto data = file::readBinary(file.getPath(), size);
+    REQUIRE(data != nullptr);
+    CHECK_EQ(size, 4);
+    CHECK_EQ(memcmp(data.get(), "text", 4), 0);
+
+    file.writeData("");
+    CHECK(file::readBinary(file.getPath(), size) != nullptr);
+    CHECK_EQ(size, 0);
+    const auto text = file::readString(file.getPath());
+    REQUIRE(text != nullptr);
+    CHECK_EQ(text[0], '\0');
+}
+
+TEST_CASE("readBinary fails for a file that doesn't fit in the memory") {
+    const TestFile file("/tmp/tactility_large_test");
+    file.writeData("");
+    // A sparse file
+    REQUIRE_EQ(truncate(file.getPath(), 1L << 46), 0);
+    size_t size = 0;
+    CHECK(file::readBinary(file.getPath(), size) == nullptr);
+    CHECK(file::readString(file.getPath()) == nullptr);
 }

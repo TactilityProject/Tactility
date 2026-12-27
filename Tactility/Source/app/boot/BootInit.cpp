@@ -224,10 +224,8 @@ BootLogo loadCustomLogo(const BootScreen& screen, std::string& fileName) {
         return {};
     }
     fileName = found->name;
-    // The read aborts when there isn't enough memory, so files that don't fit are skipped
     const auto file_size = static_cast<size_t>(file_stat.st_size);
-    const size_t largest_block = std::max(memory_heap_largest_block(), memory_external_largest_block());
-    if (file_size > MAX_CUSTOM_LOGO_SIZE || (largest_block != 0 && file_size > largest_block)) {
+    if (file_size > MAX_CUSTOM_LOGO_SIZE) {
         LOG_W(TAG, "Skipped %s, which is too large (%u bytes)", file_path.c_str(), static_cast<unsigned>(file_size));
         return {};
     }

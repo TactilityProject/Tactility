@@ -163,13 +163,6 @@ bool untar_directory(const minitar_entry* entry, const std::string& destination_
 }
 
 bool untar(const std::string& tar_path, const std::string& destination_path) {
-    // minitar aborts on a file that isn't made of 512-byte blocks, e.g. a truncated or non-tar file
-    struct stat file_stat {};
-    if (stat(tar_path.c_str(), &file_stat) != 0 || file_stat.st_size % 512 != 0) {
-        LOG_E(TAG, "%s isn't a valid tar archive", tar_path.c_str());
-        return false;
-    }
-
     minitar archive {};
     if (minitar_open(tar_path.c_str(), &archive) != 0) {
         LOG_E(TAG, "Failed to open %s", tar_path.c_str());
@@ -178,7 +171,8 @@ bool untar(const std::string& tar_path, const std::string& destination_path) {
 
     bool success = true;
     minitar_entry entry {};
-    while (minitar_read_entry(&archive, &entry) == 0) {
+    int read_result;
+    while ((read_result = minitar_read_entry(&archive, &entry)) == 0) {
         LOG_I(TAG, "Extracting %s", entry.metadata.path);
         if (!is_tar_entry_path_safe(entry.metadata.path)) {
             LOG_E(TAG, "Rejecting unsafe tar entry path: %s", entry.metadata.path);
@@ -201,6 +195,10 @@ bool untar(const std::string& tar_path, const std::string& destination_path) {
             LOG_E(TAG, "Failed to extract %s", entry.metadata.path);
             break;
         }
+    }
+    if (read_result == MTAR_ERROR) {
+        LOG_E(TAG, "%s can't be read, is damaged or is incomplete", tar_path.c_str());
+        success = false;
     }
 
     minitar_close(&archive);

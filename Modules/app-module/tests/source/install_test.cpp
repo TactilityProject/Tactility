@@ -93,6 +93,38 @@ void write_package(const std::string& path, const std::string& archive) {
     fclose(file);
 }
 
+TEST_CASE("app_install refuses packages that are incomplete, damaged or can't be read") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    const std::string archive = make_tar({ { "manifest.properties", MANIFEST }, { "file", "content" } });
+    // A header and a block with the contents per file
+    std::string damaged = archive;
+    damaged[1024] ^= 1;
+    for (const std::string& content : { archive.substr(0, 2048), archive.substr(0, 1024), archive.substr(0, 1100), damaged, std::string() }) {
+        write_package(package_path, content);
+        CHECK_NE(app_install(package_path.c_str()), ERROR_NONE);
+    }
+    // Opening a directory works, but reading it fails
+    std::filesystem::remove(package_path);
+    std::filesystem::create_directory(package_path);
+    CHECK_NE(app_install(package_path.c_str()), ERROR_NONE);
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform"));
+    CHECK(std::filesystem::is_empty(root.path + "/tactility/app_install/staging"));
+}
+
+TEST_CASE("app_install skips entries of an unknown type") {
+    ScratchRoot root;
+    const std::string package_path = root.path + "/test.platform.app";
+    std::string archive = make_tar({ { "pax", "13 mtime=1.5\n" }, { "manifest.properties", MANIFEST } });
+    // The type is part of the checksum
+    archive[156] = 'x';
+    snprintf(archive.data() + 148, 8, "%06o", static_cast<unsigned>(strtoul(archive.data() + 148, nullptr, 8)) + 'x' - '0');
+    write_package(package_path, archive);
+    CHECK_EQ(app_install(package_path.c_str()), ERROR_NONE);
+    CHECK_FALSE(std::filesystem::exists(root.path + "/tactility/app/test.platform/pax"));
+    CHECK_EQ(app_uninstall("test.platform"), ERROR_NONE);
+}
+
 TEST_CASE("app_install refuses a package without binaries for this platform") {
     ScratchRoot root;
     const std::string package_path = root.path + "/test.platform.app";

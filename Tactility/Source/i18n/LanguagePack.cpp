@@ -313,7 +313,6 @@ uint64_t parseTarOctal(const char* field, size_t length) {
 
 /**
  * Checks that the archive is a complete ustar archive: whole blocks, valid headers, contents that fit and an end marker.
- * minitar reads a cut archive as one that ends there, skips damaged headers, and aborts on a block that is cut.
  */
 bool isCompleteArchive(const std::string& path) {
     size_t size = 0;
@@ -383,7 +382,8 @@ bool extract(const LanguagePackInfo& info, const std::string& archivePath, const
     }
     bool success = true;
     minitar_entry entry {};
-    while (success && minitar_read_entry(&archive, &entry) == 0) {
+    int readResult = 0;
+    while (success && (readResult = minitar_read_entry(&archive, &entry)) == 0) {
         if (isStopped()) {
             success = false;
             break;
@@ -415,6 +415,10 @@ bool extract(const LanguagePackInfo& info, const std::string& archivePath, const
         }
     }
     minitar_close(&archive);
+    if (readResult == MTAR_ERROR) {
+        LOG_E(TAG, "Failed to read %s", archivePath.c_str());
+        success = false;
+    }
     return success;
 }
 
