@@ -31,69 +31,31 @@ constexpr uint32_t DEFAULT_STACK_SIZE = 5120;
 constexpr int LISTEN_BACKLOG = 8;
 // How often the accept loop wakes to re-check stop_requested; not a per-request timeout.
 constexpr int ACCEPT_POLL_TIMEOUT_MS = 200;
-// Applied to every accepted connection's socket, for both header/body reads.
-constexpr int CONNECTION_RECEIVE_TIMEOUT_MS = 5000;
+// How long a client may stall a single read or write.
+constexpr int CONNECTION_STALL_TIMEOUT_MS = 5000;
+// How often a stalled read or write wakes to check stop_requested.
+constexpr int STALL_POLL_TIMEOUT_MS = 200;
 // Total wall-clock budget for one connection's request line + headers, independent of the
-// per-recv timeout above: a client trickling one byte at a time never trips that timeout but
+// stall timeout above: a client trickling one byte at a time never trips that timeout but
 // would otherwise stall the single-threaded accept loop (and http_server_stop()) indefinitely.
 constexpr int CONNECTION_TOTAL_TIMEOUT_MS = 10000;
 constexpr size_t MAX_LINE_LENGTH = 8192;
 constexpr size_t MAX_HEADER_COUNT = 32;
 
-// The FreeRTOS POSIX port's tick signal can interrupt a blocking syscall on the thread it targets
-// (observed on the socket calls below), so every blocking recv()/send() here retries on EINTR
-// rather than treating it as a real error or an orderly close.
-ssize_t receive_retry(int socket_fd, void* buffer, size_t size) {
-    ssize_t result;
-    do {
-        result = recv(socket_fd, buffer, size, 0);
-    } while (result < 0 && errno == EINTR);
-    return result;
-}
-
-ssize_t send_retry(int socket_fd, const void* buffer, size_t size) {
-    size_t total_sent = 0;
-    while (total_sent < size) {
-        ssize_t sent = send(socket_fd, static_cast<const char*>(buffer) + total_sent, size - total_sent, 0);
-        if (sent < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return sent;
-        }
-        total_sent += static_cast<size_t>(sent);
-    }
-    return static_cast<ssize_t>(total_sent);
-}
-
-// Bounded, byte-at-a-time (same technique HttpdReq.cpp already uses for the ESP32 backend's own
-// multipart parsing) since request lines/headers are short and this isn't a hot path.
-bool read_line(int socket_fd, std::string& out_line, TickType_t deadline) {
-    out_line.clear();
-    char byte;
-    while (out_line.size() < MAX_LINE_LENGTH) {
-        if (xTaskGetTickCount() >= deadline) {
-            return false; // Connection exceeded its total budget.
-        }
-        ssize_t received = receive_retry(socket_fd, &byte, 1);
-        if (received <= 0) {
-            return false;
-        }
-        if (byte == '\n') {
-            if (!out_line.empty() && out_line.back() == '\r') {
-                out_line.pop_back();
-            }
-            return true;
-        }
-        out_line.push_back(byte);
-    }
-    return false; // Line exceeded MAX_LINE_LENGTH without a terminator.
-}
+// A write to a closed connection must fail instead of raising SIGPIPE. macOS has no MSG_NOSIGNAL, but SO_NOSIGPIPE on the socket.
+#ifdef MSG_NOSIGNAL
+constexpr int SEND_FLAGS = MSG_DONTWAIT | MSG_NOSIGNAL;
+#else
+constexpr int SEND_FLAGS = MSG_DONTWAIT;
+#endif
 
 } // namespace
 
 struct HttpServerRequest {
+    HttpServer* server;
     int socket_fd;
+    // Set when a write fails: the client can't make sense of anything that is sent after it.
+    bool send_failed = false;
     HttpMethod method;
     std::string path; // e.g. "/fs/list"; not including the query string
     std::string query; // still URL-encoded, without the leading '?'
@@ -126,6 +88,85 @@ struct HttpServer {
 };
 
 namespace {
+
+// Waits until the socket can be read or written.
+// @return false when the client stalls for too long or the server stops
+bool wait_for_socket(HttpServerRequest* request, bool for_write) {
+    const TickType_t start = xTaskGetTickCount();
+    while (!request->server->stop_requested && xTaskGetTickCount() - start < pdMS_TO_TICKS(CONNECTION_STALL_TIMEOUT_MS)) {
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(request->socket_fd, &fds);
+        timeval timeout {
+            .tv_sec = 0,
+            .tv_usec = STALL_POLL_TIMEOUT_MS * 1000,
+        };
+        int ready = select(request->socket_fd + 1, for_write ? nullptr : &fds, for_write ? &fds : nullptr, nullptr, &timeout);
+        if (ready > 0) {
+            return true;
+        }
+        // The tick signal of the FreeRTOS POSIX port can interrupt blocking calls
+        if (ready < 0 && errno != EINTR) {
+            return false;
+        }
+    }
+    return false;
+}
+
+/** @return the number of received bytes, 0 when the client closed the connection, negative on error or timeout */
+ssize_t receive_some(HttpServerRequest* request, void* buffer, size_t size) {
+    while (true) {
+        ssize_t received = recv(request->socket_fd, buffer, size, MSG_DONTWAIT);
+        if (received >= 0) {
+            return received;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if ((errno != EAGAIN && errno != EWOULDBLOCK) || !wait_for_socket(request, false)) {
+            return -1;
+        }
+    }
+}
+
+bool send_all(HttpServerRequest* request, const void* buffer, size_t size) {
+    size_t total_sent = 0;
+    while (!request->send_failed && total_sent < size) {
+        ssize_t sent = send(request->socket_fd, static_cast<const char*>(buffer) + total_sent, size - total_sent, SEND_FLAGS);
+        if (sent >= 0) {
+            total_sent += static_cast<size_t>(sent);
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            request->send_failed = !wait_for_socket(request, true);
+        } else if (errno != EINTR) {
+            request->send_failed = true;
+        }
+    }
+    return !request->send_failed;
+}
+
+// Bounded, byte-at-a-time (same technique HttpdReq.cpp already uses for the ESP32 backend's own
+// multipart parsing) since request lines/headers are short and this isn't a hot path.
+bool read_line(HttpServerRequest* request, std::string& out_line, TickType_t deadline) {
+    out_line.clear();
+    char byte;
+    while (out_line.size() < MAX_LINE_LENGTH) {
+        if (xTaskGetTickCount() >= deadline) {
+            return false; // Connection exceeded its total budget.
+        }
+        ssize_t received = receive_some(request, &byte, 1);
+        if (received <= 0) {
+            return false;
+        }
+        if (byte == '\n') {
+            if (!out_line.empty() && out_line.back() == '\r') {
+                out_line.pop_back();
+            }
+            return true;
+        }
+        out_line.push_back(byte);
+    }
+    return false; // Line exceeded MAX_LINE_LENGTH without a terminator.
+}
 
 // A caller-supplied header name/value/content-type reaching here unfiltered (e.g. a decoded
 // upload filename) could otherwise inject extra header lines or split the response.
@@ -164,16 +205,19 @@ std::string build_response_prologue(HttpServerRequest* request, bool chunked, si
 // Reads the request line + headers off `client_fd`, dispatches to the matching handler (or a
 // built-in 404/400), and guarantees a response is sent even if the handler didn't send one.
 void handle_connection(HttpServer* server, int client_fd) {
-    timeval receive_timeout {
-        .tv_sec = CONNECTION_RECEIVE_TIMEOUT_MS / 1000,
-        .tv_usec = (CONNECTION_RECEIVE_TIMEOUT_MS % 1000) * 1000,
-    };
-    setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &receive_timeout, sizeof(receive_timeout));
+#ifdef SO_NOSIGPIPE
+    const int enabled = 1;
+    setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+#endif
+
+    HttpServerRequest request {};
+    request.server = server;
+    request.socket_fd = client_fd;
 
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(CONNECTION_TOTAL_TIMEOUT_MS);
 
     std::string request_line;
-    if (!read_line(client_fd, request_line, deadline)) {
+    if (!read_line(&request, request_line, deadline)) {
         return; // Malformed/empty request, or the connection's total budget ran out.
     }
 
@@ -183,8 +227,6 @@ void handle_connection(HttpServer* server, int client_fd) {
         return;
     }
 
-    HttpServerRequest request {};
-    request.socket_fd = client_fd;
     auto method_text = request_line.substr(0, first_space);
     if (http_method_from_string(method_text.c_str(), &request.method) != ERROR_NONE) {
         return;
@@ -200,7 +242,7 @@ void handle_connection(HttpServer* server, int client_fd) {
 
     std::string header_line;
     bool headers_complete = false;
-    while (read_line(client_fd, header_line, deadline)) {
+    while (read_line(&request, header_line, deadline)) {
         if (header_line.empty()) {
             headers_complete = true;
             break;
@@ -456,7 +498,7 @@ int http_server_request_receive(HttpServerRequest* request, void* buffer, size_t
     if (buffer_size > request->body_remaining) {
         buffer_size = static_cast<size_t>(request->body_remaining);
     }
-    ssize_t received = receive_retry(request->socket_fd, buffer, buffer_size);
+    ssize_t received = receive_some(request, buffer, buffer_size);
     if (received > 0) {
         request->body_remaining -= static_cast<uint64_t>(received);
     }
@@ -498,11 +540,11 @@ error_t http_server_request_send(HttpServerRequest* request, const void* data, s
     request->response_sent = true;
 
     std::string prologue = build_response_prologue(request, false, length);
-    if (send_retry(request->socket_fd, prologue.data(), prologue.size()) < 0) {
+    if (!send_all(request, prologue.data(), prologue.size())) {
         return ERROR_RESOURCE;
     }
     if (length > 0) {
-        if (send_retry(request->socket_fd, data, length) < 0) {
+        if (!send_all(request, data, length)) {
             return ERROR_RESOURCE;
         }
     }
@@ -526,7 +568,7 @@ error_t http_server_request_send_chunk_start(HttpServerRequest* request) {
     request->chunked = true;
 
     std::string prologue = build_response_prologue(request, true, 0);
-    if (send_retry(request->socket_fd, prologue.data(), prologue.size()) < 0) {
+    if (!send_all(request, prologue.data(), prologue.size())) {
         return ERROR_RESOURCE;
     }
     return ERROR_NONE;
@@ -542,13 +584,13 @@ error_t http_server_request_send_chunk(HttpServerRequest* request, const void* d
 
     char size_line[32];
     int size_line_length = snprintf(size_line, sizeof(size_line), "%zx\r\n", length);
-    if (send_retry(request->socket_fd, size_line, static_cast<size_t>(size_line_length)) < 0) {
+    if (!send_all(request, size_line, static_cast<size_t>(size_line_length))) {
         return ERROR_RESOURCE;
     }
-    if (send_retry(request->socket_fd, data, length) < 0) {
+    if (!send_all(request, data, length)) {
         return ERROR_RESOURCE;
     }
-    if (send_retry(request->socket_fd, "\r\n", 2) < 0) {
+    if (!send_all(request, "\r\n", 2)) {
         return ERROR_RESOURCE;
     }
     return ERROR_NONE;
@@ -559,7 +601,7 @@ error_t http_server_request_send_chunk_end(HttpServerRequest* request) {
         return ERROR_INVALID_STATE;
     }
     request->chunked = false; // A second call now no-ops instead of re-sending the terminator.
-    if (send_retry(request->socket_fd, "0\r\n\r\n", 5) < 0) {
+    if (!send_all(request, "0\r\n\r\n", 5)) {
         return ERROR_RESOURCE;
     }
     return ERROR_NONE;

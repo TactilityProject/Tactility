@@ -67,7 +67,10 @@ void http_server_free(struct HttpServer* server);
  */
 error_t http_server_start(struct HttpServer* server);
 
-/** Stops listening and blocks until any in-flight request has finished. Safe to call when not started. */
+/**
+ * Stops listening and blocks until the handler of any in-flight request has returned. Safe to call when not started.
+ * Sending and receiving fail once they have to wait for the client, so a slow client doesn't delay the stop.
+ */
 void http_server_stop(struct HttpServer* server);
 
 bool http_server_is_started(struct HttpServer* server);

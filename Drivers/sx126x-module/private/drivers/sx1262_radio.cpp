@@ -1033,6 +1033,12 @@ void Sx1262Radio::doTransmit() {
         }
     }
 
+    // The interrupt can be missed while the packet was sent
+    if (!done && !isThreadInterrupted() && (radio.getIrqFlags() & RADIOLIB_SX126X_IRQ_TX_DONE) != 0) {
+        LOG_W(TAG, "TX id=%d: TX-done without an interrupt", (int)currentTx.id);
+        done = true;
+    }
+
     // Clean up after transmission
     radio.finishTransmit();
 

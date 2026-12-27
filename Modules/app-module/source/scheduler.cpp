@@ -479,6 +479,10 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     // Before the windows, because the callbacks can use their widgets
     app_resources_stop_timers(ctx->app_instance_id);
     CodeRangeLeftovers leftovers = disarm_code(code, ctx->app_instance_id);
+    // After the callbacks, as those can use the instances of the services
+    if (code.end != 0) {
+        service_manager_remove_range(&code, APP_CLEANUP_TASK_GRACE_MS);
+    }
     call_listeners(ctx->app_instance_id, ctx->app_id, code, APP_INSTANCE_PHASE_ENDED);
     // The callbacks of the windows could still register new ones
     app_resources_stop_timers(ctx->app_instance_id);

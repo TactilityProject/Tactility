@@ -53,6 +53,7 @@
 #include <mesh_meshtastic/module.h>
 #include <notification/module.h>
 #include <pthread/module.h>
+#include <service/module.h>
 #include <sound/module.h>
 #include <wifi/module.h>
 
@@ -89,6 +90,7 @@ static Module* const BASE_MODULES[] = {
     &miniz_module,
     &nanopb_module,
     &binfont_module,
+    &service_module,
     &app_module,
     &notification_module,
     &coreutils_module,

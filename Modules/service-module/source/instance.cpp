@@ -52,6 +52,13 @@ error_t service_instance_destruct(ServiceInstance* instance) {
     return ERROR_NONE;
 }
 
+/** Internal-only: frees the instance's internals without calling the service. Used by manager.cpp when the code of the service is unloaded. */
+void service_instance_discard(ServiceInstance* instance) {
+    mutex_destruct(&instance->internal->mutex);
+    delete instance->internal;
+    instance->internal = nullptr;
+}
+
 const ServiceManifest* service_instance_get_manifest(ServiceInstance* instance) {
     return instance->manifest;
 }

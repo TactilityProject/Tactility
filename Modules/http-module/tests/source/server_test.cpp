@@ -7,11 +7,53 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <string>
 
 namespace {
+
+// Connects to 127.0.0.1:port and sends `request`, but never reads the response.
+int open_stalled_client(uint16_t port, const std::string& request) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(fd >= 0);
+
+    int receive_buffer_size = 4096;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &receive_buffer_size, sizeof(receive_buffer_size));
+
+    struct sockaddr_in address {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+
+    int connect_result;
+    do {
+        connect_result = connect(fd, reinterpret_cast<struct sockaddr*>(&address), sizeof(address));
+    } while (connect_result != 0 && errno == EINTR);
+    REQUIRE(connect_result == 0);
+
+    ssize_t sent;
+    do {
+        sent = send(fd, request.data(), request.size(), 0);
+    } while (sent < 0 && errno == EINTR);
+    REQUIRE(sent == static_cast<ssize_t>(request.size()));
+    return fd;
+}
+
+void sleep_ms(int duration) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(duration);
+    while (std::chrono::steady_clock::now() < end) {
+        usleep(10000);
+    }
+}
+
+int64_t stop_and_measure_ms(HttpServer* server) {
+    const auto start = std::chrono::steady_clock::now();
+    http_server_stop(server);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+}
 
 // Connects to 127.0.0.1:port, sends `request` verbatim, and returns whatever the server sent
 // back before closing the connection.
@@ -88,6 +130,27 @@ error_t handle_chunked(struct HttpServerRequest* request, void*) {
     http_server_request_send_chunk(request, "two", 3);
     http_server_request_send_chunk_end(request);
     return ERROR_NONE;
+}
+
+struct LargeResponse {
+    std::atomic<bool> started { false };
+    std::atomic<bool> failed { false };
+};
+
+// More than the socket buffers can hold
+error_t handle_large(struct HttpServerRequest* request, void* context) {
+    auto* response = static_cast<LargeResponse*>(context);
+    response->started = true;
+    const std::string data(64 * 1024, 'x');
+    http_server_request_send_chunk_start(request);
+    for (int i = 0; i < 1024; i++) {
+        if (http_server_request_send_chunk(request, data.data(), data.size()) != ERROR_NONE) {
+            response->failed = true;
+            // The connection stays unusable, so this must not wait again
+            return http_server_request_send_chunk_end(request);
+        }
+    }
+    return http_server_request_send_chunk_end(request);
 }
 
 error_t handle_echo(struct HttpServerRequest* request, void*) {
@@ -247,6 +310,90 @@ TEST_CASE("http_server_stop closes the listening port") {
     inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
     CHECK_NE(connect(fd, reinterpret_cast<struct sockaddr*>(&address), sizeof(address)), 0);
     close(fd);
+
+    http_server_free(server);
+}
+
+TEST_CASE("http_server_stop doesn't wait for a client that stopped reading") {
+    LargeResponse large;
+    HttpServerRequestHandler handlers[] = {
+        { .uri = "/large", .method = HTTP_METHOD_GET, .callback = handle_large, .user_ctx = &large },
+    };
+    HttpServerConfig config { .port = 0, .address = "127.0.0.1", .stack_size = 0, .handlers = handlers, .handler_count = 1 };
+
+    HttpServer* server = http_server_alloc(&config);
+    REQUIRE(server != nullptr);
+    REQUIRE_EQ(http_server_start(server), ERROR_NONE);
+
+    int client = open_stalled_client(http_server_get_port(server), "GET /large HTTP/1.1\r\n\r\n");
+    sleep_ms(500);
+    CHECK(large.started);
+    CHECK_FALSE(large.failed);
+
+    CHECK_LT(stop_and_measure_ms(server), 2000);
+    CHECK(large.failed);
+
+    close(client);
+    http_server_free(server);
+}
+
+TEST_CASE("http_server_stop doesn't wait for a client that sends an incomplete request") {
+    HttpServerConfig config { .port = 0, .address = "127.0.0.1", .stack_size = 0, .handlers = nullptr, .handler_count = 0 };
+
+    HttpServer* server = http_server_alloc(&config);
+    REQUIRE(server != nullptr);
+    REQUIRE_EQ(http_server_start(server), ERROR_NONE);
+
+    int client = open_stalled_client(http_server_get_port(server), "GET /");
+    sleep_ms(500);
+    CHECK_LT(stop_and_measure_ms(server), 2000);
+
+    close(client);
+    http_server_free(server);
+}
+
+TEST_CASE("the server drops a client that stopped reading and serves the next one") {
+    LargeResponse large;
+    HttpServerRequestHandler handlers[] = {
+        { .uri = "/large", .method = HTTP_METHOD_GET, .callback = handle_large, .user_ctx = &large },
+        { .uri = "/ping", .method = HTTP_METHOD_GET, .callback = handle_ping, .user_ctx = nullptr },
+    };
+    HttpServerConfig config { .port = 0, .address = "127.0.0.1", .stack_size = 0, .handlers = handlers, .handler_count = 2 };
+
+    HttpServer* server = http_server_alloc(&config);
+    REQUIRE(server != nullptr);
+    REQUIRE_EQ(http_server_start(server), ERROR_NONE);
+
+    int client = open_stalled_client(http_server_get_port(server), "GET /large HTTP/1.1\r\n\r\n");
+    sleep_ms(5500);
+    CHECK(large.failed);
+
+    std::string response = send_request(http_server_get_port(server), "GET /ping HTTP/1.1\r\n\r\n");
+    CHECK_NE(response.find("pong"), std::string::npos);
+
+    close(client);
+    http_server_free(server);
+}
+
+TEST_CASE("the server survives a client that disconnects during the response") {
+    LargeResponse large;
+    HttpServerRequestHandler handlers[] = {
+        { .uri = "/large", .method = HTTP_METHOD_GET, .callback = handle_large, .user_ctx = &large },
+        { .uri = "/ping", .method = HTTP_METHOD_GET, .callback = handle_ping, .user_ctx = nullptr },
+    };
+    HttpServerConfig config { .port = 0, .address = "127.0.0.1", .stack_size = 0, .handlers = handlers, .handler_count = 2 };
+
+    HttpServer* server = http_server_alloc(&config);
+    REQUIRE(server != nullptr);
+    REQUIRE_EQ(http_server_start(server), ERROR_NONE);
+
+    int client = open_stalled_client(http_server_get_port(server), "GET /large HTTP/1.1\r\n\r\n");
+    sleep_ms(300);
+    close(client);
+
+    std::string response = send_request(http_server_get_port(server), "GET /ping HTTP/1.1\r\n\r\n");
+    CHECK_NE(response.find("pong"), std::string::npos);
+    CHECK(large.failed);
 
     http_server_free(server);
 }

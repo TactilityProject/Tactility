@@ -2,6 +2,7 @@
 #include <tactility/module.h>
 #include <service/instance.h>
 #include <service/manager.h>
+#include <service/module.h>
 #include <service/paths.h>
 
 static const ModuleSymbol SYMBOLS[] = {

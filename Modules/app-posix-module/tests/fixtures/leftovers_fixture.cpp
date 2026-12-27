@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <app/event.h>
 
+#include <service/manager.h>
+
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/concurrent/timer.h>
@@ -43,6 +45,14 @@ void task_main(void*) {
     }
 }
 
+const ServiceManifest service_manifest = {
+    .id = "leftover",
+    .create_service = [](const ServiceManifest*) -> void* { return nullptr; },
+    .destroy_service = [](const ServiceManifest*, void*) {},
+    .on_start = nullptr,
+    .on_stop = nullptr,
+};
+
 /** Frees while the binary is unloaded, after the system stopped what it frees */
 struct StaticOwner {
     Timer* timer = nullptr;
@@ -81,6 +91,8 @@ __attribute__((noinline)) bool leave_behind(bool with_tasks) {
         success = thread != nullptr && thread_start(thread) == ERROR_NONE
             && xTaskCreate(task_main, "leftover", 8192 / sizeof(StackType_t), nullptr, 1, nullptr) == pdPASS;
     }
+    // Another instance of this app can have registered it already
+    success = success && (service_manager_find_manifest(service_manifest.id) != nullptr || service_manager_add(&service_manifest, true) == ERROR_NONE);
     // Long enough for every callback to have run
     delay_millis(20);
     return success;
