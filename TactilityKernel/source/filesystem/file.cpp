@@ -28,6 +28,7 @@ constexpr auto* REPLACE_NEW_SUFFIX = ".tt_new";
 constexpr auto* REPLACE_OLD_SUFFIX = ".tt_old";
 constexpr auto* COPY_SUFFIX = ".tt_copy";
 constexpr int COPY_PATH_LIMIT = 10;
+constexpr size_t COPY_CHUNK_SIZE = 4096;
 
 // Between two renames of a replacement the file is missing, which another task must not take for an interrupted one
 tt::OwnedMutex replace_mutex;
@@ -118,6 +119,23 @@ error_t create_copy_file(const char* target, char* out, size_t out_size) {
         }
     }
     return ERROR_RESOURCE;
+}
+
+bool copy_contents(int source, int target, char* chunk, size_t chunk_size) {
+    for (;;) {
+        const ssize_t length = read(source, chunk, chunk_size);
+        if (length <= 0) {
+            return length == 0;
+        }
+        // Pipes and devices can accept a part of the data
+        for (ssize_t offset = 0; offset < length;) {
+            const ssize_t written = write(target, chunk + offset, static_cast<size_t>(length - offset));
+            if (written <= 0) {
+                return false;
+            }
+            offset += written;
+        }
+    }
 }
 
 // Compares paths like a case-insensitive file system does, where repeated separators mean one
@@ -296,13 +314,10 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
         return ERROR_INVALID_ARGUMENT;
     }
 
-    // An existing file stays in place until the copy is complete. Devices and pipes are written directly.
-    struct stat target_info;
-    const bool replace = overwrite && stat(target, &target_info) == 0 && S_ISREG(target_info.st_mode);
     // On the heap, because apps such as cp have small stacks
     struct Buffers {
         char path[FILE_MAX_PATH_STRING_LENGTH];
-        char chunk[512];
+        char chunk[COPY_CHUNK_SIZE];
     };
     const std::unique_ptr<Buffers> buffers(new (std::nothrow) Buffers);
     if (buffers == nullptr) {
@@ -313,95 +328,48 @@ error_t file_copy(const char* source, const char* target, bool overwrite) {
         return ERROR_BUFFER_OVERFLOW;
     }
 
-    // Created exclusively when not overwriting, so a target that another task creates meanwhile is never truncated
-    bool created = false;
+    const int source_file = open(source, O_RDONLY);
+    if (source_file < 0) {
+        return ERROR_NOT_FOUND;
+    }
+
+    // An existing file stays in place until the copy is complete. Devices and pipes are written directly.
+    struct stat target_info;
+    const bool target_exists = stat(target, &target_info) == 0;
+    const bool replace = overwrite && target_exists && S_ISREG(target_info.st_mode);
     if (replace) {
         const error_t error = create_copy_file(target, buffers->path, sizeof(buffers->path));
         if (error != ERROR_NONE) {
+            close(source_file);
             return error;
         }
-        created = true;
-    } else if (!overwrite) {
-        FILE* probe = fopen(source, "rb");
-        if (probe == nullptr) {
-            return ERROR_NOT_FOUND;
+    }
+    // Created exclusively when it doesn't exist, so a target that another task creates meanwhile is never truncated
+    const bool create = !overwrite || !target_exists;
+    const int target_file = open(copy_path, O_WRONLY | O_CREAT | (create ? O_EXCL : O_TRUNC), 0666);
+    if (target_file < 0) {
+        const error_t error = (create && errno == EEXIST) ? ERROR_ALREADY_EXISTS : ERROR_RESOURCE;
+        close(source_file);
+        if (replace) {
+            unlink(copy_path);
         }
-        fclose(probe);
-
-        const int fd = open(target, O_WRONLY | O_CREAT | O_EXCL, 0666);
-        if (fd < 0) {
-            return (errno == EEXIST) ? ERROR_ALREADY_EXISTS : ERROR_RESOURCE;
-        }
-        close(fd);
-        created = true;
+        return error;
     }
 
-    // A target that this call created is removed again when the copy fails
+    // A file that this call created is removed again when the copy fails
     const auto fail = [&](error_t error) {
-        if (created) {
+        if (create || replace) {
             unlink(copy_path);
         }
         return error;
     };
 
-    // Copies in chunks, carrying the file offset between them, since source and target can live
-    // on different mounts.
-    long offset = 0;
-    for (;;) {
-        size_t read = 0;
-
-        {
-            FILE* source_file = fopen(source, "rb");
-            if (source_file == nullptr) {
-                return fail(ERROR_NOT_FOUND);
-            }
-            if (fseek(source_file, offset, SEEK_SET) != 0) {
-                fclose(source_file);
-                return fail(ERROR_RESOURCE);
-            }
-            read = fread(buffers->chunk, 1, sizeof(buffers->chunk), source_file);
-            // A read error ends the read like the end of the file does
-            const bool failed = ferror(source_file) != 0;
-            fclose(source_file);
-            if (failed) {
-                return fail(ERROR_RESOURCE);
-            }
-        }
-
-        if (read == 0) {
-            break;
-        }
-
-        {
-            // "wb" for the first chunk so an overwrite truncates; "ab" to extend after that.
-            FILE* target_file = fopen(copy_path, (offset == 0) ? "wb" : "ab");
-            if (target_file == nullptr) {
-                return fail(ERROR_RESOURCE);
-            }
-            const size_t written = fwrite(buffers->chunk, 1, read, target_file);
-            // Buffered output reaches the file at close, so a failure there is a failed copy
-            const int close_result = fclose(target_file);
-            if (written != read || close_result != 0) {
-                return fail(ERROR_RESOURCE);
-            }
-        }
-
-        offset += static_cast<long>(read);
-
-        if (read < sizeof(buffers->chunk)) {
-            break;
-        }
-    }
-
-    // A zero-length source never entered the write branch above, so create or truncate the target explicitly.
-    if (offset == 0) {
-        FILE* target_file = fopen(copy_path, "wb");
-        if (target_file == nullptr) {
-            return fail(ERROR_RESOURCE);
-        }
-        if (fclose(target_file) != 0) {
-            return fail(ERROR_RESOURCE);
-        }
+    const bool copied = copy_contents(source_file, target_file, buffers->chunk, sizeof(buffers->chunk));
+    close(source_file);
+    // The last data can reach the file at close, so a failure there is a failed copy
+    const bool closed = close(target_file) == 0;
+    if (!copied || !closed) {
+        return fail(ERROR_RESOURCE);
     }
 
     if (replace) {
