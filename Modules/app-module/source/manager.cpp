@@ -12,6 +12,7 @@
 #include <app/private/scheduler.h>
 
 #include <tactility/Allocator.hpp>
+#include <tactility/MutexGuard.hpp>
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/error.h>
@@ -489,8 +490,13 @@ struct InstallPathRegistry {
     std::vector<std::string> paths;
     std::unordered_map<std::string, std::unique_ptr<ScannedPackageManifest>> scanned;
     Mutex mutex {};
+    // Held while a package is removed, so removals of the same package don't undo each other's app_manager_set_package_starts_blocked()
+    Mutex removal_mutex {};
 
-    InstallPathRegistry() { mutex_construct(&mutex); }
+    InstallPathRegistry() {
+        mutex_construct(&mutex);
+        mutex_construct(&removal_mutex);
+    }
 };
 
 InstallPathRegistry& install_path_registry() {
@@ -738,9 +744,10 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
 } // extern "C"
 
 error_t app_manager_install_path_release(const char* package_id, std::string& path) {
+    auto& registry = install_path_registry();
+    const tt::MutexGuard removal_lock(registry.removal_mutex);
     const error_t error = unregister_scanned_package(package_id, path);
     if (error == ERROR_NONE) {
-        auto& registry = install_path_registry();
         mutex_lock(&registry.mutex);
         registry.scanned.erase(package_id);
         mutex_unlock(&registry.mutex);
@@ -751,6 +758,8 @@ error_t app_manager_install_path_release(const char* package_id, std::string& pa
 extern "C" {
 
 error_t app_manager_install_path_uninstall(const char* app_id) {
+    auto& registry = install_path_registry();
+    const tt::MutexGuard removal_lock(registry.removal_mutex);
     std::string path;
     const error_t error = unregister_scanned_package(app_id, path);
     if (error != ERROR_NONE) {
@@ -763,7 +772,6 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         return ERROR_RESOURCE;
     }
 
-    auto& registry = install_path_registry();
     mutex_lock(&registry.mutex);
     registry.scanned.erase(app_id);
     mutex_unlock(&registry.mutex);

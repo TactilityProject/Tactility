@@ -136,6 +136,11 @@ const char* openFile(Context* ctx, const ::std::string& path) {
     if (data == nullptr) {
         return tr("The note couldn't be opened.");
     }
+    // The file can have grown since its size was checked
+    if (size > getMaxFileSize()) {
+        LOG_E(TAG, "%s is too large", path.c_str());
+        return tr("This file is too large to open.");
+    }
     const char* text = reinterpret_cast<const char*>(data.get());
     // The text ends at a zero byte, so saving would lose what follows
     if (strlen(text) != size) {

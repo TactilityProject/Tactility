@@ -371,13 +371,28 @@ void updateStatus(Context* ctx) {
     lv_obj_set_hidden(ctx->statusLabel, on);
 }
 
+/** @return true when another network was selected since this conversation was opened */
+bool isBackendReplaced(const Context* ctx) {
+    // Empty while mesh is off and the user never selected a network
+    const auto backend = getActiveBackend();
+    return !backend.empty() && !ctx->backend.empty() && backend != ctx->backend;
+}
+
+error_t sendText(const Context* ctx, const char* text) {
+    // The channel can exist on the other network too
+    if (isBackendReplaced(ctx)) {
+        return ERROR_NOT_FOUND;
+    }
+    return mesh_send_text(getPeer(ctx), ctx->channel, text, nullptr);
+}
+
 void onSendPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     const char* text = lv_textarea_get_text(ctx->input);
     if (text[0] == '\0') {
         return;
     }
-    const error_t error = mesh_send_text(getPeer(ctx), ctx->channel, text, nullptr);
+    const error_t error = sendText(ctx, text);
     if (error == ERROR_NONE) {
         lv_textarea_set_text(ctx->input, "");
     } else {
@@ -933,7 +948,7 @@ void shareLocation(Context* ctx) {
         name[0] = '\0';
     }
     const ::std::string pin = formatChatLocationPin(location.latitude, location.longitude, name);
-    const error_t error = mesh_send_text(getPeer(ctx), ctx->channel, pin.substr(0, MESH_TEXT_MAX_LENGTH).c_str(), nullptr);
+    const error_t error = sendText(ctx, pin.substr(0, MESH_TEXT_MAX_LENGTH).c_str());
     if (error != ERROR_NONE) {
         dialog::alert(ctx->appInstanceId, tr("Couldn't send"), error == ERROR_INVALID_STATE ? tr("Turn mesh on to send messages") : error_to_string(error));
     }
@@ -1126,6 +1141,13 @@ int32_t appMain(int argc, char* argv[]) {
         }
 
         MeshEvent meshEvent {};
+        if (ctx.backend.empty()) {
+            // Before the messages, which are filtered by it
+            const auto backend = getActiveBackend();
+            lvgl_lock();
+            ctx.backend = backend;
+            lvgl_unlock();
+        }
         while (mesh_event_poll(&meshEvents, &meshEvent) == ERROR_NONE) {
             switch (meshEvent.type) {
                 case MESH_EVENT_MESSAGE:
@@ -1134,24 +1156,20 @@ int32_t appMain(int argc, char* argv[]) {
                 case MESH_EVENT_DELIVERY:
                     onDelivery(&ctx, meshEvent.seq, meshEvent.delivery, meshEvent.retry_attempt, meshEvent.retry_max, meshEvent.repeat_count);
                     break;
-                case MESH_EVENT_STATE: {
-                    // Empty while mesh is off and the user never selected a network
-                    const auto backend = getActiveBackend();
-                    if (ctx.backend.empty()) {
-                        ctx.backend = backend;
-                    }
-                    if (!backend.empty() && backend != ctx.backend) {
-                        LOG_I(TAG, "Closing, as the mesh network changed");
-                        shouldClose = true;
-                    } else if (beginUpdate(&ctx)) {
+                case MESH_EVENT_STATE:
+                    if (beginUpdate(&ctx)) {
                         updateStatus(&ctx);
                         window_manager_end(ctx.window);
                     }
                     break;
-                }
                 default:
                     break;
             }
+        }
+        // Not only after a state event, as a full queue drops events
+        if (isBackendReplaced(&ctx)) {
+            LOG_I(TAG, "Closing, as the mesh network changed");
+            shouldClose = true;
         }
 
         AppEvent event {};
