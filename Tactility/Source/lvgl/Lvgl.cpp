@@ -120,9 +120,9 @@ static void onLvglStarted() {
     // orientation is the display settings app's dropdown change handler, so without this, every
     // LVGL restart (not just first boot) silently drops back to unrotated. Must run before
     // window_manager_start() below builds the window tree against the display's current size.
+    const auto displaySettings = settings::display::loadOrGetDefault();
     lvgl_lock();
     if (auto* display = lv_display_get_default(); display != nullptr) {
-        auto displaySettings = settings::display::loadOrGetDefault();
         lv_display_set_rotation(display, settings::display::toLvglDisplayRotation(displaySettings.orientation));
     }
     // The theme uses LVGL's built-in default font, the generated text font replaces it for every widget that inherits it

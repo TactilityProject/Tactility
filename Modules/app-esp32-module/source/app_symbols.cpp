@@ -589,6 +589,12 @@ void exit_app_after_abort(const char* what) {
     __crash();
 }
 
+[[noreturn]] void app_check_failed(const char* message, const char* file, int line) {
+    LOG_E(TAG, "Check failed: %s at %s:%d", message, file, line);
+    exit_app_after_abort("check failed");
+    __check_failed(message, file, line);
+}
+
 // endregion
 
 } // namespace
@@ -661,6 +667,7 @@ extern const ModuleSymbol app_esp32_symbols[] = {
     { "abort", reinterpret_cast<void*>(app_abort) },
     { "__assert_func", reinterpret_cast<void*>(app_assert_func) },
     { "__crash", reinterpret_cast<void*>(app_crash) },
+    { "__check_failed", reinterpret_cast<void*>(app_check_failed) },
     MODULE_SYMBOL_TERMINATOR
 };
 

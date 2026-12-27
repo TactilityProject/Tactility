@@ -852,6 +852,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(error_to_string),
     // check
     DEFINE_MODULE_SYMBOL(__crash),
+    DEFINE_MODULE_SYMBOL(__check_failed),
     // log
 #ifndef ESP_PLATFORM
     DEFINE_MODULE_SYMBOL(log_generic),
