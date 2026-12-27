@@ -417,6 +417,16 @@ TEST_CASE("A report that is longer than a packet is passed on when all its packe
     CHECK_EQ(inputReports[0].reportId, 5);
     CHECK_EQ(inputReports[0].data, std::vector<uint8_t>({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }));
 
+    // A report whose first packet arrived before data was lost is dropped
+    receive({ 5, 1, 2, 3, 4, 5, 6, 7 });
+    usb_host_device_data_lost(usb.device, EP_MEDIA_IN);
+    receive({ 5, 11, 10, 9, 8, 7, 6, 5 });
+    CHECK_EQ(inputReports.size(), 1);
+    receive({ 4, 3, 2, 1 });
+    REQUIRE_EQ(inputReports.size(), 2);
+    CHECK_EQ(inputReports[1].data, std::vector<uint8_t>({ 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 }));
+    inputReports.pop_back();
+
     // A report that fills one packet is complete
     receive({ 6, 1, 2, 3, 4, 5, 6, 7 });
     REQUIRE_EQ(inputReports.size(), 2);

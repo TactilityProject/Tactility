@@ -223,6 +223,13 @@ static void on_data(Device* device, uint8_t endpoint_address, const uint8_t* dat
     }
 }
 
+static void on_data_lost(Device* device, uint8_t endpoint_address) {
+    auto* context = get_context(device);
+    if (endpoint_address == context->endpoint) {
+        context->input_report_length = 0;
+    }
+}
+
 static error_t start_device(Device* device) {
     UsbHostInterface function;
     UsbHostDeviceInfo info;
@@ -319,6 +326,7 @@ static error_t stop_device(Device* device) {
 
 static const UsbHostDriverApi USB_HOST_HID_API = {
     .on_data = on_data,
+    .on_data_lost = on_data_lost,
 };
 
 Driver usb_host_hid_driver = {

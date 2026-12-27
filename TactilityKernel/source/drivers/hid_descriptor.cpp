@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/hid.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -50,6 +51,10 @@ struct GlobalState {
 struct LocalState {
     uint32_t usages[MAX_USAGES] = {};
     size_t usage_count = 0;
+    // All listed usages, also the ones that didn't fit in usages
+    uint16_t listed_count = 0;
+    // The descriptor item of the first listed usage
+    const uint8_t* first_item = nullptr;
     uint32_t usage_min = 0;
     uint32_t usage_max = 0;
     bool has_min = false;
@@ -114,6 +119,27 @@ void add_field(HidField* out, size_t max, size_t& count, const HidField& field) 
     count++;
 }
 
+/** @return the usage from the list of an array field, or 0 when it's on another usage page than the field */
+uint16_t get_listed_usage(const HidField& field, uint16_t index) {
+    // The parser found this number of usages, so the list ends before the descriptor does
+    const uint8_t* item = field.usage_items;
+    while (true) {
+        const uint8_t prefix = item[0];
+        if (prefix == 0xFE) {
+            item += 3 + item[1];
+            continue;
+        }
+        const uint8_t size = (prefix & 0x03) == 3 ? 4 : (prefix & 0x03);
+        if (((prefix >> 2) & 0x03) == ITEM_TYPE_LOCAL && (prefix >> 4) == LOCAL_USAGE && index-- == 0) {
+            if (size == 4 && (item[3] | (item[4] << 8)) != field.usage_page) {
+                return 0;
+            }
+            return static_cast<uint16_t>((size > 0 ? item[1] : 0) | (size > 1 ? item[2] << 8 : 0));
+        }
+        item += 1 + size;
+    }
+}
+
 void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidField* out, size_t max, size_t& count) {
     const auto& global = parser.global;
     const auto& local = parser.local;
@@ -170,7 +196,7 @@ void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidFiel
         last = local.has_max ? local.usage_max : local.usage_min;
     } else if (local.usage_count > 0) {
         first = local.usages[0];
-        last = local.usages[local.usage_count - 1];
+        last = first;
     } else {
         first = HID_USAGE_ID(global.usage_page, 0);
         last = first;
@@ -178,6 +204,17 @@ void parse_main_data(Parser& parser, HidReportType type, uint32_t flags, HidFiel
     field.usage_page = static_cast<uint16_t>(first >> 16);
     field.usage_min = static_cast<uint16_t>(first);
     field.usage_max = static_cast<uint16_t>(last);
+    if (!has_range && local.listed_count > 0) {
+        field.usage_items = local.first_item;
+        field.usage_item_count = local.listed_count;
+        for (uint16_t i = 0; i < local.listed_count; i++) {
+            const uint16_t usage = get_listed_usage(field, i);
+            if (usage != 0) {
+                field.usage_min = std::min(field.usage_min, usage);
+                field.usage_max = std::max(field.usage_max, usage);
+            }
+        }
+    }
     field.bit_offset = static_cast<uint16_t>(start);
     field.count = global.report_count;
     add_field(out, max, count, field);
@@ -188,6 +225,7 @@ size_t parse(Parser& parser, const uint8_t* descriptor, size_t length, HidField*
     size_t i = 0;
 
     while (i < length) {
+        const uint8_t* item = descriptor + i;
         const uint8_t prefix = descriptor[i++];
         if (prefix == 0xFE) {
             // Long item: data size, tag, data
@@ -255,6 +293,8 @@ size_t parse(Parser& parser, const uint8_t* descriptor, size_t length, HidField*
             switch (tag) {
                 case LOCAL_USAGE:
                     if (local.usage_count < MAX_USAGES) local.usages[local.usage_count++] = extended_usage(parser, value, size);
+                    if (local.listed_count == 0) local.first_item = item;
+                    local.listed_count++;
                     break;
                 case LOCAL_USAGE_MIN:
                     local.usage_min = extended_usage(parser, value, size);
@@ -337,7 +377,11 @@ uint16_t hid_field_get_usage(const HidField* field, uint16_t index, int32_t valu
     if (value < field->logical_min || value > field->logical_max) {
         return 0;
     }
-    const uint32_t usage = static_cast<uint32_t>(field->usage_min) + static_cast<uint32_t>(value - field->logical_min);
+    const uint32_t position = static_cast<uint32_t>(value - field->logical_min);
+    if (field->usage_items != nullptr) {
+        return position < field->usage_item_count ? get_listed_usage(*field, static_cast<uint16_t>(position)) : 0;
+    }
+    const uint32_t usage = static_cast<uint32_t>(field->usage_min) + position;
     return usage > field->usage_max ? 0 : static_cast<uint16_t>(usage);
 }
 

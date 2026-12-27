@@ -736,6 +736,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(usb_descriptor_next),
     DEFINE_MODULE_SYMBOL(usb_host_device_add_start),
     DEFINE_MODULE_SYMBOL(usb_host_device_receive),
+    DEFINE_MODULE_SYMBOL(usb_host_device_data_lost),
     DEFINE_MODULE_SYMBOL(usb_host_device_is_interface_bound),
     DEFINE_MODULE_SYMBOL(usb_host_device_rescan),
     DEFINE_MODULE_SYMBOL(usb_host_get_info),
