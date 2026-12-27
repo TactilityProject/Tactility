@@ -10,6 +10,7 @@
 extern "C" {
 #endif
 
+/** The system clock is stored in the RTC as UTC */
 struct RtcDateTime {
     uint16_t year;   // 2000–2199
     uint8_t  month;  // 1–12

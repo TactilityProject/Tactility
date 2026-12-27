@@ -218,7 +218,7 @@ void app_manager_install_path_scan(void);
  * Uninstalls an app that was registered via app_manager_install_path_scan() (i.e. discovered on
  * disk, not installed via app_install()). Stops running instances, removes the manifest
  * registration, and deletes the app directory. Returns ERROR_NOT_FOUND if the app id is not in
- * the scan registry.
+ * the scan registry, and ERROR_RESOURCE_BUSY if an app doesn't stop or a kernel module is in use.
  */
 error_t app_manager_install_path_uninstall(const char* app_id);
 

@@ -288,7 +288,9 @@ void onOperationEvent(Context* ctx, const AppHubEvent& event) {
     if (finished && ctx->appId == event.app_id && event.result != ERROR_NONE) {
         LOG_E(TAG, "Operation failed: %s", error_to_string(event.result));
         const char* message;
-        if (event.type == APP_HUB_EVENT_REMOVED) {
+        if (event.result == ERROR_RESOURCE_BUSY) {
+            message = tr("The app is still in use. Close it and try again.");
+        } else if (event.type == APP_HUB_EVENT_REMOVED) {
             message = tr("Failed to uninstall app");
         } else if (event.result == ERROR_NOT_SUPPORTED) {
             message = tr("Not compatible with this device");

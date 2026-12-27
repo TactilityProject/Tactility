@@ -2,6 +2,8 @@
 
 Apps are event-driven, C API (`app-module`, `<app/*.h>`), not a C++ class (ADR 0005). Each app has an `AppManifest` and a `main(argc, argv)` entry point, like C program's `main()`. Every app instance gets its own dedicated task.
 
+The arguments come from other apps and from the development server: when they are missing or invalid, log an error and return a non-zero result. Don't use `check()` on them.
+
 Lifecycle and inter-app communication go through `app_manager_*()` (`app/manager.h`) and `app_event_*()` (`app/event.h`):
 
 Apps are registered at startup via `app_manager_add()`. External apps have a `manifest.properties`, or are side-loaded as binaries (see `app/loader.h`'s `AppLoaderApi`).

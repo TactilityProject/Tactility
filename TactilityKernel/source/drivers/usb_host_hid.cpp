@@ -39,6 +39,8 @@ constexpr uint16_t PROTOCOL_REPORT = 1;
 
 constexpr size_t MAX_REPORT_DESCRIPTOR_SIZE = 2048;
 constexpr size_t MAX_REPORT_SIZE = 64;
+// Longer input reports are passed on per packet
+constexpr size_t MAX_INPUT_REPORT_SIZE = 1024;
 constexpr size_t NAME_SIZE = 40;
 constexpr TickType_t REQUEST_TIMEOUT = pdMS_TO_TICKS(1000);
 
@@ -63,6 +65,14 @@ struct UsbHostHid {
     bool uses_report_ids = false;
     uint8_t report_descriptor[MAX_REPORT_DESCRIPTOR_SIZE] {};
     size_t report_descriptor_length = 0;
+    uint16_t max_packet_size = 0;
+    // The length of the input report with the id of the last report that filled a packet, including the id
+    uint8_t known_report_id = 0;
+    size_t known_report_length = 0;
+    // The packets of an input report that isn't complete
+    uint8_t input_report[MAX_INPUT_REPORT_SIZE] {};
+    size_t input_report_length = 0;
+    size_t input_report_expected = 0;
 
     UsbHostHid() { mutex_construct(&mutex); }
     ~UsbHostHid() { mutex_destruct(&mutex); }
@@ -169,18 +179,55 @@ void release_context(void* context) {
 
 extern "C" {
 
+static void pass_on_report(const UsbHostHid& context, const uint8_t* data, size_t length) {
+    if (context.uses_report_ids) {
+        hid_report_input(context.hid, data[0], data + 1, length - 1);
+    } else {
+        hid_report_input(context.hid, 0, data, length);
+    }
+}
+
+/** @return the length of the input report that starts with this packet, or 0 when the report descriptor doesn't have it */
+static size_t get_input_report_length(UsbHostHid& context, const uint8_t* data) {
+    const uint8_t report_id = context.uses_report_ids ? data[0] : 0;
+    if (context.known_report_length == 0 || context.known_report_id != report_id) {
+        const size_t length = hid_descriptor_get_report_length(context.report_descriptor, context.report_descriptor_length, HID_REPORT_INPUT, report_id);
+        context.known_report_id = report_id;
+        context.known_report_length = length > 0 && context.uses_report_ids ? length + 1 : length;
+    }
+    return context.known_report_length;
+}
+
+/** A report that is longer than a packet arrives in full packets. It ends at its length, or with a packet that isn't full. */
 static void on_data(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
     auto* context = get_context(device);
     if (endpoint_address != context->endpoint || length == 0) {
         return;
     }
-    uint8_t report_id = 0;
-    if (context->uses_report_ids) {
-        report_id = data[0];
-        data++;
-        length--;
+    const bool full = length >= context->max_packet_size;
+    if (context->input_report_length == 0) {
+        const size_t expected = full ? get_input_report_length(*context, data) : 0;
+        if (expected <= length || expected > MAX_INPUT_REPORT_SIZE) {
+            pass_on_report(*context, data, length);
+            return;
+        }
+        context->input_report_expected = expected;
     }
-    hid_report_input(context->hid, report_id, data, length);
+    const size_t count = std::min(length, context->input_report_expected - context->input_report_length);
+    memcpy(context->input_report + context->input_report_length, data, count);
+    context->input_report_length += count;
+    if (!full || context->input_report_length == context->input_report_expected) {
+        const size_t report_length = context->input_report_length;
+        context->input_report_length = 0;
+        pass_on_report(*context, context->input_report, report_length);
+    }
+}
+
+static void on_data_lost(Device* device, uint8_t endpoint_address) {
+    auto* context = get_context(device);
+    if (endpoint_address == context->endpoint) {
+        context->input_report_length = 0;
+    }
 }
 
 static error_t start_device(Device* device) {
@@ -203,6 +250,7 @@ static error_t start_device(Device* device) {
     context->interface = device;
     context->interface_number = function.interface_number;
     context->endpoint = endpoint.address;
+    context->max_packet_size = endpoint.max_packet_size;
 
     error_t error = usb_host_claim_interface(device, function.interface_number, 0);
     if (error != ERROR_NONE) {
@@ -278,6 +326,7 @@ static error_t stop_device(Device* device) {
 
 static const UsbHostDriverApi USB_HOST_HID_API = {
     .on_data = on_data,
+    .on_data_lost = on_data_lost,
 };
 
 Driver usb_host_hid_driver = {

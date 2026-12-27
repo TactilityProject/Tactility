@@ -41,7 +41,8 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size);
  * @retval ERROR_NOT_FOUND @a source_path doesn't exist / can't be read
  * @retval ERROR_INVALID_ARGUMENT the tarball has no valid manifest.properties at its root
  * @retval ERROR_NOT_SUPPORTED the package has binaries, but none for this platform
- * @retval ERROR_RESOURCE_BUSY the package replaces an installed one that has a kernel module in use
+ * @retval ERROR_RESOURCE_BUSY the package replaces an installed one that has a kernel module in use or an app that doesn't stop
+ * @retval ERROR_ALREADY_EXISTS an app of the package has the id of a built-in app or of an app in another package. Nothing was changed.
  */
 error_t app_install(const char* source_path);
 
@@ -64,7 +65,7 @@ uint32_t app_install_get_started_count(void);
  * @param[in] app_id the package id it was installed under (PackageManifest::id)
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND no such package was installed via app_install()
- * @retval ERROR_RESOURCE_BUSY a kernel module of the package is in use and can't be stopped. Nothing was changed.
+ * @retval ERROR_RESOURCE_BUSY an app of the package doesn't stop, or a kernel module of it is in use. The package stays installed.
  */
 error_t app_uninstall(const char* app_id);
 

@@ -24,6 +24,7 @@ macro(tactility_project_post project_name)
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/include
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix/utils
+        ${TACTILITY_SDK_PATH}/Libraries/tarlet/include
     )
     # Apps require the other modules themselves, see tactility_component_register()
     target_link_libraries(TactilitySDK INTERFACE app-module)

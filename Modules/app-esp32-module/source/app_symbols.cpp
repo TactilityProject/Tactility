@@ -378,12 +378,22 @@ BaseType_t app_xTaskCreateWithCaps(TaskFunction_t function, const char* name, co
     return app_xTaskCreatePinnedToCoreWithCaps(function, name, stack_depth, parameter, priority, out_handle, tskNO_AFFINITY, memory_caps);
 }
 
+/** Deleting the main task of an app ends the app */
+void exit_app_when_deleting_main_task(TaskHandle_t handle) {
+    if (handle == nullptr || handle == xTaskGetCurrentTaskHandle()) {
+        // Returns on any other task
+        app_scheduler_exit_current(0);
+    }
+}
+
 void app_vTaskDelete(TaskHandle_t handle) {
+    exit_app_when_deleting_main_task(handle);
     app_resources_untrack_task(handle != nullptr ? handle : xTaskGetCurrentTaskHandle());
     vTaskDelete(handle);
 }
 
 void app_vTaskDeleteWithCaps(TaskHandle_t handle) {
+    exit_app_when_deleting_main_task(handle);
     app_resources_untrack_task(handle != nullptr ? handle : xTaskGetCurrentTaskHandle());
     vTaskDeleteWithCaps(handle);
 }
@@ -523,6 +533,7 @@ int app_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void
 }
 
 void app_pthread_exit(void* result) {
+    exit_app_when_deleting_main_task(nullptr);
     thread_ended();
     pthread_exit(result);
 }
@@ -587,6 +598,12 @@ void exit_app_after_abort(const char* what) {
 [[noreturn]] void app_crash() {
     exit_app_after_abort("check failed");
     __crash();
+}
+
+[[noreturn]] void app_check_failed(const char* message, const char* file, int line) {
+    LOG_E(TAG, "Check failed: %s at %s:%d", message, file, line);
+    exit_app_after_abort("check failed");
+    __check_failed(message, file, line);
 }
 
 // endregion
@@ -661,6 +678,7 @@ extern const ModuleSymbol app_esp32_symbols[] = {
     { "abort", reinterpret_cast<void*>(app_abort) },
     { "__assert_func", reinterpret_cast<void*>(app_assert_func) },
     { "__crash", reinterpret_cast<void*>(app_crash) },
+    { "__check_failed", reinterpret_cast<void*>(app_check_failed) },
     MODULE_SYMBOL_TERMINATOR
 };
 

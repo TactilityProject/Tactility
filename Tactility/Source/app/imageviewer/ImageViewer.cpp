@@ -1015,7 +1015,10 @@ bool hasMultiTouch() {
 
 int32_t appMain(int argc, char* argv[]) {
     const AppInstanceId appInstanceId = app_scheduler_current_app_id();
-    check(argc > 0, "Parameters not set");
+    if (argc < 1) {
+        LOG_E(TAG, "No file to open");
+        return 1;
+    }
 
     auto* ctx = newObject<Context>();
     check(ctx != nullptr);

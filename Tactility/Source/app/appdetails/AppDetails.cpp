@@ -599,7 +599,10 @@ void setBusy(Context* ctx, bool busy) {
 }
 
 int32_t appMain(int argc, char* argv[]) {
-    check(argc >= 1, "Parameters not set");
+    if (argc < 1) {
+        LOG_E(TAG, "No app to show");
+        return 1;
+    }
 
     auto* ctx = newObject<Context>();
     check(ctx != nullptr);
@@ -672,7 +675,7 @@ int32_t appMain(int argc, char* argv[]) {
                     dialog::alert(ctx->appInstanceId, tr("Uninstall"), tr("The app was uninstalled, but some of its data couldn't be deleted."), { tr("OK") }, onRead, reinterpret_cast<void*>(static_cast<uintptr_t>(ctx->appInstanceId)));
                 } else {
                     LOG_E(TAG, "Failed to uninstall %s: %s", ctx->state.package.id.c_str(), error_to_string(error));
-                    dialog::alert(ctx->appInstanceId, tr("Uninstall"), tr("The app couldn't be uninstalled."));
+                    dialog::alert(ctx->appInstanceId, tr("Uninstall"), error == ERROR_RESOURCE_BUSY ? tr("The app is still in use. Close it and try again.") : tr("The app couldn't be uninstalled."));
                     setBusy(ctx, false);
                 }
                 break;

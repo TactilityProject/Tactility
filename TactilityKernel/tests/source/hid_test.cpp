@@ -8,6 +8,7 @@
 #include <tactility/drivers/mouse.h>
 
 #include <cstring>
+#include <vector>
 
 // Boot protocol keyboard: modifiers, reserved byte, 6 keys, and 5 LEDs as output
 static const uint8_t KEYBOARD_DESCRIPTOR[] = {
@@ -96,6 +97,50 @@ TEST_CASE("hid_descriptor_parse handles report ids, usage lists and signed value
     const int32_t value = hid_field_get_value(&fields[4], consumer_report, sizeof(consumer_report), 0);
     CHECK_EQ(hid_field_get_usage(&fields[4], 0, value), HID_CONSUMER_USAGE_VOLUME_INCREMENT);
     CHECK_EQ(hid_field_get_usage(&fields[4], 0, 0x300), 0);
+}
+
+TEST_CASE("The values of an array field with a usage list select the listed usages") {
+    // Values 1 to 20 select Play/Pause, Mute, Volume Up, Next Track, a usage of another page and 15 others
+    std::vector<uint8_t> descriptor = {
+        0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x15, 0x01, 0x25, 0x14, 0x75, 0x08, 0x95, 0x02,
+        0x09, 0xCD, 0x09, 0xE2, 0x0A, 0xE9, 0x00, 0x09, 0xB5, 0x0B, 0x30, 0x00, 0x01, 0x00,
+    };
+    for (uint8_t usage = 0x60; usage < 0x6F; usage++) {
+        descriptor.insert(descriptor.end(), { 0x09, usage });
+    }
+    descriptor.insert(descriptor.end(), { 0x81, 0x00, 0xC0 });
+
+    HidField field;
+    REQUIRE_EQ(hid_descriptor_parse(descriptor.data(), descriptor.size(), &field, 1), 1);
+    CHECK_EQ(field.usage_page, HID_PAGE_CONSUMER);
+    CHECK_EQ(field.usage_min, 0x60);
+    CHECK_EQ(field.usage_max, 0xE9);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 0), 0);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 1), 0xCD);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 2), 0xE2);
+    CHECK_EQ(hid_field_get_usage(&field, 1, 3), 0xE9);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 4), 0xB5);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 5), 0);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 6), 0x60);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 20), 0x6E);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 21), 0);
+}
+
+TEST_CASE("Usages of an array field that are listed after a usage page change are on that page") {
+    // Values 1 to 4 select Mute, the X axis of the Generic Desktop page, a long Volume Up and Volume Down
+    const uint8_t descriptor[] = {
+        0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x15, 0x01, 0x25, 0x04, 0x75, 0x08, 0x95, 0x01,
+        0x09, 0xE2, 0x05, 0x01, 0x09, 0x30, 0x0B, 0xE9, 0x00, 0x0C, 0x00, 0x05, 0x0C, 0x09, 0xEA, 0x81, 0x00, 0xC0,
+    };
+    HidField field;
+    REQUIRE_EQ(hid_descriptor_parse(descriptor, sizeof(descriptor), &field, 1), 1);
+    CHECK_EQ(field.usage_page, HID_PAGE_CONSUMER);
+    CHECK_EQ(field.usage_min, 0xE2);
+    CHECK_EQ(field.usage_max, 0xEA);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 1), 0xE2);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 2), 0);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 3), 0xE9);
+    CHECK_EQ(hid_field_get_usage(&field, 0, 4), 0xEA);
 }
 
 TEST_CASE("hid_descriptor_parse returns the full count when the output is too small") {

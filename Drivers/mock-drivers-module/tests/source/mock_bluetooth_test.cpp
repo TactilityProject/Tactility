@@ -192,20 +192,19 @@ TEST_CASE("mock bluetooth lists the peers that are connected as central") {
     REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, SPEAKER), ERROR_NONE);
 }
 
-TEST_CASE("mock bluetooth connects a paired peer without a scan") {
+TEST_CASE("mock bluetooth connects a peer without a scan") {
     auto radio = std::make_unique<MockRadio>();
     const BtAddr addrs[] = { { SPEAKER[0], SPEAKER[1], SPEAKER[2], SPEAKER[3], SPEAKER[4], SPEAKER[5] },
                              { KEYBOARD[0], KEYBOARD[1], KEYBOARD[2], KEYBOARD[3], KEYBOARD[4], KEYBOARD[5] } };
-    // Nothing is paired yet
-    CHECK_EQ(bluetooth_host_connect_any(&radio->device, addrs, 2), ERROR_NOT_FOUND);
-
-    REQUIRE_EQ(bluetooth_host_connect(&radio->device, KEYBOARD), ERROR_NONE);
-    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, KEYBOARD), ERROR_NONE);
-    radio->drain();
-
+    REQUIRE_EQ(bluetooth_host_connect_any(&radio->device, addrs, 2), ERROR_NONE);
+    CHECK(hasProfileState(radio->drain(), SPEAKER, BT_PROFILE_STATE_CONNECTED));
     REQUIRE_EQ(bluetooth_host_connect_any(&radio->device, addrs, 2), ERROR_NONE);
     CHECK(hasProfileState(radio->drain(), KEYBOARD, BT_PROFILE_STATE_CONNECTED));
+
+    // Both are connected
+    CHECK_EQ(bluetooth_host_connect_any(&radio->device, addrs, 2), ERROR_NOT_FOUND);
     REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, KEYBOARD), ERROR_NONE);
+    REQUIRE_EQ(bluetooth_host_disconnect(&radio->device, SPEAKER), ERROR_NONE);
 }
 
 TEST_CASE("mock bluetooth removes peer devices when the radio turns off") {

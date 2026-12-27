@@ -49,11 +49,8 @@ struct AppEvent {
 };
 
 /**
- * Number of events that can be queued per subscription before app_event_emit() starts
- * returning ERROR_RESOURCE (dropping the newest event, preserving FIFO order of what's
- * already queued). Deliberately generous: app-module's scheduler is the only emitter and it
- * serializes app-lifecycle transitions, so a given app can't realistically receive events
- * faster than the scheduler produces them one at a time.
+ * Number of events that a subscription holds itself. When it is full, new signals are dropped.
+ * Results and a close request are kept until the app polls them, in the order that they arrived.
  */
 #define APP_EVENT_QUEUE_CAPACITY 4
 

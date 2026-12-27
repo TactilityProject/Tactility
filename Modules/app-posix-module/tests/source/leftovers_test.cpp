@@ -159,7 +159,6 @@ TEST_CASE("an app that calls exit() has what it left behind removed before it's 
         delay_millis(1);
     }
     check_nothing_left(id);
-    // The next start finishes it
     check_nothing_left(run_fixture("return", ""));
 }
 

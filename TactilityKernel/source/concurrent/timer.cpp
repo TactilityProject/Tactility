@@ -247,14 +247,4 @@ error_t timer_set_pending_callback(struct Timer* timer, timer_pending_callback_t
     return (result == pdPASS) ? ERROR_NONE : ERROR_TIMEOUT;
 }
 
-void timer_set_callback_priority(struct Timer* timer, enum ThreadPriority priority) {
-    (void)timer; // Unused in this implementation but kept for API consistency if needed later
-    check(xPortInIsrContext() == pdFALSE);
-
-    TaskHandle_t task_handle = xTimerGetTimerDaemonTaskHandle();
-    check(task_handle != NULL);
-
-    vTaskPrioritySet(task_handle, (UBaseType_t)priority);
-}
-
 } // extern "C"

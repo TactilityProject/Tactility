@@ -41,6 +41,12 @@ bool app_package_manifest_can_load_modules(const struct PackageManifest* manifes
 /** Keeps the apps of a registered package from starting, because its modules failed to load. */
 void app_manager_set_package_modules_failed(const char* package_id);
 
+/**
+ * Keeps the apps of a registered package from starting while it is removed. Instances that started before are in the ledger
+ * when this returns, so the caller can stop them.
+ */
+void app_manager_set_package_starts_blocked(const char* package_id, bool blocked);
+
 /** Registers the AppManifestBinding::extensions of an app that was added with app_manager_add(). */
 void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding);
 
@@ -55,7 +61,7 @@ void app_manager_set_file_extensions_of(const struct AppManifestBinding* binding
  * @param[out] path the directory of the package
  * @retval ERROR_NOT_FOUND no scan registered this package
  * @retval ERROR_NONE on success
- * @return otherwise the reason why its modules can't be unloaded, with its registrations still in place
+ * @return otherwise the reason why its apps can't be stopped or its modules can't be unloaded, with its registrations still in place
  */
 error_t app_manager_install_path_release(const char* package_id, std::string& path);
 

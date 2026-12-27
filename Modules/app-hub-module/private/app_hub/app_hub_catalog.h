@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <tactility/std/string.hpp>
+#include <tactility/std/vector.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -121,3 +124,10 @@ std::string app_hub_catalog_get_details_file(const std::string& id);
 
 /** @return the name of the icon file of a version of an app */
 std::string app_hub_catalog_get_icon_file(const std::string& id, int32_t version_code, bool mono);
+
+/**
+ * Remove the names of the icon files of all apps in a catalog file from a list
+ * @param[in,out] files names of icon files
+ * @return false when the catalog file can't be read completely
+ */
+bool app_hub_catalog_exclude_icon_files(const char* catalog_path, tt::std::vector<tt::std::string>& files);

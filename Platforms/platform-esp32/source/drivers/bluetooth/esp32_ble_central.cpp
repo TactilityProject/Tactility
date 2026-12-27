@@ -48,7 +48,7 @@ constexpr TickType_t TEARDOWN_RETRY_INTERVAL = pdMS_TO_TICKS(50);
 constexpr TickType_t DRIVER_START_BACKOFF = pdMS_TO_TICKS(60000);
 // A peer without a driver stays connected this long, for a driver that is loaded later
 constexpr TickType_t UNBOUND_GRACE_PERIOD = pdMS_TO_TICKS(30000);
-// Waiting for bonded peers listens all the time at first, then about 2% of the time
+// Waiting for saved peers listens all the time at first, then about 2% of the time
 constexpr int32_t CONNECT_ANY_FAST_MS = 30000;
 constexpr uint16_t CONNECT_ANY_SLOW_SCAN_INTERVAL = BLE_GAP_SCAN_ITVL_MS(1280);
 constexpr uint16_t CONNECT_ANY_SLOW_SCAN_WINDOW = BLE_GAP_SCAN_WIN_MS(30);
@@ -1116,7 +1116,7 @@ static int centralGapCb(ble_gap_event* event, void* arg) {
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
             peer->initiating.store(false);
-            // The fast period of a wait for bonded peers ended
+            // The fast period of a wait for saved peers ended
             if (event->connect.status == BLE_HS_ETIMEOUT && !peer->addressKnown &&
                 !s_state->connectAnyCancelled.load() && s_admissionOpen.load() && s_admissionPauses.load() == 0) {
                 peer->initiating.store(true);
@@ -1584,14 +1584,14 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
     // A new list replaces the one that is waited for
     ble_central_cancel_connect_any(false);
 
-    // The filter accept list needs the address types, which the bonds have
+    // The filter accept list needs the address types. Only those of bonded peers are known.
     ble_addr_t bonded[CONFIG_BT_NIMBLE_MAX_BONDS];
     int bonded_count = 0;
     if (ble_store_util_bonded_peers(bonded, &bonded_count, CONFIG_BT_NIMBLE_MAX_BONDS) != 0) {
         return ERROR_RESOURCE;
     }
     std::vector<ble_addr_t> accepted;
-    bool all_bonded = true;
+    std::vector<ble_addr_t> accepted_bonds;
     mutex_lock(&s_state->mutex);
     for (size_t i = 0; i < count; i++) {
         if (findPeerByAddress(addrs[i]) != nullptr || isBackingOff(addrs[i])) {
@@ -1602,16 +1602,25 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
         });
         if (bond != bonded + bonded_count) {
             accepted.push_back(*bond);
+            accepted_bonds.push_back(*bond);
         } else {
-            all_bonded = false;
+            for (const uint8_t type : { BLE_ADDR_PUBLIC, BLE_ADDR_RANDOM }) {
+                ble_addr_t candidate = {};
+                candidate.type = type;
+                memcpy(candidate.val, addrs[i], BT_ADDR_LEN);
+                accepted.push_back(candidate);
+            }
         }
     }
     mutex_unlock(&s_state->mutex);
-    // A peer that isn't on the list would only be found by a scan, which this wait would prevent
-    if (accepted.empty() || !all_bonded) {
+    if (accepted.empty()) {
         return ERROR_NOT_FOUND;
     }
-    saveBonds(accepted);
+    if (accepted.size() > CONFIG_BT_NIMBLE_WHITELIST_SIZE) {
+        LOG_W(TAG, "Too many peers to wait for");
+        return ERROR_RESOURCE;
+    }
+    saveBonds(accepted_bonds);
 
     error_t error = beginConnect(device);
     if (error != ERROR_NONE) {
@@ -1638,7 +1647,7 @@ error_t ble_central_connect_any(Device* device, const BtAddr* addrs, size_t coun
         s_state->connecting.store(false);
         return ERROR_RESOURCE;
     }
-    LOG_I(TAG, "Waiting for %u bonded peers", (unsigned)accepted.size());
+    LOG_I(TAG, "Waiting for saved peers (%u addresses)", (unsigned)accepted.size());
     return ERROR_NONE;
 }
 

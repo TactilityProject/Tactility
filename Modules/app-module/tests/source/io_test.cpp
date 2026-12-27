@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -94,9 +95,10 @@ int32_t blocked_writer_app_main(int, char*[]) {
     const char message[] = "0123456789"; // larger than the test's 4-byte stream capacity
     size_t sent = 0;
     while (sent < sizeof(message) - 1) {
+        errno = EINTR;
         ssize_t written = app_io_write(STDOUT_FILENO, message + sent, sizeof(message) - 1 - sent);
         if (written < 0) {
-            g_blocked_writer_saw_error.store(true, std::memory_order_release);
+            g_blocked_writer_saw_error.store(errno == EPIPE, std::memory_order_release);
             break;
         }
         sent += static_cast<size_t>(written);

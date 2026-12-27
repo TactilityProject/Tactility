@@ -49,7 +49,7 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         "TactilityKernel"
         "TactilityFreeRtos"
         "Libraries/lv_screenshot"
-        "Libraries/minitar"
+        "Libraries/tarlet"
         "Libraries/minmea"
         "Libraries/nanosvg"
         "Libraries/QRCode"
@@ -220,7 +220,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     endif ()
     add_subdirectory(Libraries/lv_screenshot)
     add_subdirectory(Libraries/QRCode)
-    add_subdirectory(Libraries/minitar)
+    add_subdirectory(Libraries/tarlet)
     add_subdirectory(Libraries/minmea)
     add_subdirectory(Libraries/nanosvg)
     add_subdirectory(Modules/lvgl-module)

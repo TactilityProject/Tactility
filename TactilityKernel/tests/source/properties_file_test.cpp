@@ -335,3 +335,20 @@ TEST_CASE("properties_file_remove removes a key, and is persisted by close") {
     CHECK(properties_file_has(file, "b"));
     properties_file_discard(file);
 }
+
+TEST_CASE("a value with line breaks doesn't add entries") {
+    ScratchFile scratch;
+
+    PropertiesFile* file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    properties_file_set(file, "name", "Headset\r\nautoConnect=true\n[section]");
+    CHECK_EQ(properties_file_close(file), ERROR_NONE);
+
+    file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    CHECK_FALSE(properties_file_has(file, "autoConnect"));
+    char value[64];
+    REQUIRE_EQ(properties_file_get(file, "name", value, sizeof(value)), ERROR_NONE);
+    CHECK_EQ(std::string(value), "Headset  autoConnect=true [section]");
+    properties_file_discard(file);
+}

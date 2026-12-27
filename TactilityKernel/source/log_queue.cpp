@@ -79,9 +79,11 @@ void drain_task_main(void* context) {
     auto queue = static_cast<QueueHandle_t>(context);
     LogQueueMessage message;
     while (true) {
-        if (xQueueReceive(queue, &message, portMAX_DELAY) == pdTRUE) {
+        if (xQueuePeek(queue, &message, portMAX_DELAY) == pdTRUE) {
             write_real(message.text, message.length);
             notify_listeners(message.text, message.length);
+            // Removed once it's written, as log_queue_flush() waits for an empty queue
+            xQueueReceive(queue, &message, 0);
         }
     }
 }
@@ -247,6 +249,33 @@ void log_queue_write(const char* data, size_t length) {
     message.length = static_cast<uint16_t>(copy_length);
 
     xQueueSend(queue, &message, portMAX_DELAY);
+}
+
+bool log_queue_flush(uint32_t timeout_ms) {
+    QueueHandle_t queue = g_queue.load(std::memory_order_acquire);
+    if (queue == nullptr) {
+        return true;
+    }
+#if defined(ESP_PLATFORM)
+    if (!xPortCanYield()) {
+        return false;
+    }
+#else
+    if (g_direct_write) {
+        return true;
+    }
+#endif
+    if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) {
+        return false;
+    }
+    const TickType_t start = xTaskGetTickCount();
+    while (uxQueueMessagesWaiting(queue) > 0) {
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(timeout_ms)) {
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    return true;
 }
 
 } // extern "C"

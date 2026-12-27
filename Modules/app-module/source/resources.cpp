@@ -198,6 +198,10 @@ void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_m
     thread_owner = app_instance_id;
 }
 
+void app_resources_continue_release(AppInstanceId app_instance_id) {
+    thread_owner = app_instance_id;
+}
+
 void app_resources_stop_timers(AppInstanceId app_instance_id) {
     std::vector<TimerHandle_t> timers;
     {

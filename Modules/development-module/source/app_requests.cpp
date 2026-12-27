@@ -35,6 +35,9 @@ const char* installReceivedPackage(DevelopmentRequestContext& /*context*/, const
         return nullptr;
     }
     LOG_W(TAG, "Failed to install %s: %d", path, error);
+    if (error == ERROR_RESOURCE_BUSY) {
+        return "the installed app is still in use";
+    }
     return error == ERROR_INVALID_ARGUMENT ? "invalid package" : "failed to install";
 }
 
@@ -68,9 +71,10 @@ bool handleUninstall(DevelopmentRequestContext& context, const DevelopmentFrame&
         LOG_I(TAG, "Uninstall %s: not installed", id);
         return development_requests_send_ok(context);
     }
-    if (app_uninstall(id) != ERROR_NONE) {
+    const error_t error = app_uninstall(id);
+    if (error != ERROR_NONE) {
         LOG_W(TAG, "Failed to uninstall %s", id);
-        return development_requests_send_fail(context, "failed to uninstall");
+        return development_requests_send_fail(context, error == ERROR_RESOURCE_BUSY ? "the app is still in use" : "failed to uninstall");
     }
     LOG_I(TAG, "Uninstalled %s", id);
     return development_requests_send_ok(context);

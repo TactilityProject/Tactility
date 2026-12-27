@@ -2,6 +2,8 @@
 
 #include <Tactility/TactilityCore.h>
 
+#include <tactility/memory.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <dirent.h>
@@ -42,18 +44,26 @@ struct FileCloser {
 
 long getSize(FILE* file);
 
+struct FileDataDeleter {
+    void operator()(uint8_t* data) const { memory_free(data); }
+};
+
+/** The contents of a file */
+using FileData = std::unique_ptr<uint8_t[], FileDataDeleter>;
+
 /** Read a file and return its data.
  * @param[in] filepath the path of the file
  * @param[out] size the amount of bytes that were read
- * @return null on error, or an array of bytes in case of success
+ * @return null on error or when there isn't enough memory, or an array of bytes in case of success
  */
-std::unique_ptr<uint8_t[]> readBinary(const std::string& filepath, size_t& outSize);
+FileData readBinary(const std::string& filepath, size_t& outSize);
 
 /** Read a file and return a null-terminated string that represents its content.
  * @param[in] filepath the path of the file
- * @return null on error, or an array of bytes in case of success. Empty string returns as a single 0 character.
+ * @param[out] outSize the amount of bytes that were read, without the terminator. Can be null.
+ * @return null on error or when there isn't enough memory, or an array of bytes in case of success. Empty string returns as a single 0 character.
  */
-std::unique_ptr<uint8_t[]> readString(const std::string& filepath);
+FileData readString(const std::string& filepath, size_t* outSize = nullptr);
 
 /** Write text to a file. A failure keeps the previous contents of the file.
  * @param[in] path file path to write to

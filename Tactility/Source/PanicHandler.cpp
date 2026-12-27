@@ -161,19 +161,22 @@ void __wrap_esp_panic_handler(void* info) {
     switch (panic_info->exception) {
         // Watchdag timer issues are not consider real crashes: they trigger relatively often
         // and could cause a previous real crash to be overwritten by a watchdog timer warning during reboot.
-        case PANIC_EXCEPTION_IWDT: crashData.cause = CrashCause::WatchdogInterrupt; return;
-        case PANIC_EXCEPTION_TWDT: crashData.cause = CrashCause::WatchdogTask; return;
+        case PANIC_EXCEPTION_IWDT:
+        case PANIC_EXCEPTION_TWDT:
+            crashData.cause = panic_info->exception == PANIC_EXCEPTION_IWDT ? CrashCause::WatchdogInterrupt : CrashCause::WatchdogTask;
+            recordEarlyCrash();
+            // Prints the callstack and restarts
+            __real_esp_panic_handler(info);
+            return;
         case PANIC_EXCEPTION_DEBUG:
+            crashData.cause = CrashCause::Debug;
 #if defined(CONFIG_IDF_TARGET_ARCH_XTENSA) && CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK
             if (isStackWatchpoint()) {
                 crashData.cause = CrashCause::Fault;
                 reason = "Stack overflow";
-                break;
             }
 #endif
-            // We also don't care about debugger errors:
-            crashData.cause = CrashCause::Debug;
-            return;
+            break;
         // We only care about 'real' crashes:
         case PANIC_EXCEPTION_ABORT: crashData.cause = CrashCause::Abort; break;
         case PANIC_EXCEPTION_FAULT:
@@ -347,10 +350,11 @@ static bool isTerminatedPrintableString(const char* text, size_t size) {
 
 bool isRtcCrashDataValid() {
     const auto cause = static_cast<uint8_t>(crashData.cause);
-    // Only aborts and faults are real crashes. The wrapper records watchdog and debug
-    // exceptions without a reason or callstack, so those records aren't reportable crashes.
+    // The wrapper records watchdog exceptions without a reason or callstack,
+    // so those records aren't reportable crashes.
     if (cause != static_cast<uint8_t>(CrashCause::Abort) &&
-        cause != static_cast<uint8_t>(CrashCause::Fault)) {
+        cause != static_cast<uint8_t>(CrashCause::Fault) &&
+        cause != static_cast<uint8_t>(CrashCause::Debug)) {
         return false;
     }
     if (crashData.callstackLength > CRASH_DATA_CALLSTACK_LIMIT) {

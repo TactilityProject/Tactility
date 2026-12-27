@@ -51,7 +51,7 @@ TEST_CASE("app_event_emit only delivers to subscriptions for that app_instance_i
     task_event_group_destruct(&event_group);
 }
 
-TEST_CASE("app_event_emit returns ERROR_RESOURCE and drops the newest event once a subscription's queue is full") {
+TEST_CASE("app_event_emit returns ERROR_RESOURCE and drops a signal once a subscription's queue is full") {
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
 
@@ -59,21 +59,50 @@ TEST_CASE("app_event_emit returns ERROR_RESOURCE and drops the newest event once
     app_event_subscribe_with_app_id(&sub, &event_group, 20);
 
     for (uint32_t i = 0; i < APP_EVENT_QUEUE_CAPACITY; i++) {
-        AppEvent event { .type = APP_EVENT_RESULT, .timestamp = 0, .result = { .launch_id = i, .result = 0 } };
+        AppEvent event { .type = APP_EVENT_SIGNAL, .timestamp = 0, .signal = { .sig = static_cast<int>(i) } };
         CHECK_EQ(app_event_emit(20, &event), ERROR_NONE);
     }
 
     // Queue is now full; this one should be dropped.
-    AppEvent overflow_event { .type = APP_EVENT_RESULT, .timestamp = 0, .result = { .launch_id = 999, .result = 0 } };
+    AppEvent overflow_event { .type = APP_EVENT_SIGNAL, .timestamp = 0, .signal = { .sig = 999 } };
     CHECK_EQ(app_event_emit(20, &overflow_event), ERROR_RESOURCE);
 
     // The already-queued events survive, in order, and the dropped one never arrives.
     for (uint32_t i = 0; i < APP_EVENT_QUEUE_CAPACITY; i++) {
         AppEvent out {};
         CHECK_EQ(app_event_poll(&sub, &out), ERROR_NONE);
-        CHECK_EQ(out.result.launch_id, i);
+        CHECK_EQ(out.signal.sig, static_cast<int>(i));
     }
     AppEvent out {};
+    CHECK_EQ(app_event_poll(&sub, &out), ERROR_TIMEOUT);
+
+    app_event_unsubscribe(&sub);
+    task_event_group_destruct(&event_group);
+}
+
+TEST_CASE("app_event_emit keeps results and a close request when a subscription's queue is full") {
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+    AppEventSubscription sub {};
+    app_event_subscribe_with_app_id(&sub, &event_group, 21);
+
+    constexpr uint32_t RESULT_COUNT = APP_EVENT_QUEUE_CAPACITY * 3;
+    for (uint32_t i = 0; i < RESULT_COUNT; i++) {
+        AppEvent event { .type = APP_EVENT_RESULT, .timestamp = 0, .result = { .launch_id = i, .result = 0 } };
+        CHECK_EQ(app_event_emit(21, &event), ERROR_NONE);
+    }
+    CHECK_EQ(app_event_emit_close(21), ERROR_NONE);
+    // The app closes once
+    CHECK_EQ(app_event_emit_close(21), ERROR_NONE);
+
+    AppEvent out {};
+    for (uint32_t i = 0; i < RESULT_COUNT; i++) {
+        REQUIRE_EQ(app_event_poll(&sub, &out), ERROR_NONE);
+        CHECK_EQ(out.type, APP_EVENT_RESULT);
+        CHECK_EQ(out.result.launch_id, i);
+    }
+    REQUIRE_EQ(app_event_poll(&sub, &out), ERROR_NONE);
+    CHECK_EQ(out.type, APP_EVENT_CLOSE);
     CHECK_EQ(app_event_poll(&sub, &out), ERROR_TIMEOUT);
 
     app_event_unsubscribe(&sub);

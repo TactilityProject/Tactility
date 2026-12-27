@@ -18,7 +18,7 @@
 #include <tactility/log.h>
 #include <tactility/paths.h>
 
-#include <minitar.h>
+#include <tarlet.h>
 
 #include <atomic>
 #include <cerrno>
@@ -139,7 +139,7 @@ bool get_work_directory(const char* name, std::string& out_path) {
 
 // region Tar extraction (ported from the old Tactility::app AppInstall.cpp)
 
-bool untar_file(minitar* archive, const minitar_entry* entry, const std::string& destination_path) {
+bool untar_file(tarlet* archive, const tarlet_entry* entry, const std::string& destination_path) {
     auto absolute_path = destination_path + "/" + entry->metadata.path;
     auto parent_path = absolute_path.substr(0, absolute_path.find_last_of('/'));
     if (!ensure_directory_recursive(parent_path)) {
@@ -147,7 +147,7 @@ bool untar_file(minitar* archive, const minitar_entry* entry, const std::string&
         return false;
     }
 
-    if (!minitar_read_contents_to_file(archive, entry, absolute_path.c_str())) {
+    if (!tarlet_read_contents_to_file(archive, entry, absolute_path.c_str())) {
         LOG_E(TAG, "Failed to write data to %s", absolute_path.c_str());
         return false;
     }
@@ -158,39 +158,33 @@ bool untar_file(minitar* archive, const minitar_entry* entry, const std::string&
     return true;
 }
 
-bool untar_directory(const minitar_entry* entry, const std::string& destination_path) {
+bool untar_directory(const tarlet_entry* entry, const std::string& destination_path) {
     return ensure_directory_recursive(destination_path + "/" + entry->metadata.path);
 }
 
 bool untar(const std::string& tar_path, const std::string& destination_path) {
-    // minitar aborts on a file that isn't made of 512-byte blocks, e.g. a truncated or non-tar file
-    struct stat file_stat {};
-    if (stat(tar_path.c_str(), &file_stat) != 0 || file_stat.st_size % 512 != 0) {
-        LOG_E(TAG, "%s isn't a valid tar archive", tar_path.c_str());
-        return false;
-    }
-
-    minitar archive {};
-    if (minitar_open(tar_path.c_str(), &archive) != 0) {
+    tarlet archive {};
+    if (tarlet_open(tar_path.c_str(), &archive) != 0) {
         LOG_E(TAG, "Failed to open %s", tar_path.c_str());
         return false;
     }
 
     bool success = true;
-    minitar_entry entry {};
-    while (minitar_read_entry(&archive, &entry) == 0) {
+    tarlet_entry entry {};
+    int read_result;
+    while ((read_result = tarlet_read_entry(&archive, &entry)) == 0) {
         LOG_I(TAG, "Extracting %s", entry.metadata.path);
         if (!is_tar_entry_path_safe(entry.metadata.path)) {
             LOG_E(TAG, "Rejecting unsafe tar entry path: %s", entry.metadata.path);
             success = false;
             break;
         }
-        if (entry.metadata.type == MTAR_DIRECTORY) {
+        if (entry.metadata.type == TARLET_DIRECTORY) {
             if (std::strcmp(entry.metadata.name, ".") == 0 || std::strcmp(entry.metadata.name, "..") == 0 || std::strcmp(entry.metadata.name, "/") == 0) {
                 continue;
             }
             success = untar_directory(&entry, destination_path);
-        } else if (entry.metadata.type == MTAR_REGULAR) {
+        } else if (entry.metadata.type == TARLET_REGULAR) {
             success = untar_file(&archive, &entry, destination_path);
         } else {
             LOG_E(TAG, "Unsupported entry type: %d", static_cast<int>(entry.metadata.type));
@@ -202,8 +196,12 @@ bool untar(const std::string& tar_path, const std::string& destination_path) {
             break;
         }
     }
+    if (read_result == TARLET_ERROR) {
+        LOG_E(TAG, "%s can't be read, is damaged or is incomplete", tar_path.c_str());
+        success = false;
+    }
 
-    minitar_close(&archive);
+    tarlet_close(&archive);
     return success;
 }
 
@@ -362,7 +360,8 @@ error_t register_installed_package_locked(const PackageManifest& package, const 
 // releasing it: that call bound-joins the instance's thread, which must not happen while the
 // ledger mutex (also taken by the instance's own thread_main()) is held, or the two threads would
 // deadlock each other.
-void stop_all_instances_of(const char* manifest_id) {
+// Returns ERROR_RESOURCE_BUSY when one of them keeps running.
+error_t stop_all_instances_of(const char* manifest_id) {
     std::vector<uint32_t> instance_ids;
 
     auto& ledger = app_ledger();
@@ -374,9 +373,14 @@ void stop_all_instances_of(const char* manifest_id) {
     }
     mutex_unlock(&ledger.mutex);
 
+    error_t result = ERROR_NONE;
     for (uint32_t id: instance_ids) {
-        app_manager_stop(id);
+        if (app_manager_stop(id) != ERROR_NONE) {
+            LOG_E(TAG, "App %s is still running", manifest_id);
+            result = ERROR_RESOURCE_BUSY;
+        }
     }
+    return result;
 }
 
 /**
@@ -392,15 +396,22 @@ error_t unregister_locked(const std::string& package_id, std::string& path) {
         return app_manager_install_path_release(package_id.c_str(), path);
     }
 
+    app_manager_set_package_starts_blocked(package_id.c_str(), true);
     // First, because the apps of a package can use its modules
+    error_t result = ERROR_NONE;
     for (const auto& manifest : iterator->second->owned.manifests) {
-        stop_all_instances_of(manifest.id);
+        result = stop_all_instances_of(manifest.id);
+        if (result != ERROR_NONE) {
+            break;
+        }
     }
-
-    // Before the rest, because a module that is in use makes this fail before anything is removed
-    error_t unload_result = app_module_loader_unload_package(package_id);
-    if (unload_result != ERROR_NONE) {
-        return unload_result;
+    if (result == ERROR_NONE) {
+        // Before the rest, because a module that is in use makes this fail before anything is removed
+        result = app_module_loader_unload_package(package_id);
+    }
+    if (result != ERROR_NONE) {
+        app_manager_set_package_starts_blocked(package_id.c_str(), false);
+        return result;
     }
 
     for (const auto& manifest : iterator->second->owned.manifests) {
@@ -408,8 +419,6 @@ error_t unregister_locked(const std::string& package_id, std::string& path) {
         if (manifest.location.type != APP_LOCATION_PATH) {
             continue;
         }
-        // An app can be started again while the modules are unloaded
-        stop_all_instances_of(manifest.id);
         app_manager_remove(manifest.id);
     }
     app_manager_remove_package(package_id.c_str());
@@ -608,6 +617,14 @@ static error_t install_package(const char* source_path, const char* expected_pac
             mutex_unlock(&registry.mutex);
             return ERROR_ALREADY_EXISTS;
         }
+        AppManifest existing {};
+        if (app_manager_find_manifest(binding.manifest.id, &existing) == ERROR_NONE && existing.location.type != APP_LOCATION_PATH) {
+            LOG_E(TAG, "Install failed: app '%s' is part of the firmware", binding.manifest.id);
+            delete_recursively(staging_path);
+            release_staging_lock(staging_path);
+            mutex_unlock(&registry.mutex);
+            return ERROR_ALREADY_EXISTS;
+        }
     }
 
     // The files of the previous version are kept until the new one works. This also removes its registrations.
@@ -657,6 +674,9 @@ static error_t install_package(const char* source_path, const char* expected_pac
                     LOG_E(TAG, "Install failed: modules of %s did not load", package.id);
                     std::string failed_path;
                     is_registered = unregister_locked(package.id, failed_path) != ERROR_NONE;
+                    if (is_registered) {
+                        app_manager_set_package_modules_failed(package.id);
+                    }
                 }
             }
         }
