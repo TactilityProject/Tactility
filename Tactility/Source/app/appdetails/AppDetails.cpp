@@ -599,7 +599,10 @@ void setBusy(Context* ctx, bool busy) {
 }
 
 int32_t appMain(int argc, char* argv[]) {
-    check(argc >= 1, "Parameters not set");
+    if (argc < 1) {
+        LOG_E(TAG, "No app to show");
+        return 1;
+    }
 
     auto* ctx = newObject<Context>();
     check(ctx != nullptr);

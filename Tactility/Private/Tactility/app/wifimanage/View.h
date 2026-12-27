@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <lvgl.h>
+#include <string>
+#include <vector>
 
 namespace tt::app::wifimanage {
 
@@ -19,6 +21,8 @@ class View final {
     lv_obj_t* refresh_button = nullptr;
     lv_obj_t* networks_list = nullptr;
     lv_obj_t* connect_to_hidden = nullptr;
+    /** The SSID of each network in the list. The user data of its button is the index. */
+    std::vector<std::string> listedSsids;
 
     bool isWaitingForFirstRecords() const;
     void updateWifiToggle();
@@ -26,7 +30,9 @@ class View final {
     void updateRefreshButton();
     void updateNetworkList();
     void updateConnectToHidden();
-    void createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool isConnecting, size_t index);
+    void createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool isConnecting);
+    /** @return the network that was clicked */
+    const std::string& getClickedSsid(lv_event_t* event) const;
 
     static void showDetails(lv_event_t* event);
     static void connect(lv_event_t* event);

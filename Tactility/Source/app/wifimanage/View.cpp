@@ -50,42 +50,29 @@ static void onConnectToHiddenClicked(lv_event_t* event) {
 
 // region Secondary updates
 
+const std::string& View::getClickedSsid(lv_event_t* event) const {
+    return listedSsids[reinterpret_cast<size_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event)))];
+}
+
 void View::connect(lv_event_t* event) {
     LOG_D(TAG, "connect()");
-    auto* widget = lv_event_get_current_target_obj(event);
-    auto index = reinterpret_cast<size_t>(lv_obj_get_user_data(widget));
     auto* self = static_cast<View*>(lv_event_get_user_data(event));
-    auto ap_records = self->state->getApRecords();
-
-    if (index < ap_records.size()) {
-        LOG_I(TAG, "Clicked %zu/%zu", index, ap_records.size() - 1);
-        std::string ssid = ap_records[index].ssid;
-        LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
-        std::string connection_target = self->state->getConnectionTarget();
-        if (connection_target == ssid) {
-            self->bindings->onDisconnect(self->bindings->userData);
-        } else {
-            self->bindings->onConnectSsid(self->bindings->userData, ssid);
-        }
+    const std::string& ssid = self->getClickedSsid(event);
+    LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
+    std::string connection_target = self->state->getConnectionTarget();
+    if (connection_target == ssid) {
+        self->bindings->onDisconnect(self->bindings->userData);
     } else {
-        LOG_W(TAG, "Clicked AP: record %zu/%zu does not exist", index, ap_records.size() - 1);
+        self->bindings->onConnectSsid(self->bindings->userData, ssid);
     }
 }
 
 void View::showDetails(lv_event_t* event) {
     LOG_D(TAG, "showDetails()");
-    auto* widget = lv_event_get_current_target_obj(event);
-    auto index = reinterpret_cast<size_t>(lv_obj_get_user_data(widget));
     auto* self = static_cast<View*>(lv_event_get_user_data(event));
-    auto ap_records = self->state->getApRecords();
-
-    if (index < ap_records.size()) {
-        std::string ssid = ap_records[index].ssid;
-        LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
-        self->bindings->onShowApSettings(ssid);
-    } else {
-        LOG_W(TAG, "Clicked AP: record %zu/%zu does not exist", index, ap_records.size() - 1);
-    }
+    const std::string& ssid = self->getClickedSsid(event);
+    LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
+    self->bindings->onShowApSettings(ssid);
 }
 
 void View::onRefreshPressed(lv_event_t* event) {
@@ -115,16 +102,19 @@ static lv_obj_t* createSection(lv_obj_t* parent, const char* title) {
     return list;
 }
 
-void View::createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool isConnecting, size_t index) {
+void View::createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool isConnecting) {
+    auto* index = reinterpret_cast<void*>(listedSsids.size());
+    listedSsids.emplace_back(record.ssid);
     if (isConnecting) {
         auto* button = lvgl_list_add_button(list, LV_SYMBOL_WIFI, record.ssid);
+        lv_obj_set_user_data(button, index);
         lv_obj_add_event_cb(button, showDetails, LV_EVENT_SHORT_CLICKED, this);
     } else {
         const std::string auth_info = (record.authentication_type == WIFI_AUTHENTICATION_TYPE_OPEN) ? (std::string(tr("(open)")) + " ") : std::string(" ");
         const auto percentage = mapRssiToPercentage(record.rssi);
         const auto label = tt::string::format("%s %s%u%%", record.ssid, auth_info.c_str(), static_cast<unsigned>(percentage));
         auto* button = lvgl_list_add_button(list, nullptr, label.c_str());
-        lv_obj_set_user_data(button, reinterpret_cast<void*>(index));
+        lv_obj_set_user_data(button, index);
         if (state->isSaved(record.ssid)) {
             lv_obj_add_event_cb(button, showDetails, LV_EVENT_SHORT_CLICKED, this);
         } else {
@@ -147,6 +137,7 @@ void View::updateConnectToHidden() {
 
 void View::updateNetworkList() {
     lv_obj_clean(networks_list);
+    listedSsids.clear();
 
     switch (state->getRadioState()) {
         case WIFI_RADIO_STATE_ON_PENDING:
@@ -166,7 +157,7 @@ void View::updateNetworkList() {
                     auto& record = ap_records[i];
                     if (record.ssid == connection_target) {
                         auto* connected_section = createSection(networks_list, tr("Connected"));
-                        createSsidListItem(connected_section, record, false, i);
+                        createSsidListItem(connected_section, record, false);
                         lvgl_list_hide_last_divider(connected_section);
                         added_connected = true;
                         break;
@@ -186,7 +177,7 @@ void View::updateNetworkList() {
                             !connection_target.empty();
                         bool skip = connection_target_match && added_connected;
                         if (!skip) {
-                            createSsidListItem(networks_section, record, is_connecting, i);
+                            createSsidListItem(networks_section, record, is_connecting);
                         }
                         used_ssids.insert(record.ssid);
                     }
