@@ -369,6 +369,8 @@ jobs:
           body_path: release-notes.md
           files: release-files/*
           make_latest: true
+          # One file at a time: uploading them all at once exceeds the rate limit of GitHub
+          preserve_order: true
   # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:
     runs-on: ubuntu-latest
