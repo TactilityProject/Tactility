@@ -2,6 +2,8 @@
 
 #include <mesh/mesh_store.h>
 
+#include <tactility/filesystem/file.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -450,7 +452,8 @@ TEST_CASE("MeshStore ignores a message that a failed write left in two segments"
     REQUIRE_NE(lastDigit, std::string::npos);
     REQUIRE_NE(name[lastDigit], '9');
     name[lastDigit]++;
-    std::filesystem::copy_file(segments[0], segments[0].parent_path() / name);
+    // std::filesystem::copy_file() fails when the tick signal of FreeRTOS interrupts it
+    REQUIRE_EQ(file_copy(segments[0].c_str(), (segments[0].parent_path() / name).c_str(), false), ERROR_NONE);
 
     MeshStore store;
     REQUIRE_EQ(store.open(directory.c_str()), ERROR_NONE);

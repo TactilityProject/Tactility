@@ -9,6 +9,7 @@
 #include <tactility/code_range.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/error.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
 
@@ -75,7 +76,8 @@ std::string copy_image(const std::string& path) {
         return "";
     }
     close(fd);
-    if (!std::filesystem::copy_file(path, copy, std::filesystem::copy_options::overwrite_existing, error)) {
+    // std::filesystem::copy_file() fails when the tick signal of FreeRTOS interrupts it
+    if (file_copy(path.c_str(), copy.c_str(), true) != ERROR_NONE) {
         unlink(copy.c_str());
         return "";
     }
