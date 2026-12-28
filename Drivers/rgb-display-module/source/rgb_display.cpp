@@ -515,10 +515,7 @@ constexpr uint32_t RGB_DISPLAY_CAPABILITIES = DISPLAY_CAPABILITY_CAP_MIRROR | DI
     DISPLAY_CAPABILITY_INVERT_COLOR | DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_BACKLIGHT;
 
 // Mirror and swap-xy are reported unavailable when the panel has frame buffers, because
-// esp_lcd_panel_rgb only applies them when draw_bitmap() copies the data into a frame buffer.
-// A caller that renders straight into a frame buffer would get no rotation. The LVGL bridge reads
-// the missing capabilities as no hardware rotation, so it renders into its own draw buffer and
-// rotates in software.
+// esp_lcd_panel_rgb only applies them when draw_bitmap() copies data into a frame buffer.
 static bool rgb_display_has_capability(Device* device, uint32_t capability) {
     auto* internal = static_cast<RgbDisplayInternal*>(device_get_driver_data(device));
     uint32_t capabilities = RGB_DISPLAY_CAPABILITIES;

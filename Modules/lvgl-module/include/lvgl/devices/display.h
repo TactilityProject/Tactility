@@ -25,50 +25,56 @@ void lvgl_display_set_default_dpi(uint16_t dpi);
  */
 struct LvglDisplayConfig {
     /**
-     * Number of horizontal lines per draw buffer. 0 means the full vertical resolution.
-     * Ignored when the device exposes its own frame buffer(s) (display_get_frame_buffer_count() > 0).
+     * Number of horizontal lines per owned draw buffer. 0 means the full vertical resolution.
+     * Used whenever LVGL allocates its own draw buffer, including software-rotated orientations
+     * of a direct_double_buffer display.
      */
     uint16_t buffer_height;
 
     /**
-     * Allocates a second draw buffer for double buffering.
-     * Ignored when the device exposes its own frame buffer(s).
+     * Allocates a second owned draw buffer for double buffering.
+     * Ignored when rendering directly into the device's own frame buffers.
      */
     bool double_buffer;
 
     /**
-     * Rotate LVGL_rendered content in software instead of calling display_swap_xy()/display_mirror()
+     * Rotate LVGL-rendered content in software instead of calling display_swap_xy()/display_mirror()
      * on the device. Use this for panels whose driver can't rotate in hardware (e.g. RGB/DPI panels).
-     * Allocates one extra buffer sized like the primary draw buffer.
+     * Allocates one extra buffer sized like the active owned draw buffer.
      */
     bool sw_rotate;
 
     /**
      * Endianness of the 2 bytes of each RGB565/BGR565 pixel sent to the panel. False (default)
      * keeps this little-endian CPU's native byte order (no-op). True swaps the 2 bytes of every
-     * pixel (big-endian) in the flush callback, via lv_draw_sw_rgb565_swap() - for panels that
-     * expect the opposite byte order over the bus. Ignored for color formats other than
-     * RGB565/BGR565 (e.g. RGB888, MONOCHROME).
+     * pixel (big-endian) in the flush callback, via lv_draw_sw_rgb565_swap(). Ignored for color
+     * formats other than RGB565/BGR565 (e.g. RGB888, MONOCHROME).
      */
     bool swap_bytes;
 
     /**
-     * Forces LV_DISPLAY_RENDER_MODE_FULL with a full-resolution buffer, ignoring buffer_height,
+     * Forces full-frame rendering with a screen-sized owned buffer, ignoring buffer_height,
      * and always flushes the entire display rather than per-tile dirty regions. Set this when the
-     * device reports DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME - see that capability's doc comment.
-     * Ignored when the device exposes its own frame buffer(s) (already always-full-frame) or uses
-     * the LV_COLOR_FORMAT_I1 path (already always-full-frame).
+     * device reports DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME.
+     * Ignored when rendering directly into the device's own frame buffers.
      */
     bool force_full_frame;
 
     /**
      * Allocates owned draw buffer(s) from external RAM instead of DMA-capable internal RAM.
-     * The display driver must accept an external RAM buffer in draw_bitmap(): it either copies from it,
-     * or DMAs from it directly on a chip that supports that.
+     * The display driver must accept an external RAM buffer in draw_bitmap().
      * Direct DMA needs cache line alignment, so set sdkconfig.CONFIG_LV_DRAW_BUF_ALIGN in the device.properties
      * (e.g. 64 for espressif-esp-mosaico).
      */
     bool prefer_external_ram;
+
+    /**
+     * Enables zero-copy double-buffered LV_DISPLAY_RENDER_MODE_DIRECT on the device's own frame
+     * buffers at 0 degrees when the device exposes at least two properly aligned frame buffers
+     * and swap_bytes is false. When sw_rotate is also true, non-zero rotations switch to an owned
+     * PARTIAL draw buffer and revert to 0 degrees if allocation fails.
+     */
+    bool direct_double_buffer;
 };
 
 /**
