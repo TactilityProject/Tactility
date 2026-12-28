@@ -36,10 +36,11 @@ void printUsage() {
         "                               except the launcher and with --keep-apps\n"
         "  automatron -e <script>       Run the arguments as a script, commands separated by ';'\n"
         "  automatron dump [selector]   Print the widget tree\n"
+        "  automatron apps              Print the ids of the built-in apps of the launcher\n"
         "  automatron close             Close the apps with a window, except the launcher\n"
         "\n"
         "Commands: start, stop, wait, sleep, timeout, click, longpress, tap, swipe,\n"
-        "type, key, settext, dump, print, check, try. See https://docs.tactilityproject.org\n"
+        "type, key, settext, dump, print, check, try, require. See https://docs.tactilityproject.org\n"
     );
 }
 
@@ -143,6 +144,8 @@ struct Result {
     uint32_t passed = 0;
     uint32_t failed = 0;
     bool error = false;
+    /** The device doesn't have what the script requires */
+    bool skipped = false;
 };
 
 int exitCode(const Result& result) {
@@ -163,6 +166,7 @@ Result run(const char* script, const char* sourceName, bool closeApps) {
     }
     result.passed = session.passed;
     result.failed = session.failed;
+    result.skipped = session.skipped;
     return result;
 }
 
@@ -199,6 +203,7 @@ int runFiles(const StringList& files, bool closeApps) {
     unsigned filesPassed = 0;
     unsigned filesFailed = 0;
     unsigned filesError = 0;
+    unsigned filesSkipped = 0;
     for (const auto& file : files) {
         if (sessionIsStopped()) {
             total.error = true;
@@ -222,12 +227,16 @@ int runFiles(const StringList& files, bool closeApps) {
             filesFailed++;
             printf("FAIL %s: %u of %u checks failed\n", file.c_str(), static_cast<unsigned>(result.failed),
                 static_cast<unsigned>(result.passed + result.failed));
+        } else if (result.skipped) {
+            filesSkipped++;
+            printf("SKIP %s\n", file.c_str());
         } else {
             filesPassed++;
             printf("PASS %s\n", file.c_str());
         }
     }
-    printf("%u files: %u passed, %u failed, %u errors\n", filesPassed + filesFailed + filesError, filesPassed, filesFailed, filesError);
+    printf("%u files: %u passed, %u failed, %u errors, %u skipped\n", filesPassed + filesFailed + filesError + filesSkipped,
+        filesPassed, filesFailed, filesError, filesSkipped);
     printChecks(total);
     return exitCode(total);
 }
@@ -239,6 +248,10 @@ int main(int argc, char* argv[]) {
     }
 
     const char* command = argv[1];
+    if (strcmp(command, "apps") == 0 && argc == 2) {
+        actionPrintBuiltInApps();
+        return EXIT_PASSED;
+    }
     std::string script;
     StringList files;
     bool summary = true;

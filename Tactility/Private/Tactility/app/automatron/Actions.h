@@ -17,6 +17,9 @@ error_t actionAppStop(Session* session, const char* appId);
 error_t actionWaitApp(Session* session, const char* appId, uint32_t timeoutMs);
 bool actionIsAppShown(Session* session, const char* appId);
 bool actionIsAppRunning(const char* appId);
+bool actionIsAppInstalled(const char* appId);
+/** Prints the ids of the apps of the firmware that the launcher shows */
+void actionPrintBuiltInApps();
 /** Stops every running app with a window except the oldest one (the launcher), and waits until they stopped */
 error_t actionCloseApps(Session* session);
 error_t actionWaitAppRunning(Session* session, const char* appId, bool running, uint32_t timeoutMs);

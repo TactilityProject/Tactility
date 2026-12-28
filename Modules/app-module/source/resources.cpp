@@ -71,7 +71,7 @@ std::atomic<int> registry_size { 0 };
 // The same for the hooks that only apply to trackers with `cleanup`, which include every allocation
 std::atomic<int> cleanup_count { 0 };
 
-// Set by app_resources_enter_thread(). Only read once registry_size is non-zero, as thread_local can't be read before the scheduler starts on ESP32.
+// The app that the calls of the thread are tracked for, 0 for the one it belongs to. Only read once registry_size is non-zero, as thread_local can't be read before the scheduler starts on ESP32.
 thread_local AppInstanceId thread_owner = 0;
 
 // Number of AppTrackingPause instances of the thread
@@ -148,8 +148,8 @@ AppTrackingPause::~AppTrackingPause() {
     pause_depth--;
 }
 
-bool app_tracking_is_paused() {
-    return pause_depth != 0;
+bool app_tracking_is_for(AppInstanceId app_instance_id) {
+    return current_owner() == app_instance_id;
 }
 
 error_t app_resources_register(AppInstanceId app_instance_id, const CodeRange& code, bool cleanup) {
@@ -334,6 +334,12 @@ bool app_resources_enter_thread(AppInstanceId app_instance_id) {
     }
     thread_owner = app_instance_id;
     return true;
+}
+
+AppInstanceId app_resources_set_thread_app(AppInstanceId app_instance_id) {
+    const AppInstanceId previous = thread_owner;
+    thread_owner = app_instance_id;
+    return previous;
 }
 
 void app_resources_track_alloc(void* ptr) {

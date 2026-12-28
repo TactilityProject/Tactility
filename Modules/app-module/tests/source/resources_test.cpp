@@ -133,6 +133,32 @@ TEST_CASE("app resources: release closes and frees what is still tracked") {
     CHECK_FALSE(app_resources_enter_task(TRACKED_ID));
 }
 
+TEST_CASE("app resources: calls count for the app that was set for the thread") {
+    constexpr AppInstanceId OTHER_ID = TRACKED_ID + 1;
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(OTHER_ID, {}, true), ERROR_NONE);
+    app_scheduler_set_current_app_id(OTHER_ID);
+    const int own_fd = open("/dev/null", O_RDONLY);
+    const int fd = open("/dev/null", O_RDONLY);
+    app_resources_track_fd(own_fd);
+
+    CHECK_EQ(app_resources_set_thread_app(TRACKED_ID), 0);
+    CHECK_EQ(app_resources_current_app(), TRACKED_ID);
+    app_resources_track_fd(fd);
+    CHECK_EQ(app_resources_set_thread_app(0), TRACKED_ID);
+    CHECK_EQ(app_resources_current_app(), OTHER_ID);
+
+    app_scheduler_set_current_app_id(0);
+    app_resources_release_tasks(OTHER_ID, GRACE_MS);
+    app_resources_release(OTHER_ID);
+    CHECK_FALSE(is_open(own_fd));
+    CHECK(is_open(fd));
+
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
+    app_resources_release(TRACKED_ID);
+    CHECK_FALSE(is_open(fd));
+}
+
 TEST_CASE("app resources: a task that ends within the grace period is not deleted") {
     REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);

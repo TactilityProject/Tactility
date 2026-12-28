@@ -16,6 +16,8 @@ struct Session {
     uint32_t timeoutMs = DEFAULT_TIMEOUT_MS;
     uint32_t passed = 0;
     uint32_t failed = 0;
+    /** Set when the device doesn't have what the script requires, which ends the script */
+    bool skipped = false;
     Input* input = nullptr;
     char lastError[LAST_ERROR_SIZE] {};
 

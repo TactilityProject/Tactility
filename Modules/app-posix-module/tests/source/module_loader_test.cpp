@@ -51,7 +51,7 @@ const AppLoaderApi& path_loader() {
     return *static_cast<const AppLoaderApi*>(service_instance_get_data(instance));
 }
 
-// Keeps the installed fixture loaded so its static Module stays valid. dlopen() yields the same instance for every load of one file.
+// Keeps the installed fixture loaded so its static Module stays valid. The loader shares a module between its loads.
 Module* hold_fixture(AppRuntime* out_runtime) {
     const auto& loader = path_loader();
     AppLocation location { APP_LOCATION_PATH, const_cast<char*>(MODULE_INSTALL_DIR_BINARY_PATH) };

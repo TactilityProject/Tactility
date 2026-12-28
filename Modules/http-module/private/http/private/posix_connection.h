@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <string>
+#include <sys/socket.h>
 
 /**
  * A connection to a server, plain or TLS. For platforms with BSD sockets.
@@ -35,9 +36,24 @@ class HttpPosixConnection {
     bool receiveTimedOut = false;
     /** Whether the last waitReadable() ran out of time */
     bool waitTimedOut = false;
+    /** Whether the TCP stream of a TLS connection ended */
+    bool streamEnded = false;
 
-    /** @return the number of bytes read, 0 when the server closed the connection, or -1 on an error or a timeout (see timedOut()) */
+    /** @return see read() */
     int receive(char* buffer, size_t size);
+
+public:
+    enum class Wait { Ready, TimedOut, Cancelled, Failed };
+
+private:
+    /**
+     * Waits until the socket is ready for the poll() events, in steps that look for a cancellation (setCancelCheck)
+     * @param[in] waitMs 0 for no limit
+     */
+    Wait waitFor(short events, uint32_t waitMs);
+
+    /** @param[in] waitMs 0 for no limit */
+    Wait connectTo(const sockaddr* address, socklen_t length, uint32_t waitMs);
 
 public:
     HttpPosixConnection();
@@ -54,6 +70,7 @@ public:
      */
     void setCancelCheck(std::function<bool()> check) { isCancelled = std::move(check); }
 
+    /** @param[in] timeoutMs the longest wait for all addresses of the server together, 0 for no limit. The name lookup comes on top of it. */
     bool connectSocket(const HttpUrl& url, uint32_t timeoutMs);
 
     /** Changes the longest wait for a write of the open connection */
@@ -68,7 +85,7 @@ public:
 
     /**
      * @return the number of bytes read, 0 when the server closed the connection, or -1 on an error or a timeout (see timedOut()).
-     * After a timeout the connection can be read again.
+     * After a timeout the connection can be read again. A TLS connection that ends without a close_notify alert is an error.
      */
     int read(char* buffer, size_t size);
 
@@ -90,8 +107,9 @@ public:
     /** Whether an idle connection can no longer be used: the server closed it, or sent data that nobody asked for */
     bool isStale();
 
-    /** Waits until the socket has data, in steps that look for a cancellation (setCancelCheck). */
-    enum class Wait { Ready, TimedOut, Cancelled };
+    /** Waits until the socket has data */
     Wait waitReadable();
+    /** Called when the TCP stream of a TLS connection ended */
+    void onStreamEnd() { streamEnded = true; }
     int descriptor() const { return fd; }
 };

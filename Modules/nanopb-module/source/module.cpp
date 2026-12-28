@@ -8,6 +8,8 @@
 extern "C" {
 
 static const ModuleSymbol SYMBOLS[] = {
+    // pb.h, used by the generated code of messages with callback fields
+    DEFINE_MODULE_SYMBOL(pb_default_field_callback),
     // pb_common.h
     DEFINE_MODULE_SYMBOL(pb_field_iter_begin),
     DEFINE_MODULE_SYMBOL(pb_field_iter_begin_extension),
@@ -19,6 +21,7 @@ static const ModuleSymbol SYMBOLS[] = {
     // pb_decode.h
     DEFINE_MODULE_SYMBOL(pb_decode),
     DEFINE_MODULE_SYMBOL(pb_decode_ex),
+    DEFINE_MODULE_SYMBOL(pb_release),
     DEFINE_MODULE_SYMBOL(pb_istream_from_buffer),
     DEFINE_MODULE_SYMBOL(pb_read),
     DEFINE_MODULE_SYMBOL(pb_decode_tag),

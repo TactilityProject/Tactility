@@ -251,6 +251,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(directory_remove_tree),
     // filesystem/path.h
     DEFINE_MODULE_SYMBOL(path_exists),
+    DEFINE_MODULE_SYMBOL(path_normalize),
     DEFINE_MODULE_SYMBOL(path_tree_size),
     // memory
     DEFINE_MODULE_SYMBOL(MEMORY_POLICY_DEFAULT),

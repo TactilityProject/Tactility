@@ -63,6 +63,12 @@ constexpr size_t OPEN_APP_STACK_SIZE = 4096;
 constexpr int OPEN_APP_STOP_WAIT_STEPS = 100;
 constexpr size_t MAX_BACKENDS = 4;
 constexpr size_t MAX_NODES = 128;
+/** More than any backend has */
+constexpr size_t CHANNEL_LIMIT = 16;
+/** Ids of channels (see MeshStore::ChannelKey) that aren't a hash of the name */
+constexpr uint32_t PRIMARY_CHANNEL_ID = 2;
+constexpr uint32_t NO_CHANNEL_ID = 3;
+constexpr uint32_t FIRST_HASHED_CHANNEL_ID = 4;
 constexpr uint64_t TICK_INTERVAL_MS = 1000;
 constexpr uint64_t FLUSH_MAX_AGE_MS = 30000;
 /** How long a power action waits for the changes to be written */
@@ -131,7 +137,7 @@ struct Globals {
     struct UnreadEntry {
         char backend[MESH_BACKEND_ID_MAX_LENGTH + 1];
         MeshAddress peer;
-        uint8_t channel;
+        MeshStore::ChannelKey channel;
         uint64_t peerHash;
         uint32_t count;
     };
@@ -413,6 +419,9 @@ struct MeshHost {
     char activeBackend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
     /** The backend whose messages and contacts are open. It's the selected backend, whether or not it is running. */
     char storageBackend[MESH_BACKEND_ID_MAX_LENGTH + 1] = {};
+    /** The channels of the storage backend, known since the backend ran and kept when it stops */
+    tt::std::vector<MeshStore::ChannelKey> channels;
+    bool channelsKnown = false;
     tt::std::deque<std::function<void()>> calls;
 
     // thread
@@ -450,6 +459,7 @@ struct MeshHost {
 
 extern "C" {
 static void restoreMessageNotification(MeshHost* host);
+static void refreshChannels(MeshHost* host);
 static void preloadStored();
 static void queueUnreadFlush();
 static void flushUnread(void*);
@@ -612,6 +622,8 @@ bool switchStorage(MeshHost* host, const MeshBackendApi* api) {
     host->store.close();
     host->contacts.clear();
     host->contactsLoaded = false;
+    host->channels.clear();
+    host->channelsKnown = false;
     host->storageBackend[0] = '\0';
     if (api == nullptr) {
         return true;
@@ -1041,6 +1053,7 @@ void configure(MeshHost* host) {
         setStateLocked(host, MESH_STATE_ERROR);
         return;
     }
+    refreshChannels(host);
 
     lock();
     strncpy(host->activeBackend, api->id, MESH_BACKEND_ID_MAX_LENGTH);
@@ -1056,6 +1069,41 @@ void configure(MeshHost* host) {
     LOG_I(TAG, "Backend %s active in region %s", api->id, radio_region_to_string(host->appliedRegion));
     api->on_start(backend);
     resubmitPending(host);
+}
+
+/** Requires the global lock. @return the channel with @a index in the open storage */
+MeshStore::ChannelKey getChannelKey(const MeshHost* host, uint8_t index) {
+    if (!host->channelsKnown) {
+        return { index };
+    }
+    for (const auto& channel : host->channels) {
+        if (channel.index == index) {
+            return channel;
+        }
+    }
+    return { index, NO_CHANNEL_ID };
+}
+
+/** Requires the global lock. A channel can have another index than when the message was stored, or none. */
+void updateChannelIndex(const MeshHost* host, MeshMessage* message) {
+    if (message->peer.length != 0 || !host->channelsKnown || strncmp(message->backend, host->storageBackend, MESH_BACKEND_ID_MAX_LENGTH) != 0) {
+        return;
+    }
+    const uint32_t id = host->store.getChannelId(message->seq);
+    if (id == 0) {
+        return;
+    }
+    // Channels with the same name have the same id, so the index of the message goes first
+    if (getChannelKey(host, message->channel).id == id) {
+        return;
+    }
+    message->channel = MESH_CHANNEL_NONE;
+    for (const auto& channel : host->channels) {
+        if (channel.id == id) {
+            message->channel = channel.index;
+            return;
+        }
+    }
 }
 
 /** Reads a message that isn't in the buffer anymore on the file operations task. Must be called without the global lock. */
@@ -1090,7 +1138,12 @@ void sendStored(MeshHost* host, uint32_t seq) {
     }
 
     const MeshAddress* to = (message.peer.length > 0) ? &message.peer : nullptr;
-    if (host->api->send_text(host->backend, seq, to, message.channel, message.text) != ERROR_NONE) {
+    lock();
+    const uint32_t channelId = host->store.getChannelId(seq);
+    // Another channel with the same name can have another key, so the message isn't sent when its channel moved
+    const bool isChannelGone = to == nullptr && channelId != 0 && host->channelsKnown && getChannelKey(host, message.channel).id != channelId;
+    unlock();
+    if (isChannelGone || host->api->send_text(host->backend, seq, to, message.channel, message.text) != ERROR_NONE) {
         lock();
         setDelivery(host, seq, MESH_DELIVERY_FAILED);
         unlock();
@@ -1715,17 +1768,21 @@ void mesh_host_message_transmitted(MeshHost* host, uint32_t seq, bool transmitte
     unlock();
 }
 
-/** Identifies a conversation in the stored settings: the backend, then the peer in hexadecimal or the channel */
-static std::string mutedToken(const char* backend, const MeshAddress* peer, uint8_t channel) {
-    std::string token = std::string(backend) + (peer != nullptr && peer->length > 0 ? ".p" : ".c");
+/** Identifies a conversation in the stored settings: the backend, then the peer or the id of the channel in hexadecimal, or the index of a channel without an id */
+static std::string mutedToken(const char* backend, const MeshAddress* peer, MeshStore::ChannelKey channel) {
+    std::string token = std::string(backend) + (peer != nullptr && peer->length > 0 ? ".p" : (channel.id != 0 ? ".n" : ".c"));
     if (peer != nullptr && peer->length > 0) {
         char hex[3];
         for (size_t i = 0; i < peer->length; i++) {
             snprintf(hex, sizeof(hex), "%02x", peer->bytes[i]);
             token += hex;
         }
+    } else if (channel.id != 0) {
+        char hex[9];
+        snprintf(hex, sizeof(hex), "%08x", static_cast<unsigned>(channel.id));
+        token += hex;
     } else {
-        token += std::to_string(channel);
+        token += std::to_string(channel.index);
     }
     return token;
 }
@@ -1746,8 +1803,8 @@ static bool isMuted(const std::string& token) {
     return findMuted(token) != globals().muted.end();
 }
 
-/** Requires the global lock. A direct conversation is told apart by its peer, a channel by its index. */
-static Globals::UnreadEntry* findUnread(const char* backend, const MeshAddress* peer, uint8_t channel) {
+/** Requires the global lock. A direct conversation is told apart by its peer. */
+static Globals::UnreadEntry* findUnread(const char* backend, const MeshAddress* peer, MeshStore::ChannelKey channel) {
     const bool direct = peer != nullptr && peer->length > 0;
     for (auto& entry : globals().unread) {
         if (strncmp(entry.backend, backend, MESH_BACKEND_ID_MAX_LENGTH) != 0) {
@@ -1763,15 +1820,17 @@ static Globals::UnreadEntry* findUnread(const char* backend, const MeshAddress* 
 
 /** Reads the token of mutedToken() back as a conversation. @return false when it isn't one. */
 static bool parseToken(const char* token, Globals::UnreadEntry& entry) {
-    // "<backend>.p<hex>" for a contact or "<backend>.c<channel>" for a channel
+    // "<backend>.p<hex>" for a contact, "<backend>.n<hex>" for a channel or "<backend>.c<index>" for a channel without an id
     const char* dot = strchr(token, '.');
-    if (dot == nullptr || dot == token || static_cast<size_t>(dot - token) > MESH_BACKEND_ID_MAX_LENGTH || (dot[1] != 'p' && dot[1] != 'c')) {
+    if (dot == nullptr || dot == token || static_cast<size_t>(dot - token) > MESH_BACKEND_ID_MAX_LENGTH || (dot[1] != 'p' && dot[1] != 'c' && dot[1] != 'n')) {
         return false;
     }
     entry = {};
     memcpy(entry.backend, token, dot - token);
     if (dot[1] == 'c') {
-        entry.channel = static_cast<uint8_t>(atoi(dot + 2));
+        entry.channel = { static_cast<uint8_t>(atoi(dot + 2)) };
+    } else if (dot[1] == 'n') {
+        entry.channel = { 0, static_cast<uint32_t>(strtoul(dot + 2, nullptr, 16)) };
     } else {
         const char* hex = dot + 2;
         const size_t length = strlen(hex) / 2;
@@ -2112,6 +2171,134 @@ static void restoreMessageNotification(MeshHost* host) {
     }
 }
 
+/** FNV-1a of the name, which stays the same when the channel is left and joined again */
+static uint32_t getChannelId(const MeshBackendApi* api, const MeshChannel& channel) {
+    // The name of a fixed primary channel can follow the selected preset, and no other channel takes its index
+    if (channel.index == 0 && (api->features & MESH_FEATURE_FIXED_PRIMARY_CHANNEL) != 0) {
+        return PRIMARY_CHANNEL_ID;
+    }
+    uint32_t hash = 2166136261u;
+    for (const char* character = channel.name; *character != '\0'; character++) {
+        hash = (hash ^ static_cast<uint8_t>(*character)) * 16777619u;
+    }
+    return hash | FIRST_HASHED_CHANNEL_ID;
+}
+
+/** Requires the global lock. @return the tokens of the channels that are muted by their index */
+static std::vector<std::string> findOldMuted(const char* backend) {
+    const std::string prefix = std::string(backend) + ".c";
+    std::vector<std::string> tokens;
+    for (const auto& muted : globals().muted) {
+        if (strncmp(muted.c_str(), prefix.c_str(), prefix.size()) == 0) {
+            tokens.emplace_back(muted.c_str());
+        }
+    }
+    return tokens;
+}
+
+/**
+ * Stores the channels that are muted by their index by their id. Requires mutedMutex. Accesses files.
+ * @return false when a channel couldn't be stored. It keeps its old token, so it can be tried again.
+ */
+static bool migrateMutedChannels(const char* backend, const tt::std::vector<MeshStore::ChannelKey>& channels) {
+    lock();
+    const std::vector<std::string> oldTokens = findOldMuted(backend);
+    unlock();
+    const size_t prefixLength = strlen(backend) + strlen(".c");
+    bool success = true;
+    for (const auto& oldToken : oldTokens) {
+        const int index = atoi(oldToken.c_str() + prefixLength);
+        const auto channel = std::find_if(channels.begin(), channels.end(), [index](const auto& candidate) { return candidate.index == index; });
+        const std::string newToken = channel != channels.end() ? mutedToken(backend, nullptr, *channel) : "";
+        const bool moved = mesh_settings_move_muted(oldToken.c_str(), newToken.empty() ? nullptr : newToken.c_str()) == ERROR_NONE;
+        lock();
+        if (!newToken.empty() && !isMuted(newToken)) {
+            globals().muted.push_back(newToken.c_str());
+        }
+        if (moved) {
+            globals().muted.erase(findMuted(oldToken));
+        }
+        unlock();
+        success &= moved;
+    }
+    return success;
+}
+
+/**
+ * Reads the channels of the running backend. Messages and settings that were stored by channel index get the id of the channel.
+ * The unread messages of channels that were left don't count anymore. Service thread.
+ */
+static void refreshChannels(MeshHost* host) {
+    if (host->api->get_channels == nullptr) {
+        return;
+    }
+    tt::std::vector<MeshChannel> found(CHANNEL_LIMIT);
+    size_t count = 0;
+    if (host->api->get_channels(host->backend, found.data(), found.size(), &count) != ERROR_NONE) {
+        return;
+    }
+    tt::std::vector<MeshStore::ChannelKey> channels;
+    for (size_t i = 0; i < count; i++) {
+        channels.push_back({ found[i].index, getChannelId(host->api, found[i]) });
+    }
+
+    const char* backend = host->api->id;
+    lock();
+    const bool hasOldMuted = !findOldMuted(backend).empty();
+    unlock();
+    if (hasOldMuted) {
+        runFileWork([&] {
+            mutex_lock(&mutedMutex.handle);
+            migrateMutedChannels(backend, channels);
+            mutex_unlock(&mutedMutex.handle);
+        });
+    }
+
+    lock();
+    host->channels = std::move(channels);
+    host->channelsKnown = true;
+    if (host->store.assignChannelIds(backend, host->channels) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to store the channels of the messages");
+    }
+    bool unreadChanged = false;
+    for (size_t i = 0; i < globals().unread.size();) {
+        Globals::UnreadEntry& entry = globals().unread[i];
+        if (entry.peer.length > 0 || strncmp(entry.backend, backend, MESH_BACKEND_ID_MAX_LENGTH) != 0) {
+            i++;
+            continue;
+        }
+        if (entry.channel.id == 0) {
+            queueUnreadSave(mutedToken(backend, nullptr, entry.channel), 0);
+            const MeshStore::ChannelKey channel = getChannelKey(host, entry.channel.index);
+            // Channels with the same name are one conversation
+            if (Globals::UnreadEntry* existing = findUnread(backend, nullptr, channel); existing != nullptr) {
+                existing->count = std::min<uint32_t>(existing->count + entry.count, UNREAD_COUNT_LIMIT);
+                queueUnreadSave(mutedToken(backend, nullptr, channel), existing->count);
+                globals().unread.erase(globals().unread.begin() + i);
+                unreadChanged = true;
+                continue;
+            }
+            entry.channel = channel;
+            queueUnreadSave(mutedToken(backend, nullptr, entry.channel), entry.count);
+        }
+        if (std::find(host->channels.begin(), host->channels.end(), entry.channel) == host->channels.end()) {
+            queueUnreadSave(mutedToken(backend, nullptr, entry.channel), 0);
+            globals().unread.erase(globals().unread.begin() + i);
+            unreadChanged = true;
+        } else {
+            i++;
+        }
+    }
+    if (unreadChanged) {
+        emitEvent(MESH_EVENT_UNREAD, host->state, 0, MESH_DELIVERY_RECEIVED);
+    }
+    unlock();
+    // A channel can be muted from now on, which its index didn't tell
+    if (unreadChanged || hasOldMuted) {
+        refreshMessageNotification(host);
+    }
+}
+
 uint32_t mesh_host_receive_text(
     MeshHost* host,
     const MeshAddress* from,
@@ -2152,23 +2339,24 @@ uint32_t mesh_host_receive_text(
     uint32_t seq = 0;
     bool notify = false;
     std::string unreadToken;
-    if (host->store.add(&message) == ERROR_NONE) {
+    const MeshStore::ChannelKey channelKey = getChannelKey(host, channel);
+    if (host->store.add(&message, channelKey.id) == ERROR_NONE) {
         seq = message.seq;
         // A sender of a direct message is saved, so the conversation can be found and answered
         if (from != nullptr && from->length > 0) {
             addContact(host, *from, sender_name, false);
         }
-        unreadToken = mutedToken(host->api->id, from, channel);
+        unreadToken = mutedToken(host->api->id, from, channelKey);
         notify = !isMuted(unreadToken);
         // Unread messages are counted when they arrive, so showing the count never reads the history
-        Globals::UnreadEntry* entry = findUnread(host->api->id, from, channel);
+        Globals::UnreadEntry* entry = findUnread(host->api->id, from, channelKey);
         if (entry == nullptr && globals().unread.size() < MAX_UNREAD_ENTRIES) {
             Globals::UnreadEntry created {};
             strncpy(created.backend, host->api->id, MESH_BACKEND_ID_MAX_LENGTH);
             if (from != nullptr && from->length > 0) {
                 created.peer = *from;
             } else {
-                created.channel = channel;
+                created.channel = channelKey;
             }
             created.peerHash = MeshStore::hashPeerAddress(created.peer.length > 0 ? &created.peer : nullptr);
             globals().unread.push_back(created);
@@ -2988,6 +3176,12 @@ error_t mesh_send_text(const MeshAddress* to, uint8_t channel, const char* text,
         return ERROR_INVALID_STATE;
     }
 
+    const MeshStore::ChannelKey channelKey = getChannelKey(host, channel);
+    if (to == nullptr && channelKey.id == NO_CHANNEL_ID) {
+        unlock();
+        return ERROR_NOT_FOUND;
+    }
+
     MeshMessage message {};
     // The state stays on while the backend restarts. A blocked message is sent when its backend has started.
     const bool restarting = host->activeBackend[0] == '\0';
@@ -3006,7 +3200,7 @@ error_t mesh_send_text(const MeshAddress* to, uint8_t channel, const char* text,
     message.snr = NAN;
     strncpy(message.text, text, MESH_TEXT_MAX_LENGTH);
 
-    const error_t result = host->store.isOpen() ? host->store.add(&message) : ERROR_INVALID_STATE;
+    const error_t result = host->store.isOpen() ? host->store.add(&message, channelKey.id) : ERROR_INVALID_STATE;
     if (result == ERROR_NONE) {
         emitEvent(MESH_EVENT_MESSAGE, host->state, message.seq, message.delivery);
         if (!restarting) {
@@ -3108,6 +3302,9 @@ error_t mesh_message_get(uint32_t seq, MeshMessage* message) {
     lock();
     // A store that is still being read has no complete index yet
     const error_t result = (service != nullptr && service->store.isOpen()) ? service->store.get(seq, message) : ERROR_INVALID_STATE;
+    if (result == ERROR_NONE) {
+        updateChannelIndex(service, message);
+    }
     unlock();
     return result;
 }
@@ -3127,6 +3324,9 @@ error_t mesh_history_get(uint32_t before_seq, MeshMessage* messages, size_t max_
     error_t result = ERROR_INVALID_STATE;
     if (service != nullptr && !isStorageUnavailable()) {
         *count = service->store.getHistory(before_seq, messages, max_count);
+        for (size_t i = 0; i < *count; i++) {
+            updateChannelIndex(service, &messages[i]);
+        }
         result = ERROR_NONE;
     }
     unlock();
@@ -3137,11 +3337,20 @@ error_t mesh_conversation_get(const MeshAddress* peer, uint8_t channel, uint32_t
     lock();
     error_t result = ERROR_INVALID_STATE;
     if (service != nullptr && !isStorageUnavailable()) {
-        *count = service->store.getConversation(service->storageBackend, peer, channel, before_seq, messages, max_count);
+        *count = service->store.getConversation(service->storageBackend, peer, getChannelKey(service, channel), before_seq, messages, max_count);
+        for (size_t i = 0; i < *count; i++) {
+            updateChannelIndex(service, &messages[i]);
+        }
         result = ERROR_NONE;
     }
     unlock();
     return result;
+}
+
+/** Requires the global lock. The channels are only known when the storage of the selected backend is open. */
+static MeshStore::ChannelKey getSelectedChannelKey(const MeshBackendApi* backend, uint8_t channel) {
+    const bool isOpen = service != nullptr && strncmp(service->storageBackend, backend->id, MESH_BACKEND_ID_MAX_LENGTH) == 0;
+    return isOpen ? getChannelKey(service, channel) : MeshStore::ChannelKey(channel);
 }
 
 bool mesh_get_conversation_notifications(const MeshAddress* peer, uint8_t channel) {
@@ -3149,7 +3358,7 @@ bool mesh_get_conversation_notifications(const MeshAddress* peer, uint8_t channe
     ensureSettingsLoaded();
     // The first registered backend is the selected one when the user didn't choose
     const MeshBackendApi* backend = getSelectedBackend();
-    const bool enabled = backend == nullptr || !isMuted(mutedToken(backend->id, peer, channel));
+    const bool enabled = backend == nullptr || !isMuted(mutedToken(backend->id, peer, getSelectedChannelKey(backend, channel)));
     unlock();
     return enabled;
 }
@@ -3165,8 +3374,23 @@ error_t mesh_set_conversation_notifications(const MeshAddress* peer, uint8_t cha
         mutex_unlock(&mutedMutex.handle);
         return ERROR_INVALID_STATE;
     }
-    const std::string token = mutedToken(backend->id, peer, channel);
+    const bool isChannel = (peer == nullptr || peer->length == 0) && backend->get_channels != nullptr;
+    const MeshStore::ChannelKey channelKey = getSelectedChannelKey(backend, channel);
+    const std::string token = mutedToken(backend->id, peer, channelKey);
+    const tt::std::vector<MeshStore::ChannelKey> channels = (isChannel && channelKey.id != 0) ? service->channels : tt::std::vector<MeshStore::ChannelKey>();
+    const std::string backendId = backend->id;
     unlock();
+
+    // The index of a channel can be of another channel by the time the channels are known
+    if (isChannel && (channelKey.id == 0 || channelKey.id == NO_CHANNEL_ID)) {
+        mutex_unlock(&mutedMutex.handle);
+        return channelKey.id == 0 ? ERROR_INVALID_STATE : ERROR_NOT_FOUND;
+    }
+    // An old token that stays behind would mute the channel again after a restart
+    if (isChannel && !migrateMutedChannels(backendId.c_str(), channels)) {
+        mutex_unlock(&mutedMutex.handle);
+        return ERROR_RESOURCE;
+    }
 
     if (mesh_settings_save_muted(token.c_str(), !enabled) != ERROR_NONE) {
         mutex_unlock(&mutedMutex.handle);
@@ -3194,7 +3418,7 @@ uint32_t mesh_get_unread(const MeshAddress* peer, uint8_t channel) {
     lock();
     uint32_t count = 0;
     if (service != nullptr && !isStorageUnavailable()) {
-        const Globals::UnreadEntry* entry = findUnread(service->storageBackend, peer, channel);
+        const Globals::UnreadEntry* entry = findUnread(service->storageBackend, peer, getChannelKey(service, channel));
         count = entry != nullptr ? entry->count : 0;
     }
     unlock();
@@ -3209,12 +3433,12 @@ static void clearUnreadLocked(const MeshAddress* peer, uint8_t channel) {
     if (service == nullptr || isStorageUnavailable()) {
         return;
     }
-    Globals::UnreadEntry* entry = findUnread(service->storageBackend, peer, channel);
+    Globals::UnreadEntry* entry = findUnread(service->storageBackend, peer, getChannelKey(service, channel));
     if (entry == nullptr || entry->count == 0) {
         return;
     }
     // Queued under the lock that changed the count, so the saves are written in the order of the changes
-    queueUnreadSave(mutedToken(service->storageBackend, peer, channel), 0);
+    queueUnreadSave(mutedToken(service->storageBackend, peer, getChannelKey(service, channel)), 0);
     globals().unread.erase(globals().unread.begin() + (entry - globals().unread.data()));
     emitEvent(MESH_EVENT_UNREAD, service->state, 0, MESH_DELIVERY_RECEIVED);
     // The notification shows the total, which changed
@@ -3258,7 +3482,7 @@ error_t mesh_delete_conversation(const MeshAddress* peer, uint8_t channel) {
     lock();
     error_t result = ERROR_INVALID_STATE;
     if (service != nullptr && !isStorageUnavailable()) {
-        result = service->store.removeConversation(service->storageBackend, peer, channel);
+        result = service->store.removeConversation(service->storageBackend, peer, getChannelKey(service, channel));
         // Cleared under the same lock, so a message that arrives after the deletion starts a new count
         if (result == ERROR_NONE) {
             clearUnreadLocked(peer, channel);
@@ -3452,6 +3676,9 @@ error_t mesh_set_channel(const MeshChannel* channel) {
         result = (host->api->set_channel != nullptr)
             ? host->api->set_channel(host->backend, channel)
             : ERROR_NOT_SUPPORTED;
+        if (result == ERROR_NONE) {
+            refreshChannels(host);
+        }
     });
     const error_t finalResult = (callResult != ERROR_NONE) ? callResult : result;
     emitChannelChanged(finalResult);
@@ -3467,6 +3694,9 @@ error_t mesh_remove_channel(uint8_t index) {
         result = (host->api->remove_channel != nullptr)
             ? host->api->remove_channel(host->backend, index)
             : ERROR_NOT_SUPPORTED;
+        if (result == ERROR_NONE) {
+            refreshChannels(host);
+        }
     });
     const error_t finalResult = (callResult != ERROR_NONE) ? callResult : result;
     emitChannelChanged(finalResult);

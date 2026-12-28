@@ -76,7 +76,13 @@ def add_app_sdkconfig(target_path):
     if not os.path.isfile(src):
         print(f"Error: {src} does not exist")
         sys.exit(1)
-    shutil.copy2(src, os.path.join(target_path, filename))
+    with open(src, "r") as f:
+        content = f.read()
+    # Some of these settings determine the size of structs that apps allocate, such as StaticTask_t
+    with open(os.path.join('Buildscripts', 'sdkconfig-default.properties'), "r") as f:
+        firmware_settings = [line for line in f if line.startswith(("CONFIG_FREERTOS_", "CONFIG_FATFS_"))]
+    with open(os.path.join(target_path, filename), "w") as f:
+        f.write(content.rstrip("\n") + "\n\n# Same as the firmware\n" + "".join(firmware_settings))
 
 def main():
     if len(sys.argv) < 2:

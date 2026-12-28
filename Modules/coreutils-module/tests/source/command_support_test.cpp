@@ -23,6 +23,17 @@ TEST_CASE("resolvePathArg resolves the current directory and relative parts") {
     CHECK_EQ(std::string(path), "/a/c");
 }
 
+TEST_CASE("resolvePathArg keeps every part of a deep path") {
+    // "rm -r" would otherwise remove a parent directory
+    std::string deep;
+    for (int i = 0; i < 40; i++) {
+        deep += "/d";
+    }
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    REQUIRE(resolvePathArg("test", deep.c_str(), path, sizeof(path)));
+    CHECK_EQ(std::string(path), deep);
+}
+
 TEST_CASE("buildTarget appends the name of the source to a directory") {
     char pattern[] = "/tmp/coreutils_test_XXXXXX";
     const std::string root = mkdtemp(pattern);

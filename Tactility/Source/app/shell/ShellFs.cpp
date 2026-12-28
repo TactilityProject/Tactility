@@ -4,6 +4,7 @@
 #include <app/paths.h>
 
 #include <tactility/filesystem/fs.h>
+#include <tactility/filesystem/path.h>
 #include <tactility/paths.h>
 
 #include <sys/stat.h>
@@ -14,73 +15,6 @@
 constexpr auto* TAG = "ShellFs";
 
 constexpr auto* APP_ID = "tactility.shell";
-
-namespace {
-
-/**
- * Collapses `.` and `..` segments in an absolute path, in place.
- *
- * Scanned manually rather than with strtok: strtok keeps static state across calls and is not
- * reentrant, which is the wrong shape for something the shell may call from more than one place.
- */
-void normalizePath(char* path) {
-    struct Segment {
-        const char* start;
-        size_t length;
-    };
-    Segment segments[32];
-    int depth = 0;
-
-    const char* p = path;
-    while (*p != '\0') {
-        while (*p == '/') {
-            p++;
-        }
-        if (*p == '\0') {
-            break;
-        }
-
-        const char* start = p;
-        while (*p != '\0' && *p != '/') {
-            p++;
-        }
-        const size_t length = static_cast<size_t>(p - start);
-
-        if (length == 1 && start[0] == '.') {
-            continue;
-        }
-        if (length == 2 && start[0] == '.' && start[1] == '.') {
-            if (depth > 0) {
-                depth--;
-            }
-            continue;
-        }
-        if (depth < static_cast<int>(sizeof(segments) / sizeof(segments[0]))) {
-            segments[depth++] = Segment { start, length };
-        }
-    }
-
-    // Rebuild into a scratch buffer first: the segments still point into `path`.
-    char rebuilt[FILE_MAX_PATH_STRING_LENGTH];
-    size_t offset = 0;
-    for (int i = 0; i < depth && offset + 1 < sizeof(rebuilt); i++) {
-        rebuilt[offset++] = '/';
-        size_t copy = segments[i].length;
-        if (offset + copy >= sizeof(rebuilt)) {
-            copy = sizeof(rebuilt) - offset - 1;
-        }
-        memcpy(&rebuilt[offset], segments[i].start, copy);
-        offset += copy;
-    }
-    if (offset == 0) {
-        rebuilt[offset++] = '/';
-    }
-    rebuilt[offset] = '\0';
-
-    memcpy(path, rebuilt, offset + 1);
-}
-
-} // namespace
 
 namespace ShellFs {
 
@@ -131,7 +65,7 @@ bool resolvePath(const char* path, char* out, size_t outSize) {
         return false;
     }
 
-    normalizePath(out);
+    path_normalize(out);
 
     // Trailing slashes confuse stat() on some filesystems; drop all but a lone root.
     size_t length = strlen(out);

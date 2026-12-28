@@ -3,6 +3,7 @@
 
 #include <app/loader.h>
 #include <app/manager.h>
+#include <app/resources.h>
 #include <app/scheduler.h>
 #include <app/start.h>
 
@@ -234,6 +235,72 @@ TEST_CASE("an app can't exit from a function that the window manager calls") {
     const WindowId window = window_manager_create(OTHER_APP, create_other_widgets, nullptr);
     CHECK_NE(window, 0);
     window_manager_remove(window);
+}
+
+TEST_CASE("the functions of a window run for its app when another app closes the window above it") {
+    Fixture fixture;
+    static std::atomic<AppInstanceId> created_for;
+    static std::atomic<AppInstanceId> destroyed_for;
+    static std::atomic<AppInstanceId> deleted_for;
+    static std::atomic<AppInstanceId> cover_app;
+    const AppInstanceId id = fixture.run([](int, char*[]) -> int32_t {
+        const WindowId window = window_manager_create_ext(
+            app_scheduler_current_app_id(),
+            [](lv_obj_t* root, void*) {
+                created_for = app_resources_current_app();
+                lv_obj_add_event_cb(root, [](lv_event_t*) { deleted_for = app_resources_current_app(); }, LV_EVENT_DELETE, nullptr);
+            },
+            [](void*) { destroyed_for = app_resources_current_app(); },
+            nullptr
+        );
+        created_for = 0;
+        AppManifest manifest { "test.wm.cover", "Cover", APP_CATEGORY_USER, { APP_LOCATION_PATH, reinterpret_cast<void*>(+[](int, char*[]) -> int32_t {
+            const WindowId window = window_manager_create(app_scheduler_current_app_id(), create_other_widgets, nullptr);
+            window_manager_remove(window);
+            cover_app = app_resources_current_app();
+            return 0;
+        }) } };
+        CHECK_EQ(app_manager_add(&manifest), ERROR_NONE);
+        AppStartContext context;
+        CHECK_EQ(app_start_context_from_id("test.wm.cover", &context), ERROR_NONE);
+        AppInstanceId cover = 0;
+        CHECK_EQ(app_start_with_context(&context, &cover), ERROR_NONE);
+        for (int waited = 0; app_manager_get_state(cover) != APP_INSTANCE_STATE_STOPPED && waited < 5000; waited++) {
+            delay_millis(1);
+        }
+        CHECK_EQ(cover_app, cover);
+        app_manager_remove("test.wm.cover");
+        // The other app covered the window, which deleted its widgets
+        CHECK_EQ(destroyed_for, app_scheduler_current_app_id());
+        CHECK_EQ(deleted_for, app_scheduler_current_app_id());
+        window_manager_remove(window);
+        return 0;
+    });
+    CHECK_EQ(created_for, id);
+    CHECK_EQ(destroyed_for, id);
+}
+
+TEST_CASE("the widgets of each app are deleted for that app when the window manager stops") {
+    Fixture fixture;
+    static std::atomic<AppInstanceId> overlay_deleted_for;
+    static std::atomic<AppInstanceId> window_deleted_for;
+    overlay_deleted_for = 0;
+    window_deleted_for = OTHER_APP;
+    const AppInstanceId id = fixture.run([](int, char*[]) -> int32_t {
+        const WindowId window = window_manager_create(OTHER_APP, [](lv_obj_t* root, void*) {
+            lv_obj_add_event_cb(root, [](lv_event_t*) { window_deleted_for = app_resources_current_app(); }, LV_EVENT_DELETE, nullptr);
+        }, nullptr);
+        window_manager_overlay_show([](lv_obj_t* root, void*) {
+            lv_obj_add_event_cb(root, [](lv_event_t*) { overlay_deleted_for = app_resources_current_app(); }, LV_EVENT_DELETE, nullptr);
+        }, nullptr, nullptr);
+        window_manager_stop();
+        CHECK_EQ(window_manager_start(), ERROR_NONE);
+        window_manager_remove(window);
+        return 0;
+    });
+    CHECK_EQ(overlay_deleted_for, id);
+    // OTHER_APP isn't running, so it has no resources of its own
+    CHECK_EQ(window_deleted_for, 0);
 }
 
 // region window_manager_open()

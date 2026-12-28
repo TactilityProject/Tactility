@@ -1,7 +1,7 @@
 #include "save_png.h"
 
 #include <lodepng/lodepng.h>
-#include <lvgl.h>
+#include <stdio.h>
 
 bool lv_screenshot_save_png_file(const uint8_t* image, uint32_t w, uint32_t h, uint32_t bpp, const char* filename) {
     unsigned char* png = NULL;
@@ -19,13 +19,11 @@ bool lv_screenshot_save_png_file(const uint8_t* image, uint32_t w, uint32_t h, u
         return false;
     }
 
-    // Written through lv_fs, so LVGL drive letter paths ("A:...") work
     bool success = false;
-    lv_fs_file_t file;
-    if (lv_fs_open(&file, filename, LV_FS_MODE_WR) == LV_FS_RES_OK) {
-        uint32_t written = 0;
-        success = lv_fs_write(&file, png, png_size, &written) == LV_FS_RES_OK && written == png_size;
-        lv_fs_close(&file);
+    FILE* file = fopen(filename, "wb");
+    if (file != NULL) {
+        success = fwrite(png, 1, png_size, file) == png_size;
+        success = fclose(file) == 0 && success;
     }
     lodepng_free(png);
     return success;

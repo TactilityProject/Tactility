@@ -7,20 +7,26 @@
 #include <app/location.h>
 
 #include <tactility/code_range.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/error.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
 
 #include <service/manager.h>
 
+#include <cstdlib>
 #include <dlfcn.h>
+#include <filesystem>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #ifndef __APPLE__
 #include <link.h>
 #endif
 
 #include <new>
+#include <set>
 #include <string>
 
 constexpr auto* TAG = "app_posix_loader";
@@ -30,12 +36,83 @@ namespace {
 /** load()-allocated state, passed back through run()/unload(). */
 struct PosixAppRuntime {
     void* handle = nullptr;
-    /** The resolved .so path, used to promote a module's symbols to global scope. */
+    /** The path that the image was loaded from, used to promote a module's symbols to global scope. */
     std::string path;
     // Address range of the loaded image, see app_posix_set_current_image()
     uintptr_t image_start = 0;
     uintptr_t image_end = 0;
 };
+
+struct Images {
+    Mutex mutex {};
+    /** The paths of kernel modules, which every load shares, as other binaries use their symbols */
+    std::set<std::string> module_paths;
+
+    Images() { mutex_construct(&mutex); }
+};
+
+Images& images() {
+    static Images instance;
+    return instance;
+}
+
+bool is_loaded(const std::string& path) {
+    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (handle != nullptr) {
+        dlclose(handle);
+    }
+    return handle != nullptr;
+}
+
+/** @return the path of a temporary copy, or an empty string when it fails */
+std::string copy_image(const std::string& path) {
+    std::error_code error;
+    std::string copy = (std::filesystem::temp_directory_path(error) / "tactility-app-XXXXXX.so").string();
+    if (error) {
+        return "";
+    }
+    const int fd = mkstemps(copy.data(), 3);
+    if (fd < 0) {
+        return "";
+    }
+    close(fd);
+    // std::filesystem::copy_file() fails when the tick signal of FreeRTOS interrupts it
+    if (file_copy(path.c_str(), copy.c_str(), true) != ERROR_NONE) {
+        unlink(copy.c_str());
+        return "";
+    }
+    return copy;
+}
+
+/**
+ * Loads an image with global variables of its own.
+ * dlopen() returns the same image for every load of a path, so an image that is loaded already is loaded from a copy.
+ * @param[in,out] path the path of the image, replaced with the one that it was loaded from
+ */
+void* open_image(std::string& path) {
+    auto& state = images();
+    mutex_lock(&state.mutex);
+    const bool needs_copy = !state.module_paths.contains(path) && is_loaded(path);
+    if (needs_copy) {
+        const std::string copy = copy_image(path);
+        if (copy.empty()) {
+            mutex_unlock(&state.mutex);
+            LOG_E(TAG, "Failed to copy %s, which is loaded already", path.c_str());
+            return nullptr;
+        }
+        path = copy;
+    }
+    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (handle == nullptr) {
+        LOG_E(TAG, "dlopen(%s) failed: %s", path.c_str(), dlerror());
+    }
+    if (needs_copy) {
+        // The image stays mapped without its file
+        unlink(path.c_str());
+    }
+    mutex_unlock(&state.mutex);
+    return handle;
+}
 
 #ifndef __APPLE__
 struct ImageRangeSearch {
@@ -153,9 +230,8 @@ error_t api_load(AppLocation location, AppRuntime* out_runtime) {
 
     app_posix_install_task_hooks();
 
-    void* handle = dlopen(app_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* handle = open_image(app_path);
     if (handle == nullptr) {
-        LOG_E(TAG, "dlopen(%s) failed: %s", app_path.c_str(), dlerror());
         return ERROR_NOT_FOUND;
     }
 
@@ -228,6 +304,11 @@ error_t api_get_module(AppRuntime runtime_ptr, Module** out_module) {
         return ERROR_RESOURCE;
     }
     dlclose(global_handle);
+
+    auto& state = images();
+    mutex_lock(&state.mutex);
+    state.module_paths.insert(runtime->path);
+    mutex_unlock(&state.mutex);
 
     *out_module = module;
     return ERROR_NONE;

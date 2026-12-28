@@ -25,17 +25,13 @@
 #include <tactility/memory.h>
 #include <tactility/time.h>
 
-#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <mutex>
 #include <new>
-#include <ranges>
 #include <unistd.h>
-#include <vector>
 
 constexpr auto* TAG = "app_scheduler";
 
@@ -185,48 +181,14 @@ void call_listeners(AppInstanceId app_instance_id, const char* app_id, const Cod
     app_scheduler_allow_exit();
 }
 
-// Not the kernel's Mutex, as a task that is unwinding on the simulator isn't a FreeRTOS task anymore
-std::mutex shared_unloads_mutex;
-/** The start of the code of every instance that ended while another one used the same code, and that didn't unload it yet */
-std::vector<uintptr_t> shared_unloads;
-
-bool has_shared_unload(uintptr_t code_start) {
-    std::lock_guard lock(shared_unloads_mutex);
-    return std::ranges::find(shared_unloads, code_start) != shared_unloads.end();
-}
-
-/** @param[in] code_start does nothing when it is 0 */
-void finish_shared_unload(uintptr_t code_start) {
-    std::lock_guard lock(shared_unloads_mutex);
-    if (const auto iterator = std::ranges::find(shared_unloads, code_start); iterator != shared_unloads.end()) {
-        shared_unloads.erase(iterator);
-    }
-}
-
-/**
- * Marks the instance as ending.
- * @param[out] shared_code the start of the code when another instance uses the same code, for finish_shared_unload(), otherwise 0
- * @return the code that is unloaded with it, which is empty when it is shared
- */
-CodeRange begin_ending(AppInstanceId app_instance_id, uintptr_t& shared_code) {
+/** Marks the instance as ending. @return the code that is unloaded with it */
+CodeRange begin_ending(AppInstanceId app_instance_id) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     auto& record = ledger.instances.find(app_instance_id)->second;
     record.ending = true;
-    CodeRange code = record.code;
+    const CodeRange code = record.code;
     record.code = {};
-    shared_code = 0;
-    for (const auto& other : ledger.instances | std::views::values) {
-        if (other.code.end != 0 && other.code.start == code.start) {
-            shared_code = code.start;
-            code = {};
-            {
-                std::lock_guard lock(shared_unloads_mutex);
-                shared_unloads.push_back(shared_code);
-            }
-            break;
-        }
-    }
     mutex_unlock(&ledger.mutex);
     return code;
 }
@@ -266,13 +228,9 @@ void release_unloaded(AppInstanceId app_instance_id, const char* app_id) {
 struct DeferredUnload {
     const AppLoaderApi* loader = nullptr;
     void* runtime = nullptr;
-    uintptr_t shared_code = 0;
     AppInstanceId app_instance_id = 0;
     AppId app_id = {};
     std::atomic<bool> unwound { false };
-
-    // A binary that is still loaded would be reused by the next load of the same path, globals included
-    static inline std::atomic<int> pending { 0 };
 };
 
 /** Lives in app_task_main()'s frame, so the unwind destroys it after the app's own frames */
@@ -289,7 +247,6 @@ struct UnwindGuard {
 thread_local UnwindGuard* current_unwind_guard = nullptr;
 
 constexpr configSTACK_DEPTH_TYPE DEFERRED_UNLOAD_STACK_DEPTH = 8192 / sizeof(StackType_t);
-constexpr TickType_t DEFERRED_UNLOAD_WAIT_TICKS = pdMS_TO_TICKS(1000);
 
 void deferred_unload_task_main(void* context) {
     auto* unload = static_cast<DeferredUnload*>(context);
@@ -298,19 +255,9 @@ void deferred_unload_task_main(void* context) {
     }
     app_resources_continue_release(unload->app_instance_id);
     unload->loader->unload(unload->runtime);
-    finish_shared_unload(unload->shared_code);
     release_unloaded(unload->app_instance_id, unload->app_id);
     delete unload;
-    DeferredUnload::pending.fetch_sub(1, std::memory_order_release);
     vTaskDelete(nullptr);
-}
-
-void finish_deferred_unloads() {
-    const TickType_t start = get_ticks();
-    while (DeferredUnload::pending.load(std::memory_order_acquire) > 0
-        && get_timeout_remaining_ticks(DEFERRED_UNLOAD_WAIT_TICKS, start) > 0) {
-        delay_ticks(1);
-    }
 }
 #endif
 
@@ -462,8 +409,7 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     }
 #endif
 
-    uintptr_t shared_code = 0;
-    const CodeRange code = begin_ending(ctx->app_instance_id, shared_code);
+    const CodeRange code = begin_ending(ctx->app_instance_id);
     // First, as the subscriptions and their event group can be on the part of the stack that the app returned from
     const size_t event_subscriptions = app_event_remove_all(ctx->app_instance_id);
     if (code.end != 0) {
@@ -499,24 +445,17 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
 
     close_fds(ctx->app_instance_id);
 
-    // The static destructors run with the last unload, and use what is released after the one below
-    while (code.end != 0 && has_shared_unload(code.start)) {
-        delay_ticks(1);
-    }
-
     // The app's memory and files are only released after unloading, since its static destructors can still free and close them.
 #ifndef ESP_PLATFORM
     if (exiting) {
-        auto* unload = new DeferredUnload { ctx->loader, ctx->runtime, shared_code, ctx->app_instance_id };
+        auto* unload = new DeferredUnload { ctx->loader, ctx->runtime, ctx->app_instance_id };
         strncpy(unload->app_id, ctx->app_id, sizeof(unload->app_id) - 1);
         current_unwind_guard->unload = unload;
-        DeferredUnload::pending.fetch_add(1, std::memory_order_release);
         check(xTaskCreate(deferred_unload_task_main, "app_unload", DEFERRED_UNLOAD_STACK_DEPTH, unload, tskIDLE_PRIORITY + 1, nullptr) == pdPASS);
     } else
 #endif
     {
         ctx->loader->unload(ctx->runtime);
-        finish_shared_unload(shared_code);
         release_unloaded(ctx->app_instance_id, ctx->app_id);
     }
 #ifdef ESP_PLATFORM
@@ -612,9 +551,6 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
     }
 
     void* runtime = nullptr;
-#ifndef ESP_PLATFORM
-    finish_deferred_unloads();
-#endif
     error_t load_result = loader->load(location, &runtime);
     if (load_result != ERROR_NONE) {
         LOG_E(TAG, "[instance %lu] Failed to load app: %s", app_instance_id, error_to_string(load_result));
@@ -792,7 +728,7 @@ void app_memory_record_alloc(size_t size) {
         return;
     }
     TaskContext* ctx = current_task_context;
-    if (ctx != nullptr && !app_tracking_is_paused()) {
+    if (ctx != nullptr && app_tracking_is_for(ctx->app_instance_id)) {
         ctx->allocCount++;
         ctx->allocBytes += static_cast<int64_t>(size);
     }
@@ -803,7 +739,7 @@ void app_memory_record_free(size_t size) {
         return;
     }
     TaskContext* ctx = current_task_context;
-    if (ctx != nullptr && !app_tracking_is_paused()) {
+    if (ctx != nullptr && app_tracking_is_for(ctx->app_instance_id)) {
         ctx->allocCount--;
         ctx->allocBytes -= static_cast<int64_t>(size);
     }

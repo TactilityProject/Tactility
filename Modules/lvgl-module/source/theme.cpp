@@ -168,10 +168,15 @@ lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDispla
     const bool animations_enabled = settings.animations_enabled && supportsAnimations;
     const ActiveTheme required_theme = (isMonoDisplay || settings.is_mono) ? ActiveTheme::MaterialMono : ActiveTheme::Material;
 
-    // Only one theme is allocated at a time
-    lv_theme_t* replaced_theme = nullptr;
+    // Only one theme is allocated at a time, and the widgets of other displays use its styles
     if (active_theme != ActiveTheme::None && active_theme != required_theme) {
-        replaced_theme = get_active_theme();
+        lv_theme_t* used_theme = get_active_theme();
+        for (lv_display_t* other = lv_display_get_next(nullptr); other != nullptr; other = lv_display_get_next(other)) {
+            if (other != display && lv_display_get_theme(other) == used_theme) {
+                LOG_W(TAG, "Displays need different themes: using the theme of the first display");
+                return used_theme;
+            }
+        }
         lvgl_theme_deinit();
     }
 
@@ -204,18 +209,6 @@ lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDispla
         follow_resolution_changes(display);
     }
     active_theme = required_theme;
-
-    // Other displays mustn't keep the deinitialized theme. Their widgets keep the old styles until they're recreated.
-    if (replaced_theme != nullptr) {
-        LOG_W(TAG, "Displays need different themes: switching all displays to the new theme");
-        lv_display_t* other_display = lv_display_get_next(nullptr);
-        while (other_display != nullptr) {
-            if (lv_display_get_theme(other_display) == replaced_theme) {
-                lv_display_set_theme(other_display, theme);
-            }
-            other_display = lv_display_get_next(other_display);
-        }
-    }
 
     return theme;
 }

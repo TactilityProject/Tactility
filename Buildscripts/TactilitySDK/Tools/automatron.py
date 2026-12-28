@@ -16,7 +16,7 @@ import shell
 DESCRIPTION = """run Automatron UI tests (.auto files) on the device, one at a time, and report the results
 
 A folder stands for the .auto files in its tests/ and tests/scripts/ folders (case ignored)."""
-EPILOG = "Exit code: 0 when every check passed, 1 when a check failed, 2 when a test stopped on an error."
+EPILOG = "Exit code: 0 when every check passed (skipped tests don't count), 1 when a check failed, 2 when a test stopped on an error."
 
 REMOTE_FOLDER = "automatron-tests"
 TEST_FOLDERS = ("tests", "scripts")
@@ -29,6 +29,8 @@ SHELL_NOT_FOUND = 127
 
 SUMMARY_LINE = re.compile(r"^(\d+) passed, (\d+) failed$")
 RESULT_LINE = re.compile(r"^automatron result (PASS|FAIL|ERROR)$")
+# A script prints it when the device doesn't have what it requires
+SKIP_LINE = re.compile(r"^SKIP ")
 PROBLEM_LINE = re.compile(r"^(FAIL|ERROR|error:) ")
 OUTPUT_TAIL_LINES = 20
 
@@ -127,7 +129,7 @@ def run_command(host, port, command, timeout):
 
 def result_status(code, output):
     """
-    @return "PASS", "FAIL" or "ERROR" from the result line that automatron prints last.
+    @return "PASS", "SKIP", "FAIL" or "ERROR" from the result line that automatron prints last.
     Devices don't always pass on the exit code, so it only counts when it reports a problem.
     Without a result line automatron didn't run to the end.
     """
@@ -138,7 +140,11 @@ def result_status(code, output):
             status = match.group(1)
     if code not in (EXIT_PASSED, EXIT_CHECKS_FAILED):
         return "ERROR"
-    return "FAIL" if code == EXIT_CHECKS_FAILED and status == "PASS" else status
+    if code == EXIT_CHECKS_FAILED and status == "PASS":
+        return "FAIL"
+    if status == "PASS" and any(SKIP_LINE.match(line) for line in output.splitlines()):
+        return "SKIP"
+    return status
 
 
 def run_test(args, test, directory):
@@ -181,7 +187,7 @@ def report(tests, seconds):
         checks = f"{test.passed}/{test.passed + test.failed}"
         lines.append(f"{test.name:<{width}}  {test.status:<6}  {checks:<9} {test.seconds:5.1f}s")
 
-    failures = [test for test in tests if test.status != "PASS"]
+    failures = [test for test in tests if test.status in ("FAIL", "ERROR")]
     if failures:
         lines.append("")
         lines.append("Failures")
@@ -199,11 +205,11 @@ def report(tests, seconds):
                 if source is not None:
                     lines.append(f"    > {source}")
 
-    counts = {status: sum(1 for test in tests if test.status == status) for status in ("PASS", "FAIL", "ERROR")}
+    counts = {status: sum(1 for test in tests if test.status == status) for status in ("PASS", "FAIL", "ERROR", "SKIP")}
     passed = sum(test.passed for test in tests)
     failed = sum(test.failed for test in tests)
     lines.append("")
-    lines.append(f"{len(tests)} tests: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['ERROR']} errors "
+    lines.append(f"{len(tests)} tests: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['ERROR']} errors, {counts['SKIP']} skipped "
                  f"({passed} checks passed, {failed} failed) in {seconds:.1f}s")
     return "\n".join(lines) + "\n"
 

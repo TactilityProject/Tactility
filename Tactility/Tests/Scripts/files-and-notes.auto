@@ -1,0 +1,77 @@
+# Creates a folder and a file in Files, edits and saves the file in Notes, checks that it was saved, and deletes both.
+# Needs English as the language. The name of the folder puts it on the first page.
+# It fails when the folder exists, as it can have files of the user. Remove the folder when a run that failed left it behind.
+
+start tactility.files
+wait app tactility.files
+wait settle
+
+require app tactility.notes
+# The folder is only listed after the directory was read
+wait gone tt_spinner
+timeout 500
+wait gone 'files "000test":any'
+timeout 5000
+
+click icon_button[text="\uE5D4"]
+click '"New Folder":any'
+wait "Enter folder name:"
+settext textarea "000test"
+click button[text="OK"]:any
+wait 'files "000test"'
+wait settle
+click 'files "000test"'
+wait gone 'files "000test"'
+wait settle
+
+click icon_button[text="\uE5D4"]
+click '"New File":any'
+wait "Enter filename:"
+settext textarea "note.txt"
+click button[text="OK"]:any
+wait 'files "note.txt"'
+wait settle
+
+click 'files "note.txt"'
+wait app tactility.notes
+wait settle
+check text textarea ""
+settext textarea "Smoke test"
+click icon_button[text="\uE5D4"]
+click '"Save":any'
+wait app tactility.notes
+wait settle
+stop tactility.notes
+wait app tactility.files
+wait settle
+
+click 'files "note.txt"'
+wait app tactility.notes
+wait settle
+check text textarea "Smoke test"
+stop tactility.notes
+wait app tactility.files
+wait settle
+
+longpress 'files "note.txt"'
+click '"Delete":any'
+click button[text="Yes"]:any
+wait gone 'files "note.txt"'
+wait settle
+check missing 'files "note.txt"'
+
+# Starts again in the folder that holds the new folder
+stop tactility.files
+wait stopped tactility.files
+start tactility.files
+wait app tactility.files
+wait settle
+longpress 'files "000test"'
+click '"Delete":any'
+click button[text="Yes"]:any
+wait gone 'files "000test"'
+wait settle
+check missing 'files "000test"'
+
+stop tactility.files
+wait stopped tactility.files

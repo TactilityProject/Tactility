@@ -10,6 +10,7 @@
 #include <Tactility/app/automatron/Tree.h>
 
 #include <app/manager.h>
+#include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 #include <app/scheduler.h>
 #include <app/signal.h>
@@ -397,6 +398,23 @@ error_t actionWaitApp(Session* session, const char* appId, uint32_t timeoutMs) {
 bool actionIsAppRunning(const char* appId) {
     AppInstanceId instance = 0;
     return app_manager_find_running_instance(appId, &instance) == ERROR_NONE;
+}
+
+bool actionIsAppInstalled(const char* appId) {
+    AppManifest manifest;
+    return app_manager_find_manifest(appId, &manifest) == ERROR_NONE;
+}
+
+void actionPrintBuiltInApps() {
+    std::vector<std::string> ids;
+    app_manager_for_each_manifest([](const AppManifest* manifest, void* context) {
+        if (manifest->location.type == APP_LOCATION_MEMORY && (manifest->flags & (APP_MANIFEST_FLAG_HEADLESS | APP_MANIFEST_FLAG_HIDDEN)) == 0) {
+            static_cast<std::vector<std::string>*>(context)->emplace_back(manifest->id);
+        }
+    }, &ids);
+    for (const auto& id : ids) {
+        printf("%s\n", id.c_str());
+    }
 }
 
 error_t actionWaitAppRunning(Session* session, const char* appId, bool running, uint32_t timeoutMs) {

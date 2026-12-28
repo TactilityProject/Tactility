@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <stdint.h>
+
 #include <tactility/error.h>
 #include <tactility/file_ops.h>
 
@@ -16,8 +18,11 @@ extern const struct ServiceManifest wifi_service_manifest;
 /** The "wifi" command-line app */
 extern const struct AppManifest wifi_command_manifest;
 
-/** Imports the "*.ap.properties" files from the "provisioning" directory in the data path. */
+/** Imports the "*.ap.properties" files from the "provisioning" directory in the data path. Don't call it in a file operation. */
 void wifi_provisioning_import(void);
+
+/** A number that changes when the settings of an access point are saved or removed. */
+uint32_t wifi_settings_get_access_points_revision(void);
 
 /**
  * Create a directory and its missing parents.

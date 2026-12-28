@@ -28,6 +28,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(esp_audio_simple_dec_process),
     DEFINE_MODULE_SYMBOL(esp_audio_simple_dec_get_info),
     DEFINE_MODULE_SYMBOL(esp_audio_simple_dec_reset),
+    DEFINE_MODULE_SYMBOL(esp_audio_simple_dec_get_name),
     DEFINE_MODULE_SYMBOL(esp_audio_simple_dec_close),
     MODULE_SYMBOL_TERMINATOR
 };
