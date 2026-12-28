@@ -13,8 +13,12 @@ enum class ThemeMode {
     Dark
 };
 
-/** The steps of the spacing and size sliders, in percent */
-constexpr uint8_t DENSITY_STEP = 20;
+/** The steps of the spacing slider, in percent */
+constexpr uint8_t SPACING_STEP = 20;
+/** The steps of the size slider, in percent */
+constexpr uint8_t SIZE_STEP = 10;
+constexpr uint8_t MAX_SPACING = 100;
+constexpr uint8_t MAX_SIZE = 150;
 
 struct AppearanceSettings {
     /** Default text font size in pixels, or 0 for the device's default size */
@@ -28,7 +32,7 @@ struct AppearanceSettings {
     bool monoTheme = false;
     /** Padding and gaps from 0 (compact) to 100 (regular), or empty for the device's default */
     std::optional<uint8_t> spacing;
-    /** Control sizes, corner radii and borders from 0 (compact) to 100 (regular), or empty for the device's default */
+    /** Control sizes, corner radii, borders and launcher icons from 0 (compact) to 100 (regular) and up to MAX_SIZE (enlarged), or empty for the device's default */
     std::optional<uint8_t> size;
     bool animationsEnabled = true;
     /** Theme colours as 0xRRGGBB, or empty for the theme's default colour */

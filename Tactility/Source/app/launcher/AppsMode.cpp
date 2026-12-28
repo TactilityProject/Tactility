@@ -113,6 +113,8 @@ struct PackageIcons {
     PackageIcon defaultIconGrey {};
     bool builtInLoaded = false;
     bool builtInForMono = false;
+    // The size in pixels of all icons
+    uint32_t size = 0;
     // Replaced images may still be shown by tiles, so they are freed when the grid has deleted its tiles, see releaseRetiredAppIcons()
     std::vector<lv_draw_buf_t*> retired;
 
@@ -443,7 +445,7 @@ bool areAppIconsCurrent() {
     if (!areSvgIconsEnabled()) return true;
     auto& state = packageIcons();
     mutex_lock(&state.mutex);
-    const bool current = state.builtInLoaded && state.builtInForMono == lvgl_theme_is_mono();
+    const bool current = state.builtInLoaded && state.builtInForMono == lvgl_theme_is_mono() && state.size == getTileIconSize();
     mutex_unlock(&state.mutex);
     return current;
 }
@@ -585,7 +587,8 @@ void loadPackageIcons(void*) {
 
     const auto size = getTileIconSize();
     const bool preferMono = lvgl_theme_is_mono();
-    RasterizeWork work { state, size, preferMono, !state.builtInLoaded || state.builtInForMono != preferMono, {} };
+    const bool sizeChanged = state.size != size;
+    RasterizeWork work { state, size, preferMono, !state.builtInLoaded || state.builtInForMono != preferMono || sizeChanged, {} };
 
     std::vector<PackageApps> packages;
     app_manager_for_each_package(collectPackageApps, &packages);
@@ -612,7 +615,7 @@ void loadPackageIcons(void*) {
 
         // An unchanged icon keeps its image
         bool found = false;
-        for (size_t i = 0; i < state.icons.size(); i++) {
+        for (size_t i = 0; !sizeChanged && i < state.icons.size(); i++) {
             const auto& existing = state.icons[i];
             if (existing.packageId == package.packageId && existing.colourFile == colour_file && existing.monoFile == mono_file && existing.forMono == preferMono && existing.grey == package.outdated && existing.appIds == package.appIds) {
                 loaded.push_back(existing);
@@ -649,6 +652,7 @@ void loadPackageIcons(void*) {
         }
     }
     state.icons = ::std::move(loaded);
+    state.size = size;
     mutex_unlock(&state.mutex);
 }
 
