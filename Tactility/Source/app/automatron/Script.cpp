@@ -366,6 +366,16 @@ class Interpreter {
         if (strcmp(command, "wait") == 0) {
             return commandWait(tokens);
         }
+        if (strcmp(command, "require") == 0) {
+            if (count != 3 || strcmp(tokens[1].value.c_str(), "app") != 0) {
+                return usage("require app <app id>");
+            }
+            if (!actionIsAppInstalled(tokens[2].value.c_str())) {
+                printf("SKIP %s:%u: this device has no app '%s'\n", source, static_cast<unsigned>(line), tokens[2].value.c_str());
+                session->skipped = true;
+            }
+            return ERROR_NONE;
+        }
         if (strcmp(command, "start") == 0) {
             if (count < 2 || count - 2 > MAX_ARGUMENTS) {
                 return usage("start <app id> [arguments]");
@@ -448,7 +458,7 @@ public:
     error_t run(const char* script) {
         Tokenizer tokenizer(script);
         Tokens tokens;
-        while (tokenizer.next(tokens, line)) {
+        while (!session->skipped && tokenizer.next(tokens, line)) {
             session->lastError[0] = '\0';
             error_t error = sessionCheckStopped(session);
             if (error == ERROR_NONE) {

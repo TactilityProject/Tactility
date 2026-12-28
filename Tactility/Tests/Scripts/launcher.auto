@@ -1,0 +1,5 @@
+# The system started and shows the launcher.
+wait app tactility.launcher
+wait settle
+check app tactility.launcher
+check exists screen button
