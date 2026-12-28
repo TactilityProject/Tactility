@@ -12,6 +12,13 @@ extern "C" {
 
 /** Operations on a path that can be a file or a directory. All paths are absolute and already resolved, see fs.h. */
 
+/**
+ * @brief Removes the ".", ".." and empty parts of an absolute path, in place.
+ * It doesn't access the file system, so ".." ignores symbolic links. The result has no trailing slash, except for the root.
+ * @param[in,out] path starts with a slash
+ */
+void path_normalize(char* path);
+
 /** True if @a path exists, file or directory. */
 bool path_exists(const char* path);
 
