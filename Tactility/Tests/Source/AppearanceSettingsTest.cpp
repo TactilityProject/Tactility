@@ -92,6 +92,17 @@ TEST_CASE("the old density setting is not applied again after saving the device 
     CHECK_FALSE(loaded.size.has_value());
 }
 
+TEST_CASE("the size can be enlarged up to 150 percent") {
+    writeSettingsFile("spacing=100\nsize=150\n");
+    AppearanceSettings loaded;
+    REQUIRE(load(loaded));
+    CHECK_EQ(loaded.size, std::optional<uint8_t>(150));
+
+    writeSettingsFile("size=151\n");
+    REQUIRE(load(loaded));
+    CHECK_FALSE(loaded.size.has_value());
+}
+
 TEST_CASE("invalid spacing and size count as unset") {
     writeSettingsFile("spacing=150\nsize=abc\n");
     AppearanceSettings loaded;

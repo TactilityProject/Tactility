@@ -393,12 +393,12 @@ void createThemeCard(lv_obj_t* parent, Context* ctx) {
 
     // 0% is compact and 100% is regular
     lv_label_set_text(lv_label_create(card), tr("Spacing (%)"));
-    ctx->spacingSlider = lvgl_sliderbox_create(card, 0, 100, settings::appearance::DENSITY_STEP, getSpacing(ctx->pendingSettings));
+    ctx->spacingSlider = lvgl_sliderbox_create(card, 0, settings::appearance::MAX_SPACING, settings::appearance::SPACING_STEP, getSpacing(ctx->pendingSettings));
     lv_obj_set_width(ctx->spacingSlider, LV_PCT(100));
     lvgl_sliderbox_add_value_changed_cb(ctx->spacingSlider, onSpacingChanged, ctx);
 
     lv_label_set_text(lv_label_create(card), tr("Size (%)"));
-    ctx->sizeSlider = lvgl_sliderbox_create(card, 0, 100, settings::appearance::DENSITY_STEP, getSize(ctx->pendingSettings));
+    ctx->sizeSlider = lvgl_sliderbox_create(card, 0, settings::appearance::MAX_SIZE, settings::appearance::SIZE_STEP, getSize(ctx->pendingSettings));
     lv_obj_set_width(ctx->sizeSlider, LV_PCT(100));
     lvgl_sliderbox_add_value_changed_cb(ctx->sizeSlider, onSizeChanged, ctx);
 

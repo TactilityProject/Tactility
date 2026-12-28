@@ -26,6 +26,8 @@
 // Tonal palettes (theme_tone.c): a grey tinted with the hue of a color, and a color at a tone
 @function neutral-tone: "lv_color_t lvgl_theme_neutral_tone(lv_color_t hue_source, int32_t chroma, lv_color_t grey)";
 @function palette-tone: "lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone)";
+// The value for $size: from compact (0) to regular (100), and the scaled regular value above 100
+@function size-value: "int32_t lvgl_theme_size_value(int32_t compact, int32_t regular, int32_t size)";
 
 // Tactility widgets
 @widget toolbar: lvgl_toolbar_class;
@@ -150,19 +152,19 @@
 @color-scrim: black;
 
 // Shapes
-@shape-control: if($size == 100, @corner-full, (@corner-compact) + (@corner-extra-large - (@corner-compact)) * $size / 100);
-@shape-container: ((@corner-compact) + ((@corner-medium) - (@corner-compact)) * $size / 100);
-@shape-field: ((@corner-compact) + ((@corner-extra-small) - (@corner-compact)) * $size / 100);
-@shape-key: ((@corner-compact) + ((@corner-small) - (@corner-compact)) * $size / 100);
-@shape-dialog: ((@corner-compact) + ((@corner-extra-large) - (@corner-compact)) * $size / 100);
-@shape-menu: ((@corner-compact) + ((@corner-extra-small) - (@corner-compact)) * $size / 100);
+@shape-control: if($size / 100 == 0, size-value(@corner-compact, @corner-extra-large, $size), @corner-full);
+@shape-container: size-value(@corner-compact, @corner-medium, $size);
+@shape-field: size-value(@corner-compact, @corner-extra-small, $size);
+@shape-key: size-value(@corner-compact, @corner-small, $size);
+@shape-dialog: size-value(@corner-compact, @corner-extra-large, $size);
+@shape-menu: size-value(@corner-compact, @corner-extra-small, $size);
 
 // Density
 @density-container-pad: ((2) + ((@space-4) - (2)) * $spacing / 100);
 @density-container-gap: ((2) + ((@space-3) - (2)) * $spacing / 100);
-@density-container-border: ((1) + ((0) - (1)) * $size / 100);
-@density-control-pad-hor: ((2) + ((@space-6) - (2)) * $size / 100);
-@density-control-pad-ver: ((1) + ((10dp) - (1)) * $size / 100);
+@density-container-border: size-value(1, 0, $size);
+@density-control-pad-hor: size-value(2, @space-6, $size);
+@density-control-pad-ver: size-value(1, 10dp, $size);
 @density-control-gap: ((2) + ((@space-2) - (2)) * $spacing / 100);
 @density-field-pad-hor: ((2) + ((@space-4) - (2)) * $spacing / 100);
 @density-field-pad-ver: ((2) + ((@space-2) - (2)) * $spacing / 100);
@@ -176,9 +178,9 @@
 // Focus indicator
 @focus-color: @color-secondary;
 // The width of the selection outline of everything that can be selected: the launcher, the system bars and the widgets
-@selection-width: if($size / 40 == 0, 1dp, 2dp);
+@selection-width: if($size / 40 == 0, 1dp, size-value(2dp, 2dp, $size));
 @focus-width: @selection-width;
-@focus-offset: ((1) + ((2dp) - (1)) * $size / 100);
+@focus-offset: size-value(1, 2dp, $size);
 // Drawn inside the widget, for widgets with little room around them (icon buttons)
 @focus-inset-width: @selection-width;
 @edit-color: @color-primary;
@@ -229,25 +231,25 @@
 @chip-border-color: @color-outline;
 @chip-selected-color: @color-secondary;
 @chip-selected-label-color: @color-on-secondary;
-@chip-shape: ((@corner-compact) + ((@corner-small) - (@corner-compact)) * $size / 100);
+@chip-shape: size-value(@corner-compact, @corner-small, $size);
 @chip-pad-hor: ((3) + ((@space-4) - (3)) * $spacing / 100);
 @chip-pad-ver: ((2) + ((6dp) - (2)) * $spacing / 100);
 
 // Page indicator (lvgl_page_indicator_create): a dot per page, the current page's dot is filled
 @page-indicator-color: @color-on-surface-variant;
-@page-indicator-dot-size: ((6) + ((8dp) - (6)) * $size / 100);
+@page-indicator-dot-size: size-value(6, 8dp, $size);
 @page-indicator-gap: ((4) + ((6dp) - (4)) * $spacing / 100);
 
 // Step indicator (lvgl_step_indicator_create): a line segment per step, finished steps in the secondary colour
 @step-indicator-finished-color: @color-secondary;
 @step-indicator-unfinished-color: @color-secondary-container;
-@step-indicator-thickness: 6dp;
+@step-indicator-thickness: size-value(6dp, 6dp, $size);
 @step-indicator-margin: 6dp;
 @step-indicator-gap: @step-indicator-margin;
 
 // Badge (lvgl_badge_create): a small dot that marks an item, e.g. a favourite
 @badge-color: @color-secondary;
-@badge-size: ((4) + ((6dp) - (4)) * $size / 100);
+@badge-size: size-value(4, 6dp, $size);
 // Warning badge (lvgl_warning_badge_create): a triangle with an exclamation mark, e.g. on an app that needs an update
 @warning-badge-color: @statusline-warning-color;
 @warning-badge-mark-color: @neutral-10;
@@ -256,7 +258,7 @@
 @scrollbar-color: @color-outline;
 @scrollbar-opacity: 40%;
 @scrollbar-scrolled-opacity: 70%;
-@scrollbar-width: ((2) + ((@space-1) - (2)) * $size / 100);
+@scrollbar-width: size-value(2, @space-1, $size);
 @scrollbar-pad: ((1) + ((@space-1) - (1)) * $spacing / 100);
 
 // Button: Material 3 filled button
@@ -278,17 +280,17 @@
 // Text button (dialog actions, menu header buttons)
 @text-button-label-color: @color-primary;
 @text-button-pressed-container-color: @color-primary;
-@text-button-pad-hor: ((2) + ((@space-3) - (2)) * $size / 100);
+@text-button-pad-hor: size-value(2, @space-3, $size);
 
 // Path bar button (Files): an outlined button with less padding to fit the toolbar
-@pathbar-button-pad-hor: ((2) + ((@space-3) - (2)) * $size / 100);
+@pathbar-button-pad-hor: size-value(2, @space-3, $size);
 @pathbar-button-pad-ver: (@button-pad-ver * 3 / 4);
 
 // Icon button (dialog and window header buttons)
 @icon-button-color: @color-on-surface;
 
 // Filled and tonal icon buttons: Material 3 large icon buttons with a container
-@icon-button-container-shape: ((@corner-compact) + ((@corner-large) - (@corner-compact)) * $size / 100);
+@icon-button-container-shape: size-value(@corner-compact, @corner-large, $size);
 @icon-button-filled-color: @color-primary;
 @icon-button-filled-icon-color: @color-on-primary;
 @icon-button-filled-pressed-color: @state-pressed-on-primary;
@@ -314,26 +316,26 @@
 @edit-ring-color: @edit-color;
 
 // Switch
-@switch-width: ((25) + ((52dp) - (25)) * $size / 100);
-@switch-height: ((15) + ((32dp) - (15)) * $size / 100);
+@switch-width: size-value(25, 52dp, $size);
+@switch-height: size-value(15, 32dp, $size);
 @switch-track-color: @color-surface-container-highest;
 @switch-track-border-color: @color-outline;
-@switch-track-border-width: ((1) + ((2dp) - (1)) * $size / 100);
+@switch-track-border-width: size-value(1, 2dp, $size);
 @switch-track-selected-color: @color-primary;
 @switch-handle-color: @color-outline;
 @switch-handle-selected-color: @color-on-primary;
-@switch-handle-pad: ((-3) + ((-8dp) - (-3)) * $size / 100);
-@switch-handle-selected-pad: ((-2) + ((-4dp) - (-2)) * $size / 100);
-@switch-handle-pressed-pad: ((-1) + ((-2dp) - (-1)) * $size / 100);
+@switch-handle-pad: size-value(-3, -8dp, $size);
+@switch-handle-selected-pad: size-value(-2, -4dp, $size);
+@switch-handle-pressed-pad: size-value(-1, -2dp, $size);
 
 // Checkbox
 @checkbox-gap: ((3) + ((@space-3) - (3)) * $spacing / 100);
 @checkbox-box-color: @color-surface;
 @checkbox-box-opacity: transp;
 @checkbox-box-border-color: @color-on-surface-variant;
-@checkbox-box-border-width: ((1) + ((2dp) - (1)) * $size / 100);
-@checkbox-box-shape: ((2) + ((2dp) - (2)) * $size / 100);
-@checkbox-box-pad: ((1) + ((2dp) - (1)) * $size / 100);
+@checkbox-box-border-width: size-value(1, 2dp, $size);
+@checkbox-box-shape: size-value(2, 2dp, $size);
+@checkbox-box-pad: size-value(1, 2dp, $size);
 @checkbox-box-selected-color: @color-primary;
 @checkbox-icon-color: @color-on-primary;
 
@@ -343,19 +345,20 @@
 @slider-handle-color: @color-primary;
 // The track is half of LVGL's default thickness (LV_DPI_DEF / 10). The knob is the track height plus its padding on both
 // sides, so the padding includes the removed thickness to keep the knob's size.
-@slider-track-height: 8dp;
-@slider-handle-pad: ((2) + ((6dp) - (2)) * $size / 100) + 4dp;
+@slider-track-height: size-value(8dp, 8dp, $size);
+@slider-handle-pad: size-value(2, 6dp, $size) + 4dp;
 // Sliderbox: in the normal layout, the gap between the slider and its buttons leaves room for the knob, which sticks out at the slider's ends
-@sliderbox-gap: ((4) + (((@slider-track-height / 2) + @slider-handle-pad + @space-2) - (4)) * $spacing / 100);
+// The last part keeps an enlarged handle away from the value when the spacing is compact
+@sliderbox-gap: ((4) + (((@slider-track-height / 2) + @slider-handle-pad + @space-2) - (4)) * $spacing / 100) + (size-value(14dp, 14dp, $size) - 14dp) * (100 - $spacing) / 100;
 @progress-track-color: @color-secondary-container;
 @progress-indicator-color: @color-primary;
 
 // Arc, spinner (circular progress)
 @arc-track-color: @color-secondary-container;
 @arc-indicator-color: @color-primary;
-@arc-width: ((3) + ((@space-1) - (3)) * $size / 100);
+@arc-width: size-value(3, @space-1, $size);
 @arc-handle-color: @color-primary;
-@arc-handle-pad: ((2) + ((@space-1) - (2)) * $size / 100);
+@arc-handle-pad: size-value(2, @space-1, $size);
 
 // Text field: Material 3 outlined text field (textarea, spinbox, dropdown)
 @field-color: @color-surface;
@@ -364,13 +367,13 @@
 @field-border-color: @color-outline;
 @field-border-width: @density-border;
 @field-focused-border-color: @color-primary;
-@field-focused-border-width: ((1) + ((2dp) - (1)) * $size / 100);
+@field-focused-border-width: size-value(1, 2dp, $size);
 @field-shape: @shape-field;
 @field-pad-hor: @density-field-pad-hor;
 @field-pad-ver: @density-field-pad-ver;
 @field-placeholder-color: @color-on-surface-variant;
 @field-cursor-color: @color-primary;
-@field-cursor-width: ((1) + ((2dp) - (1)) * $size / 100);
+@field-cursor-width: size-value(1, 2dp, $size);
 @field-selection-color: @color-primary-container;
 @field-selection-text-color: @color-on-primary-container;
 @spinbox-cursor-color: @color-primary;
@@ -443,7 +446,7 @@
 @statusline-ok-color: if($isDark, lighten(green, 2), darken(green, 1));
 @statusline-warning-color: if($isDark, lighten(orange, 2), darken(orange, 1));
 @statusline-error-color: @color-error;
-@statusline-dot-size: ((5) + ((7dp) - (5)) * $size / 100);
+@statusline-dot-size: size-value(5, 7dp, $size);
 @statusline-pad-hor: ((4) + ((@space-3) - (4)) * $spacing / 100);
 @statusline-pad-ver: 4dp + ((1) + ((@space-1) - (1)) * $spacing / 100);
 @statusline-gap: ((3) + ((6dp) - (3)) * $spacing / 100);
@@ -493,13 +496,13 @@
 // Chart
 @chart-color: @color-surface-container-low;
 @chart-grid-color: @color-outline-variant;
-@chart-series-width: ((1) + ((2dp) - (1)) * $size / 100);
-@chart-point-size: ((3) + ((6dp) - (3)) * $size / 100);
+@chart-series-width: size-value(1, 2dp, $size);
+@chart-point-size: size-value(3, 6dp, $size);
 @chart-indicator-color: @color-primary;
 
 // Calendar
 @calendar-color: if($isDark, @color-surface-container-high, @color-surface-container-lowest);
-@calendar-shape: ((@corner-compact) + ((@corner-large) - (@corner-compact)) * $size / 100);
+@calendar-shape: size-value(@corner-compact, @corner-large, $size);
 @calendar-pad: ((2) + ((@space-2) - (2)) * $spacing / 100);
 @calendar-day-text-color: @color-on-surface;
 @calendar-header-pad: ((2) + ((@space-3) - (2)) * $spacing / 100);
@@ -507,15 +510,15 @@
 // Scale
 @scale-color: @color-on-surface-variant;
 @scale-width: @density-border;
-@scale-tick-length: ((3) + ((6dp) - (3)) * $size / 100);
+@scale-tick-length: size-value(3, 6dp, $size);
 
 // Divider (lv_line)
 @divider-color: @color-outline-variant;
 @divider-width: @density-border;
 
 // LED
-@led-glow-width: ((4) + ((15dp) - (4)) * $size / 100);
-@led-glow-spread: ((1) + ((5dp) - (1)) * $size / 100);
+@led-glow-width: size-value(4, 15dp, $size);
+@led-glow-spread: size-value(1, 5dp, $size);
 
 // ============================================================
 // Transitions

@@ -40,6 +40,8 @@ namespace {
 
 constexpr auto* TAG = "lvgl_tile_grid";
 
+// The size of the icon of a tile, in density-independent pixels
+constexpr int32_t TILE_ICON_SIZE_DP = 39;
 // Minimum label width, as a multiple of the label's font size
 constexpr uint32_t MIN_LABEL_WIDTH_IN_FONT_SIZES = 6;
 // Reference width of a card, as a multiple of the default font size. Cards grow to fill their row.
@@ -685,7 +687,8 @@ extern "C" {
 
 uint32_t lvgl_tile_grid_get_tile_icon_size(void) {
     const float scale = lvgl_theme_get_launcher_icon_size_scale() / 100.0f;
-    return static_cast<uint32_t>(std::lround(lvgl_get_text_font_height(FONT_SIZE_DEFAULT) * 2.5f * scale));
+    const auto size = lvgl_theme_lerp(TILE_ICON_SIZE_DP, TILE_ICON_SIZE_DP, lvgl_theme_get_size());
+    return static_cast<uint32_t>(std::lround(LV_DPX(size) * scale));
 }
 
 uint32_t lvgl_tile_grid_get_card_icon_size(void) {

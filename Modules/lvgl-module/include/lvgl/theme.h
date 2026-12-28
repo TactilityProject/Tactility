@@ -19,7 +19,7 @@ typedef struct {
     lv_color_t color_error;
     /** Padding and gaps from 0 (compact) to 100 (regular) */
     uint8_t spacing;
-    /** Control sizes, corner radii and borders from 0 (compact) to 100 (regular) */
+    /** Control sizes, corner radii, borders and launcher icons from 0 (compact) to 100 (regular). Above 100, it is a percentage of the regular size. */
     uint8_t size;
     /** How strongly the primary colour tints the surfaces (backgrounds, cards), in thousandths of Oklch chroma. Not used by the monochrome theme. */
     uint8_t surface_tint;
@@ -81,19 +81,22 @@ bool lvgl_theme_is_mono(void);
 uint8_t lvgl_theme_get_spacing(void);
 
 /**
- * @brief Gets the size of the theme settings: control sizes, corner radii and borders.
+ * @brief Gets the size of the theme settings: control sizes, corner radii, borders and launcher icons.
  * The device's default is defined by the UI density in its `device.properties`.
- * @return 0 (compact) to 100 (regular)
+ * @return 0 (compact) to 100 (regular), or a percentage of the regular size above 100
  */
 uint8_t lvgl_theme_get_size(void);
 
 /**
- * @brief Interpolates between a compact and a regular value.
+ * @brief Interpolates between a compact and a regular value. Above 100 percent, the regular value is scaled up.
  * @param[in] compact the value at 0
  * @param[in] regular the value at 100
- * @param[in] percent 0 to 100, e.g. from lvgl_theme_get_spacing() or lvgl_theme_get_size()
+ * @param[in] percent 0 or more, e.g. from lvgl_theme_get_spacing() or lvgl_theme_get_size()
  */
 static inline int32_t lvgl_theme_lerp(int32_t compact, int32_t regular, uint8_t percent) {
+    if (percent > 100) {
+        return (int32_t)((int64_t)regular * percent / 100);
+    }
     return (int32_t)(compact + ((int64_t)regular - compact) * percent / 100);
 }
 

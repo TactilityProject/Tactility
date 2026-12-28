@@ -33,6 +33,7 @@ extern const lv_obj_class_t lvgl_tabs_tab_class;
 extern const lv_obj_class_t lvgl_statusbar_class;
 extern const lv_obj_class_t lvgl_statusline_class;
 extern const lv_obj_class_t lvgl_statusline_dot_class;
+extern int32_t lvgl_theme_size_value(int32_t compact, int32_t regular, int32_t size);
 
 #define BLACK lv_color_black()
 #define WHITE lv_color_white()
@@ -60,15 +61,15 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define COLOR_SURFACE PAPER
 #define COLOR_ON_SURFACE INK
 #define COLOR_OUTLINE INK
-#define SHAPE_CONTROL (theme->config.size == 100 ? CORNER_FULL : CORNER_COMPACT + (((CORNER_LARGE - CORNER_COMPACT) * theme->config.size) / 100))
-#define SHAPE_CONTAINER (CORNER_COMPACT + (((CORNER_MEDIUM - CORNER_COMPACT) * theme->config.size) / 100))
-#define SHAPE_FIELD (CORNER_COMPACT + (((CORNER_SMALL - CORNER_COMPACT) * theme->config.size) / 100))
-#define SHAPE_KEY (CORNER_COMPACT + (((CORNER_SMALL - CORNER_COMPACT) * theme->config.size) / 100))
-#define SHAPE_DIALOG (CORNER_COMPACT + (((CORNER_LARGE - CORNER_COMPACT) * theme->config.size) / 100))
+#define SHAPE_CONTROL ((theme->config.size / 100) == 0 ? lvgl_theme_size_value(CORNER_COMPACT, CORNER_LARGE, theme->config.size) : CORNER_FULL)
+#define SHAPE_CONTAINER (lvgl_theme_size_value(CORNER_COMPACT, CORNER_MEDIUM, theme->config.size))
+#define SHAPE_FIELD (lvgl_theme_size_value(CORNER_COMPACT, CORNER_SMALL, theme->config.size))
+#define SHAPE_KEY (lvgl_theme_size_value(CORNER_COMPACT, CORNER_SMALL, theme->config.size))
+#define SHAPE_DIALOG (lvgl_theme_size_value(CORNER_COMPACT, CORNER_LARGE, theme->config.size))
 #define DENSITY_CONTAINER_PAD (2 + (((SPACE_4 - 2) * theme->config.spacing) / 100))
 #define DENSITY_CONTAINER_GAP (2 + (((SPACE_3 - 2) * theme->config.spacing) / 100))
-#define DENSITY_CONTROL_PAD_HOR (2 + (((SPACE_6 - 2) * theme->config.size) / 100))
-#define DENSITY_CONTROL_PAD_VER (1 + (((SPACE_3 - 1) * theme->config.size) / 100))
+#define DENSITY_CONTROL_PAD_HOR (lvgl_theme_size_value(2, SPACE_6, theme->config.size))
+#define DENSITY_CONTROL_PAD_VER (lvgl_theme_size_value(1, SPACE_3, theme->config.size))
 #define DENSITY_CONTROL_GAP (2 + (((SPACE_2 - 2) * theme->config.spacing) / 100))
 #define DENSITY_FIELD_PAD (2 + (((SPACE_3 - 2) * theme->config.spacing) / 100))
 #define DENSITY_LIST_PAD (1 + (((SPACE_2 - 1) * theme->config.spacing) / 100))
@@ -77,12 +78,12 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define DENSITY_DIALOG_PAD (2 + (((SPACE_6 - 2) * theme->config.spacing) / 100))
 #define DENSITY_KEY_GAP (1 + (((SPACE_1 - 1) * theme->config.spacing) / 100))
 #define BORDER LINE_THIN
-#define SELECTION_WIDTH ((theme->config.size / 40) == 0 ? LV_DPX_CALC(theme->disp_dpi, 1) : LV_DPX_CALC(theme->disp_dpi, 2))
+#define SELECTION_WIDTH ((theme->config.size / 40) == 0 ? LV_DPX_CALC(theme->disp_dpi, 1) : lvgl_theme_size_value(LV_DPX_CALC(theme->disp_dpi, 2), LV_DPX_CALC(theme->disp_dpi, 2), theme->config.size))
 #define FOCUS_WIDTH SELECTION_WIDTH
-#define FOCUS_OFFSET (LINE_THIN + (((LINE_MEDIUM - LINE_THIN) * theme->config.size) / 100))
-#define EDIT_WIDTH (LINE_MEDIUM + (((LINE_THICK - LINE_MEDIUM) * theme->config.size) / 100))
+#define FOCUS_OFFSET (lvgl_theme_size_value(LINE_THIN, LINE_MEDIUM, theme->config.size))
+#define EDIT_WIDTH (lvgl_theme_size_value(LINE_MEDIUM, LINE_THICK, theme->config.size))
 #define FOCUS_INSET_WIDTH SELECTION_WIDTH
-#define FOCUS_INVERTED_GAP (1 + (((LV_DPX_CALC(theme->disp_dpi, 2) - 1) * theme->config.size) / 100))
+#define FOCUS_INVERTED_GAP (lvgl_theme_size_value(1, LV_DPX_CALC(theme->disp_dpi, 2), theme->config.size))
 #define MOTION_DURATION_SHORT (theme->config.animations_enabled ? DURATION_SHORT : 0)
 #define MOTION_DURATION_MEDIUM (theme->config.animations_enabled ? DURATION_MEDIUM : 0)
 #define MOTION_DURATION_LONG (theme->config.animations_enabled ? DURATION_LONG : 0)
@@ -103,22 +104,22 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define CARD_SHAPE SHAPE_CONTAINER
 #define CARD_PAD DENSITY_CONTAINER_PAD
 #define CARD_GAP DENSITY_CONTAINER_GAP
-#define CHIP_SHAPE (CORNER_COMPACT + (((CORNER_SMALL - CORNER_COMPACT) * theme->config.size) / 100))
+#define CHIP_SHAPE (lvgl_theme_size_value(CORNER_COMPACT, CORNER_SMALL, theme->config.size))
 #define CHIP_PAD_HOR (3 + (((SPACE_4 - 3) * theme->config.spacing) / 100))
 #define CHIP_PAD_VER (2 + (((SPACE_2 - 2) * theme->config.spacing) / 100))
 #define PAGE_INDICATOR_COLOR COLOR_ON_SURFACE
-#define PAGE_INDICATOR_DOT_SIZE (6 + (((LV_DPX_CALC(theme->disp_dpi, 8) - 6) * theme->config.size) / 100))
+#define PAGE_INDICATOR_DOT_SIZE (lvgl_theme_size_value(6, LV_DPX_CALC(theme->disp_dpi, 8), theme->config.size))
 #define PAGE_INDICATOR_GAP (4 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 4) * theme->config.spacing) / 100))
 #define STEP_INDICATOR_COLOR COLOR_ON_SURFACE
-#define STEP_INDICATOR_THICKNESS (LV_DPX_CALC(theme->disp_dpi, 6))
+#define STEP_INDICATOR_THICKNESS (lvgl_theme_size_value(LV_DPX_CALC(theme->disp_dpi, 6), LV_DPX_CALC(theme->disp_dpi, 6), theme->config.size))
 #define STEP_INDICATOR_MARGIN (LV_DPX_CALC(theme->disp_dpi, 6))
 #define STEP_INDICATOR_GAP STEP_INDICATOR_MARGIN
 #define BADGE_COLOR COLOR_ON_SURFACE
-#define BADGE_SIZE (6 + (((LV_DPX_CALC(theme->disp_dpi, 8) - 6) * theme->config.size) / 100))
+#define BADGE_SIZE (lvgl_theme_size_value(6, LV_DPX_CALC(theme->disp_dpi, 8), theme->config.size))
 #define WARNING_BADGE_COLOR COLOR_ON_SURFACE
 #define WARNING_BADGE_MARK_COLOR COLOR_SURFACE
 #define SCROLLBAR_COLOR COLOR_ON_SURFACE
-#define SCROLLBAR_WIDTH (2 + (((LV_DPX_CALC(theme->disp_dpi, 3) - 2) * theme->config.size) / 100))
+#define SCROLLBAR_WIDTH (lvgl_theme_size_value(2, LV_DPX_CALC(theme->disp_dpi, 3), theme->config.size))
 #define SCROLLBAR_PAD 1
 #define BUTTON_CONTAINER_COLOR COLOR_SURFACE
 #define BUTTON_LABEL_COLOR COLOR_ON_SURFACE
@@ -130,7 +131,7 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define BUTTON_PAD_HOR DENSITY_CONTROL_PAD_HOR
 #define BUTTON_PAD_VER DENSITY_CONTROL_PAD_VER
 #define BUTTON_GAP DENSITY_CONTROL_GAP
-#define ICON_BUTTON_CONTAINER_SHAPE (CORNER_COMPACT + (((CORNER_LARGE - CORNER_COMPACT) * theme->config.size) / 100))
+#define ICON_BUTTON_CONTAINER_SHAPE (lvgl_theme_size_value(CORNER_COMPACT, CORNER_LARGE, theme->config.size))
 #define ICON_BUTTON_FILLED_COLOR COLOR_PRIMARY
 #define ICON_BUTTON_FILLED_ICON_COLOR COLOR_ON_PRIMARY
 #define ICON_BUTTON_TONAL_COLOR COLOR_SURFACE
@@ -145,16 +146,16 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define FOCUS_RING_WIDTH FOCUS_WIDTH
 #define FOCUS_RING_OFFSET FOCUS_OFFSET
 #define EDIT_RING_WIDTH EDIT_WIDTH
-#define SWITCH_WIDTH (25 + (((LV_DPX_CALC(theme->disp_dpi, 40) - 25) * theme->config.size) / 100))
-#define SWITCH_HEIGHT (15 + (((LV_DPX_CALC(theme->disp_dpi, 24) - 15) * theme->config.size) / 100))
+#define SWITCH_WIDTH (lvgl_theme_size_value(25, LV_DPX_CALC(theme->disp_dpi, 40), theme->config.size))
+#define SWITCH_HEIGHT (lvgl_theme_size_value(15, LV_DPX_CALC(theme->disp_dpi, 24), theme->config.size))
 #define SWITCH_TRACK_COLOR COLOR_SURFACE
 #define SWITCH_TRACK_BORDER_COLOR COLOR_OUTLINE
 #define SWITCH_TRACK_BORDER_WIDTH BORDER
 #define SWITCH_TRACK_SELECTED_COLOR COLOR_PRIMARY
 #define SWITCH_HANDLE_COLOR COLOR_ON_SURFACE
 #define SWITCH_HANDLE_SELECTED_COLOR COLOR_ON_PRIMARY
-#define SWITCH_HANDLE_PAD ((-3) + ((((-LV_DPX_CALC(theme->disp_dpi, 5)) - (-3)) * theme->config.size) / 100))
-#define SWITCH_HANDLE_SELECTED_PAD ((-2) + ((((-LV_DPX_CALC(theme->disp_dpi, 3)) - (-2)) * theme->config.size) / 100))
+#define SWITCH_HANDLE_PAD (lvgl_theme_size_value(-3, -LV_DPX_CALC(theme->disp_dpi, 5), theme->config.size))
+#define SWITCH_HANDLE_SELECTED_PAD (lvgl_theme_size_value(-2, -LV_DPX_CALC(theme->disp_dpi, 3), theme->config.size))
 #define CHECKBOX_GAP (3 + (((SPACE_4 - 3) * theme->config.spacing) / 100))
 #define CHECKBOX_BOX_COLOR COLOR_SURFACE
 #define CHECKBOX_BOX_BORDER_COLOR COLOR_OUTLINE
@@ -167,15 +168,15 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define SLIDER_TRACK_BORDER_COLOR COLOR_OUTLINE
 #define SLIDER_ACTIVE_TRACK_COLOR COLOR_PRIMARY
 #define SLIDER_HANDLE_COLOR COLOR_PRIMARY
-#define SLIDER_TRACK_HEIGHT (LV_DPX_CALC(theme->disp_dpi, 8))
-#define SLIDER_HANDLE_PAD ((1 + (((LV_DPX_CALC(theme->disp_dpi, 3) - 1) * theme->config.size) / 100)) + LV_DPX_CALC(theme->disp_dpi, 4))
-#define SLIDERBOX_GAP (4 + ((((((SLIDER_TRACK_HEIGHT / 2) + SLIDER_HANDLE_PAD) + SPACE_2) - 4) * theme->config.spacing) / 100))
+#define SLIDER_TRACK_HEIGHT (lvgl_theme_size_value(LV_DPX_CALC(theme->disp_dpi, 8), LV_DPX_CALC(theme->disp_dpi, 8), theme->config.size))
+#define SLIDER_HANDLE_PAD (lvgl_theme_size_value(1, LV_DPX_CALC(theme->disp_dpi, 3), theme->config.size) + LV_DPX_CALC(theme->disp_dpi, 4))
+#define SLIDERBOX_GAP ((4 + ((((((SLIDER_TRACK_HEIGHT / 2) + SLIDER_HANDLE_PAD) + SPACE_2) - 4) * theme->config.spacing) / 100)) + (((lvgl_theme_size_value(LV_DPX_CALC(theme->disp_dpi, 11), LV_DPX_CALC(theme->disp_dpi, 11), theme->config.size) - LV_DPX_CALC(theme->disp_dpi, 11)) * (100 - theme->config.spacing)) / 100))
 #define ARC_TRACK_COLOR COLOR_ON_SURFACE
 #define ARC_TRACK_WIDTH LINE_THIN
 #define ARC_INDICATOR_COLOR COLOR_PRIMARY
-#define ARC_INDICATOR_WIDTH (LINE_MEDIUM + (((LV_DPX_CALC(theme->disp_dpi, 4) - LINE_MEDIUM) * theme->config.size) / 100))
+#define ARC_INDICATOR_WIDTH (lvgl_theme_size_value(LINE_MEDIUM, LV_DPX_CALC(theme->disp_dpi, 4), theme->config.size))
 #define ARC_HANDLE_COLOR COLOR_PRIMARY
-#define ARC_HANDLE_PAD (1 + (((LV_DPX_CALC(theme->disp_dpi, 3) - 1) * theme->config.size) / 100))
+#define ARC_HANDLE_PAD (lvgl_theme_size_value(1, LV_DPX_CALC(theme->disp_dpi, 3), theme->config.size))
 #define FIELD_COLOR COLOR_SURFACE
 #define FIELD_TEXT_COLOR COLOR_ON_SURFACE
 #define FIELD_BORDER_COLOR COLOR_OUTLINE
@@ -210,7 +211,7 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define TAB_SHAPE SHAPE_CONTROL
 #define TAB_PAGE_PAD DENSITY_CONTAINER_PAD
 #define STATUSBAR_SIDE_COLOR (lv_color_mix(lv_color_black(), COLOR_SURFACE, LV_OPA_20))
-#define STATUSLINE_DOT_SIZE (5 + (((LV_DPX_CALC(theme->disp_dpi, 7) - 5) * theme->config.size) / 100))
+#define STATUSLINE_DOT_SIZE (lvgl_theme_size_value(5, LV_DPX_CALC(theme->disp_dpi, 7), theme->config.size))
 #define STATUSLINE_PAD_HOR (4 + (((SPACE_3 - 4) * theme->config.spacing) / 100))
 #define STATUSLINE_PAD_VER (LV_DPX_CALC(theme->disp_dpi, 4) + (1 + (((SPACE_1 - 1) * theme->config.spacing) / 100)))
 #define STATUSLINE_GAP (3 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 3) * theme->config.spacing) / 100))
@@ -230,10 +231,10 @@ extern const lv_obj_class_t lvgl_statusline_dot_class;
 #define TABLE_CELL_PAD (2 + (((SPACE_3 - 2) * theme->config.spacing) / 100))
 #define TABLE_DIVIDER_COLOR COLOR_OUTLINE
 #define CHART_GRID_COLOR COLOR_ON_SURFACE
-#define CHART_POINT_SIZE (3 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 3) * theme->config.size) / 100))
+#define CHART_POINT_SIZE (lvgl_theme_size_value(3, LV_DPX_CALC(theme->disp_dpi, 6), theme->config.size))
 #define CALENDAR_PAD (2 + (((SPACE_2 - 2) * theme->config.spacing) / 100))
 #define SCALE_COLOR COLOR_ON_SURFACE
-#define SCALE_TICK_LENGTH (3 + (((LV_DPX_CALC(theme->disp_dpi, 6) - 3) * theme->config.size) / 100))
+#define SCALE_TICK_LENGTH (lvgl_theme_size_value(3, LV_DPX_CALC(theme->disp_dpi, 6), theme->config.size))
 #define DIVIDER_COLOR COLOR_OUTLINE
 
 /**********************

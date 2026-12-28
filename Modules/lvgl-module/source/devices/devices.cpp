@@ -43,8 +43,8 @@ constexpr uint16_t DRAW_BUFFER_LINES = 0;
 
 constexpr auto* TAG = "lvgl";
 
-/** Builds the widgets of the UI, like the task that starts LVGL */
-constexpr size_t UI_RESTART_STACK_SIZE = 8192;
+/** The task that builds the widgets of the UI and reads its settings */
+constexpr size_t UI_TASK_STACK_SIZE = 8192;
 
 extern "C" LvglModuleConfig lvgl_module_config;
 
@@ -575,6 +575,23 @@ void lvgl_call_on_start(void) {
     }
 }
 
+/** Starting and stopping the UI needs a larger stack than callers can have, such as apps and the kernel worker */
+static void run_on_ui_task(thread_main_fn_t function, void* context) {
+    Thread* thread = thread_alloc_full("lvgl_ui", UI_TASK_STACK_SIZE, function, context, -1);
+    check(thread != nullptr);
+    check(thread_start(thread) == ERROR_NONE);
+    check(thread_join(thread, portMAX_DELAY, 1) == ERROR_NONE);
+    thread_free(thread);
+}
+
+void lvgl_start_ui(void) {
+    run_on_ui_task([](void*) -> int32_t { lvgl_call_on_start(); return 0; }, nullptr);
+}
+
+void lvgl_stop_ui(void) {
+    run_on_ui_task([](void*) -> int32_t { lvgl_call_on_stop(); return 0; }, nullptr);
+}
+
 /** @return false when the device stopped since it sent the event. A device that failed to stop is only ready after the event. */
 static bool can_bind(const struct Device* device, enum DeviceEvent event) {
     return event == DEVICE_EVENT_STOP_FAILED || device_is_ready(device);
@@ -664,12 +681,7 @@ static void lvgl_on_display_event(struct Device* device, enum DeviceEvent event)
 
     if (restart) {
         LOG_I(TAG, "Restarting the UI, as %s %s", device->name, event == DEVICE_EVENT_STOPPING ? "stops" : "started");
-        // The UI needs a larger stack than tasks that start and stop devices have, such as the kernel worker
-        Thread* thread = thread_alloc_full("lvgl_ui", UI_RESTART_STACK_SIZE, restart_ui, event == DEVICE_EVENT_STOP_FAILED ? device : nullptr, -1);
-        check(thread != nullptr);
-        check(thread_start(thread) == ERROR_NONE);
-        check(thread_join(thread, portMAX_DELAY, 1) == ERROR_NONE);
-        thread_free(thread);
+        run_on_ui_task(restart_ui, event == DEVICE_EVENT_STOP_FAILED ? device : nullptr);
     }
     lvgl_lifecycle_unlock();
 }

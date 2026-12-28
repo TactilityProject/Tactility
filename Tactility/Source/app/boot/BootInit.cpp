@@ -494,7 +494,9 @@ bool bootInit(TickType_t startTime) {
     // serial console, since the panic output itself is usually lost with a USB CDC console.
     {
         const auto reset_reason = esp_reset_reason();
-        was_panic = reset_reason == ESP_RST_PANIC;
+        const bool was_watchdog = reset_reason == ESP_RST_INT_WDT || reset_reason == ESP_RST_TASK_WDT;
+        // A watchdog can restart the device before the boot after a crash gets here
+        was_panic = reset_reason == ESP_RST_PANIC || (was_watchdog && isRtcCrashDataValid());
         if (was_panic && isRtcCrashDataValid()) {
             const CrashData& crash = getRtcCrashData();
             culprit = crash.culprit;
@@ -506,7 +508,7 @@ bool bootInit(TickType_t startTime) {
             // (e.g. a power-controller shutdown).
             resetRtcCrashData();
         }
-        if (was_panic || reset_reason == ESP_RST_INT_WDT || reset_reason == ESP_RST_TASK_WDT) {
+        if (was_panic || was_watchdog) {
             boot_loop = getRtcEarlyCrashCount() >= 2;
         } else {
             resetRtcEarlyCrashCount();
