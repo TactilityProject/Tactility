@@ -21,6 +21,12 @@ void lvgl_call_on_start(void);
 /** Calls on_stop of the configuration. Displays can start and stop in it. */
 void lvgl_call_on_stop(void);
 
+/** Runs lvgl_call_on_start() on a task with a large enough stack, and waits for it */
+void lvgl_start_ui(void);
+
+/** Runs lvgl_call_on_stop() on a task with a large enough stack, and waits for it */
+void lvgl_stop_ui(void);
+
 void lvgl_devices_detach(void);
 
 #ifdef __cplusplus

@@ -171,6 +171,12 @@ static error_t disable_interrupt(GpioDescriptor* descriptor) {
 static error_t start(Device* device) {
     LOG_I(TAG, "start %s", device->name);
     const Esp32GpioConfig* config = GET_CONFIG(device);
+    // The interrupt settings of pins survive a software reset. A level interrupt without a handler would never end.
+    for (uint8_t i = 0; i < config->gpioCount; ++i) {
+        if (GPIO_IS_VALID_GPIO(i)) {
+            gpio_intr_disable(static_cast<gpio_num_t>(i));
+        }
+    }
     auto* internal = new Esp32GpioInternal();
     return gpio_controller_init_descriptors(device, config->gpioCount, internal);
 }
