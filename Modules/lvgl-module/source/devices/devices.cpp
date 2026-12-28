@@ -562,6 +562,11 @@ static int32_t restart_ui(void* context) {
     return 0;
 }
 
+/** @return false when the device stopped since it sent the event. A device that failed to stop is only ready after the event. */
+static bool can_bind(const struct Device* device, enum DeviceEvent event) {
+    return event == DEVICE_EVENT_STOP_FAILED || device_is_ready(device);
+}
+
 static void lvgl_on_display_event(struct Device* device, enum DeviceEvent event) {
     if (!lock_lifecycle_while_attached()) {
         return;
@@ -575,7 +580,7 @@ static void lvgl_on_display_event(struct Device* device, enum DeviceEvent event)
             if (display != nullptr && !restart) {
                 lvgl_unbind_display(display);
             }
-        } else {
+        } else if (can_bind(device, event)) {
             restart = lv_display_get_default() == nullptr;
             if (!restart) {
                 lvgl_bind_display(device);
@@ -616,7 +621,7 @@ static void lvgl_on_device_event(const void*, const void* data, size_t, void*) {
     if (devices_attached) {
         if (event == DEVICE_EVENT_STOPPING) {
             lvgl_unbind_input_device(device);
-        } else {
+        } else if (can_bind(device, event)) {
             lvgl_bind_input_device(device, lv_display_get_default());
         }
     }

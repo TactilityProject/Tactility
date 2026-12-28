@@ -112,6 +112,7 @@ struct WifiApi {
      * Turn the radio on. Unlike start_device()/stop_device() (which only allocate/free the
      * driver's bookkeeping, so event subscribers can stay subscribed across radio toggles),
      * this is what actually brings the hardware up.
+     * Don't call it from a callback of wifi_event_channel(): events are sent while the radio changes.
      * @param[in] device the wifi device
      * @return ERROR_NONE on success, or if the radio is already on
      */

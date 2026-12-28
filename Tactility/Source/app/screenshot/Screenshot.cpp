@@ -2,8 +2,6 @@
 
 #if TT_FEATURE_SCREENSHOT_ENABLED
 
-#include <Tactility/lvgl/Lvgl.h>
-
 #include <app/manifest.h>
 
 #include <tactility/filesystem/fs.h>
@@ -16,7 +14,6 @@
 #include <lv_screenshot.h>
 
 #include <cstdio>
-#include <string>
 
 namespace tt::app::screenshot {
 
@@ -50,7 +47,8 @@ void* takeSnapshot(lv_draw_buf_t* snapshot) {
     lv_obj_update_layout(screen);
     const uint32_t width = lv_obj_get_width(screen);
     const uint32_t height = lv_obj_get_height(screen);
-    const uint32_t size = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB888) * height;
+    // LVGL aligns the start of the buffer, and the allocator can require a multiple of the alignment
+    const uint32_t size = LV_ROUND_UP(lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB888) * height, LV_DRAW_BUF_ALIGN);
     const MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = LV_DRAW_BUF_ALIGN };
     void* data = memory_alloc_with_policy(size, &policy);
     if (data != nullptr &&
@@ -88,9 +86,7 @@ int32_t main(int argc, char* argv[]) {
         return 1;
     }
 
-    // lv_screenshot writes through lv_fs, which requires the drive prefix
-    const std::string lvgl_path = std::string(lvgl::PATH_PREFIX) + path;
-    const bool success = lv_screenshot_save(&snapshot, LV_100ASK_SCREENSHOT_SV_PNG, lvgl_path.c_str());
+    const bool success = lv_screenshot_save(&snapshot, LV_100ASK_SCREENSHOT_SV_PNG, path);
     memory_free(data);
 
     if (!success) {

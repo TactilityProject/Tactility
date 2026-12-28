@@ -476,7 +476,8 @@ bool mesh_get_conversation_notifications(const struct MeshAddress* peer, uint8_t
 /**
  * Turn the notifications of a conversation on or off. Unread counts are kept either way. The choice is persisted.
  * @param[in] peer the peer of a direct conversation, or NULL for the conversation of @a channel
- * @retval ERROR_INVALID_STATE when no backend is selected
+ * @retval ERROR_INVALID_STATE when no backend is selected, or for a channel when the backend hasn't run yet
+ * @retval ERROR_NOT_FOUND when there is no such channel
  * @retval ERROR_RESOURCE when the choice couldn't be stored
  */
 error_t mesh_set_conversation_notifications(const struct MeshAddress* peer, uint8_t channel, bool enabled);
@@ -626,6 +627,8 @@ enum MeshFeature {
     MESH_FEATURE_CONTACT_PATHS = 1 << 3,
     /** Request and share telemetry, see mesh_request_telemetry() */
     MESH_FEATURE_TELEMETRY = 1 << 4,
+    /** The channel with index 0 can't be left or moved, so it stays the same channel when its name changes */
+    MESH_FEATURE_FIXED_PRIMARY_CHANNEL = 1 << 5,
 };
 
 enum MeshAdvertRoute {

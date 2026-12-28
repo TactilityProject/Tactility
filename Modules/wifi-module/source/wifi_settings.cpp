@@ -49,6 +49,9 @@ static bool enable_on_boot = false;
 
 static std::atomic<uint32_t> access_points_revision {0};
 static std::atomic<bool> legacy_files_converted {false};
+constexpr uint32_t CONVERSION_FAILURE_LIMIT = 10;
+/** Guarded by settings_mutex() */
+static uint32_t conversion_failures = 0;
 
 // Guards the access point files
 static Mutex* settings_mutex() {
@@ -190,26 +193,26 @@ struct ConversionBuffers {
     char value[ENCRYPTED_PASSWORD_HEX_LIMIT + 1];
 };
 
-/** Requires settings_mutex() */
-static void convert_legacy_file(ConversionBuffers& buffers, const char* name) {
+/** Requires settings_mutex(). Returns false when it can succeed later. */
+static bool convert_legacy_file(ConversionBuffers& buffers, const char* name) {
     char* legacy_path = buffers.legacy_path;
     char* path = buffers.path;
     int written = snprintf(legacy_path, sizeof(buffers.legacy_path), "%s/%s", buffers.directory, name);
     if (written < 0 || static_cast<size_t>(written) >= sizeof(buffers.legacy_path)) {
-        return;
+        return true;
     }
 
     PropertiesFile* legacy = properties_file_open(legacy_path);
     if (legacy == nullptr) {
         LOG_E(TAG, "Failed to load properties from %s", legacy_path);
-        return;
+        return false;
     }
 
     char ssid[WIFI_SETTINGS_SSID_LIMIT + 1];
     if (properties_file_get(legacy, AP_PROPERTIES_KEY_SSID, ssid, sizeof(ssid)) != ERROR_NONE) {
         LOG_E(TAG, "File does not contain a valid SSID: %s", legacy_path);
         properties_file_discard(legacy);
-        return;
+        return true;
     }
     // Properties lose the spaces around their value, while the file name has them
     const size_t name_ssid_length = get_legacy_ssid_length(name);
@@ -219,7 +222,7 @@ static void convert_legacy_file(ConversionBuffers& buffers, const char* name) {
     }
     if (get_ap_file_path(ssid, path, sizeof(buffers.path)) != ERROR_NONE) {
         properties_file_discard(legacy);
-        return;
+        return true;
     }
 
     error_t error = ERROR_NONE;
@@ -254,9 +257,10 @@ static void convert_legacy_file(ConversionBuffers& buffers, const char* name) {
     } else {
         LOG_E(TAG, "Failed to convert %s (%s)", legacy_path, error_to_string(error));
     }
+    return error == ERROR_NONE;
 }
 
-/** Requires settings_mutex(). Returns false when the files can't be listed. */
+/** Requires settings_mutex(). Returns false when a file can be converted later. */
 static bool convert_legacy_files_in_directory(ConversionBuffers& buffers) {
     file_replace_recover_directory(buffers.directory);
     DIR* dir = opendir(buffers.directory);
@@ -273,10 +277,12 @@ static bool convert_legacy_files_in_directory(ConversionBuffers& buffers) {
     }
     closedir(dir);
 
+    bool success = true;
     for (const auto& name : names) {
-        convert_legacy_file(buffers, name.c_str());
+        success &= convert_legacy_file(buffers, name.c_str());
     }
-    return true;
+    // Every settings function tries again, so a file that keeps failing isn't tried forever
+    return success || ++conversion_failures >= CONVERSION_FAILURE_LIMIT;
 }
 
 /**
@@ -465,6 +471,17 @@ static error_t remove_unlocked(const char* ssid) {
         return ERROR_NOT_FOUND;
     }
     access_points_revision++;
+    error = file_replace_remove(path);
+    if (error != ERROR_NONE || strchr(ssid, '/') != nullptr) {
+        return error;
+    }
+    // A legacy file that couldn't be removed when it was converted would bring the settings back
+    char* file_name = strrchr(path, '/') + 1;
+    const size_t remaining_size = sizeof(path) - (file_name - path);
+    const int written = snprintf(file_name, remaining_size, "%s%s", ssid, LEGACY_AP_FILE_SUFFIX);
+    if (written < 0 || static_cast<size_t>(written) >= remaining_size || !properties_file_exists(path)) {
+        return ERROR_NONE;
+    }
     return file_replace_remove(path);
 }
 

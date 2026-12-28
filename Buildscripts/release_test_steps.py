@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import posixpath
 import shlex
 import tarfile
 import tempfile
@@ -97,7 +98,10 @@ class StepTest(automatron.Test):
         return status == "PASS"
 
     def has_app(self, app_id):
-        return self.run_script(f"require app {app_id}")[0] == "PASS"
+        status, output = self.run_script(f"require app {app_id}")
+        if status not in ("PASS", "SKIP"):
+            raise Failure(f"script failed: {output.strip()}")
+        return status == "PASS"
 
     def wait_for(self, condition, timeout):
         deadline = time.monotonic() + timeout
@@ -127,8 +131,8 @@ def settings_restart(test):
     def toggle(on):
         test.script(f"{page}\nclick '{switch}'\nwait settle\ncheck {'checked' if on else 'unchecked'} '{switch}'")
 
-    toggle(not was_on)
     try:
+        toggle(not was_on)
         if test.options.simulator is not None:
             # The simulator doesn't support "shutdown reboot"
             test.options.simulator.restart(test.options.port)
@@ -142,7 +146,9 @@ def settings_restart(test):
         test.script("timeout 20000\nwait app tactility.launcher")
         test.check(test.is_true(page, f"check {'unchecked' if was_on else 'checked'} '{switch}'"), "the setting wasn't kept after a restart")
     finally:
-        if test.options.is_reachable() and test.is_true(page, f"check checked '{switch}'") != was_on:
+        if not test.options.is_reachable():
+            test.check(False, f"the device is offline, so \"24-hour format\" must be turned {'on' if was_on else 'off'} by hand")
+        elif test.is_true(page, f"check checked '{switch}'") != was_on:
             toggle(was_on)
 
 
@@ -153,9 +159,15 @@ def switch_chip(test, page, chips, apply=""):
     if len(selected) != 1:
         raise Failure(f"expected one selected option, found {len(selected)}")
     other = next(chip for chip in chips if chip != selected[0])
-    for chip in (other, selected[0]):
+
+    def select(chip):
         test.script(f"{page}\ntimeout 15000\nclick '{chip}'\n{apply}\nwait settle 1000 15000")
         test.check(test.is_true(page, f"check checked '{chip}'"), f"{chip} isn't selected")
+
+    try:
+        select(other)
+    finally:
+        select(selected[0])
 
 
 # The button with the check mark in the toolbar
@@ -172,6 +184,8 @@ def display_orientation(test):
     if not test.has_app("tactility.display"):
         raise Skip("this device has no display settings")
     page = open_app("tactility.display")
+    if test.is_true(page, "check checked 'obj[text=\"Auto-rotate\"]:any > switch:any'"):
+        raise Skip("auto-rotate is on")
     chip = 'obj[text="Orientation"]:any chip:nth({}):any'
     if not test.is_true(page, f"check exists '{chip.format(1)}'"):
         raise Skip("the display can't rotate")
@@ -205,8 +219,13 @@ def install_package(test):
     package_id = properties["id"]
     # Default ids of apps depend on the package id
     app_id = properties.get("app.0.id", package_id)
-    if test.has_app(app_id):
-        raise Skip(f"{app_id} is already installed")
+    # The folder of the tests is in the data folder, like the one of the packages
+    package_path = f"{posixpath.dirname(test.directory)}/app/{package_id}"
+    _, output = test.command(f"if [ -e {shlex.quote(package_path)} ]; then echo exists; else echo missing; fi")
+    if output.strip() not in ("exists", "missing"):
+        raise Failure(f"can't look for {package_path}: {output.strip()}")
+    if output.strip() == "exists" or test.has_app(app_id):
+        raise Skip(f"{package_id} is already installed")
     shell.install(test.options.host, test.options.port, test.options.app)
     try:
         test.check(test.has_app(app_id), f"{app_id} isn't installed")
@@ -223,8 +242,12 @@ def app_hub(test):
     _, output = test.command("apphub refresh", 60)
     if "Catalog updated" not in output:
         raise Failure(f"can't download the catalog: {output.strip()}")
-    app_id = next((app for app in HUB_APPS if "installed: no" in test.command(f"apphub info {app}")[1]), None)
+    infos = {app: test.command(f"apphub info {app}")[1] for app in HUB_APPS}
+    app_id = next((app for app, info in infos.items() if "installed: no" in info), None)
     if app_id is None:
+        missing = [app for app, info in infos.items() if "installed: " not in info]
+        if missing:
+            raise Failure(f"the catalog doesn't have {', '.join(missing)}")
         raise Skip("every app of this test is already installed")
     _, output = test.command(f"apphub install {app_id}", 90)
     test.check(f"Installed {app_id}" in output, f"can't install {app_id}: {output.strip()}")

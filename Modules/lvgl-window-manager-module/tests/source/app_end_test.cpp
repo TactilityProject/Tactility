@@ -241,11 +241,15 @@ TEST_CASE("the functions of a window run for its app when another app closes the
     Fixture fixture;
     static std::atomic<AppInstanceId> created_for;
     static std::atomic<AppInstanceId> destroyed_for;
+    static std::atomic<AppInstanceId> deleted_for;
     static std::atomic<AppInstanceId> cover_app;
     const AppInstanceId id = fixture.run([](int, char*[]) -> int32_t {
         const WindowId window = window_manager_create_ext(
             app_scheduler_current_app_id(),
-            [](lv_obj_t*, void*) { created_for = app_resources_current_app(); },
+            [](lv_obj_t* root, void*) {
+                created_for = app_resources_current_app();
+                lv_obj_add_event_cb(root, [](lv_event_t*) { deleted_for = app_resources_current_app(); }, LV_EVENT_DELETE, nullptr);
+            },
             [](void*) { destroyed_for = app_resources_current_app(); },
             nullptr
         );
@@ -266,6 +270,9 @@ TEST_CASE("the functions of a window run for its app when another app closes the
         }
         CHECK_EQ(cover_app, cover);
         app_manager_remove("test.wm.cover");
+        // The other app covered the window, which deleted its widgets
+        CHECK_EQ(destroyed_for, app_scheduler_current_app_id());
+        CHECK_EQ(deleted_for, app_scheduler_current_app_id());
         window_manager_remove(window);
         return 0;
     });

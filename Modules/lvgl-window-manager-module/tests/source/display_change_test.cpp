@@ -5,16 +5,19 @@
 #include <lvgl/listener.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
+#include <lvgl/theme.h>
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/display.h>
 #include <tactility/event.h>
 #include <tactility/module.h>
 
 #include <atomic>
+#include <cstring>
 
 extern Module lvgl_module;
 
@@ -25,6 +28,7 @@ constexpr AppInstanceId APP = 0x7FFF0002;
 error_t stop_result = ERROR_NONE;
 std::atomic<int> draws_while_stopped { 0 };
 std::atomic<int> draws { 0 };
+std::atomic<bool> is_second_mono { false };
 
 error_t start_device(Device*) { return ERROR_NONE; }
 error_t stop_device(Device*) { return stop_result; }
@@ -53,7 +57,10 @@ const DisplayApi display_api = {
     .invert_color = nullptr,
     .disp_on_off = nullptr,
     .disp_sleep = nullptr,
-    .get_color_format = [](Device*) { return DISPLAY_COLOR_FORMAT_RGB565; },
+    .get_color_format = [](Device* device) {
+        const bool is_mono = is_second_mono && strcmp(device->name, "display_change_test1") == 0;
+        return is_mono ? DISPLAY_COLOR_FORMAT_MONOCHROME : DISPLAY_COLOR_FORMAT_RGB565;
+    },
     .get_resolution_x = [](Device*) -> uint16_t { return 320; },
     .get_resolution_y = [](Device*) -> uint16_t { return 240; },
     .get_frame_buffer = nullptr,
@@ -101,6 +108,7 @@ struct Fixture {
     Fixture() {
         stop_result = ERROR_NONE;
         draws_while_stopped = 0;
+        is_second_mono = false;
         REQUIRE_EQ(driver_construct_add(&display_driver), ERROR_NONE);
         REQUIRE_EQ(device_construct_add(&first, "display_change_test,display"), ERROR_NONE);
         REQUIRE_EQ(device_construct_add(&second, "display_change_test,display"), ERROR_NONE);
@@ -198,8 +206,14 @@ TEST_CASE("a second display starts and stops without a restart of the UI") {
     REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
     fixture.open_window();
     CHECK(fixture.build_window());
+    SUBCASE("with the same theme") {}
+    // The widgets of the first display keep using the styles of its theme
+    SUBCASE("with another theme") { is_second_mono = true; }
+    const lv_theme_t* theme = lv_display_get_theme(lv_display_get_default());
 
     REQUIRE_EQ(device_start(&fixture.second), ERROR_NONE);
+    CHECK_EQ(lv_display_get_theme(lv_display_get_default()), theme);
+    CHECK_FALSE(lvgl_theme_is_mono());
     CHECK_EQ(count_displays(), 2);
     CHECK_EQ(get_default_device(), &fixture.first);
     REQUIRE_EQ(device_stop(&fixture.second), ERROR_NONE);
@@ -234,4 +248,13 @@ TEST_CASE("the UI moves to the other display when the default display stops") {
     CHECK_EQ(events, 12);
     CHECK(fixture.build_window());
     CHECK_EQ(lvgl_listener_remove(&listener), ERROR_NONE);
+}
+
+TEST_CASE("a start event that arrives after the display stopped is ignored") {
+    Fixture fixture;
+    REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
+    REQUIRE_EQ(device_start(&fixture.first), ERROR_NONE);
+    const DeviceEventInfo event { &fixture.second, DEVICE_EVENT_STARTED };
+    event_emit(device_event_channel(), &fixture.second, &event, sizeof(event));
+    CHECK_EQ(count_displays(), 1);
 }

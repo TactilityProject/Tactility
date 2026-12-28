@@ -119,15 +119,32 @@ struct MutedVisit {
     void* context;
 };
 
+static void set_muted(PropertiesFile* file, const char* token, bool muted) {
+    char key[128];
+    snprintf(key, sizeof(key), "%s%s", KEY_MUTED_PREFIX, token);
+    properties_file_set(file, key, muted ? "1" : "0");
+}
+
 error_t mesh_settings_save_muted(const char* token, bool muted) {
     tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;
     }
-    char key[128];
-    snprintf(key, sizeof(key), "%s%s", KEY_MUTED_PREFIX, token);
-    properties_file_set(file, key, muted ? "1" : "0");
+    set_muted(file, token, muted);
+    return properties_file_close(file);
+}
+
+error_t mesh_settings_move_muted(const char* old_token, const char* new_token) {
+    tt::MutexGuard fileLock(fileMutex);
+    PropertiesFile* file = open_for_write();
+    if (file == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    if (new_token != nullptr) {
+        set_muted(file, new_token, true);
+    }
+    set_muted(file, old_token, false);
     return properties_file_close(file);
 }
 

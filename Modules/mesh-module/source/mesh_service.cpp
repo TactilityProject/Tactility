@@ -1093,6 +1093,10 @@ void updateChannelIndex(const MeshHost* host, MeshMessage* message) {
     if (id == 0) {
         return;
     }
+    // Channels with the same name have the same id, so the index of the message goes first
+    if (getChannelKey(host, message->channel).id == id) {
+        return;
+    }
     message->channel = MESH_CHANNEL_NONE;
     for (const auto& channel : host->channels) {
         if (channel.id == id) {
@@ -1107,9 +1111,6 @@ bool getStored(MeshHost* host, uint32_t seq, MeshMessage* message) {
     lock();
     const bool inBuffer = !host->store.needsRead(seq);
     const bool found = inBuffer && host->store.get(seq, message) == ERROR_NONE;
-    if (found) {
-        updateChannelIndex(host, message);
-    }
     unlock();
     if (inBuffer) {
         return found;
@@ -1118,9 +1119,6 @@ bool getStored(MeshHost* host, uint32_t seq, MeshMessage* message) {
     runFileWork([&] {
         lock();
         read = host->store.get(seq, message) == ERROR_NONE;
-        if (read) {
-            updateChannelIndex(host, message);
-        }
         unlock();
     });
     return read;
@@ -1140,7 +1138,12 @@ void sendStored(MeshHost* host, uint32_t seq) {
     }
 
     const MeshAddress* to = (message.peer.length > 0) ? &message.peer : nullptr;
-    if (host->api->send_text(host->backend, seq, to, message.channel, message.text) != ERROR_NONE) {
+    lock();
+    const uint32_t channelId = host->store.getChannelId(seq);
+    // Another channel with the same name can have another key, so the message isn't sent when its channel moved
+    const bool isChannelGone = to == nullptr && channelId != 0 && host->channelsKnown && getChannelKey(host, message.channel).id != channelId;
+    unlock();
+    if (isChannelGone || host->api->send_text(host->backend, seq, to, message.channel, message.text) != ERROR_NONE) {
         lock();
         setDelivery(host, seq, MESH_DELIVERY_FAILED);
         unlock();
@@ -2169,9 +2172,9 @@ static void restoreMessageNotification(MeshHost* host) {
 }
 
 /** FNV-1a of the name, which stays the same when the channel is left and joined again */
-static uint32_t getChannelId(const MeshChannel& channel) {
-    // The name of a primary channel can follow the selected preset, and no other channel takes its index
-    if (channel.index == 0) {
+static uint32_t getChannelId(const MeshBackendApi* api, const MeshChannel& channel) {
+    // The name of a fixed primary channel can follow the selected preset, and no other channel takes its index
+    if (channel.index == 0 && (api->features & MESH_FEATURE_FIXED_PRIMARY_CHANNEL) != 0) {
         return PRIMARY_CHANNEL_ID;
     }
     uint32_t hash = 2166136261u;
@@ -2181,34 +2184,44 @@ static uint32_t getChannelId(const MeshChannel& channel) {
     return hash | FIRST_HASHED_CHANNEL_ID;
 }
 
-/** Stores the channels that are muted by their index by their id. Accesses files. */
-static void migrateMutedChannels(const char* backend, const tt::std::vector<MeshStore::ChannelKey>& channels) {
-    mutex_lock(&mutedMutex.handle);
+/** Requires the global lock. @return the tokens of the channels that are muted by their index */
+static std::vector<std::string> findOldMuted(const char* backend) {
     const std::string prefix = std::string(backend) + ".c";
-    std::vector<std::pair<std::string, std::string>> tokens;
-    lock();
-    for (auto& muted : globals().muted) {
-        if (strncmp(muted.c_str(), prefix.c_str(), prefix.size()) != 0) {
-            continue;
+    std::vector<std::string> tokens;
+    for (const auto& muted : globals().muted) {
+        if (strncmp(muted.c_str(), prefix.c_str(), prefix.size()) == 0) {
+            tokens.emplace_back(muted.c_str());
         }
-        const int index = atoi(muted.c_str() + prefix.size());
-        const auto channel = std::find_if(channels.begin(), channels.end(), [index](const auto& candidate) { return candidate.index == index; });
-        tokens.emplace_back(muted.c_str(), channel != channels.end() ? mutedToken(backend, nullptr, *channel) : "");
     }
-    for (const auto& [oldToken, newToken] : tokens) {
-        globals().muted.erase(findMuted(oldToken));
-        if (!newToken.empty()) {
+    return tokens;
+}
+
+/**
+ * Stores the channels that are muted by their index by their id. Requires mutedMutex. Accesses files.
+ * @return false when a channel couldn't be stored. It keeps its old token, so it can be tried again.
+ */
+static bool migrateMutedChannels(const char* backend, const tt::std::vector<MeshStore::ChannelKey>& channels) {
+    lock();
+    const std::vector<std::string> oldTokens = findOldMuted(backend);
+    unlock();
+    const size_t prefixLength = strlen(backend) + strlen(".c");
+    bool success = true;
+    for (const auto& oldToken : oldTokens) {
+        const int index = atoi(oldToken.c_str() + prefixLength);
+        const auto channel = std::find_if(channels.begin(), channels.end(), [index](const auto& candidate) { return candidate.index == index; });
+        const std::string newToken = channel != channels.end() ? mutedToken(backend, nullptr, *channel) : "";
+        const bool moved = mesh_settings_move_muted(oldToken.c_str(), newToken.empty() ? nullptr : newToken.c_str()) == ERROR_NONE;
+        lock();
+        if (!newToken.empty() && !isMuted(newToken)) {
             globals().muted.push_back(newToken.c_str());
         }
-    }
-    unlock();
-    for (const auto& [oldToken, newToken] : tokens) {
-        // The old one stays when this fails, so it is tried again after a restart
-        if (newToken.empty() || mesh_settings_save_muted(newToken.c_str(), true) == ERROR_NONE) {
-            mesh_settings_save_muted(oldToken.c_str(), false);
+        if (moved) {
+            globals().muted.erase(findMuted(oldToken));
         }
+        unlock();
+        success &= moved;
     }
-    mutex_unlock(&mutedMutex.handle);
+    return success;
 }
 
 /**
@@ -2226,18 +2239,19 @@ static void refreshChannels(MeshHost* host) {
     }
     tt::std::vector<MeshStore::ChannelKey> channels;
     for (size_t i = 0; i < count; i++) {
-        channels.push_back({ found[i].index, getChannelId(found[i]) });
+        channels.push_back({ found[i].index, getChannelId(host->api, found[i]) });
     }
 
     const char* backend = host->api->id;
     lock();
-    const std::string prefix = std::string(backend) + ".c";
-    const bool hasOldMuted = std::any_of(globals().muted.begin(), globals().muted.end(), [&prefix](const tt::std::string& token) {
-        return strncmp(token.c_str(), prefix.c_str(), prefix.size()) == 0;
-    });
+    const bool hasOldMuted = !findOldMuted(backend).empty();
     unlock();
     if (hasOldMuted) {
-        runFileWork([&] { migrateMutedChannels(backend, channels); });
+        runFileWork([&] {
+            mutex_lock(&mutedMutex.handle);
+            migrateMutedChannels(backend, channels);
+            mutex_unlock(&mutedMutex.handle);
+        });
     }
 
     lock();
@@ -3350,8 +3364,23 @@ error_t mesh_set_conversation_notifications(const MeshAddress* peer, uint8_t cha
         mutex_unlock(&mutedMutex.handle);
         return ERROR_INVALID_STATE;
     }
-    const std::string token = mutedToken(backend->id, peer, getSelectedChannelKey(backend, channel));
+    const bool isChannel = (peer == nullptr || peer->length == 0) && backend->get_channels != nullptr;
+    const MeshStore::ChannelKey channelKey = getSelectedChannelKey(backend, channel);
+    const std::string token = mutedToken(backend->id, peer, channelKey);
+    const tt::std::vector<MeshStore::ChannelKey> channels = (isChannel && channelKey.id != 0) ? service->channels : tt::std::vector<MeshStore::ChannelKey>();
+    const std::string backendId = backend->id;
     unlock();
+
+    // The index of a channel can be of another channel by the time the channels are known
+    if (isChannel && (channelKey.id == 0 || channelKey.id == NO_CHANNEL_ID)) {
+        mutex_unlock(&mutedMutex.handle);
+        return channelKey.id == 0 ? ERROR_INVALID_STATE : ERROR_NOT_FOUND;
+    }
+    // An old token that stays behind would mute the channel again after a restart
+    if (isChannel && !migrateMutedChannels(backendId.c_str(), channels)) {
+        mutex_unlock(&mutedMutex.handle);
+        return ERROR_RESOURCE;
+    }
 
     if (mesh_settings_save_muted(token.c_str(), !enabled) != ERROR_NONE) {
         mutex_unlock(&mutedMutex.handle);

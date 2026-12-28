@@ -314,7 +314,11 @@ void delete_widget(lv_obj_t* widget, AppInstanceId app_instance_id, WindowDestro
         destroy_widgets(user_data);
     }
     system_bars_window_deleted();
-    lv_obj_delete(widget);
+    {
+        // The app can have LV_EVENT_DELETE callbacks on its widgets
+        const AppResourceScope scope(app_instance_id);
+        lv_obj_delete(widget);
+    }
     lvgl_unlock();
 }
 

@@ -326,7 +326,10 @@ TEST_CASE("every load of an app has its own global variables") {
     CodeRange second_code {};
     loader->get_code_range(first, &first_code);
     loader->get_code_range(second, &second_code);
+#ifndef __APPLE__
+    // The code range isn't known on macOS
     CHECK_NE(first_code.start, second_code.start);
+#endif
 
     // The second one doesn't depend on the first one
     loader->unload(first);

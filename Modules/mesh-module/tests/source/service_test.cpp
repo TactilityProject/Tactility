@@ -181,12 +181,14 @@ bool loopbackIsValidContactAddress(void*, const MeshAddress* address) { return a
 std::atomic<int> nameChangeCount = 0;
 void loopbackOnNodeNameChanged(void*) { nameChangeCount++; }
 
+std::atomic<uint8_t> lastTextChannel = 0;
 error_t loopbackSendText(void* backend, uint32_t seq, const MeshAddress*, uint8_t channel, const char* text) {
     uint8_t frame[1 + MESH_TEXT_MAX_LENGTH];
     frame[0] = channel;
     const size_t length = strlen(text);
     memcpy(frame + 1, text, length);
     lastTextSeq = seq;
+    lastTextChannel = channel;
     return mesh_tx_queue_add(queueOf(backend), frame, length + 1, seq);
 }
 
@@ -1419,6 +1421,7 @@ TEST_CASE("a new channel doesn't get the messages, mute setting and unread count
     api.set_channel = channelsSet;
     api.remove_channel = channelsRemove;
     api.send_raw = channelsSendRaw;
+    api.features |= MESH_FEATURE_FIXED_PRIMARY_CHANNEL;
     REQUIRE_EQ(mesh_backend_register(&api), ERROR_NONE);
     REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
     REQUIRE_EQ(mesh_set_backend("channels"), ERROR_NONE);
@@ -1440,7 +1443,10 @@ TEST_CASE("a new channel doesn't get the messages, mute setting and unread count
     strcpy(channels[0].name, "Public");
     channels[1].index = 1;
     strcpy(channels[1].name, "#family");
+    // The channels are only known when the backend runs
+    CHECK_EQ(mesh_set_conversation_notifications(nullptr, 1, true), ERROR_INVALID_STATE);
     start();
+    CHECK_EQ(mesh_set_conversation_notifications(nullptr, 5, false), ERROR_NOT_FOUND);
     CHECK_EQ(textsOf(1), "family 1");
     CHECK_FALSE(mesh_get_conversation_notifications(nullptr, 1));
     CHECK_EQ(mesh_get_unread(nullptr, 1), 1);
@@ -1486,6 +1492,26 @@ TEST_CASE("a new channel doesn't get the messages, mute setting and unread count
     REQUIRE_EQ(mesh_delete_conversation(nullptr, 1), ERROR_NONE);
     CHECK_EQ(textsOf(1), "");
     CHECK_EQ(textsOf(2), "family 2,family 1");
+
+    // Channels with the same name can have another key, so a message goes out on the channel that was selected
+    REQUIRE_EQ(joinChannel(3, "#family"), ERROR_NONE);
+    REQUIRE_EQ(mesh_send_text(nullptr, 3, "to 3", &seq), ERROR_NONE);
+    REQUIRE(waitFor([&seq] { return lastTextSeq == seq; }));
+    CHECK_EQ(lastTextChannel, 3);
+
+    // A channel that was muted by its index stays unmuted after a restart
+    REQUIRE_EQ(mesh_set_conversation_notifications(nullptr, 2, true), ERROR_NONE);
+    REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+
+    // A primary channel that can be left is known by its name, like the other channels
+    api.features &= ~static_cast<uint32_t>(MESH_FEATURE_FIXED_PRIMARY_CHANNEL);
+    start();
+    CHECK(mesh_get_conversation_notifications(nullptr, 2));
+    receiveOnChannel(0, "renamed");
+    REQUIRE_EQ(joinChannel(0, "#other"), ERROR_NONE);
+    CHECK_EQ(textsOf(0), "");
+    REQUIRE_EQ(joinChannel(0, "Renamed"), ERROR_NONE);
+    CHECK_EQ(textsOf(0), "renamed");
 
     CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
     CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE);

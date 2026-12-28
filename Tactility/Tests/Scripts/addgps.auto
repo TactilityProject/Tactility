@@ -4,9 +4,9 @@ require app tactility.addgps
 start tactility.addgps
 wait app tactility.addgps
 wait settle
-click button[text="Add"]
+click button[text="Add"]:any
 wait "You must select a bus/uart."
 click "OK"
 wait app tactility.addgps
-wait button[text="Add"]
+wait button[text="Add"]:any
 stop tactility.addgps

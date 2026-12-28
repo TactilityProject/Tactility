@@ -53,6 +53,8 @@ struct WifiAutoConnect {
     ConnectionFailures failures;
     /** The access point of the attempt that auto-connect started, or empty when it ended */
     char attempted_ssid[33] = {};
+    /** The driver reported the start of that attempt. When it reports another one, someone else replaced it. */
+    bool attempt_reported = false;
     /** The settings that the failures apply to, see wifi_settings_get_access_points_revision() */
     uint32_t settings_revision = 0;
 };
@@ -133,6 +135,7 @@ static void auto_connect(WifiAutoConnect* data) {
     if (find_auto_connect_ap(data, &target)) {
         LOG_I(TAG, "Auto-connecting to %s", target.ssid);
         strcpy(data->attempted_ssid, target.ssid);
+        data->attempt_reported = false;
         error_t result = wifi_station_connect(data->device, target.ssid, target.password, target.channel);
         if (result != ERROR_NONE) {
             LOG_E(TAG, "Failed to auto-connect (%s)", error_to_string(result));
@@ -195,6 +198,11 @@ static void on_wifi_event(WifiAutoConnect* data, const WifiEvent& event) {
                 // on it staying set until a new connection is established.
                 NetworkDisconnectedEvent disconnected_event = { .device = data->device };
                 system_event_emit(KERNEL_EVENT_NETWORK_DISCONNECTED, &disconnected_event, sizeof(disconnected_event));
+            } else if (event.station_state == WIFI_STATION_STATE_CONNECTION_PENDING) {
+                if (data->attempt_reported) {
+                    data->attempted_ssid[0] = '\0';
+                }
+                data->attempt_reported = true;
             }
             break;
 

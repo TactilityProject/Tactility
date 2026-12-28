@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <wifi/private/wifi_service.h>
+#include <wifi/wifi_autoconnect.h>
 #include <wifi/wifi_settings.h>
 
 #include <service/manager.h>
@@ -32,6 +33,8 @@ struct FakeWifi {
     WifiStationConnectionError error = WIFI_STATION_CONNECTION_ERROR_WRONG_CREDENTIALS;
     std::string target;
     std::vector<std::string> attempts;
+    /** Attempts don't end until finishAttempt() */
+    bool isSlow = false;
 };
 
 FakeWifi wifi;
@@ -70,20 +73,30 @@ error_t getScanResults(Device*, WifiApRecord* results, size_t* count) {
     return ERROR_NONE;
 }
 
-error_t connect(Device* device, const char* ssid, const char*, int32_t) {
+error_t finishAttempt(Device* device) {
     WifiEvent event {};
     event.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
     {
         std::lock_guard lock(wifi.mutex);
-        wifi.target = ssid;
-        wifi.attempts.emplace_back(ssid);
-        const bool works = wifi.workingNetwork == ssid;
+        const bool works = wifi.workingNetwork == wifi.target;
         wifi.station = works ? WIFI_STATION_STATE_CONNECTED : WIFI_STATION_STATE_DISCONNECTED;
         event.connection_error = works ? WIFI_STATION_CONNECTION_ERROR_NONE : wifi.error;
     }
-    emitStation(device, WIFI_STATION_STATE_CONNECTION_PENDING);
     emitStation(device, wifi.station);
     return wifi_event_emit(device, &event);
+}
+
+error_t connect(Device* device, const char* ssid, const char*, int32_t) {
+    {
+        std::lock_guard lock(wifi.mutex);
+        wifi.target = ssid;
+        wifi.attempts.emplace_back(ssid);
+        if (wifi.isSlow) {
+            wifi.station = WIFI_STATION_STATE_CONNECTION_PENDING;
+        }
+    }
+    emitStation(device, WIFI_STATION_STATE_CONNECTION_PENDING);
+    return wifi.isSlow ? ERROR_NONE : finishAttempt(device);
 }
 
 const WifiApi fakeApi = {
@@ -151,6 +164,7 @@ struct Fixture {
         wifi.workingNetwork.clear();
         wifi.error = WIFI_STATION_CONNECTION_ERROR_WRONG_CREDENTIALS;
         wifi.attempts.clear();
+        wifi.isSlow = false;
         std::filesystem::remove_all(TEST_ROOT);
         paths_set_root_path_override(TEST_ROOT);
 
@@ -237,10 +251,28 @@ TEST_CASE("a failed manual attempt doesn't delay auto-connect") {
     wifi_set_radio_on(&fixture->device);
     settle();
     saveNetwork("home");
+    SUBCASE("while auto-connect isn't paused") {}
+    SUBCASE("while auto-connect waits for the attempt") { wifi_autoconnect_pause_until_connected(); }
     REQUIRE_EQ(wifi_station_connect(&fixture->device, "home", "typo", 0), ERROR_NONE);
     settle();
     wifi.workingNetwork = "home";
     scan(&fixture->device);
     settle();
     CHECK_EQ(getAttempts(), Names { "home", "home" });
+}
+
+TEST_CASE("a manual attempt that replaces an automatic one doesn't delay auto-connect") {
+    auto fixture = std::make_unique<Fixture>();
+    saveNetwork("home");
+    wifi.networks = { "home" };
+    wifi.isSlow = true;
+    wifi_set_radio_on(&fixture->device);
+    settle();
+    REQUIRE_EQ(getAttempts(), Names { "home" });
+    REQUIRE_EQ(wifi_station_connect(&fixture->device, "home", "typo", 0), ERROR_NONE);
+    finishAttempt(&fixture->device);
+    settle();
+    scan(&fixture->device);
+    settle();
+    CHECK_EQ(getAttempts(), Names { "home", "home", "home" });
 }
