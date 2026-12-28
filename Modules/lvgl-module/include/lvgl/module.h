@@ -17,6 +17,8 @@ struct LvglModuleConfig {
     /**
      * @brief Callback invoked when the LVGL task starts.
      * Use this to add devices (e.g. displays, pointers), start services, create widgets, etc.
+     * There can be no display yet. When the default display stops, and when the first one starts while LVGL runs,
+     * on_stop and on_start are called on another task to build the UI again.
      */
     void (*on_start)(void);
 

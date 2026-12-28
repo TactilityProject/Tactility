@@ -54,5 +54,5 @@ public:
     AppTrackingPause& operator=(const AppTrackingPause&) = delete;
 };
 
-/** @return true while the calling thread has an AppTrackingPause. Only call this from a task. */
-bool app_tracking_is_paused();
+/** @return true when the calls of the calling thread count for @a app_instance_id, so not while it has an AppTrackingPause. Only call this from a task. */
+bool app_tracking_is_for(AppInstanceId app_instance_id);

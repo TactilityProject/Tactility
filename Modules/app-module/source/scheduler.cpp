@@ -728,7 +728,7 @@ void app_memory_record_alloc(size_t size) {
         return;
     }
     TaskContext* ctx = current_task_context;
-    if (ctx != nullptr && !app_tracking_is_paused()) {
+    if (ctx != nullptr && app_tracking_is_for(ctx->app_instance_id)) {
         ctx->allocCount++;
         ctx->allocBytes += static_cast<int64_t>(size);
     }
@@ -739,7 +739,7 @@ void app_memory_record_free(size_t size) {
         return;
     }
     TaskContext* ctx = current_task_context;
-    if (ctx != nullptr && !app_tracking_is_paused()) {
+    if (ctx != nullptr && app_tracking_is_for(ctx->app_instance_id)) {
         ctx->allocCount--;
         ctx->allocBytes -= static_cast<int64_t>(size);
     }

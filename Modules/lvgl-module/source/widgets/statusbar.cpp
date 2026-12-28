@@ -4,13 +4,10 @@
 #include <lvgl/widgets/statusbar.h>
 
 #include <tactility/check.h>
-#include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/recursive_mutex.h>
-#include <tactility/concurrent/timer.h>
 #include <tactility/log.h>
 #include <tactility/event.h>
 #include <tactility/system_event.h>
-#include <tactility/time.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/insets.h>
@@ -23,11 +20,14 @@
 #include <tactility/Memory.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <ctime>
 
 constexpr auto* TAG = "lvgl_statusbar";
 constexpr auto STATUSBAR_ICON_LIMIT = LVGL_STATUSBAR_ICON_LIMIT;
+/** How often the LVGL task checks for changes */
+constexpr uint32_t UPDATE_PERIOD_MS = 100;
 
 struct StatusbarIcon {
     char image[LVGL_STATUSBAR_IMAGE_MAX_LENGTH + 1] = {};
@@ -41,26 +41,25 @@ struct StatusbarIcon {
 struct Statusbar;
 
 struct StatusbarData {
+    // Guards the icons, the time format and the menu callback. Never take the LVGL lock while holding it.
     RecursiveMutex mutex {};
     StatusbarIcon icons[STATUSBAR_ICON_LIMIT] = {};
-    Timer* time_update_timer = nullptr;
-    uint8_t time_hours = 0;
-    uint8_t time_minutes = 0;
-    bool time_set = false;
     bool time_format_24h = true;
     uint32_t next_added_order = 0;
     void (*menu_callback)(int32_t) = nullptr;
-    // The created statusbars, which are updated when the icons or the time change
-    Mutex instances_mutex {};
+    // Set after a change, the update timer applies it to the statusbars
+    std::atomic<bool> changed { false };
+    // The created statusbars and the timer that updates them, which exists as long as there are any. Guarded by the LVGL lock.
     Statusbar* instances = nullptr;
+    lv_timer_t* update_timer = nullptr;
+    // The minute that the statusbars show, counted from the epoch
+    time_t shown_minute = 0;
 
     StatusbarData() {
         recursive_mutex_construct(&mutex);
-        mutex_construct(&instances_mutex);
     }
 
     ~StatusbarData() {
-        mutex_destruct(&instances_mutex);
         recursive_mutex_destruct(&mutex);
     }
 };
@@ -106,51 +105,15 @@ static void update_main(Statusbar* statusbar);
 static void update_icons(Statusbar* statusbar);
 static void onSideSizeChanged(lv_event_t* event);
 
-static TickType_t getNextUpdateTime() {
-    time_t now = ::time(nullptr);
-    tm* tm_struct = localtime(&now);
-    uint32_t seconds_to_wait = 60U - tm_struct->tm_sec;
-    LOG_D(TAG, "Update in %d s", (int)seconds_to_wait);
-    return pdMS_TO_TICKS(seconds_to_wait * 1000U);
-}
-
-static void notify_instances() {
-    mutex_lock(&statusbar_data().instances_mutex);
-    for (auto* statusbar = statusbar_data().instances; statusbar != nullptr; statusbar = statusbar->next) {
-        LOG_D(TAG, "Update event");
-        if (lvgl_try_lock(500 / portTICK_PERIOD_MS)) {
-            update_main(statusbar);
-            lv_obj_invalidate(&statusbar->obj);
-            lvgl_unlock();
-        } else {
-            LOG_W(TAG, "Mutex acquisition timeout (%s)", "Statusbar");
-        }
+static void on_update_timer(lv_timer_t* /*timer*/) {
+    auto& data = statusbar_data();
+    const time_t minute = ::time(nullptr) / 60;
+    if (!data.changed.exchange(false) && minute == data.shown_minute) {
+        return;
     }
-    mutex_unlock(&statusbar_data().instances_mutex);
-}
-
-static void on_update_time(void* /*context*/) {
-    time_t now = ::time(nullptr);
-    tm* tm_struct = localtime(&now);
-
-    if (recursive_mutex_try_lock(&statusbar_data().mutex, 100 / portTICK_PERIOD_MS)) {
-        bool changed = false;
-        if (tm_struct->tm_year >= (2025 - 1900)) {
-            statusbar_data().time_hours = tm_struct->tm_hour;
-            statusbar_data().time_minutes = tm_struct->tm_min;
-            statusbar_data().time_set = true;
-            changed = true;
-
-            // Reschedule
-            timer_reset_with_interval(statusbar_data().time_update_timer, getNextUpdateTime());
-        } else {
-            timer_reset_with_interval(statusbar_data().time_update_timer, pdMS_TO_TICKS(60000U));
-        }
-
-        recursive_mutex_unlock(&statusbar_data().mutex);
-        if (changed) {
-            notify_instances();
-        }
+    data.shown_minute = minute;
+    for (auto* statusbar = data.instances; statusbar != nullptr; statusbar = statusbar->next) {
+        update_main(statusbar);
     }
 }
 
@@ -172,10 +135,9 @@ lv_obj_class_t lvgl_statusbar_class = {
 };
 }
 
+// The time zone can change without changing the minute
 static void onTimeChanged(const void*, const void*, size_t, void*) {
-    recursive_mutex_lock(&statusbar_data().mutex);
-    timer_reset_with_interval(statusbar_data().time_update_timer, 5);
-    recursive_mutex_unlock(&statusbar_data().mutex);
+    statusbar_data().changed = true;
 }
 
 static void statusbar_constructor(const lv_obj_class_t* class_p, lv_obj_t* obj) {
@@ -184,33 +146,26 @@ static void statusbar_constructor(const lv_obj_class_t* class_p, lv_obj_t* obj) 
     lv_obj_set_scrollable(obj, false);
     LV_TRACE_OBJ_CREATE("finished");
 
-    // Deliberately does NOT register the instance here - that happens at the end of
-    // lvgl_statusbar_create(), once statusbar->icons[] is actually populated. Registering this early
-    // would let a concurrent lvgl_statusbar_icon_add()/_remove()/_set_image()/_set_visibility() call
-    // from another task run update_icon() on a still-null icons[] slot before this
-    // instance's own creation loop below has had a chance to fill it in.
-    recursive_mutex_lock(&statusbar_data().mutex);
-    if (statusbar_data().time_update_timer == nullptr) {
-        statusbar_data().time_update_timer = timer_alloc(TIMER_TYPE_ONCE, 200 / portTICK_PERIOD_MS, on_update_time, nullptr);
-        check(statusbar_data().time_update_timer != nullptr);
-        timer_start(statusbar_data().time_update_timer);
-        // Never removed, like the timer
-        static EventSubscription* subscription = nullptr;
+    // Never removed
+    static EventSubscription* subscription = nullptr;
+    if (subscription == nullptr) {
         event_subscribe_callback(system_event_channel(KERNEL_EVENT_TIME_CHANGED), nullptr, onTimeChanged, nullptr, &subscription);
     }
-    recursive_mutex_unlock(&statusbar_data().mutex);
 }
 
 static void statusbar_destructor(const lv_obj_class_t* class_p, lv_obj_t* obj) {
     auto* statusbar = (Statusbar*)obj;
-    mutex_lock(&statusbar_data().instances_mutex);
-    for (auto** link = &statusbar_data().instances; *link != nullptr; link = &(*link)->next) {
+    auto& data = statusbar_data();
+    for (auto** link = &data.instances; *link != nullptr; link = &(*link)->next) {
         if (*link == statusbar) {
             *link = statusbar->next;
             break;
         }
     }
-    mutex_unlock(&statusbar_data().instances_mutex);
+    if (data.instances == nullptr && data.update_timer != nullptr) {
+        lv_timer_delete(data.update_timer);
+        data.update_timer = nullptr;
+    }
 }
 
 static void update_icon(lv_obj_t* image, const StatusbarIcon* icon) {
@@ -292,7 +247,7 @@ void lvgl_statusbar_set_time_format_24h(bool format_24h) {
     recursive_mutex_lock(&statusbar_data().mutex);
     statusbar_data().time_format_24h = format_24h;
     recursive_mutex_unlock(&statusbar_data().mutex);
-    notify_instances();
+    statusbar_data().changed = true;
 }
 
 lv_obj_t* lvgl_statusbar_create(lv_obj_t* parent) {
@@ -398,15 +353,15 @@ lv_obj_t* lvgl_statusbar_create(lv_obj_t* parent) {
 
         update_icon(image, &(statusbar_data().icons[i]));
     }
-    // Only now is statusbar->icons[] fully populated - see statusbar_constructor()'s comment for
-    // why the instance can't be registered any earlier. Registering before unlocking (rather
-    // than after) closes a narrow window where a concurrent icon change could be missed by
-    // this instance after the icons are populated but before it's registered.
-    mutex_lock(&statusbar_data().instances_mutex);
-    statusbar->next = statusbar_data().instances;
-    statusbar_data().instances = statusbar;
-    mutex_unlock(&statusbar_data().instances_mutex);
     recursive_mutex_unlock(&statusbar_data().mutex);
+
+    auto& data = statusbar_data();
+    statusbar->next = data.instances;
+    data.instances = statusbar;
+    if (data.update_timer == nullptr) {
+        data.update_timer = lv_timer_create(on_update_timer, UPDATE_PERIOD_MS, nullptr);
+        check(data.update_timer != nullptr);
+    }
 
     // Only the icon row is focused, it joins the group by itself
     if (lv_obj_get_group(obj) != nullptr) {
@@ -419,13 +374,19 @@ lv_obj_t* lvgl_statusbar_create(lv_obj_t* parent) {
 }
 
 static void update_time(Statusbar* statusbar) {
-    if (statusbar_data().time_set) {
-        bool format24 = statusbar_data().time_format_24h;
-        int hours = format24 ? statusbar_data().time_hours : statusbar_data().time_hours % 12;
-        lv_label_set_text_fmt(statusbar->time, "%d:%02d", hours, statusbar_data().time_minutes);
-    } else {
+    const time_t now = ::time(nullptr);
+    tm time_parts {};
+    localtime_r(&now, &time_parts);
+    // The year shows whether the time was set
+    if (time_parts.tm_year < 2025 - 1900) {
         lv_label_set_text(statusbar->time, "");
+        return;
     }
+    recursive_mutex_lock(&statusbar_data().mutex);
+    const bool format24 = statusbar_data().time_format_24h;
+    recursive_mutex_unlock(&statusbar_data().mutex);
+    const int hours = format24 ? time_parts.tm_hour : time_parts.tm_hour % 12;
+    lv_label_set_text_fmt(statusbar->time, "%d:%02d", hours, time_parts.tm_min);
 }
 
 // Hides the icons that don't fit, which are the ones with the lowest priority, and the newest ones of those.
@@ -485,18 +446,17 @@ static void apply_split_icon_limit(Statusbar* statusbar) {
 }
 
 static void update_icons(Statusbar* statusbar) {
-    if (recursive_mutex_try_lock(&statusbar_data().mutex, 200 / portTICK_PERIOD_MS)) {
-        for (int i = 0; i < STATUSBAR_ICON_LIMIT; ++i) {
-            update_icon(statusbar->icons[i], &(statusbar_data().icons[i]));
-        }
-        if (statusbar->side) {
-            apply_side_icon_limit(statusbar);
-        } else if (statusbar->action_container != nullptr) {
-            // Circular displays have no action container and show all icons
-            apply_split_icon_limit(statusbar);
-        }
-        recursive_mutex_unlock(&statusbar_data().mutex);
+    recursive_mutex_lock(&statusbar_data().mutex);
+    for (int i = 0; i < STATUSBAR_ICON_LIMIT; ++i) {
+        update_icon(statusbar->icons[i], &(statusbar_data().icons[i]));
     }
+    if (statusbar->side) {
+        apply_side_icon_limit(statusbar);
+    } else if (statusbar->action_container != nullptr) {
+        // Circular displays have no action container and show all icons
+        apply_split_icon_limit(statusbar);
+    }
+    recursive_mutex_unlock(&statusbar_data().mutex);
 }
 
 // The room for the icons changes with the size of the bar and the actions that apps add
@@ -563,7 +523,7 @@ int8_t lvgl_statusbar_icon_add_with_priority(const char* image, bool visible, Lv
     if (result < 0) {
         LOG_W(TAG, "No icon slot left, the icon isn't shown");
     }
-    notify_instances();
+    statusbar_data().changed = true;
     return result;
 }
 
@@ -579,7 +539,7 @@ void lvgl_statusbar_icon_remove(int8_t id) {
     icon->visible = false;
     icon->image[0] = '\0';
     recursive_mutex_unlock(&statusbar_data().mutex);
-    notify_instances();
+    statusbar_data().changed = true;
 }
 
 void lvgl_statusbar_icon_set_image(int8_t id, const char* image) {
@@ -593,7 +553,7 @@ void lvgl_statusbar_icon_set_image(int8_t id, const char* image) {
     check(icon->claimed);
     copy_image(icon->image, image);
     recursive_mutex_unlock(&statusbar_data().mutex);
-    notify_instances();
+    statusbar_data().changed = true;
 }
 
 void lvgl_statusbar_icon_set_visibility(int8_t id, bool visible) {
@@ -607,7 +567,7 @@ void lvgl_statusbar_icon_set_visibility(int8_t id, bool visible) {
     check(icon->claimed);
     icon->visible = visible;
     recursive_mutex_unlock(&statusbar_data().mutex);
-    notify_instances();
+    statusbar_data().changed = true;
 }
 
 }

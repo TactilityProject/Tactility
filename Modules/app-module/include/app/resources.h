@@ -66,6 +66,14 @@ bool app_resources_enter_task(AppInstanceId app_instance_id);
  */
 bool app_resources_enter_thread(AppInstanceId app_instance_id);
 
+/**
+ * Makes the calling thread's calls count for @a app_instance_id instead of its own app, for a system function that calls the code of another app.
+ * Restore the returned value right after it.
+ * @param[in] app_instance_id the app, or 0 for the app that the thread belongs to
+ * @return the previous value
+ */
+AppInstanceId app_resources_set_thread_app(AppInstanceId app_instance_id);
+
 void app_resources_track_alloc(void* ptr);
 void app_resources_untrack_alloc(void* ptr);
 

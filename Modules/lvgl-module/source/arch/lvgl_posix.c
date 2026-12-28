@@ -14,13 +14,12 @@
 
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
+#include <lvgl/devices/devices_private.h>
 #include <lvgl/devices/keyboard_private.h>
 #include <jpeg_decoder.h>
 #include <png_decoder.h>
 
 extern struct LvglModuleConfig lvgl_module_config;
-extern void lvgl_devices_attach();
-extern void lvgl_devices_detach();
 
 static struct RecursiveMutex task_mutex;
 static bool task_mutex_initialised = false;

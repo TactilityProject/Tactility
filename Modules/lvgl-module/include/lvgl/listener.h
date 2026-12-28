@@ -10,7 +10,8 @@ extern "C" {
 /**
  * @brief Follows the starts and stops of LVGL.
  *
- * LVGL stops temporarily, e.g. for a fullscreen app that draws on the display itself or to apply a theme. All of its
+ * LVGL stops temporarily, e.g. for a fullscreen app that draws on the display itself or to apply a theme.
+ * The callbacks also run when LVGL moves to another default display, as when the display stops. All of its
  * objects, timers and animations are gone then. Code that keeps any of them creates them in on_started and deletes
  * them in on_stopping.
  *

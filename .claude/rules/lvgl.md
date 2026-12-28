@@ -10,6 +10,8 @@ Two kernel modules cover LVGL:
   Building only shows already-committed state, never decides what happens next: state transitions belong in the app's own `main()` event loop, driven by real `APP_EVENT_RESULT`s.
   Widget pointers an app keeps become dangling once its window is buried. Code that uses them outside of the loop, such as timers, needs an `LV_EVENT_DELETE` callback on the root that clears them.
 
+LVGL binds displays and input devices when they start and removes them when they stop. When the default display changes, `on_stop` and `on_start` of `LvglModuleConfig` run on another task, so never start or stop a display device while holding the LVGL lock. LVGL can run without a display.
+
 ## Windows
 
 New apps open their window with `window_manager_open()` and build the widgets on their own task (ADR 0046). `Tactility/Source/app/notificationsettings/NotificationSettings.cpp` is an example.
