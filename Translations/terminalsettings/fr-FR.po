@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr-FR\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "S'applique au redémarrage du terminal"
+
+msgid "Background"
+msgstr "Arrière-plan"
+
+msgid "Bar"
+msgstr "Barre"
+
+msgid "Blink"
+msgstr "Clignotement"
+
+msgid "Block"
+msgstr "Bloc"
+
+msgid "Colours"
+msgstr "Couleurs"
+
+msgid "Cursor"
+msgstr "Curseur"
+
+msgid "Downloading the font..."
+msgstr "Téléchargement de la police..."
+
+msgid "Font size"
+msgstr "Taille de police"
+
+msgid "History"
+msgstr "Historique"
+
+msgid "Off"
+msgstr "Désactivé"
+
+msgid "Scrollback lines"
+msgstr "Lignes d'historique"
+
+msgid "Style"
+msgstr "Style"
+
+msgid "System"
+msgstr "Système"
+
+msgid "Terminal settings"
+msgstr "Paramètres du terminal"
+
+msgid "Text"
+msgstr "Texte"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "La police n'a pas pu être téléchargée. Vérifiez la connexion internet."
+
+msgid "Underline"
+msgstr "Souligné"

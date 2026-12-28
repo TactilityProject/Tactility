@@ -30,12 +30,20 @@ extern "C" {
  */
 error_t app_signal_send(AppInstanceId app_instance_id, int sig);
 
-/** @return true when the calling app instance has a signal that was not yet delivered */
+/**
+ * Whether the terminal input of an app instance generates signals: its ISIG flag of tcsetattr(), set by default.
+ * A program that runs other apps (e.g. a shell) sends such an app SIGINT for Ctrl+C, instead of the character.
+ * @return false when the flag is cleared or there is no such app instance
+ */
+bool app_signal_is_isig_set(AppInstanceId app_instance_id);
+
+/** @return true when the calling app instance has a signal that the calling task can deliver (see app_signal_deliver_pending()) */
 bool app_signal_is_pending(void);
 
 /**
  * Delivers the calling app instance's pending signals: calls signal() handlers, and ends the app
  * (as exit(128 + sig)) for a signal without a handler whose default action terminates.
+ * A task that the app created can't end the app: it leaves such signals pending for the app's main task.
  * Does nothing outside an app task.
  * @warning Only call where the app holds no lock of the system itself, e.g. at the entry of a libc wrap.
  */

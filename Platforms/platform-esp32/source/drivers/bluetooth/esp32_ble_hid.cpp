@@ -5,6 +5,7 @@
 #if defined(CONFIG_BT_NIMBLE_ENABLED)
 
 #include <bluetooth/esp32_ble_internal.h>
+#include <bluetooth/esp32_ble_central.h>
 
 #include <host/ble_gap.h>
 #include <host/ble_gatt.h>
@@ -274,7 +275,7 @@ bool ble_hid_switch_profile(struct Device* device, BleHidProfile profile) {
     if (profile == current_hid_profile) return true;
     LOG_I(TAG, "switchGattProfile: %d -> %d", (int)current_hid_profile, (int)profile);
 
-    // A scan or the name resolution it starts holds the GAP procedure slot.
+    // A scan holds the GAP procedure slot.
     if (ble_gap_disc_active()) {
         ble_gap_disc_cancel();
         if (ble_get_scan_active(device)) {
@@ -388,10 +389,35 @@ void ble_hid_init_gatt() {
 // All functions receive the HID device child Device* and operate on BleHidDeviceCtx
 // stored as its driver data.
 
+static BleHidProfile hid_profile_of(enum BtHidDeviceMode mode) {
+    switch (mode) {
+        case BT_HID_DEVICE_MODE_MOUSE:
+            return BleHidProfile::Mouse;
+        case BT_HID_DEVICE_MODE_KEYBOARD_MOUSE:
+            return BleHidProfile::KbMouse;
+        case BT_HID_DEVICE_MODE_GAMEPAD:
+            return BleHidProfile::Gamepad;
+        default:
+            return BleHidProfile::KbConsumer;
+    }
+}
+
 static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode) {
-    // NimBLE cannot change GATT services while a link exists.
-    if (ble_hid_get_host_active(device)) {
-        LOG_W(TAG, "Can't start the HID device while a HID host connection is active");
+    // A wait for bonded peers holds a central peer without a link
+    ble_central_cancel_connect_any(true);
+    // NimBLE cannot change GATT services while a link exists. Peripherals are disconnected for
+    // the change, and connect again when they are found afterwards.
+    struct AdmissionPause {
+        const bool drained = ble_central_pause_admission();
+        ~AdmissionPause() { ble_central_resume_admission(); }
+    } admission_pause;
+    // A connection that was admitted before the pause could still start during the change
+    if (!admission_pause.drained) {
+        LOG_W(TAG, "Can't start the HID device while a peripheral is connecting");
+        return ERROR_INVALID_STATE;
+    }
+    if (hid_profile_of(mode) != current_hid_profile && !ble_central_disconnect_all()) {
+        LOG_W(TAG, "Can't start the HID device while a peripheral is connected");
         return ERROR_INVALID_STATE;
     }
     // The radio may already be on under another app's identity. Prepare the GAP first, then
@@ -407,23 +433,19 @@ static error_t hid_device_start(struct Device* device, enum BtHidDeviceMode mode
     hid_ctx->hid_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     device_set_driver_data(device, hid_ctx);
 
-    BleHidProfile profile;
+    const BleHidProfile profile = hid_profile_of(mode);
     uint16_t appearance;
     switch (mode) {
         case BT_HID_DEVICE_MODE_MOUSE:
-            profile    = BleHidProfile::Mouse;
             appearance = 0x03C2;
             break;
         case BT_HID_DEVICE_MODE_KEYBOARD_MOUSE:
-            profile    = BleHidProfile::KbMouse;
             appearance = 0x03C0;
             break;
         case BT_HID_DEVICE_MODE_GAMEPAD:
-            profile    = BleHidProfile::Gamepad;
             appearance = 0x03C4;
             break;
         default: // BT_HID_DEVICE_MODE_KEYBOARD
-            profile    = BleHidProfile::KbConsumer;
             appearance = 0x03C1;
             break;
     }
@@ -481,7 +503,6 @@ static error_t hid_device_send_key(struct Device* device, uint8_t keycode, bool 
     struct os_mbuf* om = ble_hs_mbuf_from_flat(report, sizeof(report));
     if (om == nullptr) return ERROR_INVALID_STATE;
     int rc = ble_gatts_notify_custom(hid_ctx->hid_conn_handle.load(), hid_kb_input_handle, om);
-    if (rc != 0) os_mbuf_free_chain(om);
     return (rc == 0) ? ERROR_NONE : ERROR_INVALID_STATE;
 }
 
@@ -492,7 +513,6 @@ static error_t hid_notify(uint16_t conn_handle, uint16_t attr_handle,
     struct os_mbuf* om = ble_hs_mbuf_from_flat(data, len);
     if (om == nullptr) return ERROR_INVALID_STATE;
     int rc = ble_gatts_notify_custom(conn_handle, attr_handle, om);
-    if (rc != 0) os_mbuf_free_chain(om);
     return (rc == 0) ? ERROR_NONE : ERROR_INVALID_STATE;
 }
 

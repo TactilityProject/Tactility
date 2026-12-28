@@ -464,6 +464,7 @@ const MouseApi evdev_mouse_api = {
     .button_count = 3,
     .read_delta = mouse_read_delta,
     .get_button_pressed = mouse_get_button_pressed,
+    .read_wheel = nullptr,
 };
 
 error_t keyboard_read_key(Device*, KeyboardKeyData* data) {

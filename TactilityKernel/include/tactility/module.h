@@ -132,6 +132,14 @@ error_t module_stop(struct Module* module);
 error_t module_construct_add_start(struct Module* module);
 
 /**
+ * @brief Tries to ensure the module is constructed and added, without starting it.
+ * Its symbols can be resolved from then on.
+ * @param module the module
+ * @return ERROR_NONE if module is added
+ */
+error_t module_ensure_added(struct Module* module);
+
+/**
  * @brief Tries to ensure the module is in a started state.
  * Calls module_construct if needed, calls module_add if needed, calls module_start if needed.
  * @param module the module

@@ -3,11 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: pt-BR\n"
 
+msgid "Amber"
+msgstr "Âmbar"
+
 msgid "Approximate"
 msgstr "Aproximada"
 
 msgid "Auto-connect"
 msgstr "Conectar automaticamente"
+
+msgid "Black"
+msgstr "Preto"
 
 msgid "Brightness"
 msgstr "Brilho"
@@ -29,6 +35,12 @@ msgstr "Conectar"
 
 msgid "Custom"
 msgstr "Personalizado"
+
+msgid "Cyan"
+msgstr "Ciano"
+
+msgid "Dark grey"
+msgstr "Cinza-escuro"
 
 msgid "Disabled"
 msgstr "Desativado"
@@ -54,11 +66,20 @@ msgstr "Arquivo não encontrado"
 msgid "Forget"
 msgstr "Esquecer"
 
+msgid "Green"
+msgstr "Verde"
+
+msgid "Grey"
+msgstr "Cinza"
+
 msgid "Insert SD card and reboot."
 msgstr "Insira um cartão SD e reinicie."
 
 msgid "Language"
 msgstr "Idioma"
+
+msgid "Light grey"
+msgstr "Cinza-claro"
 
 msgid "Loading..."
 msgstr "Carregando..."
@@ -68,6 +89,9 @@ msgstr "Mesh"
 
 msgid "Mode"
 msgstr "Modo"
+
+msgid "Navy"
+msgstr "Azul-marinho"
 
 msgid "Never"
 msgstr "Nunca"
@@ -149,6 +173,9 @@ msgstr "Toque na tela para reiniciar"
 
 msgid "Touch the screen to return to the OS"
 msgstr "Toque na tela para voltar ao sistema"
+
+msgid "White"
+msgstr "Branco"
 
 msgid "Yes"
 msgstr "Sim"
@@ -311,3 +338,30 @@ msgstr "O canal de atualização Develop agora se chama Snapshot."
 
 msgid "Some apps don't work with this firmware. Update them in App Hub."
 msgstr "Alguns apps não funcionam com este firmware. Atualize-os no App Hub."
+
+msgid "Pairing"
+msgstr "Parear"
+
+msgid "Type {} on {}"
+msgstr "Digite {} em {}"
+
+msgid "Does {} show {}?"
+msgstr "{} mostra {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Digite a senha que {} mostra"
+
+msgid "Pairing with {} failed"
+msgstr "Falha ao parear com {}"
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "Palette"
+msgstr "Paleta"
+
+msgid "Hue"
+msgstr "Matiz"
+
+msgid "Saturation"
+msgstr "Saturação"

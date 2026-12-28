@@ -62,6 +62,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_install),
     DEFINE_MODULE_SYMBOL(app_uninstall),
     DEFINE_MODULE_SYMBOL(app_module_for_each),
+    DEFINE_MODULE_SYMBOL(app_module_for_each_failure),
     DEFINE_MODULE_SYMBOL(app_module_set_started),
     // app/io
     DEFINE_MODULE_SYMBOL(app_io_read),
@@ -71,6 +72,9 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_io_poll),
     DEFINE_MODULE_SYMBOL(app_io_ioctl),
     DEFINE_MODULE_SYMBOL(app_io_bind_self),
+    DEFINE_MODULE_SYMBOL(app_io_set_cr_translation),
+    DEFINE_MODULE_SYMBOL(app_io_set_unused_input),
+    DEFINE_MODULE_SYMBOL(app_io_get_unused_input),
     // app/manager
     DEFINE_MODULE_SYMBOL(app_manager_stop),
     DEFINE_MODULE_SYMBOL(app_manager_get_state),

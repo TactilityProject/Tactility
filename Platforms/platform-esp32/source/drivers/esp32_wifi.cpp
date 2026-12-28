@@ -5,11 +5,13 @@
 #if defined(CONFIG_SOC_WIFI_SUPPORTED) || defined(CONFIG_ESP_HOSTED_ENABLED)
 
 #include <esp_event.h>
+#include <esp_mac.h>
 #include <esp_netif.h>
 #include <esp_wifi.h>
 #include <esp_wifi_default.h>
 
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/timer.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/esp32_wifi.h>
@@ -39,6 +41,13 @@ namespace {
 
 constexpr uint16_t WIFI_SCAN_RECORD_LIMIT = 32;
 
+// Below this signal level the station looks for a stronger access point with the same SSID
+constexpr int32_t ROAM_RSSI_THRESHOLD = -70;
+// A candidate must be this much stronger than the current access point, so the station doesn't switch back and forth
+constexpr int32_t ROAM_RSSI_DIFFERENCE = 8;
+// Time between roaming scans while the signal stays weak
+constexpr uint32_t ROAM_RETRY_INTERVAL_MS = 60000;
+
 struct Esp32WifiCtx {
     Device* device = nullptr;
 
@@ -53,6 +62,13 @@ struct Esp32WifiCtx {
     esp_netif_ip_info_t ipInfo{};
     wifi_ap_record_t scanResults[WIFI_SCAN_RECORD_LIMIT] = {};
     uint16_t scanResultCount = 0;
+
+    // Roaming: a scan for the target SSID after a low signal event, and a reconnect to a stronger access point
+    Timer* roamRetryTimer = nullptr;
+    bool roamScanning = false;
+    bool roamReconnectPending = false;
+    uint8_t roamBssid[6] = {};
+    uint8_t roamChannel = 0;
 
     esp_event_handler_instance_t wifiEventHandler = nullptr;
     esp_event_handler_instance_t ipEventHandler = nullptr;
@@ -161,6 +177,105 @@ void fire_event(Esp32WifiCtx* ctx, WifiEvent event) {
     mutex_unlock(&ctx->subscriptionsMutex);
 }
 
+// ---- Roaming ----
+
+void arm_roam_threshold() {
+    esp_err_t err = esp_wifi_set_rssi_threshold(ROAM_RSSI_THRESHOLD);
+    if (err != ESP_OK) {
+        LOG_W(TAG, "Failed to set the roaming RSSI threshold: %s", esp_err_to_name(err));
+    }
+}
+
+void on_roam_retry_timer(void* context) {
+    auto* ctx = static_cast<Esp32WifiCtx*>(context);
+    mutex_lock(&ctx->mutex);
+    bool connected = ctx->stationState == WIFI_STATION_STATE_CONNECTED;
+    mutex_unlock(&ctx->mutex);
+    if (connected) {
+        arm_roam_threshold();
+    }
+}
+
+void schedule_roam_retry(Esp32WifiCtx* ctx) {
+    if (ctx->roamRetryTimer != nullptr) {
+        timer_start(ctx->roamRetryTimer);
+    }
+}
+
+void start_roam_scan(Esp32WifiCtx* ctx) {
+    mutex_lock(&ctx->mutex);
+    bool can_scan = ctx->stationState == WIFI_STATION_STATE_CONNECTED && !ctx->scanning && !ctx->roamScanning;
+    if (can_scan) {
+        ctx->roamScanning = true;
+    }
+    mutex_unlock(&ctx->mutex);
+    if (!can_scan) {
+        return;
+    }
+
+    wifi_scan_config_t scan_config {};
+    scan_config.ssid = reinterpret_cast<uint8_t*>(ctx->targetSsid);
+    esp_err_t err = esp_wifi_scan_start(&scan_config, false);
+    if (err != ESP_OK) {
+        LOG_W(TAG, "Failed to start roaming scan: %s", esp_err_to_name(err));
+        mutex_lock(&ctx->mutex);
+        ctx->roamScanning = false;
+        mutex_unlock(&ctx->mutex);
+        schedule_roam_retry(ctx);
+    }
+}
+
+void on_roam_scan_done(Esp32WifiCtx* ctx) {
+    wifi_ap_record_t current {};
+    bool has_current = esp_wifi_sta_get_ap_info(&current) == ESP_OK;
+
+    // One record at a time, so no buffer is needed for the scan results
+    wifi_ap_record_t best {};
+    bool has_best = false;
+    wifi_ap_record_t record;
+    while (esp_wifi_scan_get_ap_record(&record) == ESP_OK) {
+        bool is_current = has_current && memcmp(record.bssid, current.bssid, sizeof(record.bssid)) == 0;
+        if (!is_current && (!has_best || record.rssi > best.rssi)) {
+            best = record;
+            has_best = true;
+        }
+    }
+    esp_wifi_clear_ap_list();
+
+    if (!has_current || !has_best || best.rssi < current.rssi + ROAM_RSSI_DIFFERENCE) {
+        schedule_roam_retry(ctx);
+        return;
+    }
+
+    LOG_I(TAG, "Roaming from " MACSTR " (%d dBm) to " MACSTR " (%d dBm) on channel %d",
+        MAC2STR(current.bssid), current.rssi, MAC2STR(best.bssid), best.rssi, best.primary);
+    mutex_lock(&ctx->mutex);
+    memcpy(ctx->roamBssid, best.bssid, sizeof(ctx->roamBssid));
+    ctx->roamChannel = best.primary;
+    ctx->roamReconnectPending = true;
+    mutex_unlock(&ctx->mutex);
+    if (esp_wifi_disconnect() != ESP_OK) {
+        mutex_lock(&ctx->mutex);
+        ctx->roamReconnectPending = false;
+        mutex_unlock(&ctx->mutex);
+        schedule_roam_retry(ctx);
+    }
+}
+
+// Connects to the access point that roaming selected. Returns false when the connection couldn't be started.
+bool roam_reconnect(Esp32WifiCtx* ctx) {
+    wifi_config_t config {};
+    if (esp_wifi_get_config(WIFI_IF_STA, &config) != ESP_OK) {
+        return false;
+    }
+    mutex_lock(&ctx->mutex);
+    memcpy(config.sta.bssid, ctx->roamBssid, sizeof(config.sta.bssid));
+    config.sta.channel = ctx->roamChannel;
+    mutex_unlock(&ctx->mutex);
+    config.sta.bssid_set = true;
+    return esp_wifi_set_config(WIFI_IF_STA, &config) == ESP_OK && esp_wifi_connect() == ESP_OK;
+}
+
 // ---- ESP-IDF event handling (runs on the esp_event task) ----
 
 void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
@@ -185,6 +300,23 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
             const auto* disconnected = static_cast<wifi_event_sta_disconnected_t*>(event_data);
             LOG_W(TAG, "Disconnected from '%.*s', reason %d", static_cast<int>(disconnected->ssid_len), disconnected->ssid, static_cast<int>(disconnected->reason));
         }
+
+        mutex_lock(&ctx->mutex);
+        bool roam_reconnect_pending = ctx->roamReconnectPending;
+        ctx->roamReconnectPending = false;
+        mutex_unlock(&ctx->mutex);
+        // A disconnect for roaming is reported as a pending connection, so subscribers don't see the station drop
+        if (roam_reconnect_pending && roam_reconnect(ctx)) {
+            mutex_lock(&ctx->mutex);
+            ctx->stationState = WIFI_STATION_STATE_CONNECTION_PENDING;
+            mutex_unlock(&ctx->mutex);
+            WifiEvent state_event = {};
+            state_event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
+            state_event.station_state = WIFI_STATION_STATE_CONNECTION_PENDING;
+            fire_event(ctx, state_event);
+            return;
+        }
+
         mutex_lock(&ctx->mutex);
         bool was_pending = ctx->stationState == WIFI_STATION_STATE_CONNECTION_PENDING;
         ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
@@ -211,6 +343,8 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
             const auto* connected = static_cast<wifi_event_sta_connected_t*>(event_data);
             LOG_I(TAG, "Associated with '%.*s' on channel %d, auth mode %d", static_cast<int>(connected->ssid_len), connected->ssid, static_cast<int>(connected->channel), static_cast<int>(connected->authmode));
         }
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_BSS_RSSI_LOW) {
+        start_roam_scan(ctx);
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         auto* got_ip = static_cast<ip_event_got_ip_t*>(event_data);
 
@@ -235,7 +369,18 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
             .gateway = ctx->ipInfo.gw.addr,
         };
         system_event_emit(KERNEL_EVENT_NETWORK_CONNECTED, &connected_event, sizeof(connected_event));
+
+        arm_roam_threshold();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE) {
+        mutex_lock(&ctx->mutex);
+        bool roam_scan = ctx->roamScanning;
+        ctx->roamScanning = false;
+        mutex_unlock(&ctx->mutex);
+        if (roam_scan) {
+            on_roam_scan_done(ctx);
+            return;
+        }
+
         mutex_lock(&ctx->mutex);
         ctx->scanning = false;
         uint16_t count = WIFI_SCAN_RECORD_LIMIT;
@@ -277,6 +422,11 @@ error_t bring_up_wifi(Esp32WifiCtx* ctx) {
         return esp_err_to_error(err);
     }
 
+    ctx->roamRetryTimer = timer_alloc(TIMER_TYPE_ONCE, millis_to_ticks(ROAM_RETRY_INTERVAL_MS), on_roam_retry_timer, ctx);
+    if (ctx->roamRetryTimer == nullptr) {
+        LOG_W(TAG, "Failed to allocate the roaming timer");
+    }
+
     mutex_lock(&ctx->mutex);
     ctx->radioState = WIFI_RADIO_STATE_ON;
     mutex_unlock(&ctx->mutex);
@@ -293,9 +443,11 @@ error_t bring_up_wifi(Esp32WifiCtx* ctx) {
 void bring_down_wifi(Esp32WifiCtx* ctx) {
     mutex_lock(&ctx->mutex);
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
-    bool was_scanning = ctx->scanning;
+    bool was_scanning = ctx->scanning || ctx->roamScanning;
     ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
     ctx->scanning = false;
+    ctx->roamScanning = false;
+    ctx->roamReconnectPending = false;
     mutex_unlock(&ctx->mutex);
 
     if (was_scanning) {
@@ -312,6 +464,12 @@ void bring_down_wifi(Esp32WifiCtx* ctx) {
     if (ctx->ipEventHandler != nullptr) {
         esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, ctx->ipEventHandler);
         ctx->ipEventHandler = nullptr;
+    }
+
+    if (ctx->roamRetryTimer != nullptr) {
+        timer_stop(ctx->roamRetryTimer);
+        timer_free(ctx->roamRetryTimer);
+        ctx->roamRetryTimer = nullptr;
     }
 
     // The station netif is destroyed with the last station owner of the radio
@@ -372,7 +530,7 @@ error_t api_scan(Device* device) {
     if (ctx == nullptr) return ERROR_INVALID_STATE;
 
     mutex_lock(&ctx->mutex);
-    if (ctx->radioState != WIFI_RADIO_STATE_ON || ctx->scanning) {
+    if (ctx->radioState != WIFI_RADIO_STATE_ON || ctx->scanning || ctx->roamScanning) {
         mutex_unlock(&ctx->mutex);
         return ERROR_INVALID_STATE;
     }
@@ -439,6 +597,7 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     mutex_lock(&ctx->mutex);
     bool radio_on = ctx->radioState == WIFI_RADIO_STATE_ON;
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
+    ctx->roamReconnectPending = false;
     mutex_unlock(&ctx->mutex);
 
     if (!radio_on) {
@@ -451,7 +610,7 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
 
     wifi_config_t config {};
     config.sta.channel = static_cast<uint8_t>(channel);
-    config.sta.scan_method = WIFI_FAST_SCAN;
+    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     config.sta.threshold.rssi = -127;
     config.sta.pmf_cfg.capable = true;
@@ -493,6 +652,7 @@ error_t api_station_disconnect(Device* device) {
 
     mutex_lock(&ctx->mutex);
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
+    ctx->roamReconnectPending = false;
     mutex_unlock(&ctx->mutex);
 
     if (!was_connected) {

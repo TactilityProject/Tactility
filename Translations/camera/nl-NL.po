@@ -23,3 +23,6 @@ msgstr "Opnemen..."
 
 msgid "Saved: {}"
 msgstr "Opgeslagen: {}"
+
+msgid "Flash unavailable"
+msgstr "Flitser niet beschikbaar"

@@ -72,6 +72,7 @@ namespace app {
     namespace shell { extern const ::AppManifest manifest; extern const ::AppManifest sh_manifest; }
     namespace systeminfo { extern const ::AppManifest manifest; }
     namespace terminal { extern const ::AppManifest manifest; }
+    namespace terminalsettings { extern const ::AppManifest manifest; }
     namespace languagesettings { extern const ::AppManifest manifest; }
     namespace timedatesettings { extern const ::AppManifest manifest; }
     namespace meshchat {
@@ -181,6 +182,7 @@ static void registerInternalApps() {
 #endif
     app_manager_add(&app::timedatesettings::manifest);
     app_manager_add(&app::terminal::manifest);
+    app_manager_add(&app::terminalsettings::manifest);
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
     app_manager_add(&app::touchcalibration::manifest);
 #endif

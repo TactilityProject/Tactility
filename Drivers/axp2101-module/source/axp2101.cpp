@@ -495,6 +495,8 @@ static error_t pc_request(Device* device, PowerAction action, uint32_t) {
 static constexpr PowerControllerApi AXP2101_POWER_CONTROLLER_API = {
     .supports = pc_supports,
     .request = pc_request,
+    .get_wake_sources = nullptr,
+    .get_wake_cause = nullptr,
 };
 
 Driver axp2101_power_controller_driver = {

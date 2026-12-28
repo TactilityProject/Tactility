@@ -57,6 +57,9 @@ struct Context {
     SemaphoreHandle_t camHandleMutex = nullptr;
 
     std::atomic<bool> captureNext {false};
+    bool hasFlash = false;
+    std::atomic<bool> flashOn {false};
+    bool appliedFlashOn = false;
     std::atomic<bool> stopping {false};
 
     lv_display_rotation_t displayRotation = LV_DISPLAY_ROTATION_0;
@@ -231,6 +234,23 @@ void onCaptureBtn(lv_event_t* e) {
     }
 }
 
+void onFlashSwitch(lv_event_t* e) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(e));
+    auto* flashSwitch = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    ctx->flashOn.store(lv_obj_has_state(flashSwitch, LV_STATE_CHECKED));
+}
+
+// Runs on the camera task
+static void applyFlash(Context* ctx, CameraHandle handle) {
+    const bool flashOn = ctx->flashOn.load();
+    if (flashOn == ctx->appliedFlashOn) return;
+    ctx->appliedFlashOn = flashOn;
+    if (camera_set_flash(handle, flashOn) != ERROR_NONE) {
+        LOG_E("Camera", "Failed to set the flash");
+        showToast(ctx, tr("Flash unavailable"));
+    }
+}
+
 void cameraTaskEntry(void* arg) {
     auto* ctx = static_cast<Context*>(arg);
 
@@ -252,6 +272,7 @@ void cameraTaskEntry(void* arg) {
     }
     device_put(camDev);
 
+    ctx->appliedFlashOn = false;
     xSemaphoreTake(ctx->camHandleMutex, portMAX_DELAY);
     ctx->camHandle = handle;
     xSemaphoreGive(ctx->camHandleMutex);
@@ -283,6 +304,10 @@ void cameraTaskEntry(void* arg) {
 
     while (true) {
         if (xSemaphoreTake(ctx->stopSem, 0) == pdTRUE) break;
+
+        if (ctx->hasFlash) {
+            applyFlash(ctx, handle);
+        }
 
         if (ctx->captureNext.load()) {
             ctx->captureNext.store(false);
@@ -374,6 +399,11 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     // The global toolbar nav callback only knows how to stop old-model apps.
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_EYE_OPEN, onCaptureBtn, ctx);
+    if (ctx->hasFlash) {
+        auto* flashSwitch = lvgl_toolbar_add_switch_action(toolbar);
+        lv_obj_set_state(flashSwitch, LV_STATE_CHECKED, ctx->flashOn.load());
+        lv_obj_add_event_cb(flashSwitch, onFlashSwitch, LV_EVENT_VALUE_CHANGED, ctx);
+    }
 
     auto* main_wrapper = lv_obj_create(parent);
     lv_obj_set_flex_flow(main_wrapper, LV_FLEX_FLOW_COLUMN);
@@ -457,6 +487,12 @@ int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
     ctx.appInstanceId = appInstanceId;
+
+    Device* cameraDevice = nullptr;
+    if (device_get_first_active_by_type(&CAMERA_TYPE, &cameraDevice) == ERROR_NONE) {
+        ctx.hasFlash = camera_has_flash(cameraDevice);
+        device_put(cameraDevice);
+    }
 
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);

@@ -18,6 +18,7 @@
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
+#include <tactility/network.h>
 #include <tactility/paths.h>
 #include <tactility/time.h>
 
@@ -1089,6 +1090,9 @@ error_t app_hub_get_icon(const char* id, bool mono, char* path, size_t path_size
         return ERROR_BUFFER_OVERFLOW;
     }
     if (!path_exists(cachePath.c_str())) {
+        if (!network_is_available()) {
+            return ERROR_RESOURCE;
+        }
         const std::string url = app_hub_catalog_get_download_url(source.url.c_str(), iconFile);
         error = downloadInterruptible(interrupt, [&](TaskEventGroup* events, uint32_t stopBits) {
             return download(url.c_str(), getCertificate(source.official), cachePath.c_str(), events, stopBits);

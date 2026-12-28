@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pl-PL\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "Zostanie zastosowane po ponownym uruchomieniu terminala"
+
+msgid "Background"
+msgstr "Tło"
+
+msgid "Bar"
+msgstr "Pionowa kreska"
+
+msgid "Blink"
+msgstr "Miganie"
+
+msgid "Block"
+msgstr "Blok"
+
+msgid "Colours"
+msgstr "Kolory"
+
+msgid "Cursor"
+msgstr "Kursor"
+
+msgid "Downloading the font..."
+msgstr "Pobieranie czcionki..."
+
+msgid "Font size"
+msgstr "Rozmiar czcionki"
+
+msgid "History"
+msgstr "Historia"
+
+msgid "Off"
+msgstr "Wyłączone"
+
+msgid "Scrollback lines"
+msgstr "Linie historii"
+
+msgid "Style"
+msgstr "Styl"
+
+msgid "System"
+msgstr "Systemowy"
+
+msgid "Terminal settings"
+msgstr "Ustawienia terminala"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "Nie udało się pobrać czcionki. Sprawdź połączenie z internetem."
+
+msgid "Underline"
+msgstr "Podkreślenie"

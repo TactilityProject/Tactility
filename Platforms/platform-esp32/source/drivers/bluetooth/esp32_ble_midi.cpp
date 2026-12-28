@@ -8,8 +8,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <deque>
-#include <vector>
 #include <host/ble_gap.h>
 #include <host/ble_gatt.h>
 #include <host/ble_hs_mbuf.h>
@@ -21,12 +19,14 @@ constexpr auto* TAG = "esp32_ble_midi";
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/log.h>
+#include <tactility/std/deque.hpp>
+#include <tactility/std/vector.hpp>
 
 // ---- MIDI device context (stored as driver data of the MIDI child device) ----
 
 struct BleMidiCtx {
     SemaphoreHandle_t                rx_mutex;
-    std::deque<std::vector<uint8_t>> rx_queue;
+    tt::std::deque<tt::std::vector<uint8_t>> rx_queue;
 };
 
 #pragma GCC diagnostic push
@@ -113,7 +113,7 @@ static int midi_chr_access(uint16_t conn_handle, uint16_t attr_handle,
         struct Device* device = (struct Device*)arg; // midi child device
         BleMidiCtx* mctx = (BleMidiCtx*)device_get_driver_data(device);
         if (mctx != nullptr && len > 0) {
-            std::vector<uint8_t> packet(len);
+            tt::std::vector<uint8_t> packet(len);
             os_mbuf_copydata(ctxt->om, 0, len, packet.data());
             {
                 xSemaphoreTake(mctx->rx_mutex, portMAX_DELAY);
@@ -157,10 +157,11 @@ static void midi_keepalive_cb(void* arg) {
     static const uint8_t as_pkt[3] = { 0x80, 0x80, 0xFE };
     struct os_mbuf* om = ble_hs_mbuf_from_flat(as_pkt, 3);
     if (om == nullptr) return;
-    int rc = ble_midi_get_use_indicate(device)
-        ? ble_gatts_indicate_custom(conn, midi_io_handle, om)
-        : ble_gatts_notify_custom(conn, midi_io_handle, om);
-    if (rc != 0) os_mbuf_free_chain(om);
+    if (ble_midi_get_use_indicate(device)) {
+        ble_gatts_indicate_custom(conn, midi_io_handle, om);
+    } else {
+        ble_gatts_notify_custom(conn, midi_io_handle, om);
+    }
 }
 
 // ---- MIDI sub-API implementations ----
@@ -225,7 +226,6 @@ static error_t midi_send(struct Device* device, const uint8_t* msg, size_t len) 
         ? ble_gatts_indicate_custom(conn, midi_io_handle, om)
         : ble_gatts_notify_custom(conn, midi_io_handle, om);
     if (rc != 0) {
-        os_mbuf_free_chain(om);
         LOG_E(TAG, "midi_send failed rc=%d", rc);
     }
     return (rc == 0) ? ERROR_NONE : ERROR_INVALID_STATE;

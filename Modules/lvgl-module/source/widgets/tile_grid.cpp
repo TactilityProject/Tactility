@@ -7,7 +7,7 @@
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/theme.h>
-#include <lvgl/widgets/card.h>
+#include <lvgl/widgets/badge.h>
 #include <lvgl/widgets/icon_button.h>
 #include <lvgl/widgets/page_indicator.h>
 
@@ -19,6 +19,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+
+// Not static: the theme styles the tiles of LVGL_TILE_GRID_STYLE_CARD by this class
+extern "C" const lv_obj_class_t lvgl_tile_card_class = {
+    .base_class = &lv_obj_class,
+    .constructor_cb = nullptr,
+    .destructor_cb = nullptr,
+    .event_cb = nullptr,
+    .user_data = nullptr,
+    .name = "tile_card",
+    .width_def = 0,
+    .height_def = 0,
+    .editable = LV_OBJ_CLASS_EDITABLE_INHERIT,
+    .group_def = LV_OBJ_CLASS_GROUP_DEF_INHERIT,
+    .instance_size = 0,
+    .theme_inheritable = LV_OBJ_CLASS_THEME_INHERITABLE_FALSE
+};
 
 namespace {
 
@@ -391,7 +407,8 @@ lv_obj_t* createTile(TileGrid* self, const LvglTileGridItem& item, const PageLay
     const bool card = self->style == LVGL_TILE_GRID_STYLE_CARD;
     lv_obj_t* tile;
     if (card) {
-        tile = lvgl_card_create(self->tiles);
+        tile = lv_obj_class_create_obj(&lvgl_tile_card_class, self->tiles);
+        lv_obj_class_init_obj(tile);
         lv_obj_set_size(tile, layout.tileWidth, layout.tileHeight);
         lv_obj_set_style_pad_all(tile, layout.pad, LV_STATE_DEFAULT);
         lv_obj_set_style_pad_column(tile, layout.pad, LV_STATE_DEFAULT);
@@ -445,7 +462,10 @@ lv_obj_t* createTile(TileGrid* self, const LvglTileGridItem& item, const PageLay
             icon_text = self->callbacks.resolve_icon(self->obj, &item, self->callbacks.user_data);
         }
     }
-    auto getIconColor = [self, frame](lv_obj_t* object) {
+    auto getIconColor = [self, frame, &item](lv_obj_t* object) {
+        if (item.warning) {
+            return lv_obj_get_style_text_color(frame, LV_PART_MAIN);
+        }
         if (self->iconColor == LVGL_TILE_GRID_ICON_COLOR_PRIMARY) {
             return lv_theme_get_color_primary(object);
         }
@@ -461,6 +481,9 @@ lv_obj_t* createTile(TileGrid* self, const LvglTileGridItem& item, const PageLay
         if (item.image_recolor) {
             lv_obj_set_style_image_recolor(image, getIconColor(image), LV_STATE_DEFAULT);
             lv_obj_set_style_image_recolor_opa(image, LV_OPA_COVER, LV_STATE_DEFAULT);
+        }
+        if (item.warning) {
+            lv_obj_set_style_image_opa(image, LV_OPA_60, LV_STATE_DEFAULT);
         }
     } else {
         lv_obj_t* icon = lv_label_create(frame);
@@ -483,6 +506,16 @@ lv_obj_t* createTile(TileGrid* self, const LvglTileGridItem& item, const PageLay
         }
         lv_label_set_text(icon, icon_text != nullptr ? icon_text : "");
         lv_obj_set_style_text_color(icon, getIconColor(icon), LV_STATE_DEFAULT);
+        if (item.warning) {
+            lv_obj_set_style_text_opa(icon, LV_OPA_60, LV_STATE_DEFAULT);
+        }
+    }
+    if (item.warning) {
+        // In the bottom right corner of the icon, over the padding of the frame
+        lv_obj_t* badge = lvgl_warning_badge_create(frame);
+        const int32_t badgeSize = LV_MAX(layout.iconSize * 3 / 8, 8);
+        lv_obj_set_size(badge, badgeSize, badgeSize);
+        lv_obj_align(badge, LV_ALIGN_BOTTOM_RIGHT, layout.framePad, layout.framePad);
     }
 
     lv_obj_t* label = lv_label_create(tile);

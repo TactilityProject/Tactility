@@ -2,6 +2,7 @@
 #pragma once
 
 #include <app/file.h>
+#include <app/instance.h>
 
 #include <stddef.h>
 #include <sys/types.h>
@@ -59,6 +60,28 @@ error_t app_io_ioctl(int fd, AppIoctlRequest request, void* arg);
  * @retval ERROR_NONE on success
  */
 error_t app_io_bind_self(int fd, const struct AppFileOps* ops, void* object);
+
+/**
+ * Sets whether the stdin of an app instance reads '\r' as '\n', like the ICRNL flag of tcsetattr(). It's on by default,
+ * for the Enter key of a terminal. A program that runs an app with other data as its stdin (e.g. a file) turns it off.
+ * @retval ERROR_NOT_FOUND no such app instance
+ * @retval ERROR_NONE on success
+ */
+error_t app_io_set_cr_translation(AppInstanceId app_instance_id, bool enabled);
+
+/**
+ * Reports how many of the last bytes that the calling app instance read from its stdin weren't used, e.g. because it
+ * read ahead for the programs that it runs. The program that runs the instance can then pass them on to another one.
+ * @retval ERROR_NOT_FOUND the calling task isn't an app instance with a running parent
+ * @retval ERROR_NONE on success
+ */
+error_t app_io_set_unused_input(size_t size);
+
+/**
+ * Call this from the parent once the result of the child arrived, and before it starts another one.
+ * @return the size that the child reported with app_io_set_unused_input(), or 0
+ */
+size_t app_io_get_unused_input(AppInstanceId child_id);
 
 #ifdef __cplusplus
 }

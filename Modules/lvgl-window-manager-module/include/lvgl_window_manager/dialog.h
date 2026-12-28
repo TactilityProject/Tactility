@@ -49,6 +49,33 @@ typedef void (*WindowFileDialogResultFn)(const char* const* paths, uint32_t path
  */
 typedef void (*WindowEmojiDialogResultFn)(const char* emoji, void* user_data);
 
+/** How a colour dialog was closed */
+typedef enum {
+    /** A click outside of the dialog, the close button, the Escape key, or the window of the app that was buried */
+    WINDOW_COLOR_DIALOG_DISMISSED,
+    /** OK was pressed */
+    WINDOW_COLOR_DIALOG_PICKED,
+    /** The Default button was pressed */
+    WINDOW_COLOR_DIALOG_DEFAULT,
+} WindowColorDialogResult;
+
+/**
+ * @param[in] result how the dialog was closed
+ * @param[in] color the picked colour as 0xRRGGBB. Only meaningful for WINDOW_COLOR_DIALOG_PICKED.
+ * @param[in] user_data the value that was passed when the dialog was shown
+ */
+typedef void (*WindowColorDialogResultFn)(WindowColorDialogResult result, uint32_t color, void* user_data);
+
+/** The options of window_manager_color_dialog() */
+struct WindowColorDialogOptions {
+    /** The title, e.g. what the colour is for */
+    const char* title;
+    /** The colour that is selected when the dialog opens, as 0xRRGGBB */
+    uint32_t color;
+    /** Shows a Default button, e.g. to go back to the colour of the theme */
+    bool show_default_button;
+};
+
 /** Identifies a progress dialog. 0 is never a valid id. */
 typedef uint32_t WindowProgressDialogId;
 
@@ -225,6 +252,27 @@ error_t window_manager_file_dialog(
  * @retval ERROR_OUT_OF_MEMORY there is no memory for the dialog or its task
  */
 error_t window_manager_emoji_dialog(AppInstanceId app_instance_id, WindowEmojiDialogResultFn on_result, void* user_data);
+
+/**
+ * Shows a dialog to pick a colour: from a palette, or with hue, saturation and brightness, or as RGB hex text.
+ * The dialog is only as large as its content, and scrolls on displays that are smaller.
+ * Doesn't block, so it can be called from any task, including LVGL event callbacks.
+ * @param[in] app_instance_id the app that the dialog is shown over. It must have a window that is topmost.
+ * @param[in] options the title and the colour to start with. They are copied.
+ * @param[in] on_result called when the dialog is closed. May be NULL.
+ * @param[in] user_data passed to @a on_result
+ * @retval ERROR_NONE the dialog is being shown
+ * @retval ERROR_INVALID_ARGUMENT no app, no options or no title
+ * @retval ERROR_INVALID_STATE the app has no topmost window
+ * @retval ERROR_RESOURCE_BUSY a dialog is already shown
+ * @retval ERROR_OUT_OF_MEMORY there is no memory for the dialog or its task
+ */
+error_t window_manager_color_dialog(
+    AppInstanceId app_instance_id,
+    const struct WindowColorDialogOptions* options,
+    WindowColorDialogResultFn on_result,
+    void* user_data
+);
 
 /**
  * Shows a dialog with a title, a spinner, an optional progress bar and an optional cancel button, for work that the app does

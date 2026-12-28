@@ -34,6 +34,13 @@ struct LauncherMode {
     void (*onKey)(const LauncherHost& host, lv_obj_t* grid, const LvglTileGridItem& item, uint32_t key);
 };
 
+/**
+ * Runs work that rasterizes SVG images on a temporary task and waits until it is done. The task has a large stack in
+ * external RAM, so the work must not do file operations.
+ * @return false when the task can't be started, and the work didn't run
+ */
+bool runOnRasterizerTask(void (*work)(void* context), void* context);
+
 /** Reads the favourites from their file into memory. File operation, see <tactility/file_ops.h>. */
 void loadFavourites(void* context);
 

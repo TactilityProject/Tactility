@@ -50,7 +50,13 @@ std::atomic<int> registry_size { 0 };
 // Set by app_resources_enter_thread(). Only read once registry_size is non-zero, as thread_local can't be read before the scheduler starts on ESP32.
 thread_local AppInstanceId thread_owner = 0;
 
+// Number of AppTrackingPause instances of the thread
+thread_local uint32_t pause_depth = 0;
+
 AppInstanceId current_owner() {
+    if (pause_depth != 0) {
+        return 0;
+    }
     return thread_owner != 0 ? thread_owner : app_scheduler_current_app_id();
 }
 
@@ -84,6 +90,18 @@ size_t task_count(AppInstanceId app_instance_id) {
 }
 
 } // namespace
+
+AppTrackingPause::AppTrackingPause() {
+    pause_depth++;
+}
+
+AppTrackingPause::~AppTrackingPause() {
+    pause_depth--;
+}
+
+bool app_tracking_is_paused() {
+    return pause_depth != 0;
+}
 
 error_t app_resources_register(AppInstanceId app_instance_id) {
     auto* tracker = tt::newObject<Tracker>();

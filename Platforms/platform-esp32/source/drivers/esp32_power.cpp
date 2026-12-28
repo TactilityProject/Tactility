@@ -20,7 +20,9 @@ static error_t request(Device*, PowerAction action, uint32_t) {
 
 static const PowerControllerApi esp32_power_api = {
     .supports = supports,
-    .request = request
+    .request = request,
+    .get_wake_sources = nullptr,
+    .get_wake_cause = nullptr,
 };
 
 Driver esp32_power_driver = {

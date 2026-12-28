@@ -33,6 +33,8 @@ struct TileGridItem {
     const lv_image_dsc_t* image = nullptr;
     /** Paints the image in the icon colour, for single colour images */
     bool imageRecolor = false;
+    /** Marked with a warning badge and faded, see LvglTileGridItem::warning */
+    bool warning = false;
 };
 
 /** Adds the items to a grid, during its collect callback */

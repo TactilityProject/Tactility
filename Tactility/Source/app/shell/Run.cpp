@@ -4,6 +4,7 @@
 
 #include <Tactility/app/shell/Shell.h>
 #include <Tactility/app/shell/ShellFs.h>
+#include <Tactility/app/shell/shell/sh_port.h>
 
 #include <app/event.h>
 #include <app/io.h>
@@ -16,14 +17,23 @@
 #include <tactility/error.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/freertos/task.h>
+#include <tactility/log.h>
+#include <tactility/Memory.hpp>
+#include <tactility/std/vector.hpp>
 
 #include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+#include <Tactility/app/shell/shell/sh_stdio.h>
+
+constexpr auto* TAG = "Shell";
 
 int runScript(const char* resolvedPath, int argc, char** argv) {
     struct stat info;
@@ -51,6 +61,11 @@ int runScript(const char* resolvedPath, int argc, char** argv) {
     const int status = Shell::runScriptSource(source, argc, argv);
     free(source);
     return status;
+}
+
+bool isOwnInputData() {
+    termios attributes {};
+    return tcgetattr(STDIN_FILENO, &attributes) == 0 && (attributes.c_iflag & ICRNL) == 0;
 }
 
 namespace {
@@ -117,19 +132,191 @@ bool shouldMakeAbsolute(const char* argument, char* out, size_t outSize) {
 
 // How often the pump loop below checks for a new keystroke while a launched app instance runs.
 constexpr uint32_t APP_PUMP_INTERVAL_MS = 10;
+constexpr char CTRL_C = 0x03;
 
 // Returned by runApp() when the child never started, as opposed to a real exit status.
 constexpr int RUN_APP_START_FAILED = -1;
 
-bool lastByteWasNewline = true;
+// Of the shell that runs on this thread, as several can run at the same time
+thread_local bool lastByteWasNewline = true;
 
-/** Copies what a child wrote to one of its output streams to `target`, which may be redirected. */
-void drainOutput(AppStream& stream, FILE* target, uint8_t* buffer, size_t size) {
+/**
+ * Apps can share stdout and stderr (e.g. esp-idf with newlib). A child that waits for room in its stream
+ * holds their lock, so fwrite() would wait for the child while the child waits for this task.
+ */
+void writeWithoutLock(int fd, const uint8_t* data, size_t size) {
+    while (size > 0) {
+        const ssize_t written = app_io_write(fd, data, size);
+        if (written <= 0) {
+            return;
+        }
+        data += written;
+        size -= static_cast<size_t>(written);
+    }
+}
+
+/**
+ * Copies what a child wrote to one of its output streams to `target`, which may be redirected.
+ * @param[in] targetFd see sh_stream_fd()
+ */
+void drainOutput(AppStream& stream, FILE* target, int targetFd, uint8_t* buffer, size_t size) {
     size_t n;
     while ((n = app_stream_read(&stream, buffer, size)) > 0) {
-        fwrite(buffer, 1, n, target);   // byte-counted: output may contain NUL bytes
+        if (targetFd == STDOUT_FILENO || targetFd == STDERR_FILENO) {
+            writeWithoutLock(targetFd, buffer, n);
+        } else {
+            fwrite(buffer, 1, n, target);   // byte-counted: output may contain NUL bytes
+        }
         lastByteWasNewline = buffer[n - 1] == '\n';
     }
+}
+
+/** The rest of the shell's own stdin, when that is data instead of the keys of a terminal */
+struct StoredInput {
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    FILE* file;
+    FILE* originalStdin;
+};
+
+// Of the shell that runs on this thread, nullptr without one
+thread_local StoredInput* storedInput = nullptr;
+
+constexpr size_t MAX_KEYS = 4096;
+
+/**
+ * The keys that this shell read from its terminal while a command ran. runApp() keeps what it passed on to the command
+ * at the start, because the command can leave some of it unread. nullptr without keys.
+ */
+thread_local tt::std::vector<char>* keys = nullptr;
+
+/** @param[in,out] passedOn the number of keys that the command got */
+void addKey(char key, size_t& passedOn) {
+    if (keys == nullptr) {
+        keys = tt::newObject<tt::std::vector<char>>();
+        if (keys == nullptr) {
+            return;
+        }
+    }
+    if (keys->size() >= MAX_KEYS && passedOn > MAX_KEYS / 2) {
+        // The command most likely read the oldest ones
+        const size_t excess = passedOn - MAX_KEYS / 2;
+        keys->erase(keys->begin(), keys->begin() + static_cast<ptrdiff_t>(excess));
+        passedOn -= excess;
+    }
+    if (keys->size() < MAX_KEYS) {
+        keys->push_back(key);
+    }
+}
+
+void removeKeys(size_t count) {
+    if (keys == nullptr) {
+        return;
+    }
+    if (count < keys->size()) {
+        keys->erase(keys->begin(), keys->begin() + static_cast<ptrdiff_t>(count));
+    } else {
+        tt::deleteObject(keys);
+        keys = nullptr;
+    }
+}
+
+void passOnKeys(AppStream& stream, size_t& passedOn) {
+    if (keys != nullptr && passedOn < keys->size()) {
+        passedOn += app_stream_write(&stream, keys->data() + passedOn, keys->size() - passedOn);
+    }
+}
+
+/** Doesn't use the C library for stdin, because that can end the shell for a signal while a child uses its streams */
+bool copyOwnInput(FILE* target, uint8_t* buffer, size_t size) {
+    ssize_t length;
+    while ((length = app_io_read(STDIN_FILENO, buffer, size)) > 0) {
+        if (fwrite(buffer, 1, static_cast<size_t>(length), target) != static_cast<size_t>(length)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Moves the rest of the shell's own stdin to a temporary file and redirects stdin to it.
+ * What a command doesn't read can then be given back for the next one.
+ */
+bool storeOwnInput(uint8_t* buffer, size_t size) {
+    auto* stored = static_cast<StoredInput*>(malloc(sizeof(StoredInput)));
+    if (stored == nullptr) {
+        return false;
+    }
+    sh_port_tmpfile(0, stored->path, sizeof(stored->path));
+    FILE* file = fopen(stored->path, "wb");
+    bool isStored = file != nullptr && copyOwnInput(file, buffer, size);
+    if (file != nullptr) {
+        isStored = fclose(file) == 0 && isStored;
+    }
+    stored->file = isStored ? fopen(stored->path, "rb") : nullptr;
+    if (stored->file == nullptr) {
+        LOG_E(TAG, "Failed to store input in %s", stored->path);
+        remove(stored->path);
+        free(stored);
+        return false;
+    }
+    stored->originalStdin = stdin;
+    stdin = stored->file;
+    storedInput = stored;
+    return true;
+}
+
+/** What a child reads when the shell's stdin is redirected to a file, which includes pipes */
+struct RedirectedInput {
+    FILE* source;
+    uint8_t* chunk;
+    size_t chunkSize;
+    size_t length = 0;
+    size_t offset = 0;
+    bool done = false;
+};
+
+/** Writes as much as fits to the child's stdin, and closes it at the end of the file */
+void feedInput(RedirectedInput& input, AppStream& stream) {
+    while (!input.done) {
+        if (input.offset == input.length) {
+            input.offset = 0;
+            input.length = fread(input.chunk, 1, input.chunkSize, input.source);
+            if (input.length == 0) {
+                app_stream_close(&stream);
+                input.done = true;
+                return;
+            }
+        }
+        const size_t written = app_stream_write(&stream, input.chunk + input.offset, input.length - input.offset);
+        if (written == 0) {
+            return;
+        }
+        input.offset += written;
+    }
+}
+
+/**
+ * Gives back what the child didn't read, so `while read line; do command; done < file` reads every line.
+ * @param[in] unused what the child read without using it
+ */
+void returnUnreadInput(RedirectedInput& input, AppStream& stream, size_t unused) {
+    long unread = static_cast<long>(input.length - input.offset + unused);
+    size_t n;
+    while ((n = app_stream_read(&stream, input.chunk, input.chunkSize)) > 0) {
+        unread += static_cast<long>(n);
+    }
+    if (unread > 0) {
+        fseek(input.source, -unread, SEEK_CUR);
+    }
+}
+
+/** @return the size of the terminal that @a fd leads to, or an empty one */
+AppWindowSize getWindowSize(int fd) {
+    AppWindowSize size {};
+    if (fd >= 0) {
+        app_io_ioctl(fd, APP_IOCTL_GET_WINDOW_SIZE, &size);
+    }
+    return size;
 }
 
 /**
@@ -142,11 +329,12 @@ void drainOutput(AppStream& stream, FILE* target, uint8_t* buffer, size_t size) 
  * @return the child's exit status, or RUN_APP_START_FAILED if it never started
  */
 int runApp(AppStartContext& context) {
-    constexpr size_t STDIN_BUFFER_SIZE = 256;
+    bool isInputRedirected = sh_stream_fd(STDIN_FILENO) != STDIN_FILENO;
+    const size_t STDIN_BUFFER_SIZE = isInputRedirected ? 1024 : 256;
     constexpr size_t STDOUT_BUFFER_SIZE = 1024;
     constexpr size_t STDERR_BUFFER_SIZE = 256;
     constexpr MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
-    auto* stdinBuffer = static_cast<uint8_t*>(memory_alloc_with_policy(STDIN_BUFFER_SIZE, &policy));
+    auto* stdinBuffer = static_cast<uint8_t*>(memory_alloc_with_policy(2 * STDIN_BUFFER_SIZE, &policy));
     auto* stdoutBuffer = static_cast<uint8_t*>(memory_alloc_with_policy(STDOUT_BUFFER_SIZE, &policy));
     auto* stderrBuffer = static_cast<uint8_t*>(memory_alloc_with_policy(STDERR_BUFFER_SIZE, &policy));
     if (stdinBuffer == nullptr || stdoutBuffer == nullptr || stderrBuffer == nullptr) {
@@ -169,13 +357,17 @@ int runApp(AppStartContext& context) {
     // and passed into its binding, not set on the stream after app_start_with_context() returns:
     // a fast-finishing child's whole main() can already have run by the time that call returns,
     // so anything set afterwards can be too late for it to ever observe.
-    AppWindowSize windowSize {};
-    app_io_ioctl(STDOUT_FILENO, APP_IOCTL_GET_WINDOW_SIZE, &windowSize);
+    // A redirected stream has none, which tells the child that it isn't a terminal.
+    const int stdoutFd = sh_stream_fd(STDOUT_FILENO);
+    const int stderrFd = sh_stream_fd(STDERR_FILENO);
+    const AppWindowSize stdinSize = getWindowSize(sh_stream_fd(STDIN_FILENO));
+    const AppWindowSize stdoutSize = getWindowSize(stdoutFd);
+    const AppWindowSize stderrSize = getWindowSize(stderrFd);
 
     AppStreamBinding bindings[] = {
-        { STDIN_FILENO, &stdinStream, stdinBuffer, STDIN_BUFFER_SIZE, &eventGroup, windowSize, -1 },
-        { STDOUT_FILENO, &stdoutStream, stdoutBuffer, STDOUT_BUFFER_SIZE, &eventGroup, windowSize, -1 },
-        { STDERR_FILENO, &stderrStream, stderrBuffer, STDERR_BUFFER_SIZE, &eventGroup, windowSize, -1 },
+        { STDIN_FILENO, &stdinStream, stdinBuffer, STDIN_BUFFER_SIZE, &eventGroup, stdinSize, -1 },
+        { STDOUT_FILENO, &stdoutStream, stdoutBuffer, STDOUT_BUFFER_SIZE, &eventGroup, stdoutSize, -1 },
+        { STDERR_FILENO, &stderrStream, stderrBuffer, STDERR_BUFFER_SIZE, &eventGroup, stderrSize, -1 },
     };
 
     AppEventSubscription eventSub {};
@@ -195,31 +387,85 @@ int runApp(AppStartContext& context) {
         return RUN_APP_START_FAILED;
     }
 
+    RedirectedInput input { .source = stdin, .chunk = stdinBuffer + STDIN_BUFFER_SIZE, .chunkSize = STDIN_BUFFER_SIZE };
+    if (isInputRedirected) {
+        // Before the first data is written
+        app_io_set_cr_translation(childId, false);
+    }
+
     // Polls stdin rather than blocking: a non-interactive/early-exiting child stops reading it, so
     // a plain read() would block forever with no way to notice the child exited.
     int32_t childResult = 2; // AppResultEventData's "Error"; used only if the loop below exits
                               // without observing the matching APP_EVENT_RESULT
     bool childDone = false;
-    bool ownStdinClosed = false;
+    // Whether the shell's own stdin can still have keys for the child
+    bool hasKeys = true;
+    bool isHungUp = false;
+    // Whether the hangup signal arrived as an event, which doesn't end this shell
+    bool isSignalTaken = false;
+    bool isInputLost = false;
+    size_t passedOnKeys = 0;
+    const auto dropKeys = [&] {
+        removeKeys(MAX_KEYS);
+        passedOnKeys = 0;
+    };
+    const auto hangUp = [&] {
+        dropKeys();
+        app_stream_close(&stdinStream);
+        // A child that doesn't stop at the end of its input, like an editor, stops at the hangup
+        app_signal_send(childId, SIGHUP);
+        hasKeys = false;
+        isHungUp = true;
+    };
     // TODO: Consider PSRAM
     uint8_t drain[256];
 
     while (!childDone) {
+        // A signal for this shell ends the child first, because the child uses the streams of this function
+        if (!isHungUp && app_signal_is_pending()) {
+            hangUp();
+        }
+
+        if (isInputRedirected) {
+            feedInput(input, stdinStream);
+        } else {
+            passOnKeys(stdinStream, passedOnKeys);
+        }
+
         bool waited = false;
-        if (!ownStdinClosed) {
-            const error_t awaited = app_io_await(STDIN_FILENO, APP_FILE_WAIT_READABLE, pdMS_TO_TICKS(APP_PUMP_INTERVAL_MS));
+        if (hasKeys) {
+            app_io_await(STDIN_FILENO, APP_FILE_WAIT_READABLE, pdMS_TO_TICKS(APP_PUMP_INTERVAL_MS));
             waited = true;
-            if (awaited == ERROR_NONE) {
+            // Awaiting can also succeed for data that was read before, and reading would then block
+            uint32_t state = 0;
+            const bool isReadable = app_io_poll(STDIN_FILENO, &state) == ERROR_NONE && (state & APP_FILE_READABLE) != 0;
+            if (isReadable && isOwnInputData()) {
+                hasKeys = false;
+                if (!isInputRedirected) {
+                    if (storeOwnInput(input.chunk, input.chunkSize)) {
+                        isInputRedirected = true;
+                        input.source = stdin;
+                        app_io_set_cr_translation(childId, false);
+                    } else {
+                        app_stream_close(&stdinStream);
+                        isInputLost = true;
+                    }
+                }
+            } else if (isReadable) {
                 char ch = 0;
                 const ssize_t n = app_io_read(STDIN_FILENO, &ch, 1);
-                if (n == 1) {
-                    app_stream_write(&stdinStream, &ch, 1);
+                if (n == 1 && ch == CTRL_C && app_signal_is_isig_set(childId)) {
+                    // Like a terminal, this drops what was typed before
+                    dropKeys();
+                    app_signal_send(childId, SIGINT);
+                } else if (n == 1) {
+                    addKey(ch, passedOnKeys);
+                    if (!isInputRedirected) {
+                        passOnKeys(stdinStream, passedOnKeys);
+                    }
                 } else {
                     // Our own stdin hung up (touch-to-exit): propagate to the child the same way.
-                    app_stream_close(&stdinStream);
-                    // A child that doesn't stop at the end of its input, like an editor, stops at the hangup
-                    app_signal_send(childId, SIGHUP);
-                    ownStdinClosed = true;
+                    hangUp();
                 }
             }
         }
@@ -227,21 +473,35 @@ int runApp(AppStartContext& context) {
             vTaskDelay(pdMS_TO_TICKS(APP_PUMP_INTERVAL_MS));
         }
 
-        drainOutput(stdoutStream, stdout, drain, sizeof(drain));
-        drainOutput(stderrStream, stderr, drain, sizeof(drain));
+        drainOutput(stdoutStream, stdout, stdoutFd, drain, sizeof(drain));
+        drainOutput(stderrStream, stderr, stderrFd, drain, sizeof(drain));
 
         AppEvent event {};
         while (app_event_poll(&eventSub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_RESULT && event.result.launch_id == childId) {
                 childResult = event.result.result;
                 childDone = true;
+            } else if (event.type == APP_EVENT_SIGNAL && event.signal.sig == SIGHUP && !isHungUp) {
+                hangUp();
+                isSignalTaken = true;
             }
         }
     }
 
     // The child may have exited right after its last write, before the loop above's last read.
-    drainOutput(stdoutStream, stdout, drain, sizeof(drain));
-    drainOutput(stderrStream, stderr, drain, sizeof(drain));
+    drainOutput(stdoutStream, stdout, stdoutFd, drain, sizeof(drain));
+    drainOutput(stderrStream, stderr, stderrFd, drain, sizeof(drain));
+
+    if (isInputRedirected) {
+        returnUnreadInput(input, stdinStream, app_io_get_unused_input(childId));
+    } else {
+        size_t unread = app_io_get_unused_input(childId);
+        size_t n;
+        while ((n = app_stream_read(&stdinStream, drain, sizeof(drain))) > 0) {
+            unread += n;
+        }
+        removeKeys(passedOnKeys - std::min(unread, passedOnKeys));
+    }
 
     // Must run before app_manager_stop() reaps the child: only app_stream_unsubscribe() guarantees
     // the fd binding is gone and no AppFileOps call is still in flight, which is what makes these
@@ -259,10 +519,49 @@ int runApp(AppStartContext& context) {
     memory_free(stdoutBuffer);
     memory_free(stderrBuffer);
 
-    return childResult;
+    if (isSignalTaken) {
+        // Ends this shell too, now that the child and its streams are gone
+        releaseStoredInput();
+        app_signal_send(app_scheduler_current_app_id(), SIGHUP);
+    }
+
+    // A child can succeed without its input
+    return isInputLost && childResult == 0 ? 1 : childResult;
 }
 
 } // namespace
+
+int takeUnreadKey() {
+    if (keys == nullptr) {
+        return -1;
+    }
+    const auto key = static_cast<unsigned char>(keys->front());
+    removeKeys(1);
+    return key;
+}
+
+extern "C" int shell_bridge_read_char(void) {
+    const int unreadKey = sh_stream_fd(STDIN_FILENO) == STDIN_FILENO ? takeUnreadKey() : -1;
+    return unreadKey >= 0 ? unreadKey : fgetc(stdin);
+}
+
+void releaseStoredInput() {
+    if (keys != nullptr) {
+        app_io_set_unused_input(keys->size());
+        removeKeys(MAX_KEYS);
+    }
+    if (storedInput == nullptr) {
+        return;
+    }
+    stdin = storedInput->originalStdin;
+    const long position = ftell(storedInput->file);
+    fseek(storedInput->file, 0, SEEK_END);
+    app_io_set_unused_input(static_cast<size_t>(ftell(storedInput->file) - position));
+    fclose(storedInput->file);
+    remove(storedInput->path);
+    free(storedInput);
+    storedInput = nullptr;
+}
 
 void endLineIfNeeded() {
     if (!lastByteWasNewline) {
@@ -283,7 +582,7 @@ int runBinary(AppStartContext context, const char* resolvedPath, int argc, char*
     constexpr int STORAGE_COUNT = 8;
     // On the heap: the loader runs on this task's stack right after, and needs the room
     constexpr MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
-    auto* storage = static_cast<char*>(memory_alloc_with_policy(STORAGE_COUNT * FILE_MAX_PATH_STRING_LENGTH, &policy));
+    auto* storage = static_cast<char*>(memory_alloc_with_policy((STORAGE_COUNT + 1) * FILE_MAX_PATH_STRING_LENGTH, &policy));
     if (storage == nullptr) {
         printf("%s: out of memory\n", argv[0]);
         return 126;
@@ -315,7 +614,9 @@ int runBinary(AppStartContext context, const char* resolvedPath, int argc, char*
     // $PWD lets a binary undo the rewriting above when it needs the name the user actually typed
     // (e.g. tar stripping /sdcard/test.sh back to test.sh before archiving it). Leaks into the
     // shell's own environment harmlessly, since the shell reads its cwd from ShellFs, not getenv.
-    setenv("PWD", ShellFs::cwd(), 1);
+    char* cwd = storage + STORAGE_COUNT * FILE_MAX_PATH_STRING_LENGTH;
+    ShellFs::cwd(cwd, FILE_MAX_PATH_STRING_LENGTH);
+    setenv("PWD", cwd, 1);
 
     // Output written by the binary should appear as it is produced rather than sitting in a buffer
     // until the binary happens to exit.

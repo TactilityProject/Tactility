@@ -15,6 +15,14 @@ extern "C" {
  */
 lv_obj_t* lvgl_badge_create(lv_obj_t* parent);
 
+/**
+ * @brief Creates a warning badge: a triangle with an exclamation mark that marks its parent (e.g. an app that needs an update).
+ * The theme determines its colours, the app sets its size and aligns it, as it ignores the parent's layout.
+ * @param[in] parent the object to mark
+ * @return the created badge
+ */
+lv_obj_t* lvgl_warning_badge_create(lv_obj_t* parent);
+
 #ifdef __cplusplus
 }
 #endif

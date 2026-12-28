@@ -133,7 +133,7 @@ bool reset() {
 }
 
 bool rowForDisplay(int screenRow, int screenRows, void* out) {
-    if (buffer == nullptr || viewOffset <= 0) {
+    if (buffer == nullptr) {
         return false;
     }
 

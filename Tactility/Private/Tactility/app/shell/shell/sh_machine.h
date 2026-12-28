@@ -206,6 +206,8 @@ struct ExecGroup {
     bool started = false;
     sh_state* state = nullptr;   // set once a subshell snapshot has been taken
     sh_var* savedVars = nullptr;
+    sh_var* savedEnvironment = nullptr;   // sh_state::subshell_env of the subshell around this one
+    int savedInSubshell = 0;
     char** savedPositional = nullptr;
     int savedPositionalCount = 0;
     char* savedArg0 = nullptr;

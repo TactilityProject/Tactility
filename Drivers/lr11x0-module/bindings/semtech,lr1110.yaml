@@ -1,0 +1,65 @@
+description: Semtech LR1110 sub-GHz LoRa and (G)FSK transceiver
+
+compatible: "semtech,lr1110"
+
+bus: spi
+
+properties:
+  reg:
+    type: int
+    required: true
+    description: Chip-select index on the parent SPI controller, must match the node's unit address
+  spi-frequency-khz:
+    type: int
+    default: 4000
+    description: SPI clock frequency in kHz
+  pin-reset:
+    type: phandles
+    required: true
+    description: NRESET line (must be an SoC GPIO)
+  pin-busy:
+    type: phandles
+    required: true
+    description: BUSY line (must be an SoC GPIO)
+  pin-irq:
+    type: phandles
+    required: true
+    description: Interrupt line, DIO9 of the chip (must be an SoC GPIO)
+  pin-enable:
+    type: phandles
+    default: GPIO_PIN_SPEC_NONE
+    description: Optional module power enable, driven active while the device is started (any GPIO controller)
+  antenna-switch:
+    type: phandle
+    default: "NULL"
+    description: Optional antenna-switch device for runtime antenna selection
+  tcxo-millivolts:
+    type: int
+    default: 0
+    description: TCXO reference voltage on DIO3 in millivolts, 0 when no TCXO is fitted
+  use-regulator-ldo:
+    type: boolean
+    default: false
+    description: Use the LDO regulator instead of the DC-DC converter
+  rf-switch-dios:
+    type: int
+    default: 0
+    description: >
+      DIOs that drive the antenna RF switch, as a bitmask: bit 0 DIO5, bit 1 DIO6, bit 2 DIO7, bit 3 DIO8, bit 4 DIO10.
+      0 when the chip doesn't drive the RF switch.
+  rf-switch-standby:
+    type: int
+    default: 0
+    description: Levels of the RF switch DIOs in standby, as a bitmask like rf-switch-dios (1 is high)
+  rf-switch-rx:
+    type: int
+    default: 0
+    description: Levels of the RF switch DIOs while receiving, as a bitmask like rf-switch-dios
+  rf-switch-tx:
+    type: int
+    default: 0
+    description: Levels of the RF switch DIOs while transmitting with the low power PA, as a bitmask like rf-switch-dios
+  rf-switch-tx-hp:
+    type: int
+    default: 0
+    description: Levels of the RF switch DIOs while transmitting with the high power PA, as a bitmask like rf-switch-dios

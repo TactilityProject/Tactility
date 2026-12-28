@@ -21,9 +21,7 @@
 // itfnum and itfnum+1 - see TUD_MIDI_DESC_HEAD in usbd.h), unlike HID/MSC/CDC which use 1
 // each - allocate_interfaces(2, 1, 1, ...) in midi_device_start() reflects that.
 
-// Mutable: the USB device controller patches bDeviceClass/SubClass/Protocol at
-// claim() time depending on whether CDC is composited in (see esp32_usb_device_controller.cpp).
-static tusb_desc_device_t midi_device_descriptor = {
+static const tusb_desc_device_t midi_device_descriptor = {
     .bLength            = sizeof(tusb_desc_device_t),
     .bDescriptorType    = TUSB_DESC_DEVICE,
     .bcdUSB             = 0x0200,
@@ -43,7 +41,7 @@ static tusb_desc_device_t midi_device_descriptor = {
 static const char midi_langid_descriptor[] = { 0x09, 0x04 };
 // index 2 (iProduct) is overwritten by set_name() before start(), see
 // midi_device_set_name()/midi_device_start(). Index 4 is the jack name (see
-// midi_configuration_descriptor below).
+// midi_device_start()).
 //
 // The interface string index is literal 0 ("no string" - a real, well-defined USB concept: the
 // host skips string lookup entirely, distinct from an empty string AT a valid index), not an
@@ -55,18 +53,10 @@ static const char midi_langid_descriptor[] = { 0x09, 0x04 };
 // so leaving the interface string as "no string" (0) means only the jack string shows, instead
 // of duplicating/prefixing the product name.
 static char midi_product_string[32] = "Tactility MIDI Device";
-static const char* midi_string_descriptor[] = {
+static const char* const midi_string_descriptor[] = {
     midi_langid_descriptor, "Tactility", midi_product_string, "123456", midi_product_string,
 };
 static constexpr uint8_t MIDI_STRIDX_JACK = 4;
-
-// TUD_MIDI_DESCRIPTOR (the usbd.h convenience macro) hardcodes its jack descriptors' string
-// index to 0 (no string) - it isn't a parameter the macro exposes. Built by hand here with a
-// real string index for the jack (instead of the macro's hardcoded 0), while keeping the
-// interface string index at literal 0 (see comment above on midi_string_descriptor for why 0,
-// not an empty table entry). Interface/endpoint numbers come from allocate_interfaces() at claim
-// time rather than compile-time constants, since CDC may now be composited in after MIDI.
-static uint8_t midi_configuration_descriptor[TUD_MIDI_DESC_LEN];
 
 // ---- MIDI device API ----
 
@@ -85,6 +75,12 @@ static error_t midi_device_start(struct Device* device) {
         return alloc_result;
     }
 
+    // TUD_MIDI_DESCRIPTOR (the usbd.h convenience macro) hardcodes its jack descriptors' string
+    // index to 0 (no string) - it isn't a parameter the macro exposes. Built by hand here with a
+    // real string index for the jack (instead of the macro's hardcoded 0), while keeping the
+    // interface string index at literal 0 (see comment above on midi_string_descriptor for why 0,
+    // not an empty table entry). Interface/endpoint numbers come from allocate_interfaces() at claim
+    // time rather than compile-time constants, since CDC may now be composited in after MIDI.
     const uint8_t itf_ac = alloc.first_interface_number;
     const uint8_t midi_bytes[] = {
         TUD_MIDI_DESC_HEAD(itf_ac, 0, 1),
@@ -94,14 +90,28 @@ static error_t midi_device_start(struct Device* device) {
         TUD_MIDI_DESC_EP(alloc.first_in_endpoint, 64, 1),
         TUD_MIDI_JACKID_OUT_EMB(1),
     };
-    memcpy(midi_configuration_descriptor, midi_bytes, sizeof(midi_bytes));
+#if (TUD_OPT_HIGH_SPEED)
+    // TinyUSB only accepts bulk endpoints of 512 bytes on a high-speed port
+    const uint8_t midi_hs_bytes[] = {
+        TUD_MIDI_DESC_HEAD(itf_ac, 0, 1),
+        TUD_MIDI_DESC_JACK_DESC(1, MIDI_STRIDX_JACK),
+        TUD_MIDI_DESC_EP(alloc.first_out_endpoint, 512, 1),
+        TUD_MIDI_JACKID_IN_EMB(1),
+        TUD_MIDI_DESC_EP(alloc.first_in_endpoint, 512, 1),
+        TUD_MIDI_JACKID_OUT_EMB(1),
+    };
+#endif
 
     struct UsbDeviceClaimConfig claim_config = {};
     claim_config.device_descriptor = &midi_device_descriptor;
     claim_config.string_descriptor = midi_string_descriptor;
     claim_config.string_descriptor_count = sizeof(midi_string_descriptor) / sizeof(midi_string_descriptor[0]);
-    claim_config.primary.descriptor_bytes = midi_configuration_descriptor;
-    claim_config.primary.descriptor_bytes_len = sizeof(midi_configuration_descriptor);
+    claim_config.primary.descriptor_bytes = midi_bytes;
+    claim_config.primary.descriptor_bytes_len = sizeof(midi_bytes);
+#if (TUD_OPT_HIGH_SPEED)
+    claim_config.primary.hs_descriptor_bytes = midi_hs_bytes;
+    claim_config.primary.hs_descriptor_bytes_len = sizeof(midi_hs_bytes);
+#endif
     claim_config.primary.interface_count = 2;
     claim_config.primary.in_endpoint_count = 1;
     claim_config.primary.out_endpoint_count = 1;

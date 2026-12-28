@@ -2,13 +2,19 @@
 
 // Mock Bluetooth driver for the simulator: fakes a radio with a fixed list of nearby peers
 // instead of talking to real hardware. Actions succeed instantly, there's no real scan, pairing
-// or connection delay.
+// or connection delay. Connected peers become BLE peer devices with a fake GATT database, so
+// they bind to the same drivers as real ones.
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
 
 #include <cstring>
 #include <new>
@@ -17,24 +23,124 @@
 
 namespace {
 
+// region GATT databases
+
+constexpr BleUuid uuid16(uint16_t value) {
+    return { { 0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80, 0x00, 0x10, 0x00, 0x00,
+        static_cast<uint8_t>(value), static_cast<uint8_t>(value >> 8), 0x00, 0x00 } };
+}
+
+struct MockAttribute {
+    uint16_t handle;
+    const uint8_t* value;
+    size_t length;
+};
+
+struct MockGatt {
+    const BleGattService* services;
+    size_t serviceCount;
+    const MockAttribute* attributes;
+    size_t attributeCount;
+};
+
+constexpr uint16_t UUID_HID = 0x1812;
+constexpr uint16_t UUID_DEVICE_INFORMATION = 0x180A;
+constexpr uint16_t UUID_BATTERY = 0x180F;
+constexpr uint16_t UUID_CCCD = 0x2902;
+constexpr uint16_t UUID_REPORT_REFERENCE = 0x2908;
+
+constexpr uint8_t PNP_ID[] = { 0x02, 0x34, 0x12, 0x78, 0x56, 0x00, 0x01 };
+constexpr uint8_t INPUT_REPORT_REFERENCE[] = { 0x00, 0x01 };
+
+// HID over GATT: a report map, an input report and the PnP ID
+const BleGattDescriptor HID_REPORT_DESCRIPTORS[] = {
+    { uuid16(UUID_CCCD), 0x0015 },
+    { uuid16(UUID_REPORT_REFERENCE), 0x0016 },
+};
+const BleGattCharacteristic HID_CHARACTERISTICS[] = {
+    { uuid16(0x2A4B), 0x0012, BLE_GATT_PROPERTY_READ, nullptr, 0 },
+    { uuid16(0x2A4D), 0x0014, BLE_GATT_PROPERTY_READ | BLE_GATT_PROPERTY_NOTIFY, HID_REPORT_DESCRIPTORS, 2 },
+};
+const BleGattCharacteristic DEVICE_INFORMATION_CHARACTERISTICS[] = {
+    { uuid16(0x2A50), 0x0022, BLE_GATT_PROPERTY_READ, nullptr, 0 },
+};
+const BleGattService HID_SERVICES[] = {
+    { uuid16(UUID_HID), HID_CHARACTERISTICS, 2 },
+    { uuid16(UUID_DEVICE_INFORMATION), DEVICE_INFORMATION_CHARACTERISTICS, 1 },
+};
+
+// A boot keyboard: modifiers, a reserved byte and 6 keys
+constexpr uint8_t KEYBOARD_REPORT_MAP[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
+    0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x06, 0x75, 0x08,
+    0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0,
+};
+const MockAttribute KEYBOARD_ATTRIBUTES[] = {
+    { 0x0012, KEYBOARD_REPORT_MAP, sizeof(KEYBOARD_REPORT_MAP) },
+    { 0x0016, INPUT_REPORT_REFERENCE, sizeof(INPUT_REPORT_REFERENCE) },
+    { 0x0022, PNP_ID, sizeof(PNP_ID) },
+};
+
+// A gamepad: 8 buttons and 2 axes
+constexpr uint8_t GAMEPAD_REPORT_MAP[] = {
+    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x08, 0x15, 0x00, 0x25, 0x01,
+    0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7F,
+    0x75, 0x08, 0x95, 0x02, 0x81, 0x02, 0xC0,
+};
+const MockAttribute GAMEPAD_ATTRIBUTES[] = {
+    { 0x0012, GAMEPAD_REPORT_MAP, sizeof(GAMEPAD_REPORT_MAP) },
+    { 0x0016, INPUT_REPORT_REFERENCE, sizeof(INPUT_REPORT_REFERENCE) },
+    { 0x0022, PNP_ID, sizeof(PNP_ID) },
+};
+
+// Only a battery service
+constexpr uint8_t BATTERY_LEVEL[] = { 80 };
+const BleGattDescriptor BATTERY_LEVEL_DESCRIPTORS[] = {
+    { uuid16(UUID_CCCD), 0x0033 },
+};
+const BleGattCharacteristic BATTERY_CHARACTERISTICS[] = {
+    { uuid16(0x2A19), 0x0032, BLE_GATT_PROPERTY_READ | BLE_GATT_PROPERTY_NOTIFY, BATTERY_LEVEL_DESCRIPTORS, 1 },
+};
+const BleGattService BATTERY_SERVICES[] = {
+    { uuid16(UUID_BATTERY), BATTERY_CHARACTERISTICS, 1 },
+};
+const MockAttribute BATTERY_ATTRIBUTES[] = {
+    { 0x0032, BATTERY_LEVEL, sizeof(BATTERY_LEVEL) },
+};
+
+// endregion
+
 struct MockPeerFixture {
     BtAddr addr;
     const char* name;
     int8_t rssi;
+    uint16_t appearance;
+    /** The advertised service */
+    uint16_t service;
+    MockGatt gatt;
 };
 
-constexpr MockPeerFixture MOCK_PEERS[] = {
-    { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 }, "Mock Keyboard", -45 },
-    { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x02 }, "Mock Gamepad", -60 },
-    { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x03 }, "Mock Speaker", -75 },
+const MockPeerFixture MOCK_PEERS[] = {
+    { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 }, "Mock Keyboard", -45, 0x03C1, UUID_HID, { HID_SERVICES, 2, KEYBOARD_ATTRIBUTES, 3 } },
+    { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x02 }, "Mock Gamepad", -60, 0x03C4, UUID_HID, { HID_SERVICES, 2, GAMEPAD_ATTRIBUTES, 3 } },
+    { { 0x02, 0x00, 0x00, 0x00, 0x00, 0x03 }, "Mock Speaker", -75, 0x0841, UUID_BATTERY, { BATTERY_SERVICES, 1, BATTERY_ATTRIBUTES, 1 } },
 };
 constexpr size_t MOCK_PEER_COUNT = sizeof(MOCK_PEERS) / sizeof(MOCK_PEERS[0]);
 constexpr const char* MOCK_DEFAULT_NAME = "Tactility";
+
+struct MockBluetoothCtx;
 
 struct MockPeerState {
     bool paired = false;
     /** Bit per BtProfileId */
     uint8_t connectedProfiles = 0;
+    // The peer device while connected as central
+    MockBluetoothCtx* owner = nullptr;
+    size_t index = 0;
+    std::atomic<bool> deviceAdded { false };
+    char deviceName[24] = {};
+    BlePeerConfig config = {};
+    Device peerDevice = {};
 };
 
 struct MockBluetoothCtx {
@@ -57,14 +163,7 @@ struct MockBluetoothCtx {
 void fireEvent(MockBluetoothCtx* ctx, const BtEvent& event) {
     mutex_lock(&ctx->subscriptionsMutex);
     for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        mutex_lock(&sub->internal.ring_mutex);
-        if (sub->internal.count < BT_EVENT_QUEUE_CAPACITY) {
-            uint8_t tail = (sub->internal.head + sub->internal.count) % BT_EVENT_QUEUE_CAPACITY;
-            sub->internal.queue[tail] = event;
-            sub->internal.count++;
-        }
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_signal(sub->internal.event_group, sub->bit);
+        bluetooth_event_queue(sub, &event);
     }
     mutex_unlock(&ctx->subscriptionsMutex);
 }
@@ -87,6 +186,9 @@ void fillPeerRecord(const MockBluetoothCtx* ctx, size_t index, BtPeerRecord* rec
     record->rssi = MOCK_PEERS[index].rssi;
     record->paired = ctx->peers[index].paired;
     record->connected = ctx->peers[index].connectedProfiles != 0;
+    record->service_uuids[0] = uuid16(MOCK_PEERS[index].service);
+    record->service_uuid_count = 1;
+    record->appearance = MOCK_PEERS[index].appearance;
 }
 
 void fireRadioState(MockBluetoothCtx* ctx, BtRadioState state) {
@@ -113,6 +215,113 @@ void fireConnectState(MockBluetoothCtx* ctx, size_t index) {
     mutex_unlock(&ctx->mutex);
     fireEvent(ctx, event);
 }
+
+// region Peer devices
+
+error_t apiHostDisconnect(Device* device, const BtAddr addr);
+
+bool isCentralConnected(MockBluetoothCtx* ctx, size_t index) {
+    mutex_lock(&ctx->mutex);
+    const bool connected = (ctx->peers[index].connectedProfiles & (1 << BT_PROFILE_CENTRAL)) != 0;
+    mutex_unlock(&ctx->mutex);
+    return connected;
+}
+
+error_t transportRead(void* context, uint16_t handle, uint8_t* data, size_t capacity, size_t* out_length, TickType_t) {
+    const auto* state = static_cast<MockPeerState*>(context);
+    const MockGatt& gatt = MOCK_PEERS[state->index].gatt;
+    for (size_t i = 0; i < gatt.attributeCount; i++) {
+        if (gatt.attributes[i].handle == handle) {
+            *out_length = gatt.attributes[i].length;
+            memcpy(data, gatt.attributes[i].value, std::min(capacity, gatt.attributes[i].length));
+            return ERROR_NONE;
+        }
+    }
+    return ERROR_NOT_FOUND;
+}
+
+error_t transportWrite(void*, uint16_t, const uint8_t*, size_t, bool, TickType_t) {
+    return ERROR_NONE;
+}
+
+error_t transportSetNotify(void*, uint16_t, bool, TickType_t) {
+    return ERROR_NONE;
+}
+
+uint16_t transportGetMtu(void*) {
+    return 185;
+}
+
+error_t transportDisconnect(void* context) {
+    auto* state = static_cast<MockPeerState*>(context);
+    return apiHostDisconnect(state->owner->device, MOCK_PEERS[state->index].addr);
+}
+
+bool transportIsConnected(void* context) {
+    auto* state = static_cast<MockPeerState*>(context);
+    return isCentralConnected(state->owner, state->index);
+}
+
+error_t transportGetRssi(void* context, int8_t* out_rssi) {
+    *out_rssi = MOCK_PEERS[static_cast<MockPeerState*>(context)->index].rssi;
+    return ERROR_NONE;
+}
+
+error_t transportSetConnectionParams(void*, const BleConnectionParams*) {
+    return ERROR_NONE;
+}
+
+error_t transportSetPhy(void*, uint8_t) {
+    return ERROR_NONE;
+}
+
+error_t transportSetDataLength(void*, uint16_t) {
+    return ERROR_NONE;
+}
+
+const BlePeerTransportApi MOCK_TRANSPORT = {
+    .read = transportRead,
+    .write = transportWrite,
+    .set_notify = transportSetNotify,
+    .get_mtu = transportGetMtu,
+    .disconnect = transportDisconnect,
+    .is_connected = transportIsConnected,
+    .get_rssi = transportGetRssi,
+    .set_connection_params = transportSetConnectionParams,
+    .set_phy = transportSetPhy,
+    .set_data_length = transportSetDataLength,
+};
+
+/** Adds the device of a peer that connected as central. Without a driver for it, it isn't added. */
+error_t addPeerDevice(MockBluetoothCtx* ctx, size_t index) {
+    MockPeerState& state = ctx->peers[index];
+    state.owner = ctx;
+    state.index = index;
+    snprintf(state.deviceName, sizeof(state.deviceName), "mock_ble_peer%u", static_cast<unsigned>(index));
+    state.config = {};
+    memcpy(state.config.addr, MOCK_PEERS[index].addr, BT_ADDR_LEN);
+    state.config.name = MOCK_PEERS[index].name;
+    state.config.services = MOCK_PEERS[index].gatt.services;
+    state.config.service_count = MOCK_PEERS[index].gatt.serviceCount;
+    state.config.transport = &MOCK_TRANSPORT;
+    state.config.transport_context = &state;
+    state.peerDevice = {};
+    state.peerDevice.name = state.deviceName;
+    state.peerDevice.config = &state.config;
+    const error_t error = ble_peer_add_start(&state.peerDevice, ctx->device);
+    state.deviceAdded = error == ERROR_NONE;
+    return error;
+}
+
+void removePeerDevice(MockBluetoothCtx* ctx, size_t index) {
+    MockPeerState& state = ctx->peers[index];
+    if (state.deviceAdded) {
+        ble_peer_stop_remove(&state.peerDevice);
+        state.deviceAdded = false;
+    }
+}
+
+// endregion
 
 // ---- BluetoothApi ----
 
@@ -144,7 +353,10 @@ error_t apiSetRadioEnabled(Device* device, bool enabled) {
     if (!changed) return ERROR_NONE;
 
     for (size_t i = 0; i < MOCK_PEER_COUNT; i++) {
-        if (disconnected[i]) fireConnectState(ctx, i);
+        if (disconnected[i]) {
+            removePeerDevice(ctx, i);
+            fireConnectState(ctx, i);
+        }
     }
     fireRadioState(ctx, enabled ? BT_RADIO_STATE_ON : BT_RADIO_STATE_OFF);
 
@@ -236,7 +448,7 @@ error_t apiPair(Device* device, const BtAddr addr) {
     event.type = BT_EVENT_PAIR_RESULT;
     memcpy(event.pair_result.addr, addr, BT_ADDR_LEN);
     event.pair_result.result = BT_PAIR_RESULT_SUCCESS;
-    event.pair_result.profile = BT_PROFILE_HID_HOST;
+    event.pair_result.profile = BT_PROFILE_CENTRAL;
     fireEvent(ctx, event);
     return ERROR_NONE;
 }
@@ -248,9 +460,11 @@ error_t apiUnpair(Device* device, const BtAddr addr) {
     const size_t index = findPeer(addr);
     if (index == MOCK_PEER_COUNT) return ERROR_NOT_FOUND;
 
+    removePeerDevice(ctx, index);
     mutex_lock(&ctx->mutex);
     const bool was_connected = ctx->peers[index].connectedProfiles != 0;
-    ctx->peers[index] = {};
+    ctx->peers[index].paired = false;
+    ctx->peers[index].connectedProfiles = 0;
     mutex_unlock(&ctx->mutex);
 
     if (was_connected) fireConnectState(ctx, index);
@@ -291,13 +505,29 @@ error_t apiHostConnect(Device* device, const BtAddr addr) {
         mutex_unlock(&ctx->mutex);
         return ERROR_NOT_FOUND;
     }
-    ctx->peers[index].paired = true;
-    ctx->peers[index].connectedProfiles |= 1 << BT_PROFILE_HID_HOST;
+    if ((ctx->peers[index].connectedProfiles & (1 << BT_PROFILE_CENTRAL)) != 0) {
+        mutex_unlock(&ctx->mutex);
+        return ERROR_INVALID_STATE;
+    }
+    ctx->peers[index].connectedProfiles |= 1 << BT_PROFILE_CENTRAL;
     mutex_unlock(&ctx->mutex);
 
-    // No real peer to negotiate with, so the mock always succeeds instantly.
-    fireProfileState(ctx, index, BT_PROFILE_HID_HOST, BT_PROFILE_STATE_CONNECTING);
-    fireProfileState(ctx, index, BT_PROFILE_HID_HOST, BT_PROFILE_STATE_CONNECTED);
+    // No real peer to negotiate with: the connection is made at once, and stays when a driver supports the peer
+    fireProfileState(ctx, index, BT_PROFILE_CENTRAL, BT_PROFILE_STATE_CONNECTING);
+    const error_t error = addPeerDevice(ctx, index);
+    mutex_lock(&ctx->mutex);
+    if (error == ERROR_NONE) {
+        ctx->peers[index].paired = true;
+    } else {
+        ctx->peers[index].connectedProfiles &= ~(1 << BT_PROFILE_CENTRAL);
+    }
+    mutex_unlock(&ctx->mutex);
+    if (error != ERROR_NONE) {
+        LOG_I(TAG, "No driver for %s, disconnected", MOCK_PEERS[index].name);
+        fireProfileState(ctx, index, BT_PROFILE_CENTRAL, BT_PROFILE_STATE_IDLE);
+        return ERROR_NONE;
+    }
+    fireProfileState(ctx, index, BT_PROFILE_CENTRAL, BT_PROFILE_STATE_CONNECTED);
     fireConnectState(ctx, index);
     return ERROR_NONE;
 }
@@ -310,14 +540,48 @@ error_t apiHostDisconnect(Device* device, const BtAddr addr) {
     if (index == MOCK_PEER_COUNT) return ERROR_NOT_FOUND;
 
     mutex_lock(&ctx->mutex);
-    const bool was_connected = (ctx->peers[index].connectedProfiles & (1 << BT_PROFILE_HID_HOST)) != 0;
-    ctx->peers[index].connectedProfiles &= ~(1 << BT_PROFILE_HID_HOST);
+    const bool was_connected = (ctx->peers[index].connectedProfiles & (1 << BT_PROFILE_CENTRAL)) != 0;
+    ctx->peers[index].connectedProfiles &= ~(1 << BT_PROFILE_CENTRAL);
     mutex_unlock(&ctx->mutex);
     if (!was_connected) return ERROR_NONE;
 
-    fireProfileState(ctx, index, BT_PROFILE_HID_HOST, BT_PROFILE_STATE_DISCONNECTING);
-    fireProfileState(ctx, index, BT_PROFILE_HID_HOST, BT_PROFILE_STATE_IDLE);
+    fireProfileState(ctx, index, BT_PROFILE_CENTRAL, BT_PROFILE_STATE_DISCONNECTING);
+    removePeerDevice(ctx, index);
+    fireProfileState(ctx, index, BT_PROFILE_CENTRAL, BT_PROFILE_STATE_IDLE);
     fireConnectState(ctx, index);
+    return ERROR_NONE;
+}
+
+/** All mock peers are in range, so the first paired one connects at once */
+error_t apiHostConnectAny(Device* device, const BtAddr* addrs, size_t count) {
+    auto* ctx = GET_CTX(device);
+    if (ctx == nullptr || (addrs == nullptr && count > 0)) return ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; i++) {
+        const size_t index = findPeer(addrs[i]);
+        if (index == MOCK_PEER_COUNT) continue;
+        mutex_lock(&ctx->mutex);
+        const bool candidate = ctx->peers[index].paired && ctx->peers[index].connectedProfiles == 0;
+        mutex_unlock(&ctx->mutex);
+        if (candidate) {
+            return apiHostConnect(device, addrs[i]);
+        }
+    }
+    return ERROR_NOT_FOUND;
+}
+
+error_t apiGetConnectedPeers(Device* device, BtAddr* out, size_t* count) {
+    auto* ctx = GET_CTX(device);
+    if (ctx == nullptr || count == nullptr || (out == nullptr && *count > 0)) return ERROR_INVALID_ARGUMENT;
+    size_t written = 0;
+    mutex_lock(&ctx->mutex);
+    for (size_t index = 0; index < MOCK_PEER_COUNT && written < *count; index++) {
+        const MockPeerState& state = ctx->peers[index];
+        if ((state.connectedProfiles & (1 << BT_PROFILE_CENTRAL)) != 0 && state.deviceAdded) {
+            memcpy(out[written++], MOCK_PEERS[index].addr, sizeof(BtAddr));
+        }
+    }
+    mutex_unlock(&ctx->mutex);
+    *count = written;
     return ERROR_NONE;
 }
 
@@ -435,6 +699,10 @@ const BluetoothApi mock_bluetooth_api = {
     .get_device_name = apiGetDeviceName,
     .set_identity = apiSetIdentity,
     .get_identity = apiGetIdentity,
+    .host_connect_any = apiHostConnectAny,
+    .pair_respond = nullptr,
+    .set_pair_agent = nullptr,
+    .get_connected_peers = apiGetConnectedPeers,
 };
 
 // ---- Driver lifecycle ----

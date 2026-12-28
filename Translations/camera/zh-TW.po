@@ -23,3 +23,6 @@ msgstr "正在拍攝…"
 
 msgid "Saved: {}"
 msgstr "已儲存：{}"
+
+msgid "Flash unavailable"
+msgstr "閃光燈無法使用"

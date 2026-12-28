@@ -122,7 +122,7 @@ error_t app_hub_get_details(const char* id, char* description, size_t descriptio
  * @param[in] path_size the size of @a path
  * @param[in] interrupt NULL, or the bits that cancel the download
  * @retval ERROR_NOT_FOUND when the app isn't in the catalog
- * @retval ERROR_RESOURCE when the app has no such icon or the download failed
+ * @retval ERROR_RESOURCE when the app has no such icon, the download failed, or the icon isn't cached and there is no network connection
  * @retval ERROR_INVALID_STATE when @a interrupt cancelled the download
  */
 error_t app_hub_get_icon(const char* id, bool mono, char* path, size_t path_size, const struct AppHubInterrupt* interrupt);

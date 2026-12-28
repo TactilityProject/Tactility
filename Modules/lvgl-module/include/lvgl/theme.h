@@ -21,9 +21,8 @@ typedef struct {
     uint8_t spacing;
     /** Control sizes, corner radii and borders from 0 (compact) to 100 (regular) */
     uint8_t size;
-    /** Use color_surface as the surface (screen background) colour, instead of the theme's own. Not used by the monochrome theme. */
-    bool surface_override;
-    lv_color_t color_surface;
+    /** How strongly the primary colour tints the surfaces (backgrounds, cards), in thousandths of Oklch chroma. Not used by the monochrome theme. */
+    uint8_t surface_tint;
 } LvglThemeSettings;
 
 /**

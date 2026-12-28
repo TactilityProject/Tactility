@@ -343,8 +343,15 @@ void updateViews(Context* ctx) {
     lv_obj_set_style_text_color(ctx->statusLabel, updateAvailable ? lv_color_make(0xff, 0xff, 0x00) : lv_theme_get_color_secondary(ctx->statusLabel), LV_STATE_DEFAULT);
 
     // The actions are the header's widgets after the texts, so they're in the header's grid navigation group
+    bool actionHadKeyFocus = false;
     while (lv_obj_get_index(lv_obj_get_child(ctx->header, -1)) > lv_obj_get_index(ctx->texts)) {
-        lv_obj_delete(lv_obj_get_child(ctx->header, -1));
+        auto* action = lv_obj_get_child(ctx->header, -1);
+        actionHadKeyFocus |= lv_obj_has_state(action, LV_STATE_FOCUS_KEY);
+        lv_obj_delete(action);
+    }
+    // The pressed action is replaced, so the keys continue from the close button
+    if (actionHadKeyFocus) {
+        lv_gridnav_set_focused(ctx->header, lv_obj_get_child(ctx->header, 0), LV_ANIM_OFF);
     }
     // This app's install or removal continues after the window closes, so it can already be queued or running when the window opens.
     if (app.operation_pending) {
@@ -404,6 +411,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
     // Focusable widgets are direct children of the header, so the close button and the actions are one grid navigation group
     lvgl_grid_navigation_add(ctx->header);
+    lvgl_grid_navigation_focus_without_touch(ctx->header, closeButton);
 
     // A focus container is focusable, so the keys can scroll the description, and it shows a focus ring
     auto* wrapper = lvgl_focus_container_create(parent);

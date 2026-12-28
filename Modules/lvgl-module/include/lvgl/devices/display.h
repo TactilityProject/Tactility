@@ -100,6 +100,15 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
 bool lvgl_display_is_software_rotated(lv_display_t* display);
 
 /**
+ * @brief Tells whether the display currently has a buffer for software rotation in internal memory.
+ * The buffer is allocated and freed while drawing, so a change of the rotation applies after the next refresh.
+ * @warning Caller must hold the LVGL lock.
+ * @param[in] display a display created with lvgl_display_add()
+ * @return false when there is no such buffer, when it's in external memory, or on targets other than ESP32
+ */
+bool lvgl_display_has_internal_rotate_buffer(lv_display_t* display);
+
+/**
  * @brief Removes a display previously created with lvgl_display_add(), freeing any buffers it owns.
  * @warning Caller must hold the LVGL lock.
  */

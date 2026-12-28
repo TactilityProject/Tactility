@@ -62,6 +62,11 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out) {
     app_manager_for_each_package([](const AppPackage* package, void* context) {
         auto* search = static_cast<Search*>(context);
         if (search->found) return;
+        if (package->app_id_count == 0 && search->appId == package->package.id) {
+            search->found = true;
+            search->out = { package->package.id, {} };
+            return;
+        }
         for (size_t i = 0; i < package->app_id_count; i++) {
             if (search->appId == package->app_ids[i]) {
                 search->found = true;
@@ -159,6 +164,8 @@ struct State {
     bool builtIn = true;
     InstalledPackage package;
     bool compatible = true;
+    /** Only the SDK version doesn't match, which an update of the app fixes */
+    bool needsUpdate = false;
     ::std::vector<Row> storage;
     ::std::vector<Row> compatibility;
     ::std::vector<Row> about;
@@ -167,6 +174,10 @@ struct State {
     bool hasNotifications = false;
     bool notificationsEnabled = true;
 };
+
+bool hasApps(const State& state) {
+    return state.builtIn || !state.package.appIds.empty();
+}
 
 struct Context {
     AppInstanceId appInstanceId = 0;
@@ -227,6 +238,11 @@ void addPackageDetails(State& state, const char* installPath) {
 
     state.version = i18n::format(tr("Version {}"), { package->version_name });
     state.compatible = app_package_manifest_is_compatible(package);
+    if (!state.compatible) {
+        PackageManifest withoutSdk = *package;
+        withoutSdk.target_sdk[0] = '\0';
+        state.needsUpdate = app_package_manifest_is_compatible(&withoutSdk);
+    }
     state.compatibility.push_back({ tr("Built for SDK"), package->target_sdk[0] == '\0' ? tr("Unknown") : package->target_sdk, !isRequirementMet(*package, 1) });
     if (package->requires_device_id[0] != '\0') {
         state.compatibility.push_back({ tr("Devices"), listOrAll(package->requires_device_id), !isRequirementMet(*package, 2) });
@@ -282,7 +298,11 @@ State loadState(const ::std::string& appId) {
     }
 
     char installPath[256];
-    const bool hasInstallPath = !state.builtIn && app_paths_get_install_directory(appId.c_str(), installPath, sizeof(installPath)) == ERROR_NONE;
+    bool hasInstallPath = !state.builtIn && app_paths_get_install_directory(appId.c_str(), installPath, sizeof(installPath)) == ERROR_NONE;
+    if (!hasApps(state)) {
+        struct stat info {};
+        hasInstallPath = app_get_install_path(appId.c_str(), installPath, sizeof(installPath)) == ERROR_NONE && stat(installPath, &info) == 0;
+    }
     if (state.builtIn) {
         state.version = i18n::format(tr("Part of Tactility {}"), { TT_VERSION });
         state.storage.push_back({ tr("Data"), formatSize(state.dataSize), false });
@@ -296,7 +316,9 @@ State loadState(const ::std::string& appId) {
         }
     }
 
-    state.about.insert(state.about.begin(), { tr("App ID"), appId, false });
+    if (hasApps(state)) {
+        state.about.insert(state.about.begin(), { tr("App ID"), appId, false });
+    }
     if (!state.builtIn) {
         state.about.push_back({ tr("Package"), state.package.id, false });
         if (state.package.appIds.size() > 1) {
@@ -466,16 +488,18 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_column(actions, spacing, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(actions, spacing, LV_STATE_DEFAULT);
 
-    if (state.compatible) {
+    if (hasApps(state) && (state.compatible || state.needsUpdate)) {
         auto* open = lvgl_icon_button_create_variant(actions, LVGL_ICON_BUTTON_FILLED);
         lv_obj_add_event_cb(open, onOpenPressed, LV_EVENT_SHORT_CLICKED, ctx);
         lv_label_set_text(lv_label_create(open), tr("Open"));
     }
-    auto* clearButton = lvgl_text_button_create(actions);
-    lv_obj_add_event_cb(clearButton, onClearDataPressed, LV_EVENT_SHORT_CLICKED, ctx);
-    lv_label_set_text(lv_label_create(clearButton), tr("Clear data"));
-    if (state.dataSize == 0 || ctx->busy) {
-        lv_obj_add_state(clearButton, LV_STATE_DISABLED);
+    if (hasApps(state)) {
+        auto* clearButton = lvgl_text_button_create(actions);
+        lv_obj_add_event_cb(clearButton, onClearDataPressed, LV_EVENT_SHORT_CLICKED, ctx);
+        lv_label_set_text(lv_label_create(clearButton), tr("Clear data"));
+        if (state.dataSize == 0 || ctx->busy) {
+            lv_obj_add_state(clearButton, LV_STATE_DISABLED);
+        }
     }
     if (!state.builtIn) {
         auto* uninstall = lvgl_text_button_create(actions);
@@ -488,7 +512,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lvgl_grid_navigation_add(actions);
 
     if (!state.compatible) {
-        auto* warning = createLabel(content, tr("Not compatible with this device"), FONT_SIZE_DEFAULT);
+        const char* text = state.needsUpdate ? tr("This app needs an update to work with this firmware. Update it in App Hub.") : tr("Not compatible with this device");
+        auto* warning = createLabel(content, text, FONT_SIZE_DEFAULT);
         lv_obj_set_width(warning, LV_PCT(100));
         lv_label_set_long_mode(warning, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(warning, lv_palette_main(LV_PALETTE_RED), LV_STATE_DEFAULT);

@@ -8,7 +8,7 @@
 extern "C" {
 
 error_t sleep_controller_deep_sleep(Device* device) {
-    const PowerEvent event { .action = POWER_ACTION_DEEP_SLEEP };
+    const PowerEvent event { .action = POWER_ACTION_DEEP_SLEEP, .wake_cause = POWER_WAKE_CAUSE_NONE };
     error_t error = system_event_emit(KERNEL_EVENT_POWER_PREPARE, &event, sizeof(event));
     if (error == ERROR_NONE) {
 #pragma GCC diagnostic push

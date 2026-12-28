@@ -17,6 +17,8 @@ struct BatterySenseConfig {
     uint32_t multiplier;
     /** The "simple-battery" device used to derive POWER_SUPPLY_PROP_CAPACITY, NULL for a 1S LiPo */
     struct Device* monitored_battery;
+    /** The raw ADC value at 0 V */
+    uint32_t raw_offset;
 };
 
 #ifdef __cplusplus

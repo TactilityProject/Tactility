@@ -40,3 +40,13 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0025](0025-devices-name-their-partition-layout.md) | Devices name their partition layout | Accepted |
 | [0026](0026-safe-mode-after-crashes-in-external-code.md) | Safe mode after crashes in external code | Proposed |
 | [0027](0027-kernel-power-api.md) | Kernel power API with power controllers | Proposed |
+| [0028](0028-devicetree-includes-and-label-overrides.md) | Devicetree includes and label overrides | Proposed |
+| [0029](0029-one-bit-displays-report-monochrome.md) | One-bit displays report MONOCHROME | Proposed |
+| [0030](0030-firmware-optimized-for-size-with-debug-option.md) | Firmware optimized for size, with a debug option | Proposed |
+| [0031](0031-ctrl-c-follows-isig.md) | Ctrl+C follows the ISIG flag of the app | Proposed |
+| [0032](0032-theme-colors-are-tonal-palettes.md) | Theme colors are tonal palettes of the seed colors | Proposed |
+| [0033](0033-hid-bus-with-drivers-by-compatible-string.md) | HID bus with drivers by compatible string | Proposed |
+| [0034](0034-ble-peers-with-drivers-by-service.md) | BLE peers with drivers by service | Proposed |
+| [0035](0035-slow-refresh-displays-get-a-full-height-draw-buffer.md) | Slow refresh displays get a full height draw buffer in external RAM | Proposed |
+| [0036](0036-displays-report-area-alignment-as-capabilities.md) | Displays report area alignment as capabilities | Proposed |
+| [0037](0037-usb-host-bus-with-drivers-by-compatible-string.md) | USB host bus with drivers by compatible string | Proposed |

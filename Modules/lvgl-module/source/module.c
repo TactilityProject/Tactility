@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <lvgl/listener_private.h>
 #include <lvgl/module.h>
 #include <string.h>
 #include <tactility/check.h>
@@ -40,6 +41,7 @@ static error_t start() {
     error_t result = lvgl_arch_start();
     if (result == ERROR_NONE) {
         is_running = true;
+        lvgl_listeners_notify_started();
     }
 
     return result;
@@ -50,9 +52,13 @@ static error_t stop() {
         return ERROR_NONE;
     }
 
+    lvgl_listeners_notify_stopping();
     error_t error = lvgl_arch_stop();
     if (error == ERROR_NONE) {
         is_running = false;
+    } else {
+        // LVGL keeps running
+        lvgl_listeners_notify_started();
     }
 
     return error;

@@ -29,7 +29,7 @@ static error_t read_battery_mv(Device* device, int* out_mv) {
         return error;
     }
 
-    int64_t adc_mv = ((int64_t)raw * config->reference_voltage_mv) / ADC_MAX_RAW;
+    int64_t adc_mv = (((int64_t)raw - config->raw_offset) * config->reference_voltage_mv) / ADC_MAX_RAW;
     *out_mv = (int)((adc_mv * config->multiplier) / 1000);
     return ERROR_NONE;
 }

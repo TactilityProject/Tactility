@@ -276,15 +276,18 @@ bool app_libc_try_tcgetattr(int fd, struct termios* t, int* out_result) {
         return true;
     }
     tcflag_t iflag = ICRNL;
+    tcflag_t lflag = ISIG;
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
     auto iterator = ledger.instances.find(app_scheduler_current_app_id());
     if (iterator != ledger.instances.end()) {
         iflag = iterator->second.termios_iflag;
+        lflag = iterator->second.termios_lflag;
     }
     mutex_unlock(&ledger.mutex);
     memset(t, 0, sizeof(*t));
     t->c_iflag = iflag;
+    t->c_lflag = lflag;
     t->c_oflag = OPOST | ONLCR;
     t->c_cflag = CS8 | CREAD;
     t->c_cc[VMIN] = 1;
@@ -313,6 +316,7 @@ bool app_libc_try_tcsetattr(int fd, const struct termios* t, int* out_result) {
     auto iterator = ledger.instances.find(app_scheduler_current_app_id());
     if (iterator != ledger.instances.end()) {
         iterator->second.termios_iflag = t->c_iflag;
+        iterator->second.termios_lflag = t->c_lflag;
     }
     mutex_unlock(&ledger.mutex);
     *out_result = 0;

@@ -168,6 +168,8 @@ static error_t pc_request(Device* device, PowerAction action, uint32_t) {
 static constexpr PowerControllerApi PAPERS3_POWER_CONTROLLER_API = {
     .supports = pc_supports,
     .request = pc_request,
+    .get_wake_sources = nullptr,
+    .get_wake_cause = nullptr,
 };
 
 Driver papers3_power_controller_driver = {

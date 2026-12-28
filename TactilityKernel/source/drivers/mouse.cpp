@@ -25,6 +25,15 @@ error_t mouse_get_button_pressed(Device* device, uint8_t index, bool* out_presse
     return MOUSE_DRIVER_API(driver)->get_button_pressed(device, index, out_pressed);
 }
 
+error_t mouse_read_wheel(Device* device, int32_t* out_delta) {
+    const auto* driver = device_get_driver(device);
+    if (MOUSE_DRIVER_API(driver)->read_wheel == nullptr) {
+        *out_delta = 0;
+        return ERROR_NOT_SUPPORTED;
+    }
+    return MOUSE_DRIVER_API(driver)->read_wheel(device, out_delta);
+}
+
 const DeviceType MOUSE_TYPE {
     .name = "mouse"
 };

@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de-DE\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "Gilt nach dem Neustart des Terminals"
+
+msgid "Background"
+msgstr "Hintergrund"
+
+msgid "Bar"
+msgstr "Balken"
+
+msgid "Blink"
+msgstr "Blinken"
+
+msgid "Block"
+msgstr "Block"
+
+msgid "Colours"
+msgstr "Farben"
+
+msgid "Cursor"
+msgstr "Cursor"
+
+msgid "Downloading the font..."
+msgstr "Schrift wird heruntergeladen..."
+
+msgid "Font size"
+msgstr "Schriftgröße"
+
+msgid "History"
+msgstr "Verlauf"
+
+msgid "Off"
+msgstr "Aus"
+
+msgid "Scrollback lines"
+msgstr "Verlaufszeilen"
+
+msgid "Style"
+msgstr "Stil"
+
+msgid "System"
+msgstr "System"
+
+msgid "Terminal settings"
+msgstr "Terminal-Einstellungen"
+
+msgid "Text"
+msgstr "Text"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "Die Schrift konnte nicht heruntergeladen werden. Prüfe die Internetverbindung."
+
+msgid "Underline"
+msgstr "Unterstrich"

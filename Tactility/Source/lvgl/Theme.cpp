@@ -27,10 +27,7 @@ void configureTheme(const settings::appearance::AppearanceSettings& settings) {
     if (settings.errorColor.has_value()) {
         theme_settings.color_error = lv_color_hex(*settings.errorColor);
     }
-    if (settings.surfaceColor.has_value()) {
-        theme_settings.surface_override = true;
-        theme_settings.color_surface = lv_color_hex(settings::appearance::getSurfaceColor(*settings.surfaceColor, settings.surfaceTintLevel, theme_settings.is_dark));
-    }
+    theme_settings.surface_tint = settings::appearance::getSurfaceTintChroma(settings.surfaceTintLevel);
     lvgl_theme_set_settings(&theme_settings);
 }
 

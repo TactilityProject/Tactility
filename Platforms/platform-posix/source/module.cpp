@@ -2,6 +2,22 @@
 #include <tactility/module.h>
 
 error_t platform_posix_start_partitions();
+void platform_posix_start_network();
+void platform_posix_stop_network();
+
+static error_t platform_posix_start() {
+    const error_t error = platform_posix_start_partitions();
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    platform_posix_start_network();
+    return ERROR_NONE;
+}
+
+static error_t platform_posix_stop() {
+    platform_posix_stop_network();
+    return ERROR_NONE;
+}
 
 extern "C" {
 
@@ -22,8 +38,8 @@ static Driver* const platform_posix_drivers[] = {
 
 Module platform_posix_module = {
     .name = "platform-posix",
-    .start = platform_posix_start_partitions,
-    .stop = nullptr,
+    .start = platform_posix_start,
+    .stop = platform_posix_stop,
     .drivers = platform_posix_drivers,
     .symbols = nullptr,
     .internal = nullptr,

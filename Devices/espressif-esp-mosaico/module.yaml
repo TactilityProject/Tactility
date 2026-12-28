@@ -9,6 +9,7 @@ dependencies:
   - Drivers/bq27220-module
   - Drivers/gpio-poweroff-module
   - Drivers/pwm-vibration-module
+  - Drivers/sc101iot-module
   - Drivers/spi-nand-module
 dts: espressif,esp-mosaico.dts
 dts-only: true

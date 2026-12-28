@@ -57,6 +57,11 @@ void sh_port_tmpfile(int which, char *buf, int bufsz);
 int  sh_port_chdir(const char *path);       // 0 on success
 void sh_port_getcwd(char *buf, int bufsz);
 
+// The environment for the commands that the shell runs, like getenv(), setenv() with overwriting, and unsetenv().
+const char *sh_port_getenv(const char *name);
+void sh_port_setenv(const char *name, const char *value);
+void sh_port_unsetenv(const char *name);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,150 @@
+/dts-v1/;
+
+/include/ "dts/esp32p4.dtsi"
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/esp32_ble.h>
+#include <tactility/bindings/esp32_grove.h>
+#include <tactility/bindings/esp32_i2c_master.h>
+#include <tactility/bindings/esp32_i2s.h>
+#include <tactility/bindings/esp32_sdmmc.h>
+#include <tactility/bindings/esp32_uart.h>
+#include <tactility/bindings/esp32_wifi.h>
+#include <tactility/bindings/esp32_pwm_ledc.h>
+#include <tactility/bindings/pwm_backlight.h>
+#include <bindings/ek79007.h>
+#include <bindings/elecrow_stc8.h>
+#include <bindings/gt911.h>
+#include <bindings/es8311.h>
+#include <bindings/es7210.h>
+
+// Hardware version V2.0. Reference: https://github.com/Elecrow-RD/CrowPanel-Advanced-7inch-ESP32-P4-HMI-AI-Display-1024x600-IPS-Touch-Screen
+// LED: GPIO 48. UART1: TX 47, RX 48. UART3 (input header): TX 34, RX 33.
+/ {
+	compatible = "root";
+	model = "Elecrow CrowPanel Advance 7.0 ESP32-P4 V2";
+
+	wifi0 {
+		compatible = "espressif,esp32-wifi";
+	};
+
+	ble0 {
+		compatible = "espressif,esp32-ble";
+	};
+
+	// Before i2c0, so the codecs can reference it
+	i2s0 {
+		compatible = "espressif,esp32-i2s";
+		port = <I2S_NUM_0>;
+		pin-bclk = <&gpio0 22 GPIO_FLAG_NONE>;
+		pin-ws = <&gpio0 21 GPIO_FLAG_NONE>;
+		pin-data-out = <&gpio0 23 GPIO_FLAG_NONE>;
+		pin-data-in = <&gpio0 25 GPIO_FLAG_NONE>;
+		pin-mclk = <&gpio0 24 GPIO_FLAG_NONE>;
+	};
+
+	i2c0 {
+		compatible = "espressif,esp32-i2c-master";
+		port = <I2C_NUM_0>;
+		clock-frequency = <400000>;
+		pin-sda = <&gpio0 45 GPIO_FLAG_NONE>;
+		pin-scl = <&gpio0 46 GPIO_FLAG_NONE>;
+
+		touch0 {
+			compatible = "goodix,gt911";
+			reg = <0x5D>;
+			x-max = <1024>;
+			y-max = <600>;
+			pin-reset = <&gpio0 40 GPIO_FLAG_ACTIVE_LOW>;
+			pin-interrupt = <&gpio0 42 GPIO_FLAG_NONE>;
+			reset-int-low;
+			// Measured: the panel reports Y about 3% too large toward the bottom edge
+			y-scale = <972>;
+		};
+
+		// Battery and charger monitor
+		battery0 {
+			compatible = "elecrow,stc8";
+			reg = <0x2F>;
+		};
+
+		es8311 {
+			compatible = "everest,es8311";
+			reg = <0x18>;
+			i2s = <&i2s0>;
+			pin-pa = <&gpio0 30 GPIO_FLAG_NONE>;
+			pa-inverted;
+		};
+
+		es7210 {
+			compatible = "everest,es7210";
+			reg = <0x41>;
+			i2s = <&i2s0>;
+			mic-mask = <3>;
+		};
+	};
+
+	// J2 "UART0_OUT" (HY2.0-4P)
+	grove0 {
+		compatible = "espressif,esp32-grove";
+		defaultMode = <GROVE_MODE_UART>;
+		pinSdaTx = <&gpio0 47 GPIO_FLAG_NONE>;
+		pinSclRx = <&gpio0 48 GPIO_FLAG_NONE>;
+		uartPort = <UART_NUM_1>;
+		i2cPort = <I2C_NUM_1>;
+		i2cClockFrequency = <400000>;
+	};
+
+	// J10 "UART_IN" (XH2.54-4P) with level shifters for 5V
+	uart2 {
+		compatible = "espressif,esp32-uart";
+		port = <UART_NUM_2>;
+		pin-tx = <&gpio0 34 GPIO_FLAG_NONE>;
+		pin-rx = <&gpio0 33 GPIO_FLAG_NONE>;
+	};
+
+	sdcard0 {
+		compatible = "espressif,esp32-sdmmc";
+		slot = <SDMMC_HOST_SLOT_0>;
+		bus-width = <1>;
+		pin-clk = <&gpio0 43 GPIO_FLAG_NONE>;
+		pin-cmd = <&gpio0 44 GPIO_FLAG_NONE>;
+		pin-d0 = <&gpio0 39 GPIO_FLAG_NONE>;
+		pullups;
+		on-chip-ldo-chan = <4>;
+	};
+
+	display_backlight_pwm {
+		compatible = "espressif,esp32-pwm-ledc";
+		pin = <&gpio0 31 GPIO_FLAG_NONE>;
+		period-ns = <33333>;
+		ledc-timer = <0>;
+		ledc-channel = <0>;
+	};
+
+	display_backlight {
+		compatible = "pwm-backlight";
+		pwm = <&display_backlight_pwm>;
+	};
+
+	display0 {
+		compatible = "fitipower,ek79007";
+		pin-reset = <&gpio0 41 GPIO_FLAG_ACTIVE_LOW>;
+		horizontal-resolution = <1024>;
+		vertical-resolution = <600>;
+		ldo-channel = <3>; // LDO_VO3 powers the MIPI DSI PHY
+		ldo-voltage-mv = <2500>;
+		num-data-lanes = <2>;
+		lane-bit-rate-mbps = <900>;
+		// 60 MHz (240 MHz / 4) with these porches gives 60 Hz within the EK79007 timing limits. At 48 MHz the panel flickers.
+		dpi-clock-freq-mhz = <60>;
+		hsync-pulse-width = <70>;
+		hsync-back-porch = <160>;
+		hsync-front-porch = <210>;
+		vsync-pulse-width = <10>;
+		vsync-back-porch = <23>;
+		vsync-front-porch = <50>;
+		allow-tearing;
+		backlight = <&display_backlight>;
+	};
+};

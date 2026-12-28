@@ -1,0 +1,16 @@
+description: >
+  Elecrow ThinkNode M9 GPS power switch. Its polarity depends on the board version, which is told by the address
+  of the keyboard coprocessor: declare one node per version, with that address as reg. Only the node whose
+  coprocessor answers starts, and it turns the GPS on.
+
+include: ["i2c-device.yaml"]
+
+compatible: "elecrow,thinknode-m9-gps-power"
+
+bus: i2c
+
+properties:
+  pin-enable:
+    type: phandles
+    required: true
+    description: GPS power enable output, with GPIO_FLAG_ACTIVE_LOW when low turns the GPS on

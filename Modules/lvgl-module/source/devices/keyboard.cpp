@@ -67,7 +67,17 @@ void lvgl_keyboard_set_active_group(lv_group_t* group) {
     auto* indev = lv_indev_get_next(nullptr);
     while (indev != nullptr) {
         const lv_indev_type_t type = lv_indev_get_type(indev);
-        if ((type == LV_INDEV_TYPE_KEYPAD || type == LV_INDEV_TYPE_ENCODER) && lv_indev_get_group(indev) != nullptr) {
+        lv_group_t* previous_group = lv_indev_get_group(indev);
+        if ((type == LV_INDEV_TYPE_KEYPAD || type == LV_INDEV_TYPE_ENCODER) && previous_group != nullptr) {
+            // The release of a held key would go to the new group, so the widget it pressed would stay pressed
+            if (previous_group != active_group && lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+                lv_obj_t* pressed = lv_group_get_focused(previous_group);
+                if (pressed != nullptr && lv_obj_has_state(pressed, LV_STATE_PRESSED)) {
+                    lv_obj_remove_state(pressed, LV_STATE_PRESSED);
+                    lv_obj_send_event(pressed, LV_EVENT_PRESS_LOST, indev);
+                }
+                lv_indev_wait_release(indev);
+            }
             lv_indev_set_group(indev, active_group);
         }
         indev = lv_indev_get_next(indev);

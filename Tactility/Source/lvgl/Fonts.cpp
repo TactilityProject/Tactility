@@ -8,6 +8,7 @@
 #include <Tactility/lvgl/FontSizes.h>
 #include <Tactility/lvgl/FontVersions.h>
 #include <Tactility/settings/AppearanceSettings.h>
+#include <Tactility/settings/TerminalSettings.h>
 
 #include <generated_assets.h>
 
@@ -20,6 +21,7 @@
 #include <tactility/log.h>
 #include <tactility/utf8.h>
 #include <tactility/memory.h>
+#include <tactility/Allocator.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -152,6 +154,15 @@ static const lv_font_t* getSymbolFont(uint16_t size) {
 
 static std::vector<LoadedFont> loadedFonts;
 static std::optional<FontConfiguration> activeConfiguration;
+
+/** Monospace fonts read their glyphs from the cache file while they're open, so their files aren't deleted */
+struct OpenMonoFont {
+    BinFont* font;
+    std::string fileName;
+};
+
+// Guarded by the configuration mutex. The type of tt::std::vector, whose header would make std:: refer to tt::std in this file.
+static std::vector<OpenMonoFont, OptExternalAllocator<OpenMonoFont>> openMonoFonts;
 
 static Mutex& getConfigurationMutex() {
     static Mutex mutex = [] {
@@ -337,8 +348,16 @@ static const lv_font_t* loadSetupLanguageFonts(const FontConfiguration& configur
 
 #endif
 
-static FontRequest getMonoRequest(const FontConfiguration& configuration, const FontSource& source, uint8_t bpp) {
-    return { getCachedFontFileName(MONO_CACHE_PREFIX, "mono", configuration.defaultSize, bpp, source.version), source.ttf, configuration.defaultSize, bpp, source.getCodepoints };
+static FontRequest getMonoRequest(const FontConfiguration& configuration, const FontSource& source, uint8_t bpp, uint16_t size = 0) {
+    if (size == 0) {
+        size = configuration.defaultSize;
+    }
+    return { getCachedFontFileName(MONO_CACHE_PREFIX, "mono", size, bpp, source.version), source.ttf, size, bpp, source.getCodepoints };
+}
+
+/** The size of the Terminal's font, or 0 for the default size */
+static uint16_t getTerminalFontSize() {
+    return isFontChangeSupported() ? settings::terminal::get().fontSize : 0;
 }
 
 /** Parses a .codepoints file: one "<name> <hex codepoint>" pair per line */
@@ -673,9 +692,20 @@ void loadFonts(const FontConfiguration& configuration) {
     deleteStaleCachedFonts(LANGUAGE_CACHE_PREFIX, language_file_names);
     deleteStaleCachedFonts(SETUP_LANGUAGE_CACHE_PREFIX, setup_language_file_names);
     deleteStaleSystemFontFiles();
-    deleteStaleCachedFonts(MONO_CACHE_PREFIX, { getMonoRequest(configuration, getMonoSource(configuration), bpp).fileName });
+    const auto mono_source = getMonoSource(configuration);
+    std::vector<std::string> mono_file_names {
+        getMonoRequest(configuration, mono_source, bpp).fileName,
+        getMonoRequest(configuration, mono_source, bpp, getTerminalFontSize()).fileName
+    };
 
     auto& mutex = getConfigurationMutex();
+    mutex_lock(&mutex);
+    for (const auto& open_font : openMonoFonts) {
+        mono_file_names.push_back(open_font.fileName);
+    }
+    mutex_unlock(&mutex);
+    deleteStaleCachedFonts(MONO_CACHE_PREFIX, mono_file_names);
+
     mutex_lock(&mutex);
     activeConfiguration = configuration;
     mutex_unlock(&mutex);
@@ -731,16 +761,38 @@ bool isLanguageFontNeeded() {
 #endif
 }
 
-BinFont* loadMonoFont() {
+BinFont* loadMonoFont(uint16_t size) {
+    if (!isFontChangeSupported()) {
+        size = 0;
+    }
     const auto configuration = getFontConfiguration();
     const uint8_t bpp = getGeneratedFontBpp();
     const auto source = getMonoSource(configuration);
-    BinFont* font = load(getMonoRequest(configuration, source, bpp));
+    auto request = getMonoRequest(configuration, source, bpp, size);
+    BinFont* font = load(request);
     if (font == nullptr && source.custom) {
         LOG_W(TAG, "Falling back to the system monospace font");
-        font = load(getMonoRequest(configuration, getSystemSource(SYSTEM_FONT_MONO, TT_MONO_FONT_VERSION), bpp));
+        request = getMonoRequest(configuration, getSystemSource(SYSTEM_FONT_MONO, TT_MONO_FONT_VERSION), bpp, size);
+        font = load(request);
+    }
+    if (font != nullptr) {
+        auto& mutex = getConfigurationMutex();
+        mutex_lock(&mutex);
+        openMonoFonts.push_back({ font, request.fileName });
+        mutex_unlock(&mutex);
     }
     return font;
+}
+
+void closeMonoFont(BinFont* font) {
+    if (font == nullptr) {
+        return;
+    }
+    auto& mutex = getConfigurationMutex();
+    mutex_lock(&mutex);
+    std::erase_if(openMonoFonts, [font](const OpenMonoFont& open_font) { return open_font.font == font; });
+    mutex_unlock(&mutex);
+    binfont_close(font);
 }
 
 }

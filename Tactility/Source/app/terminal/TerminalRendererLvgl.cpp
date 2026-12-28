@@ -2,9 +2,16 @@
 
 #include <graphics/pixel_buffer.h>
 
+#include <lvgl/devices/pointer.h>
 #include <lvgl/lvgl.h>
 
 #include <tactility/log.h>
+
+#include <algorithm>
+
+extern "C" {
+#include <Tactility/app/terminal/vterm/vterm.h>
+}
 
 constexpr auto* TAG = "TermRenderLvgl";
 
@@ -33,7 +40,11 @@ bool TerminalRendererLvgl::begin(Device* displayDevice) {
         return false;
     }
 
-    canvasBuffer_ = pixel_buffer_create(DISPLAY_COLOR_FORMAT_RGB565, frameWidth, frameHeight);
+    // One row more than the frame: the row above the grid, shown while scrolling by part of a row.
+    // The grid starts at the top, so the row above lies directly above it.
+    renderRowAbove = true;
+    originY = 0;
+    canvasBuffer_ = pixel_buffer_create(DISPLAY_COLOR_FORMAT_RGB565, frameWidth, frameHeight + cellHeight);
     if (canvasBuffer_ == nullptr) {
         LOG_E(TAG, "Failed to allocate canvas buffer");
         freeCommon();
@@ -68,23 +79,107 @@ void TerminalRendererLvgl::end() {
 }
 
 void TerminalRendererLvgl::attachCanvas(lv_obj_t* canvas) {
+    // A canvas is detached when it's deleted, which also removes its event callbacks
+    lv_obj_t* previous = canvas_;
     canvas_ = canvas;
-    if (canvas != nullptr && canvasBuffer_ != nullptr) {
-        lv_canvas_set_buffer(canvas, pixel_buffer_get_data(canvasBuffer_), frameWidth, frameHeight, LV_COLOR_FORMAT_RGB565);
+    if (canvas != nullptr && previous != canvas) {
+        lv_obj_add_event_cb(canvas, onCanvasEvent, LV_EVENT_PRESSED, this);
+        lv_obj_add_event_cb(canvas, onCanvasEvent, LV_EVENT_PRESSING, this);
     }
+    if (canvas != nullptr && canvasBuffer_ != nullptr) {
+        lv_canvas_set_buffer(canvas, pixel_buffer_get_data(canvasBuffer_), frameWidth, frameHeight + cellHeight, LV_COLOR_FORMAT_RGB565);
+        lv_image_set_inner_align(canvas, LV_IMAGE_ALIGN_TOP_LEFT);
+        applyCanvasOffset(canvas);
+    }
+}
+
+int TerminalRendererLvgl::getShift(lv_obj_t* canvas) const {
+    const int hidden = frameHeight - lv_obj_get_height(canvas);
+    if (hidden <= 0) {
+        return 0;
+    }
+    int column = 0;
+    int row = 0;
+    int visible = 0;
+    vterm_get_cursor(vterm_get_active(), &column, &row, &visible);
+    const int cursorBottom = originY + (row + 1) * cellHeight;
+    return std::clamp(cursorBottom - (frameHeight - hidden), 0, hidden);
+}
+
+void TerminalRendererLvgl::applyCanvasOffset(lv_obj_t* canvas) {
+    lv_image_set_offset_y(canvas, pixelOffset_ - cellHeight - shift_);
+}
+
+void TerminalRendererLvgl::setScrollPixelOffset(int pixels) {
+    requestedPixelOffset_ = pixels;
+}
+
+// LVGL draws the frame only when all its rows are drawn, so a scroll never shows rows of different frames
+void TerminalRendererLvgl::beginFrame() {
+    lvgl_lock();
+}
+
+void TerminalRendererLvgl::endFrame() {
+    lv_obj_t* canvas = canvas_;
+    const int requested = requestedPixelOffset_;
+    const int shift = canvas != nullptr ? getShift(canvas) : 0;
+    if (requested != pixelOffset_ || shift != shift_) {
+        pixelOffset_ = requested;
+        shift_ = shift;
+        if (canvas != nullptr && canvasBuffer_ != nullptr) {
+            applyCanvasOffset(canvas);
+        }
+    }
+    lvgl_unlock();
+}
+
+/** The mean y of the fingers on the touch device of indev, 0 fingers when none is down */
+static uint8_t getFingers(lv_indev_t* indev, int32_t& y) {
+    LvglPointerTouch touches[LVGL_POINTER_MAX_SLOTS];
+    uint8_t count = lvgl_pointer_get_touches(indev, touches, LVGL_POINTER_MAX_SLOTS);
+    // Pointers that aren't touch slots, such as a mouse, count as one finger
+    if (count == 0 && lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+        lv_indev_get_point(indev, &touches[0].point);
+        count = 1;
+    }
+    int32_t sum = 0;
+    for (uint8_t i = 0; i < count; i++) {
+        sum += touches[i].point.y;
+    }
+    y = count > 0 ? sum / count : 0;
+    return count;
+}
+
+// Dragging down with one or more fingers scrolls back into history, as with any scrolled content.
+// Every finger sends its own events, so the fingers are followed as one through their mean y.
+void TerminalRendererLvgl::onCanvasEvent(lv_event_t* event) {
+    auto* self = static_cast<TerminalRendererLvgl*>(lv_event_get_user_data(event));
+    int32_t y = 0;
+    const uint8_t fingers = getFingers(lv_event_get_indev(event), y);
+    const bool gestureStarts = lv_event_get_code(event) == LV_EVENT_PRESSED && fingers <= 1;
+    // A finger that comes or goes moves the mean, which isn't a drag
+    if (gestureStarts || fingers != self->dragFingers_) {
+        self->dragFingers_ = fingers;
+        self->dragY_ = y;
+        return;
+    }
+    self->pendingPixels_ += y - self->dragY_;
+    self->dragY_ = y;
 }
 
 void TerminalRendererLvgl::present(int yStart, int yEnd) {
     // Locked during the blit too, as LVGL may be drawing the canvas from this buffer
     lvgl_lock();
-    pixel_buffer_blit(canvasBuffer_, 0, yStart, frameBuffer, 0, 0, frameWidth, yEnd - yStart, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
+    pixel_buffer_blit(canvasBuffer_, 0, yStart + cellHeight, frameBuffer, 0, 0, frameWidth, yEnd - yStart, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
 
     lv_obj_t* canvas = canvas_;
     if (canvas != nullptr) {
+        // The canvas buffer starts with the row above the grid, and is shown moved up by a row and the shift minus the scroll pixel offset
         lv_area_t area;
         lv_obj_get_coords(canvas, &area);
-        area.y2 = area.y1 + yEnd - 1;
-        area.y1 += yStart;
+        const int32_t top = area.y1 + pixelOffset_ - shift_;
+        area.y1 = top + yStart;
+        area.y2 = top + yEnd - 1;
         lv_obj_invalidate_area(canvas, &area);
     }
     lvgl_unlock();

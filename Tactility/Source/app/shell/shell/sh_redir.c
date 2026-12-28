@@ -1,30 +1,45 @@
 // Ordered fd-level redirection over stdin/stdout/stderr, shared by the device
-// and host builds. Redirection swaps the C streams (stdin/stdout/stderr are
-// lvalue FILE* on both newlib and glibc), so builtins and the core see the
-// redirected streams without any fd juggling.
+// and host builds. Redirection swaps the streams of the calling thread (see sh_stdio.h),
+// so builtins and the core see the redirected streams without any fd juggling.
 #include <Tactility/app/shell/shell/sh_port.h>
 #include <Tactility/app/shell/ShellBridge.h>
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
-static FILE **sh_stream_slot(int fd)
+FILE **sh_stream(int fd)
 {
-    switch (fd) {
-        case 0: return &stdin;
-        case 1: return &stdout;
-        case 2: return &stderr;
-        default: return NULL;
+    static _Thread_local FILE *streams[3];
+    if (fd < 0 || fd > 2) return NULL;
+    if (!streams[0]) {
+        streams[0] = stdin;
+        streams[1] = stdout;
+        streams[2] = stderr;
     }
+    return &streams[fd];
 }
+
+int sh_stream_fd(int fd)
+{
+    FILE **stream = sh_stream(fd);
+    if (!stream) return -1;
+    if (*stream == stdin) return 0;
+    if (*stream == stdout) return 1;
+    if (*stream == stderr) return 2;
+    return -1;
+}
+
+// Redefines stdin, stdout and stderr, so it has to come after the functions above
+#include <Tactility/app/shell/shell/sh_stdio.h>
 
 int sh_redir_apply(const sh_redir_rt *items, int n, sh_redir_saved *saved)
 {
-    for (int i = 0; i < 3; i++) { saved->orig[i] = *sh_stream_slot(i); saved->touched[i] = 0; }
+    for (int i = 0; i < 3; i++) { saved->orig[i] = *sh_stream(i); saved->touched[i] = 0; }
     saved->nopened = 0;
 
     for (int k = 0; k < n; k++) {
         const sh_redir_rt *it = &items[k];
-        FILE **slot = sh_stream_slot(it->fd);
+        FILE **slot = sh_stream(it->fd);
         if (!slot) { sh_redir_restore(saved); return -1; }  // fd > 2 unsupported
         /* Tactility: resolve against the shell's own working directory before opening. The C
          * library has a separate cwd that never changes, so a relative target like `> out.txt`
@@ -43,7 +58,7 @@ int sh_redir_apply(const sh_redir_rt *items, int n, sh_redir_saved *saved)
             case SH_RD_APPEND: f = fopen(target, "a"); break;
             case SH_RD_CLOSE:  f = fopen("/dev/null", it->fd == 0 ? "r" : "w"); break;
             case SH_RD_DUP: {
-                FILE **src = sh_stream_slot(it->dupfd);
+                FILE **src = sh_stream(it->dupfd);
                 if (!src) { sh_redir_restore(saved); return -1; }
                 saved->touched[it->fd] = 1;
                 *slot = *src;  // share the current target of dupfd
@@ -67,7 +82,7 @@ int sh_redir_apply(const sh_redir_rt *items, int n, sh_redir_saved *saved)
 void sh_redir_restore(sh_redir_saved *saved)
 {
     for (int i = 0; i < 3; i++) {
-        if (saved->touched[i]) { *sh_stream_slot(i) = saved->orig[i]; saved->touched[i] = 0; }
+        if (saved->touched[i]) { *sh_stream(i) = saved->orig[i]; saved->touched[i] = 0; }
     }
     for (int i = 0; i < saved->nopened; i++) { fflush(saved->opened[i]); fclose(saved->opened[i]); }
     saved->nopened = 0;

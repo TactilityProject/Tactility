@@ -121,9 +121,10 @@ static bool create_display(Device* spi1, bool is_ssd16xx) {
             .pin_reset = { gpio0, PIN_RESET, GPIO_FLAG_NONE },
             .pin_busy = { gpio0, PIN_BUSY, GPIO_FLAG_NONE },
             .pin_cs = { gpio0, PIN_CS, GPIO_FLAG_NONE },
-            .clock_speed_hz = 4000000,
+            .clock_speed_hz = 10000000,
             .panel_type = "gdey029t71h",
             .rotation = 1,
+            .refresh_mode = "pulse",
         };
         compatible = "solomon-systech,ssd16xx";
         config = &ssd16xx_config;

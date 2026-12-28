@@ -341,3 +341,26 @@ TEST_CASE("app_execute_for_result_with_streams delivers both the stream data and
     app_manager_remove("test.app.execute.parent_streams");
 }
 
+static bool had_stdio_error;
+
+static int32_t check_stdio_error_app_main(int, char*[]) {
+    had_stdio_error = ferror(stdout) != 0 || ferror(stderr) != 0;
+    return 0;
+}
+
+TEST_CASE("an app doesn't start with the stdio errors of another app") {
+    ensure_memory_loader_registered();
+    // Reading from files that are only writable sets their error flag
+    fgetc(stdout);
+    fgetc(stderr);
+    REQUIRE(ferror(stdout) != 0);
+    REQUIRE(ferror(stderr) != 0);
+
+    had_stdio_error = true;
+    AppLocation location { APP_LOCATION_MEMORY, reinterpret_cast<void*>(check_stdio_error_app_main) };
+    AppInstanceId instance_id = 0;
+    AppStartContext context = app_start_context_for_location(location);
+    REQUIRE_EQ(app_start_with_context(&context, &instance_id), ERROR_NONE);
+    CHECK(wait_for_state(instance_id, APP_INSTANCE_STATE_STOPPED, 1000));
+    CHECK_FALSE(had_stdio_error);
+}

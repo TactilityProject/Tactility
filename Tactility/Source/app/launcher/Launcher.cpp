@@ -304,7 +304,7 @@ struct IconJob {
     bool settings;
 };
 
-// Rasterizes icons, so it runs on the file operations task, which frees the job.
+// Reads the icon files, so it runs on the file operations task, which frees the job.
 // The job is not in the context of the app: queued work still runs after the app has closed.
 void loadIcons(void* context) {
     auto* job = static_cast<IconJob*>(context);

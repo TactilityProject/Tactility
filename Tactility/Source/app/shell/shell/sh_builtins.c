@@ -1,11 +1,14 @@
 #include <Tactility/app/shell/shell/sh_builtins.h>
 #include <Tactility/app/shell/shell/sh_port.h>
 #include <Tactility/app/shell/ShellBridge.h>
+#include <Tactility/app/shell/ShellBridge.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <Tactility/app/shell/shell/sh_stdio.h>
 
 static int is_int(const char *s, long *out)
 {
@@ -382,12 +385,12 @@ static int builtin_read(sh_state *st, int argc, char **argv)
     char *esc = malloc(cap);
     int status = 0;
     int c;
-    while ((c = fgetc(stdin)) != EOF) {
+    while ((c = shell_bridge_read_char()) != EOF) {
         if (c == '\n') { status = 0; goto done; }
         if (c == '\0') continue;
         int e = 0;
         if (!rflag && c == '\\') {
-            int nx = fgetc(stdin);
+            int nx = shell_bridge_read_char();
             if (nx == EOF) { status = 1; goto done; }   // trailing backslash dropped
             if (nx == '\n') continue;                    // line continuation
             c = nx;
@@ -421,6 +424,7 @@ int sh_run_builtin(sh_state *st, int argc, char **argv, int *status)
     if (strcmp(cmd, "true") == 0)  { *status = 0; return 1; }
     if (strcmp(cmd, "false") == 0) { *status = 1; return 1; }
 
+    if (strcmp(cmd, "more") == 0)  { *status = shell_bridge_more(argc, argv); return 1; }
     if (strcmp(cmd, "echo") == 0)  { *status = builtin_echo(argc, argv); return 1; }
 
     if (strcmp(cmd, "test") == 0)  { *status = builtin_test(argc, argv, 0); return 1; }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <app/package_manifest.h>
+#include <app/private/manager_internal.h>
 
 #include <tactility/memory.h>
 
@@ -94,6 +95,12 @@ bool app_package_manifest_is_compatible(const struct PackageManifest* const mani
     const uint64_t total_ram = static_cast<uint64_t>(memory_heap_total()) + memory_external_total();
     const uint64_t required_ram = static_cast<uint64_t>(manifest->requires_ram) * 1024 * 1024;
     return total_ram >= required_ram;
+}
+
+bool app_package_manifest_is_runnable(const struct PackageManifest* manifest) {
+    PackageManifest without_sdk = *manifest;
+    without_sdk.target_sdk[0] = '\0';
+    return app_package_manifest_is_compatible(&without_sdk);
 }
 
 } // extern "C"

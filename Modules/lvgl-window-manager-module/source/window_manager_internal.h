@@ -53,6 +53,13 @@ void dialog_content_post_work(void* handle);
 void dialog_content_close_locked(void* handle, bool confirmed);
 
 /**
+ * Lets the Escape key close the dialog while the object is focused. The objects that are in the focus group when
+ * DialogContent::build() returns get this already, so it is for objects that join the group later.
+ * @warning Caller must hold the LVGL lock
+ */
+void dialog_content_watch_keys_locked(void* handle, lv_obj_t* obj);
+
+/**
  * @param[in] app_instance_id the app
  * @return the widget of the window of the app, or NULL when the app has no topmost window
  * @warning Caller must hold the LVGL lock

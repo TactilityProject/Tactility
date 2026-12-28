@@ -2,8 +2,7 @@
 //
 // USB Audio Class 1.0 output codec, as a class backend of the shared
 // esp32_usbhost controller. On attach of a headset supporting 48 kHz/16-bit/
-// stereo PCM output, registers a dynamic "usb_uac0" AUDIO_CODEC_TYPE device
-// (see esp32_usbhost_hid.cpp's "usb_keyboard0" for the pattern) so
+// stereo PCM output, registers a dynamic "usb_uac0" AUDIO_CODEC_TYPE device so
 // audio-stream discovers and re-binds to it; falls back to the board codec
 // on disconnect. RX is intentionally unopened, to not displace the onboard mic.
 #include <sdkconfig.h>
@@ -73,8 +72,7 @@ struct UsbUacData {
     bool muted = false;
     // The USB host device, parent of codec_device.
     Device* host = nullptr;
-    // Dynamic AUDIO_CODEC_TYPE child device, constructed while a UAC output is
-    // connected (mirrors esp32_usbhost_hid.cpp's kb_device).
+    // Dynamic AUDIO_CODEC_TYPE child device, constructed while a UAC output is connected.
     Device codec_device {};
     bool codec_device_active = false;
 };
@@ -159,6 +157,10 @@ void open_output_interface(UsbUacData* data, uint8_t address, uint8_t interface_
     const bool already_open = data->handle != nullptr;
     xSemaphoreGive(data->mutex);
     if (already_open) {
+        return;
+    }
+    if (esp32_usbhost_owns_interface(data->host, address, interface_number)) {
+        LOG_I(TAG, "Interface %u of device %u has a USB driver", interface_number, address);
         return;
     }
 

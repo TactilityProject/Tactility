@@ -58,6 +58,11 @@ typedef struct {
     void* user_data;
     /** The tile starts with LV_STATE_CHECKED, e.g. for a selection that is kept across rebuilds */
     bool checked;
+    /**
+     * Marks the item with a warning badge and fades its icon, e.g. for an app that needs an update.
+     * Single colour icons are painted in the text colour instead of the icon colour. Greying colour images is up to the owner.
+     */
+    bool warning;
 } LvglTileGridItem;
 
 /** What the grid asks of and reports to its owner. Only collect and on_clicked are required. */

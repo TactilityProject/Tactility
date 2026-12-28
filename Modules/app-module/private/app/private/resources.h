@@ -27,3 +27,18 @@ void app_resources_release_tasks(AppInstanceId app_instance_id);
  * Must run after the app's binary is unloaded, on the task that called app_resources_release_tasks().
  */
 void app_resources_release(AppInstanceId app_instance_id);
+
+/**
+ * While one exists, what the calling thread allocates, opens and creates isn't attributed to the app instance it belongs to.
+ * For running the code of kernel modules, whose resources outlive the app that happens to load or start them.
+ */
+class AppTrackingPause {
+public:
+    AppTrackingPause();
+    ~AppTrackingPause();
+    AppTrackingPause(const AppTrackingPause&) = delete;
+    AppTrackingPause& operator=(const AppTrackingPause&) = delete;
+};
+
+/** @return true while the calling thread has an AppTrackingPause. Only call this from a task. */
+bool app_tracking_is_paused();

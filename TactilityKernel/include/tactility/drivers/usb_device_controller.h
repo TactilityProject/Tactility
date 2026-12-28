@@ -39,11 +39,10 @@ enum UsbDeviceClass {
  * config-descriptor header it writes itself.
  *
  * `hs_descriptor_bytes`/`hs_descriptor_bytes_len` are optional (leave both NULL/0 if this
- * contributor's bytes don't differ between full-speed and high-speed, e.g. HID/MIDI/CDC's
- * endpoint sizes are already speed-independent for their traffic) - only used when
- * TUD_OPT_HIGH_SPEED is set, mirroring the fs_/hs_configuration_descriptor split
- * tinyusb_config_t itself has (see MSC, whose bulk endpoint max-packet-size legitimately differs:
- * 64 bytes FS vs 512 bytes HS).
+ * contributor's bytes don't differ between full-speed and high-speed, e.g. HID, which has
+ * interrupt endpoints only) - only used when TUD_OPT_HIGH_SPEED is set, mirroring the
+ * fs_/hs_configuration_descriptor split tinyusb_config_t itself has. Classes with bulk endpoints
+ * (MSC, MIDI, CDC) need both: a bulk endpoint is at most 64 bytes FS and exactly 512 bytes HS.
  */
 struct UsbInterfaceContribution {
     const uint8_t* descriptor_bytes;   // one or more TUD_*_DESCRIPTOR blocks, back to back (full-speed)
@@ -75,10 +74,9 @@ struct UsbInterfaceAllocation {
 struct UsbDeviceClaimConfig {
     // Actually a `tusb_desc_device_t*` (TinyUSB's device descriptor struct) - void* here so this
     // kernel header doesn't need to depend on TinyUSB's own headers; the controller and every
-    // contributor already build against TinyUSB directly and cast accordingly. Mutable: the
-    // controller patches the class triad (bDeviceClass/SubClass/Protocol) in place at claim()
-    // time depending on whether CDC is composited in.
-    void* device_descriptor;
+    // contributor already build against TinyUSB directly and cast accordingly. claim() copies it
+    // and the descriptor bytes of the contribution. The strings must stay valid until release().
+    const void* device_descriptor;
     const char* const* string_descriptor;
     size_t string_descriptor_count;
     struct UsbInterfaceContribution primary; // MSC or HID or MIDI's contribution

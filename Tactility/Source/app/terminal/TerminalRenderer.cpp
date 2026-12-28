@@ -116,7 +116,8 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
         return false;
     }
 
-    shadow = static_cast<Cell*>(calloc(static_cast<size_t>(cols) * rowCount, sizeof(Cell)));
+    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    shadow = static_cast<Cell*>(memory_calloc_with_policy(static_cast<size_t>(cols) * rowCount, sizeof(Cell), &policy));
     if (shadow == nullptr) {
         LOG_E(TAG, "Failed to allocate shadow grid");
         pixel_buffer_free(frameBuffer);
@@ -126,7 +127,7 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
 
     if (!createGlyphMasks()) {
         LOG_E(TAG, "Failed to rasterize glyphs");
-        free(shadow);
+        memory_free(shadow);
         shadow = nullptr;
         pixel_buffer_free(frameBuffer);
         frameBuffer = nullptr;
@@ -138,7 +139,8 @@ bool TerminalRenderer::allocateCommon(Device* displayDevice, enum DisplayColorFo
 
 bool TerminalRenderer::createGlyphMasks() {
     const size_t mask_size = static_cast<size_t>(cellWidth) * cellHeight;
-    glyphMasks = static_cast<uint8_t*>(calloc(static_cast<size_t>(LAST_GLYPH - FIRST_GLYPH + 1), mask_size));
+    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    glyphMasks = static_cast<uint8_t*>(memory_calloc_with_policy(static_cast<size_t>(LAST_GLYPH - FIRST_GLYPH + 1), mask_size, &policy));
     if (glyphMasks == nullptr) {
         return false;
     }
@@ -150,12 +152,11 @@ bool TerminalRenderer::createGlyphMasks() {
         }
     }
 
-    const MemoryPolicy policy { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
     glyphCache = static_cast<CachedGlyph*>(memory_calloc_with_policy(GLYPH_CACHE_SIZE, sizeof(CachedGlyph), &policy));
     glyphCacheMasks = static_cast<uint8_t*>(memory_calloc_with_policy(GLYPH_CACHE_SIZE, mask_size, &policy));
     glyphCacheClock = 0;
     if (glyphCache == nullptr || glyphCacheMasks == nullptr) {
-        free(glyphMasks);
+        memory_free(glyphMasks);
         glyphMasks = nullptr;
         memory_free(glyphCache);
         glyphCache = nullptr;
@@ -243,9 +244,9 @@ void TerminalRenderer::freeCommon() {
     }
     fullFrameRequired = false;
     fullFrameDirty = false;
-    free(shadow);
+    memory_free(shadow);
     shadow = nullptr;
-    free(glyphMasks);
+    memory_free(glyphMasks);
     glyphMasks = nullptr;
     memory_free(glyphCache);
     glyphCache = nullptr;
@@ -304,12 +305,42 @@ void TerminalRenderer::clearPanelOnce() {
         present(y, std::min(frameHeight, y + cellHeight));
     }
     currentRowYOffset = 0;
+    marginColour = 0x0000;
 
     finishFrame();
 }
 
+bool TerminalRenderer::paintMargins() {
+    uint16_t colour = paletteColour(VTERM_ATTR_BG(VTERM_DEFAULT_ATTR));
+    if (monochrome && colour != 0x0000) {
+        colour = 0xFFFF;
+    }
+    if (colour == marginColour) {
+        return false;
+    }
+    marginColour = colour;
+
+    // The rows are painted into this buffer too, but only their cells, so they keep this colour at the left and right
+    for (int y = 0; y < cellHeight; y++) {
+        for (int x = 0; x < frameWidth; x++) {
+            pixel_buffer_set_pixel_rgb565(frameBuffer, x, y, colour, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
+        }
+    }
+    const auto presentMargin = [this](int yStart, int yEnd) {
+        for (int y = yStart; y < yEnd; y += cellHeight) {
+            present(y, std::min(yEnd, y + cellHeight));
+        }
+    };
+    presentMargin(0, originY);
+    presentMargin(originY + rowCount * cellHeight, frameHeight);
+    return true;
+}
+
 bool TerminalRenderer::allocateFullFrameBufferIfNeeded() {
-    fullFrameRequired = monochrome || display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME);
+    fullFrameRequired = monochrome ||
+        display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME) ||
+        display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH) ||
+        display_has_capability(display, DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA);
     if (!fullFrameRequired || usingHwFrameBuffer) {
         return true;
     }
@@ -387,15 +418,47 @@ void TerminalRenderer::paintCursor(int row, int col) {
     // this frame (e.g. a row served from scrollback).
     const Cell& cell = shadow[row * cols + col];
 
-    // Swapped fg/bg reads as a block cursor over whatever is there.
-    const uint16_t inverted = VTERM_ATTR(VTERM_ATTR_BG(cell.attr), VTERM_ATTR_FG(cell.attr));
-    paintCell(row, col, cell.ch, inverted);
+    if (cursorStyle == tt::settings::terminal::CursorStyle::Block) {
+        // Swapped fg/bg reads as a block cursor over whatever is there.
+        const uint16_t inverted = VTERM_ATTR(VTERM_ATTR_BG(cell.attr), VTERM_ATTR_FG(cell.attr));
+        paintCell(row, col, cell.ch, inverted);
+        return;
+    }
+
+    paintCell(row, col, cell.ch, cell.attr);
+
+    // An underline or bar in the text colour, an eighth of the cell thick
+    const bool underline = cursorStyle == tt::settings::terminal::CursorStyle::Underline;
+    const int width = underline ? cellWidth : std::max(1, cellWidth / 8);
+    const int height = underline ? std::max(1, cellHeight / 8) : cellHeight;
+    const int pixelX = originX + col * cellWidth;
+    const int pixelY = originY + row * cellHeight - currentRowYOffset + cellHeight - height;
+    uint16_t colour = paletteColour(VTERM_ATTR_FG(cell.attr));
+    if (monochrome && colour != 0x0000) {
+        colour = 0xFFFF;
+    }
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            pixel_buffer_set_pixel_rgb565(frameBuffer, pixelX + x, pixelY + y, colour, PIXEL_BUFFER_CONVERSION_EXACT_BLACK);
+        }
+    }
 }
 
 void TerminalRenderer::render(bool force) {
+    struct FrameGuard {
+        TerminalRenderer& renderer;
+        explicit FrameGuard(TerminalRenderer& renderer) : renderer(renderer) { renderer.beginFrame(); }
+        ~FrameGuard() { renderer.endFrame(); }
+    } frameGuard(*this);
+
     const vterm_cell_t* cells = vterm_get_direct_buffer();
     if (cells == nullptr || frameBuffer == nullptr || shadow == nullptr) {
         return;
+    }
+
+    // Every row includes the margins at its left and right
+    if (paintMargins()) {
+        force = true;
     }
 
     // vterm tracks whether the active VT's cells or cursor changed since the last call; when
@@ -412,7 +475,7 @@ void TerminalRenderer::render(bool force) {
 
     // Advance the blink on wall-clock time, so the rate doesn't depend on how often render() runs.
     const uint32_t now = get_micros_since_boot() / 1000;
-    if (now - lastBlinkMs >= CURSOR_BLINK_INTERVAL_MS) {
+    if (cursorBlink && now - lastBlinkMs >= CURSOR_BLINK_INTERVAL_MS) {
         lastBlinkMs = now;
         blinkOn = !blinkOn;
     }
@@ -444,6 +507,20 @@ void TerminalRenderer::render(bool force) {
 
     // Scratch row used when a line comes from scrollback rather than from the live terminal.
     vterm_cell_t historyRow[VTERM_COLS];
+    const int viewOffset = Scrollback::offset();
+
+    if (renderRowAbove && textDirty) {
+        if (!Scrollback::rowForDisplay(-1, rowCount, historyRow)) {
+            for (int col = 0; col < cols; col++) {
+                historyRow[col] = vterm_cell_t { ' ', VTERM_DEFAULT_ATTR };
+            }
+        }
+        currentRowYOffset = originY - cellHeight;
+        for (int col = 0; col < cols; col++) {
+            paintCell(-1, col, historyRow[col].ch, historyRow[col].attr);
+        }
+        present(currentRowYOffset, currentRowYOffset + cellHeight);
+    }
 
     for (int row = 0; row < rowCount; row++) {
         const bool touchesCursor = (undrawCursor && undrawRow == row) || (redrawCursor && redrawRow == row);
@@ -452,9 +529,9 @@ void TerminalRenderer::render(bool force) {
         }
 
         // While the view is scrolled back, the upper rows are served from history and the rest
-        // still come from the live screen, so the two meet seamlessly mid-scroll.
+        // show the top of the live screen, moved down by the scroll offset.
         const bool fromHistory = Scrollback::rowForDisplay(row, rowCount, historyRow);
-        const vterm_cell_t* source = fromHistory ? historyRow : &cells[row * VTERM_COLS];
+        const vterm_cell_t* source = fromHistory ? historyRow : &cells[std::max(0, row - viewOffset) * VTERM_COLS];
 
         bool rowChanged = force || touchesCursor;
         if (!rowChanged) {

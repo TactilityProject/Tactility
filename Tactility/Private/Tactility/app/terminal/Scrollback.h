@@ -46,9 +46,10 @@ bool reset();
 
 /**
  * Fills `out` with the row that should appear at screen row `screenRow` given the current offset.
+ * Screen row -1 is the line above the view.
  *
  * @param[out] out receives `columns` cells
- * @return false when that row comes from the live terminal rather than from history
+ * @return false when that row comes from the live terminal: its row screenRow - offset()
  */
 bool rowForDisplay(int screenRow, int screenRows, void* out);
 

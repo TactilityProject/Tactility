@@ -1,7 +1,8 @@
 /dts-v1/;
 
+/include/ "dts/esp32s31.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_flash_fatfs.h>
 
 / {
@@ -14,8 +15,4 @@
 		mount-path = "/data";
 	};
 
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <62>;
-	};
 };

@@ -217,3 +217,60 @@ TEST_CASE("lvgl_svg_round_corners with radius 0 changes nothing") {
     remove(path.c_str());
     lv_deinit();
 }
+
+TEST_CASE("lvgl_svg_desaturate turns colours into grey and keeps the alpha") {
+    lv_init();
+    lv_draw_buf_t* buf = lv_draw_buf_create(2, 1, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+    REQUIRE_NE(buf, nullptr);
+    auto* pixels = reinterpret_cast<lv_color32_t*>(buf->data);
+    pixels[0] = { .blue = 0, .green = 0, .red = 255, .alpha = 128 };
+    pixels[1] = { .blue = 255, .green = 255, .red = 255, .alpha = 255 };
+
+    lvgl_svg_desaturate(buf);
+
+    CHECK_EQ(pixels[0].red, 76);
+    CHECK_EQ(pixels[0].green, 76);
+    CHECK_EQ(pixels[0].blue, 76);
+    CHECK_EQ(pixels[0].alpha, 128);
+    CHECK_EQ(pixels[1].red, 255);
+    CHECK_EQ(pixels[1].green, 255);
+    CHECK_EQ(pixels[1].blue, 255);
+    lv_draw_buf_destroy(buf);
+    lv_deinit();
+}
+
+TEST_CASE("lvgl_svg_rasterize_data reads every colour format, in attributes and in styles") {
+    struct Case {
+        const char* colour;
+        uint8_t red;
+        uint8_t green;
+        uint8_t blue;
+    };
+    const Case cases[] = {
+        { "#12aBfF", 0x12, 0xab, 0xff },
+        { "#1bF", 0x11, 0xbb, 0xff },
+        { "rgb(18, 171,255)", 18, 171, 255 },
+        { "rgb(0, 300, 7)", 0, 255, 7 },
+        { "rgb(0%, 100%, 20%)", 0, 255, 51 },
+        { "#1g", 128, 128, 128 },
+        { "rgb(1, 2)", 128, 128, 128 },
+    };
+    lv_init();
+    for (const auto& item : cases) {
+        for (const bool style : { false, true }) {
+            CAPTURE(item.colour);
+            CAPTURE(style);
+            const std::string fill = style ? std::string("style=\"fill:") + item.colour + "\"" : std::string("fill=\"") + item.colour + "\"";
+            const std::string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">"
+                "<rect width=\"10\" height=\"10\" " + fill + "/></svg>";
+            lv_draw_buf_t* buf = lvgl_svg_rasterize_data(svg.c_str(), svg.size(), 16);
+            REQUIRE_NE(buf, nullptr);
+            const auto center = pixelAt(buf, 8, 8);
+            CHECK_EQ(center.red, item.red);
+            CHECK_EQ(center.green, item.green);
+            CHECK_EQ(center.blue, item.blue);
+            lv_draw_buf_destroy(buf);
+        }
+    }
+    lv_deinit();
+}

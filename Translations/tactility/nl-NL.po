@@ -3,11 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: nl-NL\n"
 
+msgid "Amber"
+msgstr "Amber"
+
 msgid "Approximate"
 msgstr "Bij benadering"
 
 msgid "Auto-connect"
 msgstr "Automatisch verbinden"
+
+msgid "Black"
+msgstr "Zwart"
 
 msgid "Brightness"
 msgstr "Helderheid"
@@ -29,6 +35,12 @@ msgstr "Verbinden"
 
 msgid "Custom"
 msgstr "Aangepast"
+
+msgid "Cyan"
+msgstr "Cyaan"
+
+msgid "Dark grey"
+msgstr "Donkergrijs"
 
 msgid "Disabled"
 msgstr "Uitgeschakeld"
@@ -54,11 +66,20 @@ msgstr "Bestand niet gevonden"
 msgid "Forget"
 msgstr "Vergeten"
 
+msgid "Green"
+msgstr "Groen"
+
+msgid "Grey"
+msgstr "Grijs"
+
 msgid "Insert SD card and reboot."
 msgstr "Plaats een SD-kaart en herstart."
 
 msgid "Language"
 msgstr "Taal"
+
+msgid "Light grey"
+msgstr "Lichtgrijs"
 
 msgid "Loading..."
 msgstr "Laden..."
@@ -68,6 +89,9 @@ msgstr "Mesh"
 
 msgid "Mode"
 msgstr "Modus"
+
+msgid "Navy"
+msgstr "Marineblauw"
 
 msgid "Never"
 msgstr "Nooit"
@@ -149,6 +173,9 @@ msgstr "Raak het scherm aan om te herstarten"
 
 msgid "Touch the screen to return to the OS"
 msgstr "Raak het scherm aan om terug te gaan naar het systeem"
+
+msgid "White"
+msgstr "Wit"
 
 msgid "Yes"
 msgstr "Ja"
@@ -311,3 +338,30 @@ msgstr "Het updatekanaal Ontwikkeling heet nu Snapshot."
 
 msgid "Some apps don't work with this firmware. Update them in App Hub."
 msgstr "Sommige apps werken niet met deze firmware. Werk ze bij in App Hub."
+
+msgid "Pairing"
+msgstr "Koppelen"
+
+msgid "Type {} on {}"
+msgstr "Typ {} op {}"
+
+msgid "Does {} show {}?"
+msgstr "Toont {} {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Voer de code in die {} toont"
+
+msgid "Pairing with {} failed"
+msgstr "Koppelen met {} mislukt"
+
+msgid "Default"
+msgstr "Standaard"
+
+msgid "Palette"
+msgstr "Palet"
+
+msgid "Hue"
+msgstr "Tint"
+
+msgid "Saturation"
+msgstr "Verzadiging"

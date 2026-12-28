@@ -100,6 +100,11 @@ pid_t app_getpid() {
     return app_libc_try_getpid(&result) ? result : 0;
 }
 
+// ESP-IDF's raise() reaches a stub that doesn't know apps
+int app_raise(int sig) {
+    return app_kill(app_getpid(), sig);
+}
+
 pid_t app_getppid() {
     int result;
     return app_libc_try_getppid(&result) ? result : 0;
@@ -222,6 +227,10 @@ FILE* app_fdopen(int fd, const char* mode) {
 }
 
 int app_fclose(FILE* file) {
+    if (app_scheduler_owns_file(file)) {
+        // The scheduler frees this stream when the app ends
+        return close(fileno(file));
+    }
     app_resources_untrack_file(file);
     return fclose(file);
 }
@@ -511,6 +520,7 @@ extern const ModuleSymbol app_esp32_symbols[] = {
     { "sleep", reinterpret_cast<void*>(app_sleep) },
     { "kill", reinterpret_cast<void*>(app_kill) },
     { "getpid", reinterpret_cast<void*>(app_getpid) },
+    { "raise", reinterpret_cast<void*>(app_raise) },
     { "getppid", reinterpret_cast<void*>(app_getppid) },
     { "malloc", reinterpret_cast<void*>(app_malloc) },
     { "calloc", reinterpret_cast<void*>(app_calloc) },

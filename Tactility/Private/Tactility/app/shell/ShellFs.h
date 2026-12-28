@@ -33,8 +33,8 @@ void init();
  */
 bool appDataPath(char* buf, size_t* size);
 
-/** Returns the current working directory. */
-const char* cwd();
+/** Writes the current working directory into `out`. */
+void cwd(char* out, size_t outSize);
 
 /**
  * Resolves a user-supplied path against the working directory, collapsing `.` and `..`.

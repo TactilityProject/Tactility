@@ -11,6 +11,7 @@
 
 #include <driver/ppa.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #include <inttypes.h>
 
 #define TAG "lvgl_ppa"
@@ -82,6 +83,10 @@ void lvgl_ppa_delete(void* ppa_handle) {
     ppa_unregister_client(ppa->client);
     heap_caps_free(ppa->out_buffer);
     free(ppa);
+}
+
+bool lvgl_ppa_uses_internal_memory(const void* ppa_handle) {
+    return ppa_handle != NULL && esp_ptr_internal(((const struct LvglPpa*)ppa_handle)->out_buffer);
 }
 
 void* lvgl_ppa_rotate(
@@ -158,6 +163,11 @@ void* lvgl_ppa_get_or_create(size_t out_buffer_size_bytes) {
 
 void lvgl_ppa_delete(void* ppa_handle) {
     (void)ppa_handle;
+}
+
+bool lvgl_ppa_uses_internal_memory(const void* ppa_handle) {
+    (void)ppa_handle;
+    return false;
 }
 
 void* lvgl_ppa_rotate(

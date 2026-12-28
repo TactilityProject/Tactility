@@ -23,3 +23,6 @@ msgstr "Robienie zdjęcia..."
 
 msgid "Saved: {}"
 msgstr "Zapisano: {}"
+
+msgid "Flash unavailable"
+msgstr "Lampa błyskowa niedostępna"

@@ -19,6 +19,19 @@ struct Driver;
 error_t esp32_usbhost_run_on_worker(struct Device* host, void (*function)(void* context), void* context);
 
 /**
+ * Queues a function for the USB host worker task and returns without waiting for it.
+ * Never blocks, so the task that handles the events of a USB client can call it.
+ * @param[in] host the USB host device
+ * @param[in] function the function to run
+ * @param[in] context passed to the function
+ * @retval ERROR_NONE when the function was queued
+ * @retval ERROR_INVALID_STATE when the host is not started
+ * @retval ERROR_RESOURCE_BUSY when the queue is full: try again later
+ * @retval ERROR_RESOURCE when the worker task could not be created
+ */
+error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(void* context), void* context);
+
+/**
  * Constructs, adds and starts a device on the worker task.
  * The driver data is set before the device starts.
  * @param[in] host the USB host device

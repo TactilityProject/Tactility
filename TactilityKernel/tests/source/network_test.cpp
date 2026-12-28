@@ -26,6 +26,8 @@ static Driver network_test_wifi_driver = {
 };
 
 TEST_CASE("network is only available while a wifi station is connected") {
+    network_set_host_check(nullptr);
+
     static Device device {
         .name = "network_test_wifi_device",
         .config = nullptr,
@@ -53,4 +55,20 @@ TEST_CASE("network is only available while a wifi station is connected") {
     CHECK_EQ(device_remove(&device), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&network_test_wifi_driver), ERROR_NONE);
+}
+
+static bool fake_host_connected = false;
+
+static bool fake_host_check() {
+    return fake_host_connected;
+}
+
+TEST_CASE("network is available while the host check reports a connection") {
+    network_set_host_check(fake_host_check);
+    fake_host_connected = false;
+    CHECK_FALSE(network_is_available());
+    fake_host_connected = true;
+    CHECK(network_is_available());
+    network_set_host_check(nullptr);
+    CHECK_FALSE(network_is_available());
 }

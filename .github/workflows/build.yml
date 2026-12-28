@@ -318,11 +318,32 @@ jobs:
           else
             gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > release-notes.md
           fi
+      # The firmware of every device, its symbols, the SDKs, the simulators and the Linux desktop builds of this run.
+      # all-artifacts is left out: it holds the same files again.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Tactility-*
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: TactilitySDK-*
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Simulator-*
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: LinuxDesktop-*
+          path: artifacts
+      - name: "Release files"
+        run: python3 Buildscripts/package-release-assets.py artifacts release-files
       - name: "Create release"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.Version.outputs.tag }}
           body_path: release-notes.md
+          files: release-files/*
           make_latest: true
   # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:

@@ -38,6 +38,9 @@ error_t app_scheduler_stop(AppInstanceId app_instance_id, TickType_t join_timeou
 /** Makes the calling task part of @a app_instance_id, for a task that an app instance created (see app/resources.h). */
 void app_scheduler_set_current_app_id(AppInstanceId app_instance_id);
 
+/** @return true when called from the main task of an app instance, which app_scheduler_exit_current() can end */
+bool app_scheduler_is_main_task(void);
+
 #ifdef __cplusplus
 }
 #endif

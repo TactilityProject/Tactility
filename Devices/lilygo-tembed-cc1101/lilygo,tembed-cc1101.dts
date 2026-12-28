@@ -1,8 +1,9 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+/include/ "dts/esp32-usbdevice.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
@@ -10,8 +11,6 @@
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/esp32_sleep.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
-#include <tactility/bindings/esp32_usbdevice.h>
 #include <tactility/bindings/gpio_button.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <tactility/bindings/pwm_backlight.h>
@@ -25,8 +24,6 @@
 #include <bindings/esp32_led_strip.h>
 #include <bindings/cc1101.h>
 
-#define WAKEUP_BUTTON_FLAGS (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)
-
 // Reference:
 // https://wiki.lilygo.cc/products/t-embed-series/t-embed-cc1101/
 // https://github.com/Xinyuan-LilyGO/T-Embed-CC1101
@@ -34,19 +31,6 @@
 / {
 	compatible = "root";
 	model = "T-Embed CC1101";
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	// Required to enable peripherals like BQ25896
 	peripheral-power-hog {
@@ -178,21 +162,13 @@
 	// The side button shows the power options. It also wakes the device from deep sleep, see the sleep node.
 	button {
 		compatible = "gpio-button";
-		pin = <&gpio0 6 WAKEUP_BUTTON_FLAGS>;
+		pin = <&gpio0 6 (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)>;
 		short-press-code = <BUTTON_KEY_POWER>;
 	};
 
-	sleep {
+	sleep0 {
 		compatible = "espressif,esp32-sleep";
-		wakeup-gpios = <&gpio0 6 WAKEUP_BUTTON_FLAGS>;
-	};
-
-	usbdevice0 {
-		compatible = "espressif,esp32-usbdevice";
-
-		usbdevicemsc0 {
-			compatible = "espressif,esp32-usbdevice-msc";
-		};
+		wakeup-gpios = <&gpio0 6 (GPIO_FLAG_ACTIVE_LOW | GPIO_FLAG_PULL_UP)>;
 	};
 
 	usbhost0 {

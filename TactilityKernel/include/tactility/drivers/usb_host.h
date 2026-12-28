@@ -61,6 +61,7 @@ error_t usb_host_is_class_enabled(struct Device* host, enum UsbClass usb_class, 
 
 error_t usb_host_set_class_enabled(struct Device* host, enum UsbClass usb_class, bool enabled);
 
+
 #ifdef __cplusplus
 }
 #endif

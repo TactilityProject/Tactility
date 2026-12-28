@@ -39,7 +39,7 @@ static bool any_pin_active(const Esp32SleepConfig* config) {
 
 static error_t validate_config(const Esp32SleepConfig* config) {
     if (config->wakeup_gpios_count == 0) {
-        return ERROR_INVALID_ARGUMENT;
+        return ERROR_NONE;
     }
     bool active_low = is_active_low(config->wakeup_gpios[0]);
     for (uint8_t i = 0; i < config->wakeup_gpios_count; i++) {
@@ -133,7 +133,7 @@ static error_t light_sleep(Device* device, uint32_t wake_after_ms) {
         auto level = is_active_low(spec) ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL;
         error = esp_err_to_error(gpio_wakeup_enable(pin, level));
     }
-    if (error == ERROR_NONE) {
+    if (error == ERROR_NONE && config->wakeup_gpios_count > 0) {
         error = esp_err_to_error(esp_sleep_enable_gpio_wakeup());
     }
     if (error == ERROR_NONE) {
@@ -186,20 +186,22 @@ static error_t deep_sleep(Device* device, uint32_t wake_after_ms) {
         esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
     }
 
-    bool active_low = is_active_low(config->wakeup_gpios[0]);
-    esp_err_t esp_error;
+    if (config->wakeup_gpios_count > 0) {
+        bool active_low = is_active_low(config->wakeup_gpios[0]);
+        esp_err_t esp_error;
 #if CONFIG_IDF_TARGET_ESP32
-    if (active_low) {
-        esp_error = esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(config->wakeup_gpios[0].pin), 0);
-    } else {
-        esp_error = esp_sleep_enable_ext1_wakeup_io(mask, ESP_EXT1_WAKEUP_ANY_HIGH);
-    }
+        if (active_low) {
+            esp_error = esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(config->wakeup_gpios[0].pin), 0);
+        } else {
+            esp_error = esp_sleep_enable_ext1_wakeup_io(mask, ESP_EXT1_WAKEUP_ANY_HIGH);
+        }
 #else
-    esp_error = esp_sleep_enable_ext1_wakeup_io(mask, active_low ? ESP_EXT1_WAKEUP_ANY_LOW : ESP_EXT1_WAKEUP_ANY_HIGH);
+        esp_error = esp_sleep_enable_ext1_wakeup_io(mask, active_low ? ESP_EXT1_WAKEUP_ANY_LOW : ESP_EXT1_WAKEUP_ANY_HIGH);
 #endif
-    if (esp_error != ESP_OK) {
-        LOG_E(TAG, "Failed to configure wakeup: %s", esp_err_to_name(esp_error));
-        return esp_err_to_error(esp_error);
+        if (esp_error != ESP_OK) {
+            LOG_E(TAG, "Failed to configure wakeup: %s", esp_err_to_name(esp_error));
+            return esp_err_to_error(esp_error);
+        }
     }
     const error_t timer_error = enable_timer_wakeup(wake_after_ms);
     if (timer_error != ERROR_NONE) {
@@ -215,7 +217,28 @@ static bool supports(Device*, PowerAction action) {
     return action == POWER_ACTION_SUSPEND || action == POWER_ACTION_LIGHT_SLEEP || action == POWER_ACTION_DEEP_SLEEP;
 }
 
+static uint32_t get_wake_sources(Device* device, PowerAction) {
+    return POWER_WAKE_SOURCE_TIMER | (GET_CONFIG(device)->wakeup_gpios_count > 0 ? POWER_WAKE_SOURCE_PIN : 0);
+}
+
+/** A pin takes precedence over the timer when both woke the system, as it means that the user did something */
+static PowerWakeCause get_wake_cause(Device*) {
+    constexpr uint32_t PIN_CAUSES = BIT(ESP_SLEEP_WAKEUP_EXT0) | BIT(ESP_SLEEP_WAKEUP_EXT1) | BIT(ESP_SLEEP_WAKEUP_GPIO);
+    const uint32_t causes = esp_sleep_get_wakeup_causes() & ~BIT(ESP_SLEEP_WAKEUP_UNDEFINED);
+    if (causes & PIN_CAUSES) {
+        return POWER_WAKE_CAUSE_PIN;
+    }
+    if (causes & BIT(ESP_SLEEP_WAKEUP_TIMER)) {
+        return POWER_WAKE_CAUSE_TIMER;
+    }
+    return causes != 0 ? POWER_WAKE_CAUSE_OTHER : POWER_WAKE_CAUSE_NONE;
+}
+
 static error_t request(Device* device, PowerAction action, uint32_t wake_after_ms) {
+    // Without wakeup pins only the timer can end a sleep
+    if (wake_after_ms == 0 && GET_CONFIG(device)->wakeup_gpios_count == 0) {
+        return ERROR_NOT_SUPPORTED;
+    }
     switch (action) {
         case POWER_ACTION_SUSPEND:
         case POWER_ACTION_LIGHT_SLEEP:
@@ -229,7 +252,9 @@ static error_t request(Device* device, PowerAction action, uint32_t wake_after_m
 
 static const PowerControllerApi esp32_sleep_api = {
     .supports = supports,
-    .request = request
+    .request = request,
+    .get_wake_sources = get_wake_sources,
+    .get_wake_cause = get_wake_cause
 };
 
 Driver esp32_sleep_driver = {

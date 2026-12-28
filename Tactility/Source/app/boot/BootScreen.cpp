@@ -6,6 +6,7 @@
 
 #include <binfont/binfont.h>
 #include <graphics/pixel_buffer.h>
+#include <jpeg/jpeg.h>
 #include <lodepng/lodepng.h>
 
 #include <tactility/concurrent/thread.h>
@@ -20,10 +21,12 @@
 #include <tactility/time.h>
 
 #include <localisation/tr.h>
+#include <lvgl/svg.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 
 namespace tt::app::boot {
@@ -40,14 +43,6 @@ constexpr int MUTED_SATURATION_PERCENT = 30;
 constexpr int MUTED_BRIGHTNESS_PERCENT = 45;
 
 namespace {
-
-struct Logo {
-    unsigned char* rgba = nullptr;
-    unsigned width = 0;
-    unsigned height = 0;
-
-    ~Logo() { lodepng_free(rgba); }
-};
 
 /** Blends towards white, in percent */
 uint32_t brighten(uint32_t value, int percent) {
@@ -121,8 +116,97 @@ std::vector<Device*> getReadyKeyboards() {
 
 } // namespace
 
+BootLogo decodePngLogo(const uint8_t* data, size_t size) {
+    unsigned char* rgba = nullptr;
+    unsigned width = 0;
+    unsigned height = 0;
+    const unsigned error = lodepng_decode32(&rgba, &width, &height, data, size);
+    if (error != 0) {
+        LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
+        lodepng_free(rgba);
+        return {};
+    }
+    return { std::shared_ptr<uint8_t>(rgba, lodepng_free), width, height };
+}
+
+BootLogo decodeJpegLogo(const uint8_t* data, size_t size) {
+    JpegInfo info {};
+    if (jpeg_get_info(data, size, &info) != ERROR_NONE || info.width <= 0 || info.height <= 0) {
+        LOG_E(TAG, "Failed to decode logo: not a JPEG image");
+        return {};
+    }
+    if (static_cast<size_t>(info.width) > SIZE_MAX / 4 / static_cast<size_t>(info.height)) {
+        LOG_E(TAG, "Failed to decode logo: image too large");
+        return {};
+    }
+    BootLogo logo {
+        .rgba = std::shared_ptr<uint8_t>(static_cast<uint8_t*>(malloc(static_cast<size_t>(info.width) * info.height * 4)), free),
+        .width = static_cast<unsigned>(info.width),
+        .height = static_cast<unsigned>(info.height)
+    };
+    if (logo.rgba == nullptr) {
+        LOG_E(TAG, "Failed to decode logo: out of memory");
+        return {};
+    }
+    const JpegDecodeConfig config { .format = DISPLAY_COLOR_FORMAT_RGB888, .scale = JPEG_SCALE_1_1 };
+    const auto copy_block = [](const JpegBlock* block, void* context) {
+        auto* target = static_cast<BootLogo*>(context);
+        // A later frame header can describe a larger image than the first one
+        if (block->x < 0 || block->y < 0 || block->width < 0 || block->height < 0 ||
+            static_cast<unsigned>(block->x + block->width) > target->width ||
+            static_cast<unsigned>(block->y + block->height) > target->height) {
+            return false;
+        }
+        for (int y = 0; y < block->height; y++) {
+            const auto* source = static_cast<const uint8_t*>(block->pixels) + y * block->stride_bytes;
+            uint8_t* row = target->rgba.get() + (static_cast<size_t>(block->y + y) * target->width + block->x) * 4;
+            for (int x = 0; x < block->width; x++) {
+                row[x * 4] = source[x * 3];
+                row[x * 4 + 1] = source[x * 3 + 1];
+                row[x * 4 + 2] = source[x * 3 + 2];
+                row[x * 4 + 3] = 255;
+            }
+        }
+        return true;
+    };
+    const error_t error = jpeg_decode_blocks(data, size, &config, copy_block, &logo);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to decode logo: %s", error_to_string(error));
+        return {};
+    }
+    return logo;
+}
+
+BootLogo rasterizeSvgLogo(const BootScreen& screen, const char* data, size_t size, int areaDivisor) {
+    struct Room {
+        float area;
+        float side;
+    };
+    // The largest side fits the smallest dimension of the display with room for the text, so both orientations show the same size
+    const Room room {
+        .area = static_cast<float>(screen.getLogicalWidth()) * static_cast<float>(screen.getLogicalHeight()) / static_cast<float>(areaDivisor),
+        .side = static_cast<float>(screen.getSmallestDimension()) * 0.6f
+    };
+    const auto choose_size = [](float documentWidth, float documentHeight, void* context, uint32_t* outWidth, uint32_t* outHeight) {
+        const auto* room = static_cast<const Room*>(context);
+        const float area_scale = std::sqrt(room->area / (documentWidth * documentHeight));
+        const float side_scale = room->side / std::max(documentWidth, documentHeight);
+        const float scale = std::max(std::min(area_scale, side_scale), 1.0f / std::max(documentWidth, documentHeight));
+        *outWidth = static_cast<uint32_t>(std::lround(documentWidth * scale));
+        *outHeight = static_cast<uint32_t>(std::lround(documentHeight * scale));
+    };
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint8_t* rgba = lvgl_svg_rasterize_rgba(data, size, choose_size, const_cast<Room*>(&room), &width, &height);
+    if (rgba == nullptr) {
+        LOG_E(TAG, "Failed to rasterize logo");
+        return {};
+    }
+    return { std::shared_ptr<uint8_t>(rgba, free), width, height };
+}
+
 struct BootScreen::Ripple {
-    Logo logo;
+    BootLogo logo;
     std::atomic<bool> cancel = false;
     std::atomic<bool> firstFrameDrawn = false;
 };
@@ -133,23 +217,17 @@ BootScreen::~BootScreen() {
 
 bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
     stopRipple(true);
-    if (target == nullptr || bootLogo.data == nullptr) {
+    if (target == nullptr || bootLogo.rgba == nullptr) {
         return false;
     }
     // Every frame of the animation would be a visible refresh on these displays, so they show the logo as it is
     if (display_has_capability(display, DISPLAY_CAPABILITY_SLOW_REFRESH) || display_get_color_format(display) == DISPLAY_COLOR_FORMAT_MONOCHROME) {
-        return show(bootLogo, {});
+        show(bootLogo, {});
+        return true;
     }
 
-    auto* new_ripple = new Ripple();
-    const unsigned error = lodepng_decode32(&new_ripple->logo.rgba, &new_ripple->logo.width, &new_ripple->logo.height, bootLogo.data, bootLogo.size);
-    if (error != 0) {
-        LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
-        delete new_ripple;
-        return false;
-    }
-
-    ripple = new_ripple;
+    ripple = new Ripple();
+    ripple->logo = bootLogo;
     rippleThread = thread_alloc_full("boot_ripple", 6144, rippleMain, this, tskNO_AFFINITY);
     if (rippleThread == nullptr || thread_start(rippleThread) != ERROR_NONE) {
         if (rippleThread != nullptr) {
@@ -159,7 +237,8 @@ bool BootScreen::startLogoRipple(const BootLogo& bootLogo) {
         delete ripple;
         ripple = nullptr;
         // Without the thread the logo is shown without animation
-        return show(bootLogo, {});
+        show(bootLogo, {});
+        return true;
     }
     // The backlight turns on after this returns, so the panel must not show stale content
     while (!ripple->firstFrameDrawn) {
@@ -197,7 +276,7 @@ int32_t BootScreen::rippleMain(void* context) {
         }
 
         screen->draw(static_cast<int>(logo.width), height, [&logo, &row_gain, &row_reveal](int x, int y, uint16_t& color) {
-            const unsigned char* pixel = logo.rgba + (static_cast<size_t>(y) * logo.width + x) * 4;
+            const unsigned char* pixel = logo.rgba.get() + (static_cast<size_t>(y) * logo.width + x) * 4;
             const uint32_t alpha = pixel[3];
             if (alpha == 0) {
                 return false;
@@ -317,28 +396,14 @@ int BootScreen::getSmallestDimension() const {
     return std::min(panelWidth, panelHeight);
 }
 
-bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& lines) {
+void BootScreen::show(const BootLogo& logo, const std::vector<std::string>& lines) {
     stopRipple(true);
     if (target == nullptr) {
-        return true;
-    }
-
-    Logo logo;
-    bool decoded = true;
-    if (bootLogo.data != nullptr) {
-        const unsigned error = lodepng_decode32(&logo.rgba, &logo.width, &logo.height, bootLogo.data, bootLogo.size);
-        if (error != 0) {
-            decoded = false;
-            LOG_E(TAG, "Failed to decode logo: %s", lodepng_error_text(error));
-            lodepng_free(logo.rgba);
-            logo.rgba = nullptr;
-            logo.width = 0;
-            logo.height = 0;
-        }
+        return;
     }
 
     draw(static_cast<int>(logo.width), static_cast<int>(logo.height), [&logo](int x, int y, uint16_t& color) {
-        const unsigned char* pixel = logo.rgba + (static_cast<size_t>(y) * logo.width + x) * 4;
+        const unsigned char* pixel = logo.rgba.get() + (static_cast<size_t>(y) * logo.width + x) * 4;
         const uint32_t alpha = pixel[3];
         if (alpha == 0) {
             return false;
@@ -347,7 +412,6 @@ bool BootScreen::show(const BootLogo& bootLogo, const std::vector<std::string>& 
         color = toRgb565(pixel[0] * alpha / 255, pixel[1] * alpha / 255, pixel[2] * alpha / 255);
         return true;
     }, lines);
-    return decoded;
 }
 
 void BootScreen::showQrCode(int moduleCount, const std::function<bool(int x, int y)>& isModuleSet, const std::vector<std::string>& lines) {
@@ -644,6 +708,15 @@ void waitForInput() {
         }
 
         if (!done) {
+            delay_millis(20);
+        }
+    }
+
+    // A touch controller that isn't reset keeps an unread touch through a restart, and the next boot would take it as a request for the boot menu
+    if (pointer != nullptr) {
+        uint16_t x, y, strength;
+        uint8_t point_count = 0;
+        while (touch_read_data(pointer, 0) == ERROR_NONE && touch_get_touched_points(pointer, &x, &y, &strength, &point_count, 1) && point_count > 0) {
             delay_millis(20);
         }
     }

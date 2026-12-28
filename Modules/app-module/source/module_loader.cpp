@@ -3,6 +3,7 @@
 #include <app/loader.h>
 #include <app/private/binary_path.h>
 #include <app/private/module_loader.h>
+#include <app/private/resources.h>
 
 #include <tactility/Memory.hpp>
 
@@ -31,8 +32,15 @@ struct LoadedPackage {
     std::vector<LoadedModule> modules;
 };
 
+struct FailedModule {
+    std::string binary;
+    error_t error;
+};
+
 struct LoadedModules {
     std::unordered_map<std::string, LoadedPackage> packages;
+    // The module that kept a package from loading, by package id
+    std::unordered_map<std::string, FailedModule> failures;
     Mutex mutex {};
 
     LoadedModules() { mutex_construct(&mutex); }
@@ -116,6 +124,7 @@ error_t app_module_loader_load_package(const std::string& package_id, const std:
         return ERROR_NOT_SUPPORTED;
     }
 
+    const AppTrackingPause pause;
     auto& registry = loaded_modules();
     mutex_lock(&registry.mutex);
     if (registry.packages.contains(package_id)) {
@@ -139,22 +148,26 @@ error_t app_module_loader_load_package(const std::string& package_id, const std:
             if (!stuck.empty()) {
                 registry.packages.emplace(package_id, LoadedPackage { install_dir, std::move(stuck) });
             }
+            registry.failures.insert_or_assign(package_id, FailedModule { binary, error });
             mutex_unlock(&registry.mutex);
             return error;
         }
         loaded.push_back(entry);
     }
 
+    registry.failures.erase(package_id);
     registry.packages.emplace(package_id, LoadedPackage { install_dir, std::move(loaded) });
     mutex_unlock(&registry.mutex);
     return ERROR_NONE;
 }
 
 error_t app_module_loader_unload_package(const std::string& package_id) {
+    const AppTrackingPause pause;
     auto& registry = loaded_modules();
     mutex_lock(&registry.mutex);
     auto iterator = registry.packages.find(package_id);
     if (iterator == registry.packages.end()) {
+        registry.failures.erase(package_id);
         mutex_unlock(&registry.mutex);
         return ERROR_NONE;
     }
@@ -172,6 +185,7 @@ error_t app_module_loader_unload_package(const std::string& package_id) {
         }
     }
     if (modules.empty()) {
+        registry.failures.erase(package_id);
         registry.packages.erase(iterator);
     }
 
@@ -191,7 +205,18 @@ extern "C" void app_module_for_each(AppModuleVisitorFn visitor, void* context) {
     mutex_unlock(&registry.mutex);
 }
 
+extern "C" void app_module_for_each_failure(AppModuleFailureVisitorFn visitor, void* context) {
+    auto& registry = loaded_modules();
+    mutex_lock(&registry.mutex);
+    for (const auto& [package_id, failed] : registry.failures) {
+        AppModuleFailure failure = { package_id.c_str(), failed.binary.c_str(), failed.error };
+        visitor(&failure, context);
+    }
+    mutex_unlock(&registry.mutex);
+}
+
 extern "C" error_t app_module_set_started(const char* package_id, const char* module_name, bool start) {
+    const AppTrackingPause pause;
     auto& registry = loaded_modules();
     mutex_lock(&registry.mutex);
 

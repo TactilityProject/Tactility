@@ -2,7 +2,7 @@
 * vterm.c - Virtual Terminal Manager (Zero Copy / Swap Architecture)
 * 
 * Memory Architecture:
-* - s_iram_buffer: 19KB buffer in fast Internal RAM. The Display reads this.
+* - s_iram_buffer: 19KB buffer of the active VT, in PSRAM when available. The Display reads this.
 * - cells: Pointer in vterm_t. Points to s_iram_buffer (Active) or storage_cells (Inactive).
 * - storage_cells: PSRAM buffers for inactive VTs.
 * 
@@ -1107,17 +1107,17 @@ error_t vterm_init(void)
     mutex_construct(&s_input_mux);
     mutex_construct(&s_input_cb_mux);
 
-    const struct MemoryPolicy internal_policy = { .required = MEMORY_CAPABILITY_INTERNAL, .desired = 0, .alignment = 0 };
+    const struct MemoryPolicy state_policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
 
-    // 1. Allocate the shared HOT buffer in IRAM (Internal RAM)
-    s_iram_buffer = (vterm_cell_t *)memory_calloc_with_policy(1, BUFFER_SIZE_BYTES, &internal_policy);
+    // 1. Allocate the shared HOT buffer
+    s_iram_buffer = (vterm_cell_t *)memory_calloc_with_policy(1, BUFFER_SIZE_BYTES, &state_policy);
     if (!s_iram_buffer) {
         printf("Failed to allocate IRAM vterm buffer\n");
         return ERROR_OUT_OF_MEMORY;
     }
 
     // 2. Allocate VTs struct
-    s_vterms = (vterm_t *)memory_calloc_with_policy(VTERM_COUNT, sizeof(vterm_t), &internal_policy);
+    s_vterms = (vterm_t *)memory_calloc_with_policy(VTERM_COUNT, sizeof(vterm_t), &state_policy);
     if (!s_vterms) return ERROR_OUT_OF_MEMORY;
 
     for (int i = 0; i < VTERM_COUNT; i++) {

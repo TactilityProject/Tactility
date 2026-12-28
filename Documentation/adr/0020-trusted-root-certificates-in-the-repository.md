@@ -11,7 +11,7 @@ Mozilla removes roots it no longer trusts for TLS. Firefox still accepts certifi
 
 ## Decision
 
-- ESP32 firmware trusts the roots in `Data/system_sources/certificates/cacert.pem` only (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_NONE` with `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH`).
+- ESP32 firmware trusts the roots in `Data/sources/certificates/cacert.pem` only (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_NONE` with `CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH`).
 - A connection that sets its own root certificate (`HttpClientConfig.certificate_pem`) trusts only that certificate and not the bundle. This is allowed for servers of the project, e.g. the CDN with the embedded GTS Root R4 certificate (`Data/system/certificates/`).
 - The file is curl's extract of the Mozilla root certificates (https://curl.se/docs/caextract.html), unchanged. `Buildscripts/update-ca-bundle.py` updates it and verifies it against curl's published SHA-256 checksum. Updates are reviewed as a diff before they are committed.
 - No roots are added beyond curl's list: Mozilla's current trust decisions apply.

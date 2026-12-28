@@ -49,3 +49,9 @@ properties:
       device on the bus is selected. Helps some SPI peripherals (a garbled/invalid response on
       CMD8/if_cond has been observed for SD-over-SPI on some boards) but has been observed to
       break others (prevents the SD card from responding to CMD0 at all) - opt in per board.
+  tx-only:
+    type: boolean
+    default: false
+    description: >
+      Releases the DMA channel for receiving data. Set this when no device on the bus is ever read
+      and another peripheral needs the channel.

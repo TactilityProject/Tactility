@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko-KR\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "터미널을 다시 시작하면 적용됩니다"
+
+msgid "Background"
+msgstr "배경"
+
+msgid "Bar"
+msgstr "막대"
+
+msgid "Blink"
+msgstr "깜박임"
+
+msgid "Block"
+msgstr "블록"
+
+msgid "Colours"
+msgstr "색상"
+
+msgid "Cursor"
+msgstr "커서"
+
+msgid "Downloading the font..."
+msgstr "글꼴 다운로드 중..."
+
+msgid "Font size"
+msgstr "글꼴 크기"
+
+msgid "History"
+msgstr "기록"
+
+msgid "Off"
+msgstr "끄기"
+
+msgid "Scrollback lines"
+msgstr "스크롤백 줄 수"
+
+msgid "Style"
+msgstr "스타일"
+
+msgid "System"
+msgstr "시스템"
+
+msgid "Terminal settings"
+msgstr "터미널 설정"
+
+msgid "Text"
+msgstr "텍스트"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "글꼴을 다운로드할 수 없습니다. 인터넷 연결을 확인하세요."
+
+msgid "Underline"
+msgstr "밑줄"

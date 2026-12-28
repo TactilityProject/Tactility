@@ -207,9 +207,9 @@ static void IRAM_ATTR end_frame(Papers3DisplayInternal* internal) {
 
 static void pad_frame(int64_t frame_start_us) {
     const int64_t remaining_us = FRAME_PERIOD_US - (esp_timer_get_time() - frame_start_us);
-    if (remaining_us > 2000) {
-        vTaskDelay(pdMS_TO_TICKS((remaining_us - 1000) / 1000));
-    }
+    // Blocks for at least one tick, so the idle task of this core runs while updates keep coming
+    const int64_t delay_ms = std::max<int64_t>(1, (remaining_us - 1000) / 1000);
+    vTaskDelay(pdMS_TO_TICKS(delay_ms));
     while (esp_timer_get_time() - frame_start_us < FRAME_PERIOD_US) {}
 }
 

@@ -11,6 +11,13 @@ bool power_supply_supports_property(Device* device, PowerSupplyProperty property
     return POWER_SUPPLY_DRIVER_API(driver)->supports_property(device, property);
 }
 
+bool power_supply_powers_system(Device* device) {
+    PowerSupplyPropertyValue scope;
+    return !power_supply_supports_property(device, POWER_SUPPLY_PROP_SCOPE) ||
+           power_supply_get_property(device, POWER_SUPPLY_PROP_SCOPE, &scope) != ERROR_NONE ||
+           scope.int_value != POWER_SUPPLY_SCOPE_DEVICE;
+}
+
 error_t power_supply_get_property(Device* device, PowerSupplyProperty property, union PowerSupplyPropertyValue* out_value) {
     const auto* driver = device_get_driver(device);
     return POWER_SUPPLY_DRIVER_API(driver)->get_property(device, property, out_value);

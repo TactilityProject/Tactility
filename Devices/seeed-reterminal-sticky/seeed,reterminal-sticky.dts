@@ -1,15 +1,14 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/root.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_pwm_ledc.h>
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/esp32_sleep.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
 #include <tactility/bindings/gpio_hog.h>
 #include <bindings/bm8563.h>
 #include <bindings/bq27220.h>
@@ -29,11 +28,6 @@
 / {
 	compatible = "root";
 	model = "Seeed Studio reTerminal Sticky";
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
-	};
 
 	// Keep the board powered and its rails enabled before any bus/peripheral starts.
 	// POWER_HOLD/POWER_LOCK must be high for as long as the board is on.
@@ -89,14 +83,6 @@
 		pin-mic-enable = <&gpio0 38 GPIO_FLAG_NONE>;
 		pin-sd-enable = <&gpio0 10 GPIO_FLAG_NONE>;
 		pin-buzzer = <&gpio0 48 GPIO_FLAG_NONE>;
-	};
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
 	};
 
 	// Touch panel has its own I2C bus.

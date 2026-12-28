@@ -23,3 +23,6 @@ msgstr "Capturando..."
 
 msgid "Saved: {}"
 msgstr "Salvo: {}"
+
+msgid "Flash unavailable"
+msgstr "Flash indisponível"

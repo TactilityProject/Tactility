@@ -129,10 +129,11 @@ runs:
       with:
         name: Tactility-${{ inputs.board_id }}-symbols
         path: release/Tactility-${{ inputs.board_id }}-symbols
-        retention-days: 7
+        # Published with the GitHub release of a stable build, after its approval
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}
     - name: 'Upload Artifact: Merged binary'
       uses: actions/upload-artifact@v4
       with:
         name: Tactility-${{ inputs.board_id }}.bin
         path: release/Tactility-${{ inputs.board_id }}.bin
-        retention-days: 7
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}

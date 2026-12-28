@@ -19,7 +19,9 @@
 #include <lvgl/theme.h>
 #include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/file_ops.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
 #include <tactility/memory.h>
@@ -97,15 +99,19 @@ struct PackageIcon {
     bool recolor;
     // The theme the variant was picked for
     bool forMono;
+    // Greyed, for packages that need an update
+    bool grey = false;
 };
 
-// Written by loadPackageIcons() on the file operations task, read when collecting items on the LVGL thread
+// Written by loadPackageIcons(), read when collecting items on the LVGL thread
 struct PackageIcons {
     Mutex mutex;
     std::vector<PackageIcon> icons;
     // The icons of built-in apps and the one for apps without an icon
     std::vector<PackageIcon> builtIn;
     PackageIcon defaultIcon {};
+    // The default icon of apps that need an update
+    PackageIcon defaultIconGrey {};
     bool builtInLoaded = false;
     bool builtInForMono = false;
     // Replaced images may still be shown by tiles, so they are freed when the grid has deleted its tiles, see releaseRetiredAppIcons()
@@ -140,11 +146,11 @@ const lv_image_dsc_t* packageIcon(const char* appId, bool* recolor) {
 }
 
 // Image of a built-in app, or the default one
-const lv_image_dsc_t* builtInIcon(const char* appId, bool* recolor) {
+const lv_image_dsc_t* builtInIcon(const char* appId, bool grey, bool* recolor) {
     auto& state = packageIcons();
     const lv_image_dsc_t* image = nullptr;
     mutex_lock(&state.mutex);
-    const PackageIcon* found = &state.defaultIcon;
+    const PackageIcon* found = grey ? &state.defaultIconGrey : &state.defaultIcon;
     for (const auto& icon : state.builtIn) {
         if (icon.packageId == appId) {
             found = &icon;
@@ -176,15 +182,26 @@ void collectManifest(const ::AppManifest* manifest, void* context) {
     manifests->push_back(*manifest);
 }
 
-// Apps from installed packages this device can't run (wrong device, too little RAM)
+struct IncompatibleAppIds {
+    // Apps this device can't run (wrong device, too little RAM)
+    std::vector<std::string> hidden;
+    // Apps built for another SDK version, which an update can fix (ADR 0023)
+    std::vector<std::string> outdated;
+};
+
 void collectIncompatibleAppIds(const AppPackage* package, void* context) {
     if (package->compatible) {
         return;
     }
-    auto* ids = static_cast<std::vector<std::string>*>(context);
+    auto* ids = static_cast<IncompatibleAppIds*>(context);
+    auto& target = package->runnable ? ids->outdated : ids->hidden;
     for (size_t i = 0; i < package->app_id_count; i++) {
-        ids->emplace_back(package->app_ids[i]);
+        target.emplace_back(package->app_ids[i]);
     }
+}
+
+bool contains(const std::vector<std::string>& ids, const char* id) {
+    return ::std::ranges::find(ids, std::string(id)) != ids.end();
 }
 
 std::vector<TileGridItem> collectItems() {
@@ -192,26 +209,27 @@ std::vector<TileGridItem> collectItems() {
 
     std::vector<::AppManifest> collected;
     app_manager_for_each_manifest(collectManifest, &collected);
-    std::vector<std::string> incompatibleIds;
+    IncompatibleAppIds incompatibleIds;
     app_manager_for_each_package(collectIncompatibleAppIds, &incompatibleIds);
     ::std::erase_if(collected, [&](const ::AppManifest& manifest) {
-        return !isShown(manifest) || ::std::ranges::find(incompatibleIds, std::string(manifest.id)) != incompatibleIds.end();
+        return !isShown(manifest) || contains(incompatibleIds.hidden, manifest.id);
     });
 
     const bool svgIconsEnabled = areSvgIconsEnabled();
     std::vector<TileGridItem> items;
     items.reserve(collected.size());
     for (const auto& manifest : collected) {
+        const bool outdated = contains(incompatibleIds.outdated, manifest.id);
         bool recolor = false;
         const lv_image_dsc_t* image = nullptr;
         if (svgIconsEnabled) {
             image = packageIcon(manifest.id, &recolor);
             if (image == nullptr) {
-                image = builtInIcon(manifest.id, &recolor);
+                image = builtInIcon(manifest.id, outdated, &recolor);
             }
         }
         // The glyph is shown when the SVG icons are disabled or the image failed to load
-        items.push_back({ manifest.id, i18n::getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, Favourites::contains(favouriteIds, manifest.id), image, recolor });
+        items.push_back({ manifest.id, i18n::getAppName(manifest), LVGL_ICON_SHARED_DEPLOYED_CODE, Favourites::contains(favouriteIds, manifest.id), image, recolor, outdated });
     }
     ::std::ranges::sort(items, [](const TileGridItem& a, const TileGridItem& b) {
         if (a.highlighted != b.highlighted) {
@@ -369,7 +387,39 @@ void onKey(const LauncherHost& host, lv_obj_t* grid, const LvglTileGridItem& ite
     }
 }
 
+// Parsing an SVG file can take over 5 kB of stack
+constexpr size_t RASTERIZER_STACK_SIZE = 8192;
+
+struct RasterizerJob {
+    void (*work)(void* context);
+    void* context;
+};
+
+int32_t rasterizerMain(void* context) {
+    const auto* job = static_cast<const RasterizerJob*>(context);
+    job->work(job->context);
+    return 0;
+}
+
 } // namespace
+
+bool runOnRasterizerTask(void (*work)(void* context), void* context) {
+    RasterizerJob job { work, context };
+    auto* thread = thread_alloc_full("rasterizer", RASTERIZER_STACK_SIZE, rasterizerMain, &job, tskNO_AFFINITY);
+    if (thread == nullptr) {
+        LOG_E(TAG, "Failed to allocate the rasterizer task");
+        return false;
+    }
+    thread_set_stack_external(thread, true);
+    const bool started = thread_start(thread) == ERROR_NONE;
+    if (started) {
+        thread_join(thread, portMAX_DELAY, 1);
+    } else {
+        LOG_E(TAG, "Failed to start the rasterizer task");
+    }
+    thread_free(thread);
+    return started;
+}
 
 const lv_image_dsc_t* defaultAppIcon(bool* recolor) {
     auto& state = packageIcons();
@@ -408,11 +458,12 @@ namespace {
 struct PackageApps {
     std::string packageId;
     std::vector<std::string> appIds;
+    bool outdated;
 };
 
 void collectPackageApps(const AppPackage* package, void* context) {
     auto* packages = static_cast<std::vector<PackageApps>*>(context);
-    PackageApps entry { package->package.id, {} };
+    PackageApps entry { package->package.id, {}, !package->sdk_compatible };
     for (size_t i = 0; i < package->app_id_count; i++) {
         entry.appIds.emplace_back(package->app_ids[i]);
     }
@@ -449,6 +500,11 @@ void loadBuiltInIcons(PackageIcons& state, uint32_t size, bool preferMono) {
         }
     }
     auto defaultIcon = rasterizeBuiltIn(DEFAULT_ICON, size, preferMono);
+    auto defaultIconGrey = rasterizeBuiltIn(DEFAULT_ICON, size, preferMono);
+    if (defaultIconGrey.image != nullptr && !defaultIconGrey.recolor) {
+        lvgl_svg_desaturate(defaultIconGrey.image);
+    }
+    defaultIconGrey.grey = true;
 
     mutex_lock(&state.mutex);
     for (const auto& icon : state.builtIn) {
@@ -457,11 +513,65 @@ void loadBuiltInIcons(PackageIcons& state, uint32_t size, bool preferMono) {
     if (state.defaultIcon.image != nullptr) {
         state.retired.push_back(state.defaultIcon.image);
     }
+    if (state.defaultIconGrey.image != nullptr) {
+        state.retired.push_back(state.defaultIconGrey.image);
+    }
     state.builtIn = ::std::move(icons);
     state.defaultIcon = ::std::move(defaultIcon);
+    state.defaultIconGrey = ::std::move(defaultIconGrey);
     state.builtInLoaded = true;
     state.builtInForMono = preferMono;
     mutex_unlock(&state.mutex);
+}
+
+// An icon whose files were read and that must be rasterized
+struct PendingIcon {
+    PackageIcon icon;
+    std::vector<uint8_t> colour;
+    std::vector<uint8_t> mono;
+};
+
+struct RasterizeWork {
+    PackageIcons& state;
+    uint32_t size;
+    bool preferMono;
+    bool builtIn;
+    std::vector<PendingIcon> pending;
+};
+
+// The result is empty when the file can't be read
+std::vector<uint8_t> readIconFile(const std::string& path, size_t size) {
+    std::vector<uint8_t> data(size);
+    if (size == 0 || file_read_binary(path.c_str(), data.data(), &size) != ERROR_NONE) {
+        size = 0;
+    }
+    data.resize(size);
+    return data;
+}
+
+const char* svgData(const std::vector<uint8_t>& data) {
+    return data.empty() ? nullptr : reinterpret_cast<const char*>(data.data());
+}
+
+// Runs on the rasterizer task, which must not do file operations
+void rasterizeIcons(void* context) {
+    auto& work = *static_cast<RasterizeWork*>(context);
+    if (work.builtIn) {
+        loadBuiltInIcons(work.state, work.size, work.preferMono);
+    }
+    for (auto& [icon, colour, mono] : work.pending) {
+        icon.image = lvgl_svg_rasterize_variants(
+            svgData(colour), colour.size(),
+            svgData(mono), mono.size(),
+            work.preferMono, work.size, &icon.recolor
+        );
+        if (icon.image != nullptr && !icon.recolor) {
+            roundIconCorners(icon.image, work.size);
+            if (icon.grey) {
+                lvgl_svg_desaturate(icon.image);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -476,9 +586,7 @@ void loadPackageIcons(void*) {
 
     const auto size = getTileIconSize();
     const bool preferMono = lvgl_theme_is_mono();
-    if (!state.builtInLoaded || state.builtInForMono != preferMono) {
-        loadBuiltInIcons(state, size, preferMono);
-    }
+    RasterizeWork work { state, size, preferMono, !state.builtInLoaded || state.builtInForMono != preferMono, {} };
 
     std::vector<PackageApps> packages;
     app_manager_for_each_package(collectPackageApps, &packages);
@@ -507,7 +615,7 @@ void loadPackageIcons(void*) {
         bool found = false;
         for (size_t i = 0; i < state.icons.size(); i++) {
             const auto& existing = state.icons[i];
-            if (existing.packageId == package.packageId && existing.colourFile == colour_file && existing.monoFile == mono_file && existing.forMono == preferMono && existing.appIds == package.appIds) {
+            if (existing.packageId == package.packageId && existing.colourFile == colour_file && existing.monoFile == mono_file && existing.forMono == preferMono && existing.grey == package.outdated && existing.appIds == package.appIds) {
                 loaded.push_back(existing);
                 reused[i] = true;
                 found = true;
@@ -517,20 +625,22 @@ void loadPackageIcons(void*) {
         if (found) continue;
 
         // One rasterized image per package, shared by its apps
-        bool mono = false;
-        lv_draw_buf_t* image = lvgl_svg_rasterize_file_variants(
-            has_colour ? colour_path.c_str() : nullptr,
-            has_mono ? mono_path.c_str() : nullptr,
-            preferMono, size, &mono
-        );
-        if (image == nullptr) {
-            LOG_W(TAG, "Failed to load the icon of %s", package.packageId.c_str());
+        work.pending.push_back({
+            { package.packageId, ::std::move(package.appIds), colour_file, mono_file, nullptr, false, preferMono, package.outdated },
+            has_colour ? readIconFile(colour_path, colour_stat.st_size) : std::vector<uint8_t> {},
+            has_mono ? readIconFile(mono_path, mono_stat.st_size) : std::vector<uint8_t> {}
+        });
+    }
+
+    if (work.builtIn || !work.pending.empty()) {
+        runOnRasterizerTask(rasterizeIcons, &work);
+    }
+    for (auto& pending : work.pending) {
+        if (pending.icon.image == nullptr) {
+            LOG_W(TAG, "Failed to load the icon of %s", pending.icon.packageId.c_str());
             continue;
         }
-        if (!mono) {
-            roundIconCorners(image, size);
-        }
-        loaded.push_back({ package.packageId, ::std::move(package.appIds), colour_file, mono_file, image, mono, preferMono });
+        loaded.push_back(::std::move(pending.icon));
     }
 
     mutex_lock(&state.mutex);

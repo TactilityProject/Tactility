@@ -89,9 +89,13 @@ void loadFonts(const FontConfiguration& configuration);
 
 /**
  * Loads the monospace font of the current configuration (ASCII), generating and caching it when needed.
- * @return the font, to be released with binfont_close(), or nullptr when it couldn't be loaded
+ * @param[in] size the size in pixels, or 0 for the default text size. Ignored when font changes aren't supported.
+ * @return the font, to be released with closeMonoFont(), or nullptr when it couldn't be loaded
  */
-BinFont* loadMonoFont();
+BinFont* loadMonoFont(uint16_t size = 0);
+
+/** Closes a font of loadMonoFont(). Its cache file can be deleted after this. */
+void closeMonoFont(BinFont* font);
 
 /**
  * Loads the font of the language pack of the current language at the default text size, when it's in the font cache.

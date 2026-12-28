@@ -74,6 +74,8 @@ struct LocationTimeEvent {
 /** Data for KERNEL_EVENT_POWER_PREPARE and KERNEL_EVENT_POWER_RESUMED. */
 struct PowerEvent {
     enum PowerAction action;
+    /** Why the system woke up, for KERNEL_EVENT_POWER_RESUMED. POWER_WAKE_CAUSE_NONE for other events and when the action failed. */
+    enum PowerWakeCause wake_cause;
 };
 
 /** Size of the largest type-specific event struct documented in SystemEventType, i.e. the

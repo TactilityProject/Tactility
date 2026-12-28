@@ -87,6 +87,11 @@ int __real_kill(pid_t pid, int sig) {
     return real(pid, sig);
 }
 
+int __real_raise(int sig) {
+    static auto real = reinterpret_cast<int (*)(int)>(dlsym(RTLD_NEXT, "raise"));
+    return real(sig);
+}
+
 pid_t __real_getpid() {
     static auto real = reinterpret_cast<pid_t (*)()>(dlsym(RTLD_NEXT, "getpid"));
     return real();
@@ -221,6 +226,17 @@ int __wrap_kill(pid_t pid, int sig) {
         return result;
     }
     return __real_kill(pid, sig);
+}
+
+// Called by an app, the real raise() would signal the whole simulator
+int __wrap_raise(int sig) {
+    int pid;
+    int result;
+    if (app_libc_try_getpid(&pid) && app_libc_try_kill(pid, sig, &result)) {
+        app_signal_deliver_pending();
+        return result;
+    }
+    return __real_raise(sig);
 }
 
 pid_t __wrap_getpid() {
@@ -517,7 +533,7 @@ int __wrap_truncate(const char* path, off_t length) {
 // newlib's stdio already goes through the wrappable syscall stubs.
 //
 // Only the process' original stdin/stdout/stderr are routed to the app's fds; every other stream
-// (real file I/O, including fwrite() to a file) goes straight to libc. fread() is not wrapped.
+// (real file I/O, including fwrite() to a file) goes straight to libc.
 // putc/getc are macros, not real calls, so wrapping those symbols wouldn't reliably intercept them.
 
 extern "C" {
@@ -540,6 +556,31 @@ int __real_fputc(int c, FILE* stream) {
 size_t __real_fwrite(const void* data, size_t size, size_t count, FILE* stream) {
     static auto real = reinterpret_cast<size_t (*)(const void*, size_t, size_t, FILE*)>(dlsym(RTLD_NEXT, "fwrite"));
     return real(data, size, count, stream);
+}
+
+size_t __real_fread(void* data, size_t size, size_t count, FILE* stream) {
+    static auto real = reinterpret_cast<size_t (*)(void*, size_t, size_t, FILE*)>(dlsym(RTLD_NEXT, "fread"));
+    return real(data, size, count, stream);
+}
+
+int __real_feof(FILE* stream) {
+    static auto real = reinterpret_cast<int (*)(FILE*)>(dlsym(RTLD_NEXT, "feof"));
+    return real(stream);
+}
+
+int __real_ferror(FILE* stream) {
+    static auto real = reinterpret_cast<int (*)(FILE*)>(dlsym(RTLD_NEXT, "ferror"));
+    return real(stream);
+}
+
+void __real_clearerr(FILE* stream) {
+    static auto real = reinterpret_cast<void (*)(FILE*)>(dlsym(RTLD_NEXT, "clearerr"));
+    real(stream);
+}
+
+int __real_ungetc(int c, FILE* stream) {
+    static auto real = reinterpret_cast<int (*)(int, FILE*)>(dlsym(RTLD_NEXT, "ungetc"));
+    return real(c, stream);
 }
 
 int __real_fgetc(FILE* stream) {
@@ -597,8 +638,29 @@ int formatTo(int fd, const char* format, va_list args) {
     return needed;
 }
 
+// The indicators of feof(stdin) and ferror(stdin). Every app has its own thread, while they share the stream of libc.
+thread_local bool isStdinAtEnd = false;
+thread_local bool hasStdinError = false;
+// The character of ungetc(stdin), or EOF without one
+thread_local int stdinPushedBack = EOF;
+
+ssize_t readFromStdin(void* buffer, size_t size) {
+    if (stdinPushedBack != EOF && size > 0) {
+        *static_cast<unsigned char*>(buffer) = static_cast<unsigned char>(stdinPushedBack);
+        stdinPushedBack = EOF;
+        return 1;
+    }
+    const ssize_t result = __wrap_read(STDIN_FILENO, buffer, size);
+    if (result == 0) {
+        isStdinAtEnd = true;
+    } else if (result < 0) {
+        hasStdinError = true;
+    }
+    return result;
+}
+
 int readOneFromStdin(char& out) {
-    return static_cast<int>(__wrap_read(STDIN_FILENO, &out, 1));
+    return static_cast<int>(readFromStdin(&out, 1));
 }
 
 // The process' own streams, captured before anything can reassign stdin/stdout/stderr. A caller
@@ -687,6 +749,54 @@ size_t __wrap_fwrite(const void* data, size_t size, size_t count, FILE* stream) 
         return 0;
     }
     return writeAllTo(fd, data, size * count) / size;
+}
+
+size_t __wrap_fread(void* data, size_t size, size_t count, FILE* stream) {
+    if (stream != originalStdin) {
+        return __real_fread(data, size, count, stream);
+    }
+    if (size == 0 || count == 0) {
+        return 0;
+    }
+    const size_t total = size * count;
+    size_t length = 0;
+    while (length < total) {
+        const ssize_t result = readFromStdin(static_cast<char*>(data) + length, total - length);
+        if (result <= 0) {
+            break;
+        }
+        length += static_cast<size_t>(result);
+    }
+    return length / size;
+}
+
+int __wrap_feof(FILE* stream) {
+    return stream == originalStdin ? isStdinAtEnd : __real_feof(stream);
+}
+
+int __wrap_ferror(FILE* stream) {
+    return stream == originalStdin ? hasStdinError : __real_ferror(stream);
+}
+
+void __wrap_clearerr(FILE* stream) {
+    if (stream == originalStdin) {
+        isStdinAtEnd = false;
+        hasStdinError = false;
+        return;
+    }
+    __real_clearerr(stream);
+}
+
+int __wrap_ungetc(int c, FILE* stream) {
+    if (stream != originalStdin) {
+        return __real_ungetc(c, stream);
+    }
+    if (c == EOF || stdinPushedBack != EOF) {
+        return EOF;
+    }
+    stdinPushedBack = static_cast<unsigned char>(c);
+    isStdinAtEnd = false;
+    return stdinPushedBack;
 }
 
 int __wrap_fgetc(FILE* stream) {

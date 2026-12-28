@@ -5,6 +5,7 @@ from lark import Lark
 
 from source.files import *
 from source.transformer import *
+from source.merge import load_devicetree
 from source.generator import *
 from source.binding_files import find_all_bindings
 from source.binding_parser import parse_binding
@@ -26,12 +27,8 @@ def main(config_path: str, output_path: str, verbose: bool, partition_table_path
         project_dir = os.path.dirname(os.path.realpath(__file__))
         grammar_path = os.path.join(project_dir, "grammar.lark")
         lark_data = read_file(grammar_path)
-        dts_data = read_file(config.dts)
         lark = Lark(lark_data)
-        parsed = lark.parse(dts_data)
-        if verbose:
-            print(parsed.pretty())
-        transformed = DtsTransformer().transform(parsed)
+        transformed = load_devicetree(config.dts, lark, config.include_dirs, verbose)
         if verbose:
             pprint(transformed)
         if partition_table_path is not None:

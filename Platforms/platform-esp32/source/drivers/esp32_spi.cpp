@@ -9,6 +9,8 @@
 #include <tactility/drivers/gpio_controller.h>
 #include <driver/spi_master.h>
 #include <esp_memory_utils.h>
+#include <esp_private/gdma.h>
+#include <esp_private/spi_common_internal.h>
 #include <algorithm>
 #include <cstring>
 #include <new>
@@ -322,6 +324,18 @@ static error_t start(Device* device) {
         LOG_E(TAG, "Failed to initialize SPI bus: %s", esp_err_to_name(ret));
         return ERROR_RESOURCE;
     }
+
+#if SOC_GDMA_SUPPORTED
+    if (dts_config->tx_only) {
+        spi_dma_ctx_t* dma_context = spi_bus_get_dma_ctx(dts_config->host);
+        if (dma_context != nullptr && dma_context->rx_dma_chan != nullptr) {
+            gdma_disconnect(dma_context->rx_dma_chan);
+            gdma_del_channel(dma_context->rx_dma_chan);
+            // Freeing the bus skips the channel when it's null
+            dma_context->rx_dma_chan = nullptr;
+        }
+    }
+#endif
 
     // MISO is only actively driven by the selected slave; between commands (and briefly during
     // slave selection/response) it floats, which can be read as spurious bits. A weak pull-up

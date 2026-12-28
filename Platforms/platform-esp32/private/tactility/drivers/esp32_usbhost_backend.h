@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 #include <tactility/error.h>
 
 struct Device;
@@ -22,7 +24,17 @@ struct Esp32UsbHostBackend {
     error_t (*stop)(void* context);
 };
 
-extern const struct Esp32UsbHostBackend esp32_usbhost_hid_backend;
-extern const struct Esp32UsbHostBackend esp32_usbhost_midi_backend;
+/**
+ * Tells whether a driver of the USB host bus (tactility/drivers/usb_host_device.h) uses an interface.
+ * A backend checks this before it opens a device or claims an interface, and leaves it alone when true.
+ * Waits a while for the drivers of a device that just connected, so call it from the task of the backend.
+ * @param[in] host the USB host device
+ * @param[in] address the address of the USB device
+ */
+bool esp32_usbhost_owns_interface(struct Device* host, uint8_t address, uint8_t interface_number);
+
+/** Like esp32_usbhost_owns_interface(), for any interface of the device with the interface class. */
+bool esp32_usbhost_owns_class(struct Device* host, uint8_t address, uint8_t interface_class);
+
 extern const struct Esp32UsbHostBackend esp32_usbhost_msc_backend;
 extern const struct Esp32UsbHostBackend esp32_usbhost_uac_backend;

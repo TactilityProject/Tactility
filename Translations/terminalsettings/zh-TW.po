@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh-TW\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "重新啟動終端機後生效"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "Bar"
+msgstr "直線"
+
+msgid "Blink"
+msgstr "閃爍"
+
+msgid "Block"
+msgstr "方塊"
+
+msgid "Colours"
+msgstr "顏色"
+
+msgid "Cursor"
+msgstr "游標"
+
+msgid "Downloading the font..."
+msgstr "正在下載字型..."
+
+msgid "Font size"
+msgstr "字型大小"
+
+msgid "History"
+msgstr "歷史記錄"
+
+msgid "Off"
+msgstr "關閉"
+
+msgid "Scrollback lines"
+msgstr "回捲行數"
+
+msgid "Style"
+msgstr "樣式"
+
+msgid "System"
+msgstr "系統"
+
+msgid "Terminal settings"
+msgstr "終端機設定"
+
+msgid "Text"
+msgstr "文字"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "無法下載字型。請檢查網際網路連線。"
+
+msgid "Underline"
+msgstr "底線"

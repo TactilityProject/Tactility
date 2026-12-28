@@ -17,6 +17,7 @@
 
 #ifdef ESP_PLATFORM
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #endif
 
 constexpr auto* TAG = "lvgl_display";
@@ -42,6 +43,9 @@ struct LvglDisplayCtx {
     // Mirrors what lvgl_display_add() passed to lv_display_set_render_mode() - there's no
     // lv_display_get_render_mode() to query it back from LVGL, so it's cached here instead.
     lv_display_render_mode_t render_mode;
+    // DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH and DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA (ADR 0036)
+    bool requires_full_width;
+    bool requires_even_area;
     // The device's swap_xy/mirror_x/mirror_y at bind time, queried once and treated as the LV_DISPLAY_ROTATION_0 baseline.
     bool base_swap_xy;
     bool base_mirror_x;
@@ -55,8 +59,10 @@ struct LvglDisplayCtx {
     bool has_set_gap_cap;
     // When true, rotation is done in software in the flush callback instead of via display_swap_xy()/
     // display_mirror(); rotate_buf holds the rotated pixels and is sized like buf1.
+    // It is allocated on the first software rotation (see lvgl_display_get_rotate_buf()), so displays that are never rotated don't spend memory on it.
     bool sw_rotate;
     void* rotate_buf;
+    bool prefer_external_ram;
     // Lazily created on the first sw_rotate flush that needs it (see lvgl_display_rotate_tile()).
     // Stays NULL - and every rotate falls back to rotate_buf/lv_draw_sw_rotate() - when the target
     // has no PPA (lvgl_ppa_is_supported()), the color format has no PPA color mode
@@ -128,9 +134,7 @@ static bool lvgl_display_map_color_format(enum DisplayColorFormat in, lv_color_f
             return true;
         case DISPLAY_COLOR_FORMAT_GRAYSCALE8:
             // Row-major, 1 byte/pixel luminance (0x00=black, 0xFF=white) - matches LV_COLOR_FORMAT_L8
-            // directly, no repacking needed. Deliberately NOT routed through the I1 branch below in
-            // lvgl_display_add(): I1 is hardcoded to LV_DISPLAY_RENDER_MODE_FULL there, which is what
-            // this format exists to avoid for panels that want real partial/tile updates.
+            // directly, no repacking needed.
             *out = LV_COLOR_FORMAT_L8;
             return true;
         default:
@@ -191,6 +195,45 @@ static void lvgl_display_apply_rotation(struct LvglDeviceContext* wrapper, lv_di
     }
 }
 
+// LVGL already rounds the columns of an I1 area to whole bytes. This rounds the rows to multiples
+// of 8 too, for page-addressed panels (e.g. SSD1306), whose bytes hold 8 rows of one column.
+static void lvgl_display_i1_invalidate_area_event_cb(lv_event_t* e) {
+    auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+    // LVGL probes how many rows fit in the buffer with an area of column 0 only, capped to the height of the area to draw.
+    // Its real I1 areas end on a byte boundary. A band at the bottom edge can be shorter than 8 rows, so a shorter probe stays.
+    const bool probe = area->x2 < 7;
+    if (probe && lv_area_get_height(area) < 8) {
+        return;
+    }
+    lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
+    const int32_t last_row = lv_display_get_vertical_resolution(disp) - 1;
+    area->y1 &= ~0x7;
+    area->y2 = LV_MIN(area->y2 | 0x7, last_row);
+}
+
+// Areas of a full width display span whole panel rows. At 90 and 270 degrees a panel row is a logical
+// column, so the area becomes the whole screen. The draw buffer holds the whole screen (ADR 0036).
+static void lvgl_display_aligned_invalidate_area_event_cb(lv_event_t* e) {
+    auto* ctx = static_cast<struct LvglDisplayCtx*>(lv_event_get_user_data(e));
+    auto* area = static_cast<lv_area_t*>(lv_event_get_param(e));
+    lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
+    if (ctx->requires_full_width) {
+        const lv_display_rotation_t rotation = lv_display_get_rotation(disp);
+        if (rotation == LV_DISPLAY_ROTATION_90 || rotation == LV_DISPLAY_ROTATION_270) {
+            area->y1 = 0;
+            area->y2 = lv_display_get_vertical_resolution(disp) - 1;
+        }
+        area->x1 = 0;
+        area->x2 = lv_display_get_horizontal_resolution(disp) - 1;
+    }
+    if (ctx->requires_even_area) {
+        area->x1 &= ~1;
+        area->y1 &= ~1;
+        area->x2 = LV_MIN(area->x2 | 1, lv_display_get_horizontal_resolution(disp) - 1);
+        area->y2 = LV_MIN(area->y2 | 1, lv_display_get_vertical_resolution(disp) - 1);
+    }
+}
+
 static void lvgl_display_rotation_event_cb(lv_event_t* e) {
     struct LvglDeviceContext* wrapper = (struct LvglDeviceContext*)lv_event_get_user_data(e);
     lv_display_t* disp = (lv_display_t*)lv_event_get_current_target(e);
@@ -237,6 +280,67 @@ static void* lvgl_display_try_ppa_rotate(struct LvglDisplayCtx* ctx, const uint8
     return lvgl_ppa_rotate(ctx->ppa_handle, in_buff, w, h, rotation, color_format, false);
 }
 
+// Returns NULL when the buffer can't be allocated
+static uint8_t* lvgl_display_get_rotate_buf(struct LvglDisplayCtx* ctx) {
+    if (ctx->rotate_buf == NULL) {
+        ctx->rotate_buf = lvgl_display_alloc_buffer(ctx->buf_size_bytes, ctx->prefer_external_ram);
+        if (ctx->rotate_buf == NULL) {
+            LOG_E(TAG, "Failed to allocate the rotation buffer");
+        }
+    }
+    return (uint8_t*)ctx->rotate_buf;
+}
+
+// Frees the buffers of software rotation when the display is no longer rotated
+static void lvgl_display_free_rotate_bufs(struct LvglDisplayCtx* ctx) {
+    if (ctx->rotate_buf != NULL) {
+        lvgl_display_free_buffer(ctx->rotate_buf);
+        ctx->rotate_buf = NULL;
+    }
+    if (ctx->ppa_handle != NULL) {
+        lvgl_ppa_delete(ctx->ppa_handle);
+        ctx->ppa_handle = NULL;
+    }
+}
+
+static bool i1_get(const uint8_t* buf, int32_t stride, int32_t x, int32_t y) {
+    return (buf[y * stride + x / 8] & (0x80 >> (x % 8))) != 0;
+}
+
+static void i1_set(uint8_t* buf, int32_t stride, int32_t x, int32_t y, bool value) {
+    uint8_t& byte = buf[y * stride + x / 8];
+    const uint8_t mask = 0x80 >> (x % 8);
+    byte = value ? (byte | mask) : (byte & ~mask);
+}
+
+// lv_draw_sw_rotate() has no I1 case, so I1 is rotated here with the same pixel mapping as its L8 case
+static void lvgl_display_sw_rotate(const uint8_t* src, uint8_t* dest, int32_t w, int32_t h, int32_t src_stride, int32_t dest_stride,
+                                   lv_display_rotation_t rotation, lv_color_format_t color_format) {
+    if (color_format != LV_COLOR_FORMAT_I1) {
+        lv_draw_sw_rotate(src, dest, w, h, src_stride, dest_stride, rotation, color_format);
+        return;
+    }
+    for (int32_t y = 0; y < h; y++) {
+        for (int32_t x = 0; x < w; x++) {
+            const bool value = i1_get(src, src_stride, x, y);
+            switch (rotation) {
+                case LV_DISPLAY_ROTATION_90:
+                    i1_set(dest, dest_stride, y, w - x - 1, value);
+                    break;
+                case LV_DISPLAY_ROTATION_180:
+                    i1_set(dest, dest_stride, w - x - 1, h - y - 1, value);
+                    break;
+                case LV_DISPLAY_ROTATION_270:
+                    i1_set(dest, dest_stride, h - y - 1, x, value);
+                    break;
+                default:
+                    i1_set(dest, dest_stride, x, y, value);
+                    break;
+            }
+        }
+    }
+}
+
 static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* color_map) {
     struct LvglDeviceContext* wrapper = (struct LvglDeviceContext*)lv_display_get_driver_data(disp);
     struct LvglDisplayCtx* ctx = (struct LvglDisplayCtx*)wrapper->context;
@@ -250,6 +354,14 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
 
     lv_display_rotation_t rotation = lv_display_get_rotation(disp);
     bool rotating = ctx->sw_rotate && rotation != LV_DISPLAY_ROTATION_0;
+    if (!rotating) {
+        lvgl_display_free_rotate_bufs(ctx);
+    }
+
+    if (is_i1 && ctx->render_mode != LV_DISPLAY_RENDER_MODE_FULL) {
+        // Each I1 area starts with its 8-byte palette (2 x lv_color32_t)
+        color_map += 8;
+    }
 
     // In FULL mode, a refresh cycle can call this once per still-unjoined invalidated area (see
     // the comment below) before the frame is complete - rotating per-tile here would only ever
@@ -267,14 +379,19 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
         if (ppa_out != NULL) {
             color_map = (uint8_t*)ppa_out;
         } else {
+            uint8_t* rotate_buf = lvgl_display_get_rotate_buf(ctx);
+            if (rotate_buf == NULL) {
+                lv_display_flush_ready(disp);
+                return;
+            }
             uint32_t w_stride = lv_draw_buf_width_to_stride(w, color_format);
             uint32_t h_stride = lv_draw_buf_width_to_stride(h, color_format);
             if (rotation == LV_DISPLAY_ROTATION_180) {
-                lv_draw_sw_rotate(color_map, ctx->rotate_buf, w, h, w_stride, w_stride, rotation, color_format);
+                lvgl_display_sw_rotate(color_map, rotate_buf, w, h, w_stride, w_stride, rotation, color_format);
             } else {
-                lv_draw_sw_rotate(color_map, ctx->rotate_buf, w, h, w_stride, h_stride, rotation, color_format);
+                lvgl_display_sw_rotate(color_map, rotate_buf, w, h, w_stride, h_stride, rotation, color_format);
             }
-            color_map = (uint8_t*)ctx->rotate_buf;
+            color_map = rotate_buf;
         }
         lv_area_t rotated_area = { x1, y1, x2, y2 };
         lv_display_rotate_area(disp, &rotated_area);
@@ -329,10 +446,15 @@ static void lvgl_display_flush_cb(lv_display_t* disp, const lv_area_t* area, uin
                 if (ppa_out != NULL) {
                     fb_base = (uint8_t*)ppa_out;
                 } else {
+                    uint8_t* rotate_buf = lvgl_display_get_rotate_buf(ctx);
+                    if (rotate_buf == NULL) {
+                        lv_display_flush_ready(disp);
+                        return;
+                    }
                     uint32_t src_stride = lv_draw_buf_width_to_stride(logical_w, color_format);
                     uint32_t dest_stride = lv_draw_buf_width_to_stride(hres, color_format);
-                    lv_draw_sw_rotate(fb_base, ctx->rotate_buf, logical_w, logical_h, src_stride, dest_stride, rotation, color_format);
-                    fb_base = (uint8_t*)ctx->rotate_buf;
+                    lvgl_display_sw_rotate(fb_base, rotate_buf, logical_w, logical_h, src_stride, dest_stride, rotation, color_format);
+                    fb_base = rotate_buf;
                 }
             }
 
@@ -391,6 +513,8 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     ctx->has_swap_xy_cap = display_has_capability(device, DISPLAY_CAPABILITY_CAP_SWAP_XY);
     ctx->has_mirror_cap = display_has_capability(device, DISPLAY_CAPABILITY_CAP_MIRROR);
     ctx->has_set_gap_cap = display_has_capability(device, DISPLAY_CAPABILITY_CAP_SET_GAP);
+    ctx->requires_full_width = display_has_capability(device, DISPLAY_CAPABILITY_REQUIRES_FULL_WIDTH);
+    ctx->requires_even_area = display_has_capability(device, DISPLAY_CAPABILITY_REQUIRES_EVEN_AREA);
     // sw_rotate is excluded from fb-direct binding below: it writes rotated pixels into
     // ctx->rotate_buf, which lvgl_display_fb_base() doesn't recognize, so fb-direct must stay
     // off in that case as well.
@@ -422,16 +546,24 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
 
     if (lv_color_format == LV_COLOR_FORMAT_I1) {
         // I1 packs 8 pixels/byte row-wise and LVGL reserves an 8-byte palette header at the
-        // buffer's start (see lvgl_display_flush_cb()). Always redraw the whole frame in one
-        // owned buffer instead of computing partial-region byte offsets against that packing.
-        buf_size_bytes = (size_t)((hres + 7) / 8) * vres + 8;
+        // buffer's start (see lvgl_display_flush_cb()). Areas cover whole bytes in both
+        // directions (see lvgl_display_i1_invalidate_area_event_cb()), so the buffer holds a
+        // multiple of 8 rows.
+        uint16_t buf_height = config->force_full_frame || config->buffer_height == 0 ? vres : config->buffer_height;
+        buf_height = (uint16_t)LV_MIN(LV_ROUND_UP(buf_height, 8), vres);
+        size_t pixel_bytes = (size_t)lv_draw_buf_width_to_stride(hres, lv_color_format) * buf_height;
+        if (config->sw_rotate) {
+            // A 90 or 270 degree rotation makes one logical row vres pixels wide, and an area holds 8 rows
+            pixel_bytes = LV_MAX(pixel_bytes, (size_t)lv_draw_buf_width_to_stride(vres, lv_color_format) * LV_MIN(8, hres));
+        }
+        buf_size_bytes = LV_ROUND_UP(pixel_bytes + 8, LV_DRAW_BUF_ALIGN);
         ctx->buf1 = lvgl_display_alloc_buffer(buf_size_bytes, config->prefer_external_ram);
         if (ctx->buf1 == NULL) {
             delete wrapper;
             return ERROR_OUT_OF_MEMORY;
         }
         ctx->owns_buffers = true;
-        render_mode = LV_DISPLAY_RENDER_MODE_FULL;
+        render_mode = config->force_full_frame ? LV_DISPLAY_RENDER_MODE_FULL : LV_DISPLAY_RENDER_MODE_PARTIAL;
     } else if (would_bind_fb_direct) {
         display_get_frame_buffer(device, 0, &ctx->buf1);
         if (fb_count > 1) {
@@ -441,7 +573,7 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
         render_mode = LV_DISPLAY_RENDER_MODE_FULL;
         buf_size_bytes = (size_t)hres * vres * bpp;
     } else {
-        uint16_t buf_height = config->force_full_frame || config->buffer_height == 0
+        uint16_t buf_height = config->force_full_frame || ctx->requires_full_width || config->buffer_height == 0
             ? vres : config->buffer_height;
         // A 90 or 270 degree rotation makes one logical row vres pixels wide, and the buffer must hold at least one such row
         const uint16_t min_lines = (uint16_t)((vres + hres - 1) / hres);
@@ -469,18 +601,7 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     }
 
     ctx->buf_size_bytes = buf_size_bytes;
-
-    if (ctx->sw_rotate) {
-        ctx->rotate_buf = lvgl_display_alloc_buffer(buf_size_bytes, config->prefer_external_ram);
-        if (ctx->rotate_buf == NULL) {
-            if (ctx->owns_buffers) {
-                lvgl_display_free_buffer(ctx->buf1);
-                lvgl_display_free_buffer(ctx->buf2);
-            }
-            delete wrapper;
-            return ERROR_OUT_OF_MEMORY;
-        }
-    }
+    ctx->prefer_external_ram = config->prefer_external_ram;
 
     lv_display_t* disp = lv_display_create(hres, vres);
     if (disp == NULL) {
@@ -488,7 +609,6 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
             lvgl_display_free_buffer(ctx->buf1);
             lvgl_display_free_buffer(ctx->buf2);
         }
-        lvgl_display_free_buffer(ctx->rotate_buf);
         delete wrapper;
         return ERROR_OUT_OF_MEMORY;
     }
@@ -505,6 +625,12 @@ error_t lvgl_display_add(struct Device* device, const struct LvglDisplayConfig* 
     lv_display_set_flush_cb(disp, lvgl_display_flush_cb);
     lv_display_set_driver_data(disp, wrapper);
     lv_display_add_event_cb(disp, lvgl_display_rotation_event_cb, LV_EVENT_RESOLUTION_CHANGED, wrapper);
+    if (lv_color_format == LV_COLOR_FORMAT_I1 && render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
+        lv_display_add_event_cb(disp, lvgl_display_i1_invalidate_area_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    }
+    if ((ctx->requires_full_width || ctx->requires_even_area) && render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
+        lv_display_add_event_cb(disp, lvgl_display_aligned_invalidate_area_event_cb, LV_EVENT_INVALIDATE_AREA, ctx);
+    }
 
     // Apply once explicitly, independent of whether LV_EVENT_RESOLUTION_CHANGED fires on creation.
     lvgl_display_apply_rotation(wrapper, lv_display_get_rotation(disp));
@@ -522,6 +648,23 @@ bool lvgl_display_is_software_rotated(lv_display_t* display) {
         return false;
     }
     return ((struct LvglDisplayCtx*)wrapper->context)->sw_rotate;
+}
+
+bool lvgl_display_has_internal_rotate_buffer(lv_display_t* display) {
+#ifdef ESP_PLATFORM
+    if (display == NULL) {
+        return false;
+    }
+    auto* wrapper = (struct LvglDeviceContext*)lv_display_get_driver_data(display);
+    if (wrapper == NULL) {
+        return false;
+    }
+    auto* ctx = (struct LvglDisplayCtx*)wrapper->context;
+    return (ctx->rotate_buf != NULL && esp_ptr_internal(ctx->rotate_buf)) || lvgl_ppa_uses_internal_memory(ctx->ppa_handle);
+#else
+    (void)display;
+    return false;
+#endif
 }
 
 void lvgl_display_remove(lv_display_t* display) {

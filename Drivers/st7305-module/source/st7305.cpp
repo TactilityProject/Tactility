@@ -21,7 +21,6 @@
 #include <freertos/task.h>
 
 #include <cstdlib>
-#include <cstring>
 #include <iterator>
 
 #define TAG "ST7305"
@@ -117,12 +116,13 @@ static bool send_commands(St7305Internal* internal, const InitCommand* commands,
     return true;
 }
 
-static bool send_address_window(St7305Internal* internal, const St7305Config* config) {
+// Selects all columns of RAM rows first_row to last_row
+static bool send_address_window(St7305Internal* internal, const St7305Config* config, uint32_t first_row, uint32_t last_row) {
     const uint8_t caset[] = {
         config->column_offset,
         static_cast<uint8_t>(config->column_offset + internal->row_bytes / BYTES_PER_COLUMN - 1)
     };
-    const uint8_t raset[] = {0x00, static_cast<uint8_t>(internal->row_count - 1)};
+    const uint8_t raset[] = {static_cast<uint8_t>(first_row), static_cast<uint8_t>(last_row)};
     return send_command(internal, CMD_CASET, caset, sizeof(caset)) &&
         send_command(internal, CMD_RASET, raset, sizeof(raset));
 }
@@ -154,7 +154,7 @@ static bool send_init_sequence(St7305Internal* internal, const St7305Config* con
     return send_commands(internal, INIT_COMMANDS, std::size(INIT_COMMANDS)) &&
         send_command(internal, CMD_GATE_LINE, &gate_lines, 1) &&
         send_commands(internal, INIT_COMMANDS_SLEEP_OUT, std::size(INIT_COMMANDS_SLEEP_OUT)) &&
-        send_address_window(internal, config) &&
+        send_address_window(internal, config, 0, internal->row_count - 1) &&
         send_command(internal, CMD_LPM, nullptr, 0) &&
         send_command(internal, config->invert_color ? CMD_INVON : CMD_INVOFF, nullptr, 0);
 }
@@ -201,7 +201,7 @@ static error_t start(Device* device) {
     const uint32_t source_bytes = (config->vertical_resolution + 3) / 4;
     internal->row_bytes = (source_bytes + BYTES_PER_COLUMN - 1) / BYTES_PER_COLUMN * BYTES_PER_COLUMN;
 
-    internal->panel_buffer = static_cast<uint8_t*>(heap_caps_malloc(internal->row_bytes * internal->row_count, MALLOC_CAP_DMA));
+    internal->panel_buffer = static_cast<uint8_t*>(heap_caps_calloc(1, internal->row_bytes * internal->row_count, MALLOC_CAP_DMA));
     internal->draw_done_semaphore = xSemaphoreCreateBinary();
     if (internal->panel_buffer == nullptr || internal->draw_done_semaphore == nullptr) {
         free_internal(internal);
@@ -293,47 +293,50 @@ static error_t st7305_init(Device* device) {
     return ok ? ERROR_NONE : ERROR_RESOURCE;
 }
 
-// Converts the row-major MSB-first 1bpp frame (bit 1 = white) into the panel's RAM layout:
+// Converts an area of row-major MSB-first 1bpp pixels (bit 1 = white) into the panel's RAM layout:
 // RAM row r holds gate lines x = 2r and 2r + 1, and each byte packs 4 vertically adjacent pixels of
 // both lines, interleaved MSB-first as (y, 2r), (y, 2r + 1), (y + 1, 2r), ... with bit 1 = black.
-static void convert_frame(const St7305Internal* internal, const St7305Config* config, const uint8_t* src) {
+static void convert_area(const St7305Internal* internal, const St7305Config* config, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end, const uint8_t* src) {
     const uint32_t width = config->horizontal_resolution;
     const uint32_t height = config->vertical_resolution;
-    const uint32_t src_stride = (width + 7) / 8;
+    const uint32_t src_stride = (x_end - x_start + 7) / 8;
 
-    memset(internal->panel_buffer, 0, internal->row_bytes * internal->row_count);
-
-    for (uint32_t y = 0; y < height; y++) {
+    for (int32_t y = y_start; y < y_end; y++) {
         const uint32_t panel_y = config->mirror_y ? height - 1 - y : y;
-        const uint8_t* src_row = src + y * src_stride;
-        for (uint32_t x = 0; x < width; x++) {
-            if (src_row[x / 8] & (0x80 >> (x % 8))) {
-                continue;
-            }
+        const uint8_t* src_row = src + (y - y_start) * src_stride;
+        for (int32_t x = x_start; x < x_end; x++) {
+            const uint32_t col = x - x_start;
             const uint32_t panel_x = config->mirror_x ? width - 1 - x : x;
-            const uint32_t index = (panel_x / 2) * internal->row_bytes + panel_y / 4;
-            internal->panel_buffer[index] |= 0x80 >> ((panel_y % 4) * 2 + (panel_x % 2));
+            uint8_t& byte = internal->panel_buffer[(panel_x / 2) * internal->row_bytes + panel_y / 4];
+            const uint8_t mask = 0x80 >> ((panel_y % 4) * 2 + (panel_x % 2));
+            if (src_row[col / 8] & (0x80 >> (col % 8))) {
+                byte &= ~mask;
+            } else {
+                byte |= mask;
+            }
         }
     }
 }
 
+// Sends the RAM rows that hold the columns of the area. A RAM row spans the whole height.
 static error_t st7305_draw_bitmap(Device* device, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end, const void* color_data) {
     auto* internal = static_cast<St7305Internal*>(device_get_driver_data(device));
     const auto* config = GET_CONFIG(device);
 
-    if (x_start != 0 || y_start != 0 || x_end != config->horizontal_resolution || y_end != config->vertical_resolution) {
-        LOG_W(TAG, "draw_bitmap: only full-frame draws are supported (got %ld,%ld..%ld,%ld)", (long)x_start, (long)y_start, (long)x_end, (long)y_end);
-        return ERROR_NOT_SUPPORTED;
-    }
+    const uint32_t first_x = config->mirror_x ? config->horizontal_resolution - x_end : x_start;
+    const uint32_t last_x = config->mirror_x ? config->horizontal_resolution - 1 - x_start : x_end - 1;
+    const uint32_t first_row = first_x / 2;
+    const uint32_t last_row = last_x / 2;
 
     spi_controller_lock(internal->spi_controller);
     // Sending the address window first waits for in-flight chunks of a previous failed transfer that still read panel_buffer
-    bool ok = send_address_window(internal, config);
+    bool ok = send_address_window(internal, config, first_row, last_row);
     if (ok) {
-        convert_frame(internal, config, static_cast<const uint8_t*>(color_data));
+        convert_area(internal, config, x_start, y_start, x_end, y_end, static_cast<const uint8_t*>(color_data));
         // Drain any signal left over from earlier command transfers, which complete through the same callback
         xSemaphoreTake(internal->draw_done_semaphore, 0);
-        ok = esp_lcd_panel_io_tx_color(internal->io_handle, CMD_RAMWR, internal->panel_buffer, internal->row_bytes * internal->row_count) == ESP_OK;
+        const uint8_t* rows = internal->panel_buffer + first_row * internal->row_bytes;
+        ok = esp_lcd_panel_io_tx_color(internal->io_handle, CMD_RAMWR, rows, internal->row_bytes * (last_row - first_row + 1)) == ESP_OK;
     }
     if (ok) {
         xSemaphoreTake(internal->draw_done_semaphore, portMAX_DELAY);
@@ -382,7 +385,7 @@ static error_t st7305_get_backlight(Device* device, Device** backlight) {
 }
 
 static const DisplayApi st7305_display_api = {
-    .capabilities = DISPLAY_CAPABILITY_INVERT_COLOR | DISPLAY_CAPABILITY_ON_OFF | DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME,
+    .capabilities = DISPLAY_CAPABILITY_INVERT_COLOR | DISPLAY_CAPABILITY_ON_OFF,
     .reset = st7305_reset,
     .init = st7305_init,
     .draw_bitmap = st7305_draw_bitmap,

@@ -125,15 +125,18 @@ static int data_set_fmt(const audio_codec_data_if_t* handle, esp_codec_dev_type_
     return ESP_CODEC_DEV_OK;
 }
 
+// The other error codes of esp_codec_dev are positive, so callers would take them for a number of bytes
+#define TRANSFER_FAILED ESP_CODEC_DEV_DRV_ERR
+
 static int data_read(const audio_codec_data_if_t* handle, uint8_t* data, int size) {
     struct I2sDataContext* context = (struct I2sDataContext*) handle;
     if (!context->is_open) {
-        return ESP_CODEC_DEV_WRONG_STATE;
+        return TRANSFER_FAILED;
     }
     size_t bytes_read = 0;
     error_t error = i2s_controller_read(context->i2s_controller, data, (size_t) size, &bytes_read, I2S_TIMEOUT_TICKS);
     if (error != ERROR_NONE) {
-        return ESP_CODEC_DEV_READ_FAIL;
+        return TRANSFER_FAILED;
     }
     return (int) bytes_read;
 }
@@ -141,12 +144,12 @@ static int data_read(const audio_codec_data_if_t* handle, uint8_t* data, int siz
 static int data_write(const audio_codec_data_if_t* handle, uint8_t* data, int size) {
     struct I2sDataContext* context = (struct I2sDataContext*) handle;
     if (!context->is_open) {
-        return ESP_CODEC_DEV_WRONG_STATE;
+        return TRANSFER_FAILED;
     }
     size_t bytes_written = 0;
     error_t error = i2s_controller_write(context->i2s_controller, data, (size_t) size, &bytes_written, I2S_TIMEOUT_TICKS);
     if (error != ERROR_NONE) {
-        return ESP_CODEC_DEV_WRITE_FAIL;
+        return TRANSFER_FAILED;
     }
     return (int) bytes_written;
 }

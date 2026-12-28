@@ -38,6 +38,7 @@ constexpr uint32_t SX1262_RESPONSE_BIT = (1 << 0);
 // Preamble and sync word detection are latched in the IRQ status for isReceiving(), but only RX done is routed to DIO1
 constexpr auto SX1262_IRQ_FLAGS = RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED) | (1UL << RADIOLIB_IRQ_SYNC_WORD_VALID);
 constexpr auto SX1262_REQUEST_TIMEOUT_MILLIS = 1000;
+constexpr auto SX1262_RX_RETRY_MILLIS = 1000;
 constexpr auto SX1262_CAD_TIMEOUT_MILLIS = 500;
 constexpr auto SX1262_LBT_MAX_ATTEMPTS = 5;
 constexpr auto SX1262_LBT_BACKOFF_MIN_MILLIS = 20;
@@ -286,6 +287,10 @@ int32_t Sx1262Radio::threadMain() {
         }
         if (getTxQueueSize() > 0) {
             doTransmit();
+            // One wake is set for any number of queued packets
+            if (getTxQueueSize() > 0) {
+                event_group_set(events, SX1262_QUEUED_TX_BIT);
+            }
         }
     }
 
@@ -295,6 +300,11 @@ int32_t Sx1262Radio::threadMain() {
 
 error_t Sx1262Radio::setEnabled(bool enabled) {
     lock();
+
+    if (stopping) {
+        unlock();
+        return ERROR_RESOURCE_BUSY;
+    }
 
     if (enabled) {
         if ((thread != nullptr) && (thread_get_state(thread) != THREAD_STATE_STOPPED)) {
@@ -343,19 +353,17 @@ error_t Sx1262Radio::setEnabled(bool enabled) {
             threadInterrupted = true;
             event_group_set(events, SX1262_INTERRUPT_BIT);
 
-            Thread* oldThread = thread;
-            thread = nullptr;
-
-            if (thread_get_state(oldThread) != THREAD_STATE_STOPPED) {
+            if (thread_get_state(thread) != THREAD_STATE_STOPPED) {
+                stopping = true;
                 // Unlock so the thread can lock
                 unlock();
-                // Wait for the thread to finish
-                thread_join(oldThread, portMAX_DELAY, pdMS_TO_TICKS(10));
-                // Re-lock to continue logic below
+                thread_join(thread, portMAX_DELAY, pdMS_TO_TICKS(10));
                 lock();
+                stopping = false;
             }
 
-            thread_free(oldThread);
+            thread_free(thread);
+            thread = nullptr;
         }
 
         setState(RADIO_STATE_OFF);
@@ -405,16 +413,16 @@ void Sx1262Radio::setState(enum RadioState newState) {
 }
 
 error_t Sx1262Radio::setModulation(enum RadioModulation newModulation) {
-    const auto currentState = getState();
-    if ((currentState == RADIO_STATE_ON_PENDING) || (currentState == RADIO_STATE_ON)) {
-        return ERROR_INVALID_STATE;
-    }
-
     if (!((newModulation == RADIO_MODULATION_NONE) || canTransmit(newModulation) || canReceive(newModulation))) {
         return ERROR_NOT_SUPPORTED;
     }
 
+    // Held across the check and the change, so an enable can't come in between
     lock();
+    if (stopping || (state == RADIO_STATE_ON_PENDING) || (state == RADIO_STATE_ON)) {
+        unlock();
+        return ERROR_INVALID_STATE;
+    }
     LOG_I(TAG, "Modulation set to %s", toString(newModulation));
     modulation = newModulation;
     unlock();
@@ -456,14 +464,20 @@ Sx1262Radio::TxItem Sx1262Radio::popNextQueuedTx() {
 }
 
 error_t Sx1262Radio::transmit(const uint8_t* data, size_t length, RadioTxId* id) {
+    TxItem item = {.id = 0, .data = tt::std::vector<uint8_t>(data, data + length)};
     lock();
     const auto txId = lastTxId;
     lastTxId++;
-    txQueue.push_back(TxItem {.id = txId, .data = tt::std::vector<uint8_t>(data, data + length)});
+    unlock();
+    item.id = txId;
+
+    // QUEUED is the first event of a transmission, so it's published before the radio thread can take the packet
+    publishTx(txId, RADIO_TRANSMISSION_STATE_QUEUED);
+
+    lock();
+    txQueue.push_back(std::move(item));
     LOG_D(TAG, "TX id=%d queued: %u bytes (queue depth %u)", (int)txId, (unsigned)length, (unsigned)txQueue.size());
     unlock();
-
-    publishTx(txId, RADIO_TRANSMISSION_STATE_QUEUED);
     event_group_set(events, SX1262_QUEUED_TX_BIT);
 
     if (id != nullptr) {
@@ -648,6 +662,9 @@ error_t Sx1262Radio::getFskParameter(enum RadioParameter parameter, int32_t* val
         case RADIO_PARAMETER_FREQUENCY_DEVIATION:
             *value = frequencyDeviation;
             return ERROR_NONE;
+        case RADIO_PARAMETER_PREAMBLE_LENGTH:
+            *value = preambleLength;
+            return ERROR_NONE;
         default:
             return ERROR_NOT_SUPPORTED;
     }
@@ -704,13 +721,15 @@ error_t Sx1262Radio::getParameter(enum RadioParameter parameter, int32_t* value)
 // the packet or finishing the transmission. Edge-triggered interrupts are avoided
 // on purpose (ESP32 erratum 3.11: subsequent edge interrupts may be missed, which
 // for a radio would drop an RX/TX-done and stall the thread).
-void Sx1262Radio::registerDio1Isr() {
+bool Sx1262Radio::registerDio1Isr() {
     gpio_flags_t flags = GPIO_FLAG_DIRECTION_INPUT;
     flags = GPIO_FLAG_INTERRUPT_TO_OPTIONS(flags, GPIO_INTERRUPT_HIGH_LEVEL);
     if (gpio_descriptor_set_flags(settings.dio1, flags) != ERROR_NONE ||
         gpio_descriptor_add_callback(settings.dio1, dio1Isr, this) != ERROR_NONE) {
         LOG_E(TAG, "Failed to install DIO1 interrupt");
+        return false;
     }
+    return true;
 }
 
 void Sx1262Radio::unregisterDio1Isr() {
@@ -722,9 +741,38 @@ int Sx1262Radio::doBegin(enum RadioModulation beginModulation) {
     int16_t rc = RADIOLIB_ERR_NONE;
     auto& radio = parts->radio;
 
+    // Parameter changes take effect on the next start
+    lock();
+    active = {
+        .modulation = beginModulation,
+        .power = power,
+        .frequency = frequency,
+        .bandwidth = bandwidth,
+        .spreadingFactor = spreadingFactor,
+        .codingRate = codingRate,
+        .syncWord = syncWord,
+        .preambleLength = preambleLength,
+        .bitRate = bitRate,
+        .frequencyDeviation = frequencyDeviation,
+        .narrowGrid = narrowGrid,
+        .boostedGain = boostedGain,
+        .currentLimit = currentLimit,
+        .lbt = lbt,
+        .lbtRssiThreshold = lbtRssiThreshold,
+    };
+    unlock();
+
+    // RadioLib can't tell when the HAL fails to add its SPI device
+    parts->hal.spiBegin();
+    if (!parts->hal.isSpiReady()) {
+        LOG_E(TAG, "SPI device unavailable");
+        setState(RADIO_STATE_ERROR);
+        return -1;
+    }
+
     // RadioLib takes MHz/kHz/kbps floats; the driver stores Hz/bit/s integers.
-    const float frequencyMhz = static_cast<float>(frequency) / 1000000.0f;
-    const float bandwidthKhz = static_cast<float>(bandwidth) / 1000.0f;
+    const float frequencyMhz = static_cast<float>(active.frequency) / 1000000.0f;
+    const float bandwidthKhz = static_cast<float>(active.bandwidth) / 1000.0f;
 
     if (beginModulation == RADIO_MODULATION_LORA) {
         LOG_I(
@@ -732,27 +780,27 @@ int Sx1262Radio::doBegin(enum RadioModulation beginModulation) {
             "Starting LoRa: %.3f MHz, BW %.2f kHz, SF%u, CR 4/%u, sync 0x%02X, preamble %u, %d dBm, TCXO %.1f V",
             frequencyMhz,
             bandwidthKhz,
-            spreadingFactor,
-            codingRate,
-            syncWord,
-            preambleLength,
-            power,
+            active.spreadingFactor,
+            active.codingRate,
+            active.syncWord,
+            active.preambleLength,
+            active.power,
             settings.tcxo_voltage
         );
         rc = radio.begin(
             frequencyMhz,
             bandwidthKhz,
-            spreadingFactor,
-            codingRate,
-            syncWord,
-            power,
-            preambleLength,
+            active.spreadingFactor,
+            active.codingRate,
+            active.syncWord,
+            active.power,
+            active.preambleLength,
             settings.tcxo_voltage,
             settings.use_regulator_ldo
         );
     } else if (beginModulation == RADIO_MODULATION_FSK) {
-        const float bitRateKbps = static_cast<float>(bitRate) / 1000.0f;
-        const float frequencyDeviationKhz = static_cast<float>(frequencyDeviation) / 1000.0f;
+        const float bitRateKbps = static_cast<float>(active.bitRate) / 1000.0f;
+        const float frequencyDeviationKhz = static_cast<float>(active.frequencyDeviation) / 1000.0f;
         LOG_I(
             TAG,
             "Starting FSK: %.3f MHz, %.2f kbps, deviation %.1f kHz, BW %.1f kHz, preamble %u, %d dBm",
@@ -760,16 +808,16 @@ int Sx1262Radio::doBegin(enum RadioModulation beginModulation) {
             bitRateKbps,
             frequencyDeviationKhz,
             bandwidthKhz,
-            preambleLength,
-            power
+            active.preambleLength,
+            active.power
         );
         rc = radio.beginFSK(
             frequencyMhz,
             bitRateKbps,
             frequencyDeviationKhz,
             bandwidthKhz,
-            power,
-            preambleLength,
+            active.power,
+            active.preambleLength,
             settings.tcxo_voltage,
             settings.use_regulator_ldo
         );
@@ -779,11 +827,11 @@ int Sx1262Radio::doBegin(enum RadioModulation beginModulation) {
         // index, not a frequency; this call passes the stored bandwidth into the freq slot
         // and is known to be incomplete. Left as-is pending a dedicated LR-FHSS bring-up —
         // the LoRa and FSK paths above are the hardware-validated ones.
-        LOG_I(TAG, "Starting LR-FHSS: BW %d Hz, CR %u, %s grid", (int)bandwidth, codingRate, narrowGrid ? "narrow" : "wide");
+        LOG_I(TAG, "Starting LR-FHSS: BW %d Hz, CR %u, %s grid", (int)active.bandwidth, active.codingRate, active.narrowGrid ? "narrow" : "wide");
         rc = radio.beginLRFHSS(
-            bandwidth,
-            codingRate,
-            narrowGrid,
+            active.bandwidth,
+            active.codingRate,
+            active.narrowGrid,
             settings.tcxo_voltage,
             settings.use_regulator_ldo
         );
@@ -803,9 +851,9 @@ int Sx1262Radio::doBegin(enum RadioModulation beginModulation) {
     // Apply the PA over-current protection limit. RadioLib's begin() already set its
     // fail-safe default (60 mA), so this is only meaningful when a consumer raised it
     // via RADIO_PARAMETER_CURRENT_LIMIT to reach higher output power.
-    rc = radio.setCurrentLimit(static_cast<float>(currentLimit));
+    rc = radio.setCurrentLimit(static_cast<float>(active.currentLimit));
     if (rc != RADIOLIB_ERR_NONE) {
-        LOG_E(TAG, "Setting current limit to %d mA failed with code %hi", (int)currentLimit, rc);
+        LOG_E(TAG, "Setting current limit to %d mA failed with code %hi", (int)active.currentLimit, rc);
         setState(RADIO_STATE_ERROR);
         return -1;
     }
@@ -825,15 +873,19 @@ int Sx1262Radio::doBegin(enum RadioModulation beginModulation) {
         radio.setRfSwitchPins(settings.pin_rx_enable, RADIOLIB_NC);
     }
 
-    rc = radio.setRxBoostedGainMode(boostedGain, true);
+    rc = radio.setRxBoostedGainMode(active.boostedGain, true);
     if (rc != RADIOLIB_ERR_NONE) {
-        LOG_E(TAG, "Setting RX boosted gain to %s failed with code %hi", boostedGain ? "true" : "false", rc);
+        LOG_E(TAG, "Setting RX boosted gain to %s failed with code %hi", active.boostedGain ? "true" : "false", rc);
         setState(RADIO_STATE_ERROR);
         return -1;
     }
 
+    if (!registerDio1Isr()) {
+        radio.sleep();
+        setState(RADIO_STATE_ERROR);
+        return -1;
+    }
     LOG_I(TAG, "Modem initialized (chip verified by RadioLib)");
-    registerDio1Isr();
     return 0;
 }
 
@@ -849,16 +901,14 @@ void Sx1262Radio::doEnd() {
 }
 
 bool Sx1262Radio::isReceptionInProgress() {
-    const RadioModulation currentModulation = getModulation();
+    const RadioModulation currentModulation = active.modulation;
     if (currentModulation == RADIO_MODULATION_LR_FHSS) {
         return false;
     }
-    lock();
-    const uint32_t spreading = spreadingFactor;
-    const uint32_t bandwidthHz = static_cast<uint32_t>(bandwidth);
-    const uint32_t coding = codingRate;
-    const uint32_t preambleSymbols = preambleLength;
-    unlock();
+    const uint32_t spreading = active.spreadingFactor;
+    const uint32_t bandwidthHz = static_cast<uint32_t>(active.bandwidth);
+    const uint32_t coding = active.codingRate;
+    const uint32_t preambleSymbols = active.preambleLength;
     auto& radio = parts->radio;
     constexpr uint32_t preambleFlags = RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED | RADIOLIB_SX126X_IRQ_SYNC_WORD_VALID;
     constexpr uint32_t detected = preambleFlags | RADIOLIB_SX126X_IRQ_HEADER_VALID;
@@ -922,73 +972,100 @@ void Sx1262Radio::doTransmit() {
         LOG_W(TAG, "RadioLib returned %hi on TX standby", rc);
     }
 
-    if (!waitForClearChannel()) {
-        if (isThreadInterrupted()) {
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
-        } else {
+    switch (waitForClearChannel()) {
+        case ChannelState::Clear:
+            break;
+        case ChannelState::Busy:
             LOG_W(TAG, "TX id=%d: channel busy", (int)currentTx.id);
             publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_CHANNEL_BUSY);
-        }
-        return;
+            return;
+        case ChannelState::Failed:
+            if (!isThreadInterrupted()) {
+                LOG_E(TAG, "TX id=%d: listen-before-talk failed", (int)currentTx.id);
+            }
+            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
+            return;
     }
+
+    // The ISR masks the interrupt when the RX-done of a received packet fires, so it's armed for the TX-done
+    radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_ALL);
+    event_group_clear(events, SX1262_DIO1_EVENT_BIT);
+    gpio_descriptor_enable_interrupt(settings.dio1);
 
     LOG_I(TAG, "TX id=%d: %u bytes (%u more queued)", (int)currentTx.id, (unsigned)currentTx.data.size(), (unsigned)getTxQueueSize());
     rc = radio.startTransmit(currentTx.data.data(), currentTx.data.size());
-
-    if (rc == RADIOLIB_ERR_NONE) {
-        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMIT_PENDING);
-
-        // Time-on-air (microseconds) for the current modem config; 0 if RadioLib can't
-        // compute it, in which case fall back to a fixed timeout.
-        const uint32_t airtimeMillis = radio.getTimeOnAir(currentTx.data.size()) / 1000;
-        const uint32_t txTimeoutMillis = (airtimeMillis > 0)
-            ? (airtimeMillis + SX1262_TX_TIMEOUT_MARGIN_MILLIS)
-            : SX1262_TX_TIMEOUT_FALLBACK_MILLIS;
-
-        // outFlags stays 0 on timeout, which routes to the Timeout branch below
-        uint32_t txEventFlags = 0;
-        event_group_wait(
-            events,
-            SX1262_INTERRUPT_BIT | SX1262_DIO1_EVENT_BIT,
-            false,
-            true,
-            &txEventFlags,
-            pdMS_TO_TICKS(txTimeoutMillis)
-        );
-
-        // Clean up after transmission
-        radio.finishTransmit();
-
-        // Thread might've been interrupted in the meanwhile. Publish a terminal state so a
-        // caller that queued this TX still gets a final callback for its id when
-        // setEnabled(false) races with an in-flight transmit.
-        if (isThreadInterrupted()) {
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
-            return;
-        }
-
-        // If the DIO1 bit is unset, this means the wait timed out
-        if (txEventFlags & SX1262_DIO1_EVENT_BIT) {
-            LOG_I(TAG, "TX id=%d: done", (int)currentTx.id);
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMITTED);
-        } else {
-            LOG_W(TAG, "TX id=%d: no TX-done IRQ within %u ms", (int)currentTx.id, (unsigned)txTimeoutMillis);
-            publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TIMEOUT);
-        }
-    } else {
+    if (rc != RADIOLIB_ERR_NONE) {
         LOG_E(TAG, "Error transmitting id=%d, rc=%hi", (int)currentTx.id, rc);
         publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
+        return;
+    }
+
+    publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMIT_PENDING);
+
+    // Time-on-air (microseconds) for the current modem config; 0 if RadioLib can't
+    // compute it, in which case fall back to a fixed timeout.
+    const uint32_t airtimeMillis = radio.getTimeOnAir(currentTx.data.size()) / 1000;
+    const uint32_t txTimeoutMillis = (airtimeMillis > 0)
+        ? (airtimeMillis + SX1262_TX_TIMEOUT_MARGIN_MILLIS)
+        : SX1262_TX_TIMEOUT_FALLBACK_MILLIS;
+
+    // DIO1 only tells that the modem raised an interrupt, so the modem's status tells which
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(txTimeoutMillis);
+    bool done = false;
+    while (!done && !isThreadInterrupted()) {
+        const TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(deadline - now) <= 0) {
+            break;
+        }
+        uint32_t flags = 0;
+        event_group_wait(events, SX1262_INTERRUPT_BIT | SX1262_DIO1_EVENT_BIT, false, true, &flags, deadline - now);
+        if ((flags & SX1262_DIO1_EVENT_BIT) == 0) {
+            continue;
+        }
+        const uint32_t irq = radio.getIrqFlags();
+        if ((irq & RADIOLIB_SX126X_IRQ_TX_DONE) != 0) {
+            done = true;
+        } else if ((irq & RADIOLIB_SX126X_IRQ_TIMEOUT) != 0) {
+            break;
+        } else {
+            radio.clearIrqFlags(irq);
+            gpio_descriptor_enable_interrupt(settings.dio1);
+        }
+    }
+
+    // Clean up after transmission
+    radio.finishTransmit();
+
+    // Publish a terminal state so a caller that queued this TX still gets a final callback for its id
+    // when setEnabled(false) races with an in-flight transmit.
+    if (isThreadInterrupted()) {
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_ERROR);
+    } else if (done) {
+        LOG_I(TAG, "TX id=%d: done", (int)currentTx.id);
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TRANSMITTED);
+    } else {
+        LOG_W(TAG, "TX id=%d: no TX-done IRQ within %u ms", (int)currentTx.id, (unsigned)txTimeoutMillis);
+        publishTx(currentTx.id, RADIO_TRANSMISSION_STATE_TIMEOUT);
     }
 }
 
 bool Sx1262Radio::doListen() {
     auto& radio = parts->radio;
 
-    if (getModulation() != RADIO_MODULATION_LR_FHSS) {
-        // A packet that held back a transmission is still coming in
-        int16_t rc = resumeReceive ? RADIOLIB_ERR_NONE : radio.startReceiveDutyCycleAuto(preambleLength, 0, SX1262_IRQ_FLAGS);
-        resumeReceive = false;
+    if (active.modulation != RADIO_MODULATION_LR_FHSS) {
+        // A packet that held back a transmission is still coming in. Duty-cycled RX needs the LoRa preamble.
+        int16_t rc = RADIOLIB_ERR_NONE;
+        if (resumeReceive) {
+            resumeReceive = false;
+        } else if (active.modulation == RADIO_MODULATION_LORA) {
+            rc = radio.startReceiveDutyCycleAuto(active.preambleLength, 0, SX1262_IRQ_FLAGS);
+        } else {
+            rc = radio.startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF, SX1262_IRQ_FLAGS);
+        }
         if (rc == RADIOLIB_ERR_NONE) {
+            if (getState() == RADIO_STATE_ERROR) {
+                setState(RADIO_STATE_ON);
+            }
             while (true) {
                 uint32_t flags = 0;
                 event_group_wait(
@@ -1014,7 +1091,10 @@ bool Sx1262Radio::doListen() {
                 return (flags & SX1262_DIO1_EVENT_BIT) != 0;
             }
         } else {
-            LOG_E(TAG, "Error setting dutycycle RX, RadioLib returned %hi", rc);
+            LOG_E(TAG, "Error starting RX, RadioLib returned %hi", rc);
+            setState(RADIO_STATE_ERROR);
+            // Retry later, or sooner when the radio is turned off
+            event_group_wait(events, SX1262_INTERRUPT_BIT, false, false, nullptr, pdMS_TO_TICKS(SX1262_RX_RETRY_MILLIS));
         }
         return false;
     } else {
@@ -1042,7 +1122,7 @@ bool Sx1262Radio::doListen() {
 
 void Sx1262Radio::doReceive() {
     // LR-FHSS modem only supports TX
-    if (getModulation() == RADIO_MODULATION_LR_FHSS) return;
+    if (active.modulation == RADIO_MODULATION_LR_FHSS) return;
 
     auto& radio = parts->radio;
 
@@ -1062,104 +1142,135 @@ void Sx1262Radio::doReceive() {
     }
 }
 
-bool Sx1262Radio::isChannelBusy() {
+Sx1262Radio::ChannelState Sx1262Radio::getChannelState() {
     auto& radio = parts->radio;
 
-    if (getModulation() == RADIO_MODULATION_LORA) {
+    if (active.modulation == RADIO_MODULATION_LORA) {
         // Channel activity detection reports through DIO1
         event_group_clear(events, SX1262_DIO1_EVENT_BIT);
         gpio_descriptor_enable_interrupt(settings.dio1);
         int16_t rc = radio.startChannelScan();
         if (rc != RADIOLIB_ERR_NONE) {
             LOG_W(TAG, "Channel scan failed to start, RadioLib returned %hi", rc);
-            return false;
+            return ChannelState::Failed;
         }
         uint32_t flags = 0;
         event_group_wait(events, SX1262_DIO1_EVENT_BIT, false, true, &flags, pdMS_TO_TICKS(SX1262_CAD_TIMEOUT_MILLIS));
-        const bool busy = radio.getChannelScanResult() == RADIOLIB_LORA_DETECTED;
+        auto result = ChannelState::Failed;
+        if ((flags & SX1262_DIO1_EVENT_BIT) != 0) {
+            const int16_t scan = radio.getChannelScanResult();
+            if (scan == RADIOLIB_LORA_DETECTED) {
+                result = ChannelState::Busy;
+            } else if (scan == RADIOLIB_CHANNEL_FREE) {
+                result = ChannelState::Clear;
+            }
+        }
         radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_ALL);
         radio.standby();
-        // Re-arm for the TX-done wait, as the ISR masks the interrupt when it fires
-        event_group_clear(events, SX1262_DIO1_EVENT_BIT);
-        gpio_descriptor_enable_interrupt(settings.dio1);
-        return busy;
+        return result;
     }
 
     // FSK: sample the RSSI in continuous RX
     if (radio.startReceive() != RADIOLIB_ERR_NONE) {
-        return false;
+        return ChannelState::Failed;
     }
     delay_millis(2);
     const float rssi = radio.getRSSI(false);
     radio.standby();
     radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_ALL);
-    event_group_clear(events, SX1262_DIO1_EVENT_BIT);
-    gpio_descriptor_enable_interrupt(settings.dio1);
-    return rssi >= static_cast<float>(lbtRssiThreshold);
+    return (rssi >= static_cast<float>(active.lbtRssiThreshold)) ? ChannelState::Busy : ChannelState::Clear;
 }
 
-bool Sx1262Radio::waitForClearChannel() {
-    lock();
-    const bool enabled = lbt && (modulation != RADIO_MODULATION_LR_FHSS);
-    unlock();
-    if (!enabled) {
-        return true;
+Sx1262Radio::ChannelState Sx1262Radio::waitForClearChannel() {
+    if (!active.lbt || active.modulation == RADIO_MODULATION_LR_FHSS) {
+        return ChannelState::Clear;
     }
 
     for (int attempt = 0; attempt < SX1262_LBT_MAX_ATTEMPTS; attempt++) {
-        if (!isChannelBusy()) {
-            return true;
+        const auto channel = getChannelState();
+        if (channel != ChannelState::Busy) {
+            return channel;
         }
         const uint32_t backoffMillis = SX1262_LBT_BACKOFF_MIN_MILLIS + (esp_random() % (SX1262_LBT_BACKOFF_MAX_MILLIS - SX1262_LBT_BACKOFF_MIN_MILLIS));
         LOG_D(TAG, "Channel busy, backing off %u ms", (unsigned)backoffMillis);
         // Returns early when the radio is being turned off
         if (event_group_wait(events, SX1262_INTERRUPT_BIT, false, false, nullptr, pdMS_TO_TICKS(backoffMillis)) == ERROR_NONE) {
-            return false;
+            return ChannelState::Failed;
         }
     }
-    return false;
+    return ChannelState::Busy;
 }
 
 void Sx1262Radio::handleRequest() {
     auto& radio = parts->radio;
+    lock();
     const auto request = pendingRequest;
-    requestResult = ERROR_NONE;
+    const auto sequence = requestSequence;
+    unlock();
 
+    Response result;
     if (request == Request::Present) {
         char version[16] = {};
         parts->radioModule.SPIreadRegisterBurst(RADIOLIB_SX126X_REG_VERSION_STRING, sizeof(version), reinterpret_cast<uint8_t*>(version));
-        requestResult = (strncmp(version, "SX126", 5) == 0) ? ERROR_NONE : ERROR_NOT_FOUND;
-    } else if (getModulation() == RADIO_MODULATION_LR_FHSS) {
-        requestResult = ERROR_NOT_SUPPORTED;
+        result.result = (strncmp(version, "SX126", 5) == 0) ? ERROR_NONE : ERROR_NOT_FOUND;
+    } else if (active.modulation == RADIO_MODULATION_LR_FHSS) {
+        result.result = ERROR_NOT_SUPPORTED;
     } else if (request == Request::Rssi) {
-        requestRssi = radio.getRSSI(false);
+        result.rssi = radio.getRSSI(false);
     } else if (request == Request::Receiving) {
-        requestReceiving = isReceptionInProgress();
+        result.receiving = isReceptionInProgress();
     }
+
+    lock();
+    response = result;
+    responseSequence = sequence;
+    unlock();
     event_group_set(responses, SX1262_RESPONSE_BIT);
 }
 
-error_t Sx1262Radio::performRequest(Request request) {
+error_t Sx1262Radio::performRequest(Request request, Response* result) {
     if (getState() != RADIO_STATE_ON) {
         return ERROR_INVALID_STATE;
     }
 
     mutex_lock(&requestMutex);
+    lock();
     pendingRequest = request;
+    const uint32_t sequence = ++requestSequence;
+    unlock();
     event_group_clear(responses, SX1262_RESPONSE_BIT);
     event_group_set(events, SX1262_REQUEST_BIT);
-    const error_t waitResult = event_group_wait(responses, SX1262_RESPONSE_BIT, false, true, nullptr, pdMS_TO_TICKS(SX1262_REQUEST_TIMEOUT_MILLIS));
-    const error_t result = (waitResult == ERROR_NONE) ? requestResult : ERROR_TIMEOUT;
+
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(SX1262_REQUEST_TIMEOUT_MILLIS);
+    error_t outcome = ERROR_TIMEOUT;
+    while (true) {
+        const TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(deadline - now) <= 0 ||
+            event_group_wait(responses, SX1262_RESPONSE_BIT, false, true, nullptr, deadline - now) != ERROR_NONE) {
+            break;
+        }
+        lock();
+        const bool matches = responseSequence == sequence;
+        if (matches) {
+            *result = response;
+        }
+        unlock();
+        if (matches) {
+            outcome = result->result;
+            break;
+        }
+    }
     mutex_unlock(&requestMutex);
-    return result;
+    return outcome;
 }
 
 error_t Sx1262Radio::getRssi(float* rssi) {
-    const error_t result = performRequest(Request::Rssi);
-    if (result == ERROR_NONE) {
-        *rssi = requestRssi;
+    Response result;
+    const error_t outcome = performRequest(Request::Rssi, &result);
+    if (outcome == ERROR_NONE) {
+        *rssi = result.rssi;
     }
-    return result;
+    return outcome;
 }
 
 error_t Sx1262Radio::checkPresent() {
@@ -1167,15 +1278,17 @@ error_t Sx1262Radio::checkPresent() {
         return ERROR_NONE;
     }
     // A busy or changing radio counts as present
-    return (performRequest(Request::Present) == ERROR_NOT_FOUND) ? ERROR_NOT_FOUND : ERROR_NONE;
+    Response result;
+    return (performRequest(Request::Present, &result) == ERROR_NOT_FOUND) ? ERROR_NOT_FOUND : ERROR_NONE;
 }
 
 error_t Sx1262Radio::isReceiving(bool* receiving) {
-    const error_t result = performRequest(Request::Receiving);
-    if (result == ERROR_NONE) {
-        *receiving = requestReceiving;
+    Response result;
+    const error_t outcome = performRequest(Request::Receiving, &result);
+    if (outcome == ERROR_NONE) {
+        *receiving = result.receiving;
     }
-    return result;
+    return outcome;
 }
 
 // endregion

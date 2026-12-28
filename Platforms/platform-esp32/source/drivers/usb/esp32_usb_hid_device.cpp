@@ -94,11 +94,9 @@ static char custom_name[32] = {};
 // The report descriptor length varies by mode (KEYBOARD_MOUSE's combined map is the largest),
 // so the config descriptor's total length is computed at claim time in hid_device_start().
 
-// Built fresh in start() (see build_hid_device_descriptor()) so idProduct/iProduct can vary per
-// mode - see default_name_for_mode()/product_id_for_mode() above for why. 
-// Mutable for the same reason, plus: the USB device controller patches bDeviceClass/SubClass/Protocol at
-// claim() time depending on whether CDC is composited in.
-static tusb_desc_device_t hid_device_descriptor = {
+// hid_device_start() sets idProduct/iProduct per mode in a copy (see build_hid_device_descriptor()),
+// see default_name_for_mode()/product_id_for_mode() above for why.
+static const tusb_desc_device_t hid_device_descriptor = {
     .bLength            = sizeof(tusb_desc_device_t),
     .bDescriptorType    = TUSB_DESC_DEVICE,
     .bcdUSB             = 0x0200,
@@ -121,15 +119,9 @@ static const char hid_langid_descriptor[] = { 0x09, 0x04 };
 static char hid_product_string[sizeof(custom_name)] = "Tactility Keyboard";
 // index 4 is the HID interface string, read directly by some HID apps/testers (gamepad testers, joystick tools) instead of iProduct (index 2).
 // Point it at the same buffer as iProduct so both stay in sync with whatever mode/custom name is active.
-static const char* hid_string_descriptor[] = {
+static const char* const hid_string_descriptor[] = {
     hid_langid_descriptor, "Tactility", hid_product_string, "123456", hid_product_string,
 };
-
-// Built fresh in hid_device_start(), sized for the active mode's report map. TinyUSB only reads
-// this once during tinyusb_driver_install() (inside claim()), so it's safe to mutate between
-// claim sessions (i.e. stop() + start() with a different mode) as long as it's finalized before
-// claim() is called.
-static uint8_t hid_configuration_descriptor[TUD_HID_DESC_LEN];
 
 // ---- TinyUSB HID callbacks (required by the TinyUSB HID class driver) ----
 
@@ -159,8 +151,8 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
 // Fills in idProduct/iProduct for the given mode, honoring a set_name() override if one was
 // set. Must run before every claim() - the name/PID need to match whatever mode is about to
 // start, not whatever they were left as from a previous session.
-static void build_hid_device_descriptor(enum UsbHidDeviceMode mode) {
-    hid_device_descriptor.idProduct = product_id_for_mode(mode);
+static void build_hid_device_descriptor(enum UsbHidDeviceMode mode, tusb_desc_device_t& device_descriptor) {
+    device_descriptor.idProduct = product_id_for_mode(mode);
     const char* name = custom_name[0] ? custom_name : default_name_for_mode(mode);
     strncpy(hid_product_string, name, sizeof(hid_product_string) - 1);
     hid_product_string[sizeof(hid_product_string) - 1] = '\0';
@@ -181,24 +173,24 @@ static error_t hid_device_start(struct Device* device, enum UsbHidDeviceMode mod
         return alloc_result;
     }
 
-    // active_mode/hid_device_descriptor commit only once resources are reserved - reads of
+    // active_mode/hid_product_string commit only once resources are reserved - reads of
     // active_mode (tud_hid_descriptor_report_cb(), the mode gates in send_*) must keep matching
     // whatever session is actually installed if begin_claim()/allocate_interfaces() above failed.
     active_mode = mode;
-    build_hid_device_descriptor(mode);
+    tusb_desc_device_t device_descriptor = hid_device_descriptor;
+    build_hid_device_descriptor(mode, device_descriptor);
 
     const uint8_t hid_bytes[] = {
         TUD_HID_DESCRIPTOR(alloc.first_interface_number, 4, HID_ITF_PROTOCOL_NONE,
                             active_report_map_len(), alloc.first_in_endpoint, 16, 10),
     };
-    memcpy(hid_configuration_descriptor, hid_bytes, sizeof(hid_bytes));
 
     struct UsbDeviceClaimConfig claim_config = {};
-    claim_config.device_descriptor = &hid_device_descriptor;
+    claim_config.device_descriptor = &device_descriptor;
     claim_config.string_descriptor = hid_string_descriptor;
     claim_config.string_descriptor_count = sizeof(hid_string_descriptor) / sizeof(hid_string_descriptor[0]);
-    claim_config.primary.descriptor_bytes = hid_configuration_descriptor;
-    claim_config.primary.descriptor_bytes_len = sizeof(hid_configuration_descriptor);
+    claim_config.primary.descriptor_bytes = hid_bytes;
+    claim_config.primary.descriptor_bytes_len = sizeof(hid_bytes);
     claim_config.primary.interface_count = 1;
     claim_config.primary.in_endpoint_count = 1;
     claim_config.primary.out_endpoint_count = 0;

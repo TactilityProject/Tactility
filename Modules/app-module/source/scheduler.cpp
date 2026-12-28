@@ -10,6 +10,7 @@
 #include <app/private/scheduler.h>
 #include <app/private/stream_internal.h>
 #include <app/scheduler.h>
+#include <app/io.h>
 #include <app/signal.h>
 #include <app/stream.h>
 
@@ -27,6 +28,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <new>
+#include <unistd.h>
 
 constexpr auto* TAG = "app_scheduler";
 
@@ -93,6 +95,11 @@ struct TaskContext {
     int64_t allocBytes;
     // APP_MANIFEST_FLAG_CLEANUP: the instance's resources are tracked (see app/private/resources.h)
     bool cleanup;
+#ifdef ESP_PLATFORM
+    // The app's own stdin, nullptr when it uses the shared one
+    FILE* stdinStream;
+    FILE* sharedStdin;
+#endif
 };
 
 struct ReaperContext {
@@ -116,8 +123,7 @@ void reaper_task_main(void* context) {
 }
 
 // Hands off this task's own statically-allocated stack/TCB (which it can never safely free
-// itself - a task can't free the stack it's still running on, see UsbHidInput.cpp for the same
-// constraint) to a short-lived helper task, then suspends forever. Never returns.
+// itself - a task can't free the stack it's still running on) to a short-lived helper task, then suspends forever. Never returns.
 void reap_self(StackType_t* stack_buffer, StaticTask_t* task_tcb) {
     auto* reaper_ctx = new (std::nothrow) ReaperContext { xTaskGetCurrentTaskHandle(), stack_buffer, task_tcb };
     if (reaper_ctx == nullptr || xTaskCreate(reaper_task_main, APP_REAPER_TASK_NAME, APP_REAPER_STACK_DEPTH, reaper_ctx, tskIDLE_PRIORITY, nullptr) != pdPASS) {
@@ -300,6 +306,19 @@ void app_task_main(void* context) {
         hook(ctx->app_id, true);
     }
 
+    // Apps can share these files (e.g. esp-idf with newlib), where printf() prints nothing after a failed write
+    clearerr(stdout);
+    clearerr(stderr);
+
+#ifdef ESP_PLATFORM
+    // The tasks of esp-idf share one stdin, including its buffer, lock and end-of-file flag
+    ctx->sharedStdin = stdin;
+    ctx->stdinStream = fdopen(STDIN_FILENO, "r");
+    if (ctx->stdinStream != nullptr) {
+        stdin = ctx->stdinStream;
+    }
+#endif
+
     current_task_context = ctx;
     int32_t result = ctx->loader->run(ctx->runtime, ctx->app_instance_id, app_arguments_count_null_terminated(ctx->argv), ctx->argv);
     current_task_context = nullptr;
@@ -316,6 +335,20 @@ void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
     // The platform might buffer stdout (e.g. esp-idf with newlib)
     // Do a manual flush to ensure data has been written:
     fflush(stdout);
+
+#ifdef ESP_PLATFORM
+    if (ctx->stdinStream != nullptr) {
+        stdin = ctx->sharedStdin;
+        // With ungetc(), the rest of the buffer is counted in _ur
+        const int unused = ctx->stdinStream->_r + (ctx->stdinStream->_ub._base != nullptr ? ctx->stdinStream->_ur : 0);
+        if (unused > 0) {
+            app_io_set_unused_input(static_cast<size_t>(unused));
+        }
+        // The fd table closes the fd
+        ctx->stdinStream->_close = nullptr;
+        fclose(ctx->stdinStream);
+    }
+#endif
 
     set_current_app_id(0);
 
@@ -632,7 +665,7 @@ void app_memory_record_alloc(size_t size) {
         return;
     }
     TaskContext* ctx = current_task_context;
-    if (ctx != nullptr) {
+    if (ctx != nullptr && !app_tracking_is_paused()) {
         ctx->allocCount++;
         ctx->allocBytes += static_cast<int64_t>(size);
     }
@@ -643,10 +676,24 @@ void app_memory_record_free(size_t size) {
         return;
     }
     TaskContext* ctx = current_task_context;
-    if (ctx != nullptr) {
+    if (ctx != nullptr && !app_tracking_is_paused()) {
         ctx->allocCount--;
         ctx->allocBytes -= static_cast<int64_t>(size);
     }
+}
+
+bool app_scheduler_owns_file(const FILE* file) {
+#ifdef ESP_PLATFORM
+    return app_scheduler_is_main_task() && file != nullptr && current_task_context->stdinStream == file;
+#else
+    (void)file;
+    return false;
+#endif
+}
+
+bool app_scheduler_is_main_task(void) {
+    // Checked first: thread_local can't be read before the scheduler starts on ESP32
+    return get_current_app_id() != 0 && current_task_context != nullptr;
 }
 
 void app_scheduler_exit_current(int32_t status) {

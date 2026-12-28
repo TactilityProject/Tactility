@@ -35,21 +35,16 @@ struct AppearanceSettings {
     std::optional<uint32_t> primaryColor;
     std::optional<uint32_t> secondaryColor;
     std::optional<uint32_t> errorColor;
-    /** Surface (screen background) colour as 0xRRGGBB, or empty for the theme's own surface. See getSurfaceColor(). */
-    std::optional<uint32_t> surfaceColor;
-    /** How strongly surfaceColor shows, from 0 (low) to SURFACE_TINT_LEVEL_COUNT - 1 (high) */
-    uint8_t surfaceTintLevel = 1;
+    /** How strongly the primary colour tints the surfaces, from 0 (low) to SURFACE_TINT_LEVEL_COUNT - 1 (high). See getSurfaceTintChroma(). */
+    uint8_t surfaceTintLevel = 0;
 
     bool operator==(const AppearanceSettings&) const = default;
 };
 
 constexpr uint8_t SURFACE_TINT_LEVEL_COUNT = 3;
 
-/**
- * Mixes the surface colour into black (dark themes) or white (light themes), so the theme's text stays readable on it.
- * @return the colour that the theme uses as its surface, as 0xRRGGBB
- */
-uint32_t getSurfaceColor(uint32_t color, uint8_t tintLevel, bool isDark);
+/** @return how strongly the primary colour tints the surfaces at the given level, in thousandths of Oklch chroma */
+uint8_t getSurfaceTintChroma(uint8_t tintLevel);
 
 bool load(AppearanceSettings& settings);
 

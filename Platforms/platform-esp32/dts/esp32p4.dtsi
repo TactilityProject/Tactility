@@ -1,0 +1,16 @@
+/dts-v1/;
+
+#include <tactility/bindings/esp32_gpio.h>
+#include <tactility/bindings/esp32_sleep.h>
+
+/ {
+	gpio0 {
+		compatible = "espressif,esp32-gpio";
+		gpio-count = <55>;
+	};
+
+	// Sleeps on a timer. Boards add wakeup pins with &sleep0.
+	sleep0 {
+		compatible = "espressif,esp32-sleep";
+	};
+};

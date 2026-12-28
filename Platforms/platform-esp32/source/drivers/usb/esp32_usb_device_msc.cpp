@@ -29,11 +29,9 @@ extern "C" const char* usb_msc_device_get_last_error() {
 
 // ---- MSC device descriptor set ----
 
-// Mutable, matching the other primary classes' descriptors, even though MSC's own
-// bDeviceClass/SubClass/Protocol below are never actually rewritten by the controller - MSC is
-// excluded from CDC compositing (see esp32_usb_device_controller.cpp's claim(), cdc_enabled
-// computation) and always keeps its own unconditional MISC/IAD triad regardless.
-static tusb_desc_device_t msc_device_descriptor = {
+// MSC is excluded from CDC compositing (see esp32_usb_device_controller.cpp's claim(), cdc_enabled
+// computation) and always keeps its own unconditional MISC/IAD triad.
+static const tusb_desc_device_t msc_device_descriptor = {
     .bLength            = sizeof(tusb_desc_device_t),
     .bDescriptorType    = TUSB_DESC_DEVICE,
     .bcdUSB             = 0x0200,
@@ -50,22 +48,13 @@ static tusb_desc_device_t msc_device_descriptor = {
     .bNumConfigurations = 0x01,
 };
 
-static const char* msc_string_descriptor[] = {
+static const char* const msc_string_descriptor[] = {
     (const char[]) { 0x09, 0x04 },  // 0: English (0x0409)
     "Tactility",                    // 1: Manufacturer
     "Tactility Device",             // 2: Product
     "42",                           // 3: Serial
     "Tactility Mass Storage",       // 4: MSC
 };
-
-// Interface/endpoint numbers here are the values usb_device_controller_allocate_interfaces()
-// always returns for MSC in practice (MSC is always the first/only allocation for itself, per
-// the controller's fixed primary-first ordering) - still requested via allocate_interfaces() at
-// claim time rather than assumed, so this stays correct if that ordering ever changes.
-static uint8_t msc_fs_configuration_descriptor[TUD_MSC_DESC_LEN];
-#if (TUD_OPT_HIGH_SPEED)
-static uint8_t msc_hs_configuration_descriptor[TUD_MSC_DESC_LEN];
-#endif
 
 // ---- MSC device state ----
 
@@ -126,23 +115,21 @@ static error_t msc_device_start(struct Device* device, enum UsbMscDeviceSource s
     const uint8_t msc_fs_bytes[] = {
         TUD_MSC_DESCRIPTOR(alloc.first_interface_number, 4, alloc.first_out_endpoint, alloc.first_in_endpoint, 64),
     };
-    memcpy(msc_fs_configuration_descriptor, msc_fs_bytes, sizeof(msc_fs_bytes));
 #if (TUD_OPT_HIGH_SPEED)
     const uint8_t msc_hs_bytes[] = {
         TUD_MSC_DESCRIPTOR(alloc.first_interface_number, 4, alloc.first_out_endpoint, alloc.first_in_endpoint, 512),
     };
-    memcpy(msc_hs_configuration_descriptor, msc_hs_bytes, sizeof(msc_hs_bytes));
 #endif
 
     struct UsbDeviceClaimConfig claim_config = {};
     claim_config.device_descriptor = &msc_device_descriptor;
     claim_config.string_descriptor = msc_string_descriptor;
     claim_config.string_descriptor_count = sizeof(msc_string_descriptor) / sizeof(msc_string_descriptor[0]);
-    claim_config.primary.descriptor_bytes = msc_fs_configuration_descriptor;
-    claim_config.primary.descriptor_bytes_len = sizeof(msc_fs_configuration_descriptor);
+    claim_config.primary.descriptor_bytes = msc_fs_bytes;
+    claim_config.primary.descriptor_bytes_len = sizeof(msc_fs_bytes);
 #if (TUD_OPT_HIGH_SPEED)
-    claim_config.primary.hs_descriptor_bytes = msc_hs_configuration_descriptor;
-    claim_config.primary.hs_descriptor_bytes_len = sizeof(msc_hs_configuration_descriptor);
+    claim_config.primary.hs_descriptor_bytes = msc_hs_bytes;
+    claim_config.primary.hs_descriptor_bytes_len = sizeof(msc_hs_bytes);
 #endif
     claim_config.primary.interface_count = 1;
     claim_config.primary.in_endpoint_count = 1;

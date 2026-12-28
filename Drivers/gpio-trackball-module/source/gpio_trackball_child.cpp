@@ -91,6 +91,7 @@ static const MouseApi GPIO_TRACKBALL_MOUSE_API = {
     .button_count = 1,
     .read_delta = gpio_trackball_mouse_read_delta,
     .get_button_pressed = gpio_trackball_mouse_get_button_pressed,
+    .read_wheel = nullptr,
 };
 
 // endregion

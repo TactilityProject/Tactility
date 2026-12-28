@@ -14,6 +14,11 @@ Apps can be loaded from:
 
 Apps can build optional UI via the LVGL window-manager module (see `lvgl.md`).
 
+## Signals
+
+Ctrl+C in the shell follows the app's `ISIG` termios flag (ADR 0031). It is set by default: the shell sends `SIGINT` and drops the key. Apps that read Ctrl+C as a key clear `ISIG` with `tcsetattr()` on stdin.
+Programs that forward keys to an app they run send `SIGINT` for Ctrl+C when `app_signal_is_isig_set()` (`<app/signal.h>`) is true. `raise()` signals only the calling app instance.
+
 ## Safe mode
 
 The boot menu (shown after a crash in the code of an app or kernel module, a boot loop, or input during the first second of the boot logo) can start safe mode (ADR 0026). Code that enables a radio, imports provisioning files or loads external code when the system starts must check `safe_mode_is_active()` (`<tactility/safe_mode.h>`) and skip that work.

@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl-NL\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "Geldt na herstart van de Terminal"
+
+msgid "Background"
+msgstr "Achtergrond"
+
+msgid "Bar"
+msgstr "Balk"
+
+msgid "Blink"
+msgstr "Knipperen"
+
+msgid "Block"
+msgstr "Blok"
+
+msgid "Colours"
+msgstr "Kleuren"
+
+msgid "Cursor"
+msgstr "Cursor"
+
+msgid "Downloading the font..."
+msgstr "Lettertype downloaden..."
+
+msgid "Font size"
+msgstr "Lettergrootte"
+
+msgid "History"
+msgstr "Geschiedenis"
+
+msgid "Off"
+msgstr "Uit"
+
+msgid "Scrollback lines"
+msgstr "Regels geschiedenis"
+
+msgid "Style"
+msgstr "Stijl"
+
+msgid "System"
+msgstr "Systeem"
+
+msgid "Terminal settings"
+msgstr "Terminalinstellingen"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "Het lettertype kon niet worden gedownload. Controleer de internetverbinding."
+
+msgid "Underline"
+msgstr "Onderstreept"

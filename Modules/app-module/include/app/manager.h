@@ -119,6 +119,8 @@ struct AppPackage {
     /** Valid only for the duration of the app_manager_for_each_package() call that produced
      * this - copy out what's needed before returning from the visitor. */
     const char* const* app_ids;
+    /** Compatible apart from target_sdk when the package was registered: its apps can be started. */
+    bool runnable;
 };
 
 typedef void (*AppPackageVisitorFn)(const struct AppPackage* pkg, void* context);

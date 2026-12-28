@@ -17,6 +17,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <Tactility/app/shell/shell/sh_stdio.h>
+
 namespace sh {
 
 namespace {
@@ -553,6 +555,13 @@ ExecGroup::~ExecGroup()
     // Restore. Option changes (set -e/-u) inside a subshell must not leak out.
     free_vars(st.vars);
     st.vars = savedVars;
+    for (const sh_var* v = st.subshell_env; v; v = v->next) {
+        if (v->value) sh_port_setenv(v->name, v->value);
+        else sh_port_unsetenv(v->name);
+    }
+    free_vars(st.subshell_env);
+    st.subshell_env = savedEnvironment;
+    st.in_subshell = savedInSubshell;
     free_positional(st.pos, st.npos);
     st.pos = savedPositional;
     st.npos = savedPositionalCount;
@@ -578,6 +587,10 @@ Step ExecGroup::step(Machine& m)
     // Subshell ( list ): snapshot vars, positional params, cwd, and control
     // flags; run isolated; the destructor restores everything but the resulting $?.
     savedVars = clone_vars(st.vars);
+    savedEnvironment = st.subshell_env;
+    savedInSubshell = st.in_subshell;
+    st.subshell_env = nullptr;
+    st.in_subshell = 1;
     savedPositional = st.pos;
     savedPositionalCount = st.npos;
     savedArg0 = st.arg0 ? strdup(st.arg0) : nullptr;
@@ -716,7 +729,7 @@ Step ExecSimple::step(Machine& m)
             // A prefix binding is exported to the command's environment (POSIX);
             // setenv so the child inherits it. Restored afterwards.
             const char* value = sh_get(&st, bindings.back().name.c_str());
-            setenv(bindings.back().name.c_str(), value ? value : "", 1);
+            sh_setenv(&st, bindings.back().name.c_str(), value ? value : "");
             index++;
             break;
         }
@@ -751,7 +764,7 @@ Step ExecSimple::step(Machine& m)
                 const char* raw = n->assigns[index];
                 Binding binding { .name = assignment_name(raw), .value = {}, .environment = {} };
                 if (const char* old = sh_get(&st, binding.name.c_str())) binding.value = old;
-                if (const char* old = getenv(binding.name.c_str())) binding.environment = old;
+                if (const char* old = sh_port_getenv(binding.name.c_str())) binding.environment = old;
                 bindings.push_back(std::move(binding));
                 state = &st;
                 return expandAssignment(m);
@@ -863,8 +876,8 @@ void ExecSimple::restoreBindings()
     for (auto& binding : bindings) {
         if (binding.value) sh_set(state, binding.name.c_str(), binding.value->c_str());
         else sh_unset(state, binding.name.c_str());
-        if (binding.environment) setenv(binding.name.c_str(), binding.environment->c_str(), 1);
-        else unsetenv(binding.name.c_str());
+        if (binding.environment) sh_port_setenv(binding.name.c_str(), binding.environment->c_str());
+        else sh_port_unsetenv(binding.name.c_str());
     }
     bindings.clear();
     state = nullptr;

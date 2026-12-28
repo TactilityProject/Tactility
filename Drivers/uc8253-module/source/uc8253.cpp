@@ -27,7 +27,7 @@
 
 // The controller keeps an old and a new image buffer. A partial update writes a window of the new
 // image, refreshes that window with the partial waveform and then copies the window to the old
-// buffer. Updates are done by a task, so draw_bitmap() only thresholds into a 1 bit target buffer
+// buffer. Updates are done by a task, so draw_bitmap() only copies into a 1 bit target buffer
 // and queues the changed rectangle. Rectangles that arrive close together share one update.
 
 struct Panel {
@@ -52,10 +52,6 @@ static constexpr uint32_t CMD_SLEEP = 1U << 2;
 static constexpr uint32_t CMD_WAKE = 1U << 3;
 static constexpr uint32_t CMD_EXIT = 1U << 4;
 static constexpr uint32_t CMD_RETRY = 1U << 5;
-
-static inline bool is_white(uint8_t luminance) {
-    return luminance >= 128;
-}
 
 namespace {
 
@@ -458,19 +454,20 @@ static error_t uc8253_init(Device*) {
     return ERROR_NONE;
 }
 
-// Reports GRAYSCALE8 so LVGL renders partial tiles. The luminance is thresholded to black and white.
 static error_t uc8253_draw_bitmap(Device* device, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end, const void* color_data) {
     auto* internal = static_cast<Uc8253Internal*>(device_get_driver_data(device));
     const size_t stride = internal->panel->width / 8;
     const int32_t width = x_end - x_start;
+    const size_t source_stride = (width + 7) / 8;
     const auto* source = static_cast<const uint8_t*>(color_data);
 
     for (int32_t row = 0; row < y_end - y_start; row++) {
         uint8_t* target_row = internal->target + (y_start + row) * stride;
+        const uint8_t* source_row = source + row * source_stride;
         for (int32_t col = 0; col < width; col++) {
             const int32_t x = x_start + col;
             const uint8_t mask = 0x80 >> (x & 7);
-            if (is_white(source[row * width + col])) {
+            if (source_row[col / 8] & (0x80 >> (col & 7))) {
                 target_row[x / 8] |= mask;
             } else {
                 target_row[x / 8] &= ~mask;
@@ -505,7 +502,7 @@ static error_t uc8253_disp_on_off(Device* device, bool on_off) {
 }
 
 static DisplayColorFormat uc8253_get_color_format(Device*) {
-    return DISPLAY_COLOR_FORMAT_GRAYSCALE8;
+    return DISPLAY_COLOR_FORMAT_MONOCHROME;
 }
 
 static uint16_t uc8253_get_resolution_x(Device* device) {

@@ -1,8 +1,26 @@
 #include <tactility/drivers/bluetooth.h>
+#include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 
 #define BT_API(device) ((const struct BluetoothApi*)device_get_driver(device)->api)
+
+constexpr size_t MAX_RADIO_REQUEST_CALLBACKS = 4;
+
+struct RadioRequestCallback {
+    BtRadioRequestCallback callback;
+    void* context;
+};
+
+struct RadioRequestCallbacks {
+    // Held while callbacks run, so a removed callback is never called afterwards
+    Mutex mutex {};
+    RadioRequestCallback entries[MAX_RADIO_REQUEST_CALLBACKS] {};
+    RadioRequestCallbacks() { mutex_construct(&mutex); }
+    ~RadioRequestCallbacks() { mutex_destruct(&mutex); }
+};
+
+static RadioRequestCallbacks radio_request_callbacks;
 
 extern "C" {
 
@@ -27,7 +45,44 @@ error_t bluetooth_get_radio_state(struct Device* device, enum BtRadioState* stat
 }
 
 error_t bluetooth_set_radio_enabled(struct Device* device, bool enabled) {
-    return BT_API(device)->set_radio_enabled(device, enabled);
+    const error_t error = BT_API(device)->set_radio_enabled(device, enabled);
+    if (error == ERROR_NONE) {
+        mutex_lock(&radio_request_callbacks.mutex);
+        for (const auto& entry : radio_request_callbacks.entries) {
+            if (entry.callback != nullptr) {
+                entry.callback(device, enabled, entry.context);
+            }
+        }
+        mutex_unlock(&radio_request_callbacks.mutex);
+    }
+    return error;
+}
+
+error_t bluetooth_radio_request_callback_add(BtRadioRequestCallback callback, void* context) {
+    error_t result = ERROR_RESOURCE;
+    mutex_lock(&radio_request_callbacks.mutex);
+    for (auto& entry : radio_request_callbacks.entries) {
+        if (entry.callback == nullptr) {
+            entry = { callback, context };
+            result = ERROR_NONE;
+            break;
+        }
+    }
+    mutex_unlock(&radio_request_callbacks.mutex);
+    return result;
+}
+
+error_t bluetooth_radio_request_callback_remove(BtRadioRequestCallback callback, void* context) {
+    error_t result = ERROR_NOT_FOUND;
+    mutex_lock(&radio_request_callbacks.mutex);
+    for (auto& entry : radio_request_callbacks.entries) {
+        if (entry.callback == callback && entry.context == context) {
+            entry = {};
+            result = ERROR_NONE;
+        }
+    }
+    mutex_unlock(&radio_request_callbacks.mutex);
+    return result;
 }
 
 bool bluetooth_is_radio_on_or_pending(struct Device* device) {
@@ -81,6 +136,16 @@ error_t bluetooth_host_disconnect(struct Device* device, const BtAddr addr) {
     return BT_API(device)->host_disconnect(device, addr);
 }
 
+error_t bluetooth_host_connect_any(struct Device* device, const BtAddr* addrs, size_t count) {
+    if (BT_API(device)->host_connect_any == nullptr) return ERROR_NOT_SUPPORTED;
+    return BT_API(device)->host_connect_any(device, addrs, count);
+}
+
+error_t bluetooth_pair_respond(struct Device* device, const BtAddr addr, bool accept, uint32_t passkey) {
+    if (BT_API(device)->pair_respond == nullptr) return ERROR_NOT_SUPPORTED;
+    return BT_API(device)->pair_respond(device, addr, accept, passkey);
+}
+
 // ---- Event subscription ----
 
 error_t bluetooth_event_subscribe(struct Device* device, struct BtEventSubscription* sub, struct TaskEventGroup* event_group) {
@@ -130,6 +195,50 @@ error_t bluetooth_event_poll(struct BtEventSubscription* sub, struct BtEvent* ou
     }
     mutex_unlock(&sub->internal.ring_mutex);
     return has_event ? ERROR_NONE : ERROR_TIMEOUT;
+}
+
+error_t bluetooth_set_pair_agent(struct Device* device, bool registered) {
+    if (BT_API(device)->set_pair_agent == nullptr) return ERROR_NOT_SUPPORTED;
+    return BT_API(device)->set_pair_agent(device, registered);
+}
+
+error_t bluetooth_get_connected_peers(struct Device* device, BtAddr* out, size_t* count) {
+    if (BT_API(device)->get_connected_peers == nullptr) return ERROR_NOT_SUPPORTED;
+    return BT_API(device)->get_connected_peers(device, out, count);
+}
+
+void bluetooth_event_queue(struct BtEventSubscription* sub, const struct BtEvent* event) {
+    mutex_lock(&sub->internal.ring_mutex);
+    if (sub->internal.closed) {
+        mutex_unlock(&sub->internal.ring_mutex);
+        return;
+    }
+    bool queued = false;
+    if (sub->internal.count < BT_EVENT_QUEUE_CAPACITY) {
+        uint8_t tail = (sub->internal.head + sub->internal.count) % BT_EVENT_QUEUE_CAPACITY;
+        sub->internal.queue[tail] = *event;
+        sub->internal.count++;
+        queued = true;
+    } else if (event->type != BT_EVENT_PEER_FOUND) {
+        // A scan result is repeated by the next scan, a state change is not: drop the oldest scan result
+        for (uint8_t i = 0; i < sub->internal.count; i++) {
+            uint8_t index = (sub->internal.head + i) % BT_EVENT_QUEUE_CAPACITY;
+            if (sub->internal.queue[index].type != BT_EVENT_PEER_FOUND) continue;
+            for (uint8_t j = i; j + 1 < sub->internal.count; j++) {
+                uint8_t to = (sub->internal.head + j) % BT_EVENT_QUEUE_CAPACITY;
+                uint8_t from = (sub->internal.head + j + 1) % BT_EVENT_QUEUE_CAPACITY;
+                sub->internal.queue[to] = sub->internal.queue[from];
+            }
+            uint8_t tail = (sub->internal.head + sub->internal.count - 1) % BT_EVENT_QUEUE_CAPACITY;
+            sub->internal.queue[tail] = *event;
+            queued = true;
+            break;
+        }
+    }
+    mutex_unlock(&sub->internal.ring_mutex);
+    if (queued) {
+        task_event_group_signal(sub->internal.event_group, sub->bit);
+    }
 }
 
 error_t bluetooth_set_device_name(struct Device* device, const char* name) {

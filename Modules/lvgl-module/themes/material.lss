@@ -15,14 +15,17 @@
     animationsEnabled: bool = true;
     colorPrimary: color = #00bbff;
     colorSecondary: color = #ee81c3;
-    colorError: color = #EF6C00;
-    // Replaces the surface (screen background) colour
-    surfaceOverride: bool = false;
-    colorSurface: color = #000000;
+    colorError: color = #F44336;
+    // How strongly the primary color tints the surfaces, in thousandths of Oklch chroma
+    surfaceTint: int = 24;
     fontSmall: font = raw("LV_FONT_DEFAULT");
     fontNormal: font = raw("LV_FONT_DEFAULT");
     fontLarge: font = raw("LV_FONT_DEFAULT");
 }
+
+// Tonal palettes (theme_tone.c): a grey tinted with the hue of a color, and a color at a tone
+@function neutral-tone: "lv_color_t lvgl_theme_neutral_tone(lv_color_t hue_source, int32_t chroma, lv_color_t grey)";
+@function palette-tone: "lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone)";
 
 // Tactility widgets
 @widget toolbar: lvgl_toolbar_class;
@@ -31,9 +34,11 @@
 @widget icon_button_tonal: lvgl_icon_button_tonal_class;
 @widget sliderbox: lvgl_sliderbox_class;
 @widget card: lvgl_card_class;
+@widget tile_card: lvgl_tile_card_class;
 @widget focus_container: lvgl_focus_container_class;
 @widget chip: lvgl_chip_class;
 @widget badge: lvgl_badge_class;
+@widget warning_badge: lvgl_warning_badge_class;
 @widget page_indicator: lvgl_page_indicator_class;
 @widget page_indicator_dot: lvgl_page_indicator_dot_class;
 @widget step_indicator: lvgl_step_indicator_class;
@@ -45,6 +50,7 @@
 @widget pathbar_button: lvgl_pathbar_button_class;
 @widget tabs: lvgl_tabs_class;
 @widget tabs_tab: lvgl_tabs_tab_class;
+@widget statusbar: lvgl_statusbar_class;
 @widget statusline: lvgl_statusline_class;
 @widget statusline_dot: lvgl_statusline_dot_class;
 
@@ -64,6 +70,7 @@
 @neutral-50: #777777;
 @neutral-60: #919191;
 @neutral-80: #C6C6C6;
+@neutral-84: #D1D1D1;
 @neutral-90: #E2E2E2;
 @neutral-92: #E8E8E8;
 @neutral-94: #EEEEEE;
@@ -72,9 +79,9 @@
 @neutral-98: #FAFAFA;
 @neutral-100: #FFFFFF;
 
-// How much of the primary color tints the neutral tones
-@tint-neutral: 4%;
-@tint-neutral-variant: 8%;
+// The neutral tones are tinted with the hue of the primary color. The variant tones (outlines, secondary text) are tinted twice as strong.
+@tint-neutral: $surfaceTint;
+@tint-neutral-variant: ($surfaceTint * 2);
 
 // Shape scale
 @corner-none: 0;
@@ -110,38 +117,36 @@
 // 2. Semantic tokens
 // ============================================================
 
-// Tonal roles derived from a seed color
-@color-primary: if($isDark, mix($colorPrimary, white, 55%), $colorPrimary);
-@color-on-primary: if($isDark, mix($colorPrimary, black, 50%), white);
-@color-primary-container: if($isDark, mix($colorPrimary, black, 70%), mix($colorPrimary, white, 25%));
-@color-on-primary-container: if($isDark, mix($colorPrimary, white, 20%), mix($colorPrimary, black, 60%));
+// Tonal roles: tones of the seed colors, with the tones of Material 3
+@color-primary: palette-tone($colorPrimary, if($isDark, 80, 40));
+@color-on-primary: palette-tone($colorPrimary, if($isDark, 20, 100));
+@color-primary-container: palette-tone($colorPrimary, if($isDark, 30, 90));
+@color-on-primary-container: palette-tone($colorPrimary, if($isDark, 90, 10));
 
-@color-secondary: if($isDark, mix($colorSecondary, white, 55%), $colorSecondary);
-@color-on-secondary: if($isDark, mix($colorSecondary, black, 50%), white);
-@color-secondary-container: if($isDark, mix($colorSecondary, black, 70%), mix($colorSecondary, white, 25%));
-@color-on-secondary-container: if($isDark, mix($colorSecondary, white, 20%), mix($colorSecondary, black, 60%));
+@color-secondary: palette-tone($colorSecondary, if($isDark, 80, 40));
+@color-on-secondary: palette-tone($colorSecondary, if($isDark, 20, 100));
+@color-secondary-container: palette-tone($colorSecondary, if($isDark, 30, 90));
+@color-on-secondary-container: palette-tone($colorSecondary, if($isDark, 90, 10));
 
-@color-error: if($isDark, mix($colorError, white, 55%), $colorError);
-@color-on-error: if($isDark, mix($colorError, black, 50%), white);
+@color-error: palette-tone($colorError, if($isDark, 80, 40));
+@color-on-error: palette-tone($colorError, if($isDark, 20, 100));
 
 // Surfaces: neutral tones tinted with the primary color.
-// In dark mode, they're derived from the screen background colour (the low container tone, which apps and the window use).
-@dark-background: #21222b;
-@color-surface: if($surfaceOverride, $colorSurface, if($isDark, mix(#000000, @dark-background, 20%), mix($colorPrimary, @neutral-98, @tint-neutral)));
-@color-on-surface: mix($colorPrimary, if($isDark, @neutral-90, @neutral-10), @tint-neutral);
-@color-on-surface-variant: mix($colorPrimary, if($isDark, @neutral-80, @neutral-30), @tint-neutral-variant);
-// With a surface override, the containers are the surface lifted towards the text colour, in the same steps as the neutral tones
-@surface-lift: if($isDark, #FFFFFF, #000000);
-@surface-sink: if($isDark, #000000, #FFFFFF);
-@color-surface-container-lowest: if($surfaceOverride, mix(@surface-sink, $colorSurface, 25%), if($isDark, mix(#000000, @dark-background, 35%), mix($colorPrimary, @neutral-100, @tint-neutral)));
-@color-surface-container-low: if($surfaceOverride, mix(@surface-lift, $colorSurface, if($isDark, 4%, 2%)), if($isDark, @dark-background, mix($colorPrimary, @neutral-96, @tint-neutral)));
-@color-surface-container: if($surfaceOverride, mix(@surface-lift, $colorSurface, if($isDark, 6%, 4%)), if($isDark, mix(#FFFFFF, @dark-background, 3%), mix($colorPrimary, @neutral-94, @tint-neutral)));
-@color-surface-container-high: if($surfaceOverride, mix(@surface-lift, $colorSurface, if($isDark, 11%, 6%)), if($isDark, mix(#FFFFFF, @dark-background, 8%), mix($colorPrimary, @neutral-92, @tint-neutral)));
-@color-surface-container-highest: if($surfaceOverride, mix(@surface-lift, $colorSurface, if($isDark, 16%, 8%)), if($isDark, mix(#FFFFFF, @dark-background, 13%), mix($colorPrimary, @neutral-90, @tint-neutral)));
-@color-outline: mix($colorPrimary, if($isDark, @neutral-60, @neutral-50), @tint-neutral-variant);
-@color-outline-variant: mix($colorPrimary, if($isDark, @neutral-30, @neutral-80), @tint-neutral-variant);
-@color-inverse-surface: mix($colorPrimary, if($isDark, @neutral-90, @neutral-20), @tint-neutral);
-@color-inverse-on-surface: mix($colorPrimary, if($isDark, @neutral-20, @neutral-95), @tint-neutral);
+// The low container tone is the background of apps. Cards are lighter than it in both modes. The highest tone is for widgets on cards.
+@color-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-10, @neutral-98));
+@color-on-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-90, @neutral-10));
+@color-on-surface-variant: neutral-tone($colorPrimary, @tint-neutral-variant, if($isDark, @neutral-80, @neutral-30));
+@color-surface-container-lowest: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-6, @neutral-100));
+@color-surface-container-low: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-12, @neutral-92));
+@color-surface-container: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-17, @neutral-94));
+@color-surface-container-high: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-22, @neutral-92));
+@color-surface-container-highest: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-30, @neutral-90));
+// A bar next to an app: about the same step from the background in both modes, darker in light mode and lighter in dark mode
+@color-surface-bar: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-20, @neutral-84));
+@color-outline: neutral-tone($colorPrimary, @tint-neutral-variant, if($isDark, @neutral-60, @neutral-50));
+@color-outline-variant: neutral-tone($colorPrimary, @tint-neutral-variant, if($isDark, @neutral-30, @neutral-80));
+@color-inverse-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-90, @neutral-20));
+@color-inverse-on-surface: neutral-tone($colorPrimary, @tint-neutral, if($isDark, @neutral-20, @neutral-95));
 @color-scrim: black;
 
 // Shapes
@@ -206,8 +211,8 @@
 @container-pad: @density-container-pad;
 @container-gap: @density-container-gap;
 
-// Card (lvgl_card_create): a container one tone above the background, so it stands out
-@card-color: @color-surface-container-high;
+// Card (lvgl_card_create): Material 3 elevated card, lighter than the background in both modes
+@card-color: if($isDark, @color-surface-container, @color-surface-container-lowest);
 @card-text-color: @color-on-surface;
 @card-border-color: @color-outline-variant;
 @card-border-width: @density-container-border;
@@ -215,11 +220,15 @@
 @card-pad: @density-container-pad;
 @card-gap: @density-container-gap;
 
-// Chip (lvgl_chip_create): Material 3 filter chip, selected when checked
+// Tile card (the card style of lvgl_tile_grid_create): a card that is a button, e.g. the settings in the launcher.
+// A white card is too close to the light background for a button, so it has the color of Material 3's primary-fixed-dim role.
+@tile-card-color: if($isDark, @card-color, palette-tone($colorPrimary, 80));
+
+// Chip (lvgl_chip_create): Material 3 filter chip, selected when checked. Selected chips are filled with the secondary colour, like checked buttons
 @chip-label-color: @color-on-surface-variant;
 @chip-border-color: @color-outline;
-@chip-selected-color: @color-secondary-container;
-@chip-selected-label-color: @color-on-secondary-container;
+@chip-selected-color: @color-secondary;
+@chip-selected-label-color: @color-on-secondary;
 @chip-shape: ((@corner-compact) + ((@corner-small) - (@corner-compact)) * $size / 100);
 @chip-pad-hor: ((3) + ((@space-4) - (3)) * $spacing / 100);
 @chip-pad-ver: ((2) + ((6dp) - (2)) * $spacing / 100);
@@ -231,7 +240,7 @@
 
 // Step indicator (lvgl_step_indicator_create): a line segment per step, finished steps in the secondary colour
 @step-indicator-finished-color: @color-secondary;
-@step-indicator-unfinished-color: mix(black, @color-secondary, 50%);
+@step-indicator-unfinished-color: @color-secondary-container;
 @step-indicator-thickness: 6dp;
 @step-indicator-margin: 6dp;
 @step-indicator-gap: @step-indicator-margin;
@@ -239,6 +248,9 @@
 // Badge (lvgl_badge_create): a small dot that marks an item, e.g. a favourite
 @badge-color: @color-secondary;
 @badge-size: ((4) + ((6dp) - (4)) * $size / 100);
+// Warning badge (lvgl_warning_badge_create): a triangle with an exclamation mark, e.g. on an app that needs an update
+@warning-badge-color: @statusline-warning-color;
+@warning-badge-mark-color: @neutral-10;
 
 // Scrollbar
 @scrollbar-color: @color-outline;
@@ -366,6 +378,7 @@
 
 // Menu: Material 3 menu (dropdown list)
 @menu-color: @color-surface-container;
+@menu-border-color: @color-outline-variant;
 @menu-text-color: @color-on-surface;
 @menu-shape: @shape-menu;
 @menu-pad: ((1) + ((@space-2) - (1)) * $spacing / 100);
@@ -422,6 +435,9 @@
 @tab-selected-label-color: @color-on-secondary-container;
 @tab-page-pad: @density-container-pad;
 
+// Statusbar (lvgl_statusbar_create): shows the background, except as a strip at the side of the display
+@statusbar-side-color: @color-surface-bar;
+
 // Statusline (lvgl_statusline_create): one line of small text with a dot that shows the level of the status
 @statusline-text-color: @color-on-surface-variant;
 @statusline-ok-color: if($isDark, lighten(green, 2), darken(green, 1));
@@ -443,7 +459,7 @@
 @tabs-icon-gap: ((2) + ((@space-1) - (2)) * $spacing / 100);
 
 // Dialog (message box)
-@dialog-color: @color-surface-container-high;
+@dialog-color: if($isDark, @color-surface-container-high, @color-surface-container-lowest);
 @dialog-text-color: @color-on-surface-variant;
 @dialog-title-color: @color-on-surface;
 @dialog-shape: @shape-dialog;
@@ -482,7 +498,7 @@
 @chart-indicator-color: @color-primary;
 
 // Calendar
-@calendar-color: @color-surface-container-high;
+@calendar-color: if($isDark, @color-surface-container-high, @color-surface-container-lowest);
 @calendar-shape: ((@corner-compact) + ((@corner-large) - (@corner-compact)) * $size / 100);
 @calendar-pad: ((2) + ((@space-2) - (2)) * $spacing / 100);
 @calendar-day-text-color: @color-on-surface;
@@ -633,6 +649,10 @@ card {
     padGap: @card-gap;
 }
 
+tile_card {
+    bgColor: @tile-card-color;
+}
+
 page_indicator {
     bgOpa: transp;
     borderWidth: 0;
@@ -683,6 +703,11 @@ badge {
     radius: circle;
     bgColor: @badge-color;
     bgOpa: cover;
+}
+
+warning_badge {
+    bgColor: @warning-badge-color;
+    textColor: @warning-badge-mark-color;
 }
 
 chip {
@@ -1035,6 +1060,8 @@ spinbox_cursor {
 menu {
     bgColor: @menu-color;
     bgOpa: cover;
+    borderColor: @menu-border-color;
+    borderWidth: @density-border;
     textColor: @menu-text-color;
     radius: @menu-shape;
     padAll: @menu-pad;
@@ -1169,6 +1196,11 @@ tabview_tab_selected {
 
 tabview_page {
     padAll: @tab-page-pad;
+}
+
+statusbar_side {
+    bgColor: @statusbar-side-color;
+    bgOpa: cover;
 }
 
 statusline {
@@ -1680,9 +1712,18 @@ apply(badge) {
     badge: default;
 }
 
+apply(warning_badge) {
+    warning_badge: default;
+}
+
 // Focusable images, e.g. the statusbar icons
 apply(image) {
     focus_ring_inset: state.focusKey;
+}
+
+// The strip at the side of the display
+apply(statusbar) {
+    statusbar_side: state.user1;
 }
 
 apply(statusline) {
@@ -1726,6 +1767,11 @@ apply(card) {
     // A card that is selected, e.g. a launcher tile, shows the selection outline of the theme
     focus_ring: state.focusKey;
     scrollbar: part.scrollbar;
+}
+
+apply(tile_card) {
+    @include card;
+    tile_card: default;
 }
 
 apply(focus_container) {

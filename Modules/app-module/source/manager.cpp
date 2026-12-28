@@ -206,7 +206,7 @@ error_t app_manager_add_package(const PackageManifest* package, const char* cons
         LOG_E(TAG, "Package with id '%s' is already registered", package->id);
         return ERROR_INVALID_ARGUMENT;
     }
-    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .app_ids = {} };
+    AppPackageRecord record { .package = {}, .compatible = app_package_manifest_is_compatible(package), .sdk_compatible = app_package_manifest_is_sdk_compatible(package->target_sdk), .runnable = app_package_manifest_is_runnable(package), .modules_failed = false, .app_ids = {} };
     memcpy(record.package.id, package->id, sizeof(record.package.id));
     memcpy(record.package.version_name, package->version_name, sizeof(record.package.version_name));
     record.package.version_code = package->version_code;
@@ -243,6 +243,16 @@ bool app_manager_app_is_owned_by_other_package(const char* app_id, const char* p
     }
     mutex_unlock(&ledger.mutex);
     return owned;
+}
+
+void app_manager_set_package_modules_failed(const char* package_id) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.packages.find(package_id);
+    if (iterator != ledger.packages.end()) {
+        iterator->second.modules_failed = true;
+    }
+    mutex_unlock(&ledger.mutex);
 }
 
 error_t app_manager_remove_package(const char* package_id) {
@@ -282,7 +292,7 @@ void app_manager_for_each_package(AppPackageVisitorFn visitor, void* context) {
         for (const auto& app_id : record.app_ids) {
             app_id_ptrs.push_back(app_id.c_str());
         }
-        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data() };
+        AppPackage pkg { .package = record.package, .compatible = record.compatible, .sdk_compatible = record.sdk_compatible, .app_id_count = app_id_ptrs.size(), .app_ids = app_id_ptrs.data(), .runnable = record.runnable };
         visitor(&pkg, context);
     }
     mutex_unlock(&ledger.mutex);
@@ -302,7 +312,7 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
     // Packages that were installed before an OS update can have become incompatible
     mutex_lock(&ledger.mutex);
     for (const auto& record : ledger.packages | std::views::values) {
-        if (!record.compatible && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
+        if ((!record.runnable || record.modules_failed) && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
             mutex_unlock(&ledger.mutex);
             LOG_E(TAG, "%s is not compatible with this device", context->id);
             return ERROR_NOT_SUPPORTED;
@@ -668,17 +678,13 @@ void app_manager_install_path_scan(void) {
             continue;
         }
 
-        if (app_package_manifest_is_compatible(&new_packages[r]) &&
+        if (app_package_manifest_is_runnable(&new_packages[r]) &&
             app_module_loader_load_package(new_package_ids[r], record->path, new_module_binaries[r]) != ERROR_NONE) {
             LOG_E(TAG, "Failed to load modules of package %s", new_packages[r].id);
-            for (const auto& app_manifest : manifests) {
-                app_manager_remove(app_manifest.id);
-            }
-            app_manager_remove_package(new_packages[r].id);
-            continue;
-        }
-
-        if (app_package_manifest_is_compatible(&new_packages[r])) {
+            // It stays registered, so it can be updated or uninstalled
+            app_manager_set_package_modules_failed(new_packages[r].id);
+        } else if (app_package_manifest_is_runnable(&new_packages[r])) {
+            // The apps that can start also open their files
             for (const auto& binding : new_bindings[r]) {
                 app_manager_set_file_extensions_of(&binding);
             }
@@ -698,7 +704,8 @@ void app_manager_install_path_scan(void) {
     mutex_unlock(&registry.mutex);
 }
 
-error_t app_manager_install_path_uninstall(const char* app_id) {
+/** Stops the apps of a scanned package, unloads its modules and removes its registrations */
+static error_t unregister_scanned_package(const char* app_id, std::string& path) {
     auto& registry = install_path_registry();
 
     mutex_lock(&registry.mutex);
@@ -709,33 +716,39 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
     }
 
     const auto* manifests = &iterator->second->owned.manifests;
-    auto path = iterator->second->path;
+    path = iterator->second->path;
     mutex_unlock(&registry.mutex);
 
-    // A module that is in use makes the uninstall fail before anything changed
+    // Mirrors stop_all_instances_of() in app_install.cpp. Collect under ledger.mutex, stop
+    // outside it: app_manager_stop() bound-joins the thread, which itself takes ledger.mutex.
+    const auto stop_all_instances = [manifests] {
+        std::vector<uint32_t> instance_ids;
+        auto& ledger = app_ledger();
+        mutex_lock(&ledger.mutex);
+        for (const auto& [id, record] : ledger.instances) {
+            for (const auto& manifest : *manifests) {
+                if (record.manifestId == manifest.id) {
+                    instance_ids.push_back(id);
+                    break;
+                }
+            }
+        }
+        mutex_unlock(&ledger.mutex);
+
+        for (uint32_t id : instance_ids) {
+            app_manager_stop(id);
+        }
+    };
+    stop_all_instances();
+
+    // After the apps of the package, which can use its modules. A module that is in use makes the uninstall fail before anything is removed.
     error_t unload_result = app_module_loader_unload_package(app_id);
     if (unload_result != ERROR_NONE) {
         return unload_result;
     }
 
-    // Mirrors stop_all_instances_of() in app_install.cpp. Collect under ledger.mutex, stop
-    // outside it: app_manager_stop() bound-joins the thread, which itself takes ledger.mutex.
-    std::vector<uint32_t> instance_ids;
-    auto& ledger = app_ledger();
-    mutex_lock(&ledger.mutex);
-    for (const auto& [id, record] : ledger.instances) {
-        for (const auto& manifest : *manifests) {
-            if (record.manifestId == manifest.id) {
-                instance_ids.push_back(id);
-                break;
-            }
-        }
-    }
-    mutex_unlock(&ledger.mutex);
-
-    for (uint32_t id : instance_ids) {
-        app_manager_stop(id);
-    }
+    // An app can be started again while the modules are unloaded
+    stop_all_instances();
 
     // app_manager_remove() takes ledger.mutex; call outside registry.mutex too, matching
     // the lock order in app_manager_install_path_scan().
@@ -743,6 +756,27 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         app_manager_remove(manifest.id);
     }
     app_manager_remove_package(app_id);
+    return ERROR_NONE;
+}
+
+error_t app_manager_install_path_release(const char* package_id) {
+    std::string path;
+    const error_t error = unregister_scanned_package(package_id, path);
+    if (error == ERROR_NONE) {
+        auto& registry = install_path_registry();
+        mutex_lock(&registry.mutex);
+        registry.scanned.erase(package_id);
+        mutex_unlock(&registry.mutex);
+    }
+    return error;
+}
+
+error_t app_manager_install_path_uninstall(const char* app_id) {
+    std::string path;
+    const error_t error = unregister_scanned_package(app_id, path);
+    if (error != ERROR_NONE) {
+        return error;
+    }
 
     // Delete before erasing the scan record, so a failed deletion still leaves the
     // entry discoverable for a retry.
@@ -750,6 +784,7 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         return ERROR_RESOURCE;
     }
 
+    auto& registry = install_path_registry();
     mutex_lock(&registry.mutex);
     registry.scanned.erase(app_id);
     mutex_unlock(&registry.mutex);

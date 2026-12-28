@@ -5,7 +5,7 @@ Tactility device definition for the ESP32-S31-Korvo-1 V1.1 (ESP32-S31-WROOM-3).
 ## Hardware
 
 - ESP32-S31, 16 MB flash, 16 MB PSRAM
-- ES8389 audio codec (I2C GPIO0/1, I2S MCLK 2, SCLK 3, LRCLK 4, DOUT 5, DIN 6), PA enable GPIO7, two NS4150B amplifiers, two analog microphones
+- ES8389 audio codec (I2C GPIO0/1, I2S SCLK 3, LRCLK 4, DOUT 5, DIN 6), PA enable GPIO7, two NS4150B amplifiers, two analog microphones
 - microSD, 4-bit SDIO: CLK 24, CMD 25, D0-D3 20-23
 - WS2812 RGB LED on GPIO37
 - ADC buttons PLAY/SET/VOL-/VOL+ on GPIO42

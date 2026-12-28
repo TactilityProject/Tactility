@@ -8,36 +8,26 @@
 
 - Remove work-around after https://github.com/espressif/esp-iot-solution/issues/854 changes are released.
 - App signing. Sign app content, not just its container. It must not be possible to add/remove files either. Signing crypto must be upgradeable in the future.
-- Power management API to expose suspend/(deep)sleep(and auto-wake with timer)/power off.
 - "data" and "/data": Rename to "internal"? Find and get rid of hard-coding these names?
 - saveBacklightDuty() and similar settings should be bound to a device
 - Build P4 firmware flasher into main OS. Support firmware updates from Software app. Offer several versions/variants of the Wi-Fi firmware.
-- Add light-weight JPG loading functionality (jpeg-module), support jpeg boot logo override.
 - web installer should offer manual download links (to zip distribution package and to merged bin package)
 - Track application and kernel module alloc via wrapping
 - Make it possible to disable mesh and/or bluetooth functionality on devices with only 4MB flash ROM. Saves over 200kB per feature.
 - Files app deletion/paste/etc should use the new progress dialog?
 - Management for certificates (e.g. local/self-signed certificates)
 - When Wi-Fi connects, check for app updates, create notification if there are updates. Also create this notification if the user opens app hub app, and app hub app checked for updates.
-- Apps should be able to register compatible file extensions that they can open.
 - Copy/paste buffer
 - Add "Downloading Apps" step in Setup that downloads useful apps.
   It's an optional step at the end that only shows if wifi is connected.
 - Try https://github.com/bootdsc/Fastwave-Eink-Driver with CL-32 e-paper.
-- ImageViewer: Support SVG files
-- ImageViewer: Limit memory used to open an image.
-  loadFile() now resizes fileData to the entire file size before displaying the image. start accepts a file path without a size limit, so opening a large image can exhaust memory on an embedded device before LVGL decodes it. Reject files above a supported limit or retain a bounded file-backed decoding path.
-- A fullscreen tiny keyboard that works with single stroke gestures (similar to Palm OS Graffiti)
-- Implement signal/raise for terminal apps (for CTRL+C and window resize signals)
 - Build the simulator with `-fno-exceptions` to match ESP32. First make app exit() work without C++ unwinding there:
   scheduler.cpp's DeferredUnload relies on pthread_exit()'s forced unwind running its destructor.
   Without exceptions, an app that calls exit() is never unloaded and the next app start waits the full timeout.
 - netutils-module: ping, wget, ifconfig, nslookup, etc.
 - Make it clearer to end-users that an SD card is required to run Tactility
 - stopAppFromToolbar() in lvgl/Lvgl.cpp stops the top-most app. Change it so the toolbar knows for which app id it is created, so it can rely on that.
-- `struct Driver` has an `.owner`, but it's not always set. Either validate on Module construct that it matches, or otherwise set it during module start. The problem: NULL parent currently means that driver is not removable. This clashes with setting it dynamically. Consider some kind of flag to determine removability.
-- Consider moving certain drivers into separate modules: audio, bt, wifi, etc
-- Consider using https://github.com/Graphify-Labs/graphify
+- Consider moving certain drivers into separate modules: bt, wifi, usb, audio_codec.h/audio_stream.h
 - Make a URL handler. Use it for handling local files. Match file types with apps.
   Create some kind of "intent" handler like on Android.
   The intent can have an action (e.g. view), a URL and an optional bundle.
@@ -47,10 +37,10 @@
 - Default `gamma-curve` to 0 (the panel's own default) instead of 1 in the other display driver bindings
   (st7789-i8080, st7796, st7796-i8080, st7735, ili9341, jd9853). The st7789 one already does.
   Affects devices that don't set it: check them on hardware first and set `gamma-curve = <1>;` where the old look is needed.
-- Make Midi Controller work on more screen sizes.
 
 ## Lower Priority
 
+- Make Midi Controller work on more screen sizes.
 - Auto-generate simulator profiles
 - BlueTooth as radio backend for MeshCore/Meshtastic?
 - Show device name clearly in on-device web server landing page (to identify tabs of multiple devices easier)
@@ -63,5 +53,4 @@
 
 # App Ideas
 
-- Weather app
 - IR transceiver

@@ -85,6 +85,16 @@ struct AppInstanceRecord {
 
     /** Terminal input flags set via tcsetattr() (app/libc.h). ICRNL is applied when reading stdin. */
     tcflag_t termios_iflag = ICRNL;
+
+    /** Terminal local flags set via tcsetattr(). With ISIG, the shell sends Ctrl+C to the app as SIGINT. */
+    tcflag_t termios_lflag = ISIG;
+
+    /**
+     * What the last child that called app_io_set_unused_input() (app/io.h) reported.
+     * Kept by the parent, because the record of a child can be gone once its result arrives.
+     */
+    AppInstanceId unused_input_child_id = 0;
+    size_t unused_input = 0;
 };
 
 /** A registered installed package - see app_manager_add_package() (app/manager.h). */
@@ -94,6 +104,10 @@ struct AppPackageRecord {
     bool compatible;
     /** The result of app_package_manifest_is_sdk_compatible() when the package was registered. */
     bool sdk_compatible;
+    /** Compatible apart from target_sdk when the package was registered: its apps can be started. */
+    bool runnable;
+    /** The modules of the package failed to load, so its apps can't start until an update replaces it. */
+    bool modules_failed;
     // OptExternalAllocator: matches AppLedger::packages, not on the app start/stop hot path.
     std::vector<std::string, tt::OptExternalAllocator<std::string>> app_ids;
 };

@@ -153,7 +153,9 @@ static void on_update_time(void* /*context*/) {
     }
 }
 
-static lv_obj_class_t statusbar_class = {
+// Not static: the theme styles the statusbar by this class
+extern "C" {
+lv_obj_class_t lvgl_statusbar_class = {
     .base_class = &lv_obj_class,
     .constructor_cb = &statusbar_constructor,
     .destructor_cb = &statusbar_destructor,
@@ -167,6 +169,7 @@ static lv_obj_class_t statusbar_class = {
     .instance_size = sizeof(Statusbar),
     .theme_inheritable = false
 };
+}
 
 static void onTimeChanged(struct SystemEvent* /*event*/, void* /*context*/) {
     recursive_mutex_lock(&statusbar_data().mutex);
@@ -290,8 +293,8 @@ void lvgl_statusbar_set_time_format_24h(bool format_24h) {
 }
 
 lv_obj_t* lvgl_statusbar_create(lv_obj_t* parent) {
-    statusbar_class.height_def = lvgl_statusbar_get_height();
-    lv_obj_t* obj = lv_obj_class_create_obj(&statusbar_class, parent);
+    lvgl_statusbar_class.height_def = lvgl_statusbar_get_height();
+    lv_obj_t* obj = lv_obj_class_create_obj(&lvgl_statusbar_class, parent);
     lv_obj_class_init_obj(obj);
 
     auto* statusbar = reinterpret_cast<Statusbar*>(obj);
@@ -507,7 +510,7 @@ static void update_main(Statusbar* statusbar) {
 
 static void statusbar_event(const lv_obj_class_t* class_p, lv_event_t* event) {
     // Call the ancestor's event handler
-    lv_result_t result = lv_obj_event_base(&statusbar_class, event);
+    lv_result_t result = lv_obj_event_base(&lvgl_statusbar_class, event);
     if (result != LV_RES_OK) {
         return;
     }
@@ -606,16 +609,6 @@ void lvgl_statusbar_icon_set_visibility(int8_t id, bool visible) {
 
 }
 
-// The colour that is visible behind the object: its own background or the first visible one of its parents
-static lv_color_t get_visible_bg_color(lv_obj_t* obj) {
-    for (lv_obj_t* current = obj; current != nullptr; current = lv_obj_get_parent(current)) {
-        if (lv_obj_get_style_bg_opa(current, LV_PART_MAIN) >= LV_OPA_50) {
-            return lv_obj_get_style_bg_color(current, LV_PART_MAIN);
-        }
-    }
-    return lv_obj_get_style_bg_color(obj, LV_PART_MAIN);
-}
-
 // The width of an app's action button in the side strip, measured with a temporary button like the ones apps add
 static int32_t get_action_button_width(lv_obj_t* actionContainer) {
     auto* button = lvgl_icon_button_create(actionContainer);
@@ -694,8 +687,8 @@ void lvgl_statusbar_set_side(lv_obj_t* obj, bool side) {
     statusbar->layout_applied = true;
     statusbar->side = side;
 
-    lv_obj_remove_local_style_prop(obj, LV_STYLE_BG_COLOR, LV_PART_MAIN);
-    lv_obj_remove_local_style_prop(obj, LV_STYLE_BG_OPA, LV_PART_MAIN);
+    // The theme gives the strip a background of its own, so it stands out from the app next to it
+    lv_obj_set_state(obj, LV_STATE_USER_1, side);
     if (side) {
         lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_style_pad_hor(obj, 2, LV_STATE_DEFAULT);
@@ -711,10 +704,6 @@ void lvgl_statusbar_set_side(lv_obj_t* obj, bool side) {
         const uint8_t spacing = lvgl_theme_get_spacing();
         lv_obj_set_style_pad_top(obj, lvgl_theme_lerp(0, 4, spacing) + statusbar->side_inset_top, LV_STATE_DEFAULT);
         lv_obj_set_style_pad_bottom(obj, lvgl_theme_lerp(0, 8, spacing) + statusbar->side_inset_bottom, LV_STATE_DEFAULT);
-        // Slightly darker than the colour behind it, so the strip stands out from the app next to it
-        const lv_color_t background = get_visible_bg_color(obj);
-        lv_obj_set_style_bg_color(obj, lv_color_darken(background, LV_OPA_20), LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_STATE_DEFAULT);
         lv_obj_set_style_margin_left(statusbar->time, 0, LV_STATE_DEFAULT);
         // The small font fits the time in the narrow strip
         lv_obj_set_style_text_font(statusbar->time, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);

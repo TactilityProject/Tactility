@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja-JP\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "ターミナルの再起動後に適用されます"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "Bar"
+msgstr "バー"
+
+msgid "Blink"
+msgstr "点滅"
+
+msgid "Block"
+msgstr "ブロック"
+
+msgid "Colours"
+msgstr "色"
+
+msgid "Cursor"
+msgstr "カーソル"
+
+msgid "Downloading the font..."
+msgstr "フォントをダウンロード中..."
+
+msgid "Font size"
+msgstr "フォントサイズ"
+
+msgid "History"
+msgstr "履歴"
+
+msgid "Off"
+msgstr "オフ"
+
+msgid "Scrollback lines"
+msgstr "スクロールバック行数"
+
+msgid "Style"
+msgstr "スタイル"
+
+msgid "System"
+msgstr "システム"
+
+msgid "Terminal settings"
+msgstr "ターミナル設定"
+
+msgid "Text"
+msgstr "テキスト"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "フォントをダウンロードできませんでした。インターネット接続を確認してください。"
+
+msgid "Underline"
+msgstr "下線"

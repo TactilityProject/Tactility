@@ -6,8 +6,8 @@ Kernel driver for the Semtech SX1262 sub-GHz LoRa and (G)FSK transceiver, built 
 
 The device is a child of an SPI controller. The chip-select line comes from the parent's
 `cs-gpios` entry matching the node's unit address; the `reg` property must match that
-unit address (checked at device start). The reset, busy and DIO1 lines must be
-SoC GPIOs (the RadioLib HAL drives them directly). The optional enable line can live on any
+unit address (checked at device start). The chip-select, reset, busy and DIO1 lines
+must be SoC GPIOs (the RadioLib HAL drives them directly). The optional enable line can live on any
 GPIO controller, including IO expanders. Antenna selection is provided by an antenna-switch
 device referenced from the radio node.
 

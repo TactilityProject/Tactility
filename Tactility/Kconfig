@@ -64,14 +64,25 @@ menu "Tactility App"
         default 0
         range 0 4096
         help
-            Number of display lines in an LVGL draw buffer. 0 uses a tenth of the vertical resolution.
+            Number of display lines in an LVGL draw buffer. 0 uses the full height for slow refresh displays
+            with draw buffers in external RAM, and a tenth of the vertical resolution for other displays.
             A smaller buffer uses less memory and needs more flushes.
-    config TT_LVGL_PREFER_EXTERNAL_RAM
-        bool "Prefer external RAM for LVGL draw buffers"
-        default n
+    choice TT_LVGL_DRAW_BUFFER_RAM
+        prompt "RAM for LVGL draw buffers"
+        default TT_LVGL_DRAW_BUFFER_RAM_AUTO
         help
-            Allocates LVGL draw buffers from external RAM instead of DMA-capable internal RAM.
-            Only safe for displays that never DMA directly from the draw buffer.
+            Where the LVGL draw buffers are allocated, from lvgl.preferExternalRam in device.properties.
+        config TT_LVGL_DRAW_BUFFER_RAM_AUTO
+            bool "Per display"
+            help
+                External RAM for slow refresh displays when the device has it, DMA-capable internal RAM for other displays.
+        config TT_LVGL_PREFER_EXTERNAL_RAM
+            bool "External RAM"
+            help
+                Only safe for displays that never DMA directly from the draw buffer.
+        config TT_LVGL_PREFER_INTERNAL_RAM
+            bool "DMA-capable internal RAM"
+    endchoice
     config TT_AUTO_START_APP_ID
         string "Auto Start App ID"
         default ""

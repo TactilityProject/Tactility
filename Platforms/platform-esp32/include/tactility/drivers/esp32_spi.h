@@ -35,6 +35,8 @@ struct Esp32SpiConfig {
      * some boards) - opt in per board rather than defaulting it on for everyone.
      */
     bool miso_pull_up;
+    /** Releases the DMA channel for receiving data, for buses with devices that are never read. */
+    bool tx_only;
 };
 
 /**

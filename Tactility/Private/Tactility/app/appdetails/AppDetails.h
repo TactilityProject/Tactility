@@ -7,7 +7,10 @@
 
 namespace tt::app::appdetails {
 
-/** Shows the details of an app: version, compatibility and storage, with actions to clear its data and to uninstall it. */
+/**
+ * Shows the details of an app: version, compatibility and storage, with actions to clear its data and to uninstall it.
+ * @param[in] appId an app, or a package without apps
+ */
 void start(const ::std::string& appId);
 
 /** The installed package that an app belongs to */
@@ -18,6 +21,7 @@ struct InstalledPackage {
 
 /**
  * Finds the installed package of an app. Built-in apps have none. Doesn't touch files.
+ * @param[in] appId an app, or a package without apps
  * @return true when the app belongs to an installed package
  */
 bool findPackage(const ::std::string& appId, InstalledPackage& out);
