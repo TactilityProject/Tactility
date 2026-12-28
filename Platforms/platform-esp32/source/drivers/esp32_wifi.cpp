@@ -52,6 +52,8 @@ constexpr uint32_t ROAM_RETRY_INTERVAL_MS = 60000;
 struct Esp32WifiCtx {
     Device* device = nullptr;
 
+    /** Held while the radio turns on or off. Lock it before the mutex. */
+    Mutex radioTransitionMutex{};
     Mutex mutex{};
     WifiRadioState radioState = WIFI_RADIO_STATE_OFF;
     WifiStationState stationState = WIFI_STATION_STATE_DISCONNECTED;
@@ -160,8 +162,38 @@ WifiAuthenticationType to_wifi_authentication_type(wifi_auth_mode_t mode) {
     }
 }
 
+WifiStationConnectionError to_connection_error(uint8_t reason) {
+    switch (reason) {
+        case WIFI_REASON_MIC_FAILURE:
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_802_1X_AUTH_FAILED:
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        // The access point needs a password while none was given, or the other way around
+        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+        case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+            return WIFI_STATION_CONNECTION_ERROR_WRONG_CREDENTIALS;
+        case WIFI_REASON_NO_AP_FOUND:
+        case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+            return WIFI_STATION_CONNECTION_ERROR_TARGET_NOT_FOUND;
+        default:
+            return WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
+    }
+}
+
 void fire_event(Esp32WifiCtx* ctx, const WifiEvent& event) {
     wifi_event_emit(ctx->device, &event);
+}
+
+void set_radio_state(Esp32WifiCtx* ctx, WifiRadioState state) {
+    mutex_lock(&ctx->mutex);
+    ctx->radioState = state;
+    mutex_unlock(&ctx->mutex);
+
+    WifiEvent event = {};
+    event.type = WIFI_EVENT_TYPE_RADIO_STATE_CHANGED;
+    event.radio_state = state;
+    fire_event(ctx, event);
 }
 
 // ---- Roaming ----
@@ -275,8 +307,11 @@ bool is_replaced_connection(const Esp32WifiCtx* ctx, const wifi_event_sta_discon
     }
     const size_t length = strlen(ctx->targetSsid);
     const bool is_target = disconnected->ssid_len == length && memcmp(disconnected->ssid, ctx->targetSsid, length) == 0;
-    return (disconnected->ssid_len > 0 && !is_target) ||
-        (ctx->replacingConnection && disconnected->reason == WIFI_REASON_ASSOC_LEAVE);
+    // The station sends one of these reasons when it leaves, depending on how far the connection got
+    const bool is_leaving = disconnected->reason == WIFI_REASON_ASSOC_LEAVE ||
+        disconnected->reason == WIFI_REASON_AUTH_LEAVE ||
+        disconnected->reason == WIFI_REASON_STA_LEAVING;
+    return (disconnected->ssid_len > 0 && !is_target) || (ctx->replacingConnection && is_leaving);
 }
 
 void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
@@ -340,7 +375,8 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         } else if (was_pending) {
             WifiEvent result_event = {};
             result_event.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
-            result_event.connection_error = WIFI_STATION_CONNECTION_ERROR_TARGET_NOT_FOUND;
+            const auto* disconnected = static_cast<wifi_event_sta_disconnected_t*>(event_data);
+            result_event.connection_error = disconnected != nullptr ? to_connection_error(disconnected->reason) : WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
             fire_event(ctx, result_event);
             NetworkDisconnectedEvent disconnected_event = {
                 .device = ctx->device
@@ -447,16 +483,6 @@ error_t bring_up_wifi(Esp32WifiCtx* ctx) {
         LOG_W(TAG, "Failed to allocate the roaming timer");
     }
 
-    mutex_lock(&ctx->mutex);
-    ctx->radioState = WIFI_RADIO_STATE_ON;
-    mutex_unlock(&ctx->mutex);
-
-    WifiEvent radio_event = {};
-    radio_event.type = WIFI_EVENT_TYPE_RADIO_STATE_CHANGED;
-    radio_event.radio_state = WIFI_RADIO_STATE_ON;
-    fire_event(ctx, radio_event);
-
-    LOG_I(TAG, "WiFi radio on");
     return ERROR_NONE;
 }
 
@@ -464,7 +490,6 @@ void bring_down_wifi(Esp32WifiCtx* ctx) {
     mutex_lock(&ctx->mutex);
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
     bool was_scanning = ctx->scanning || ctx->roamScanning;
-    ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
     ctx->scanning = false;
     ctx->roamScanning = false;
     ctx->roamReconnectPending = false;
@@ -495,16 +520,50 @@ void bring_down_wifi(Esp32WifiCtx* ctx) {
     // The station netif is destroyed with the last station owner of the radio
     esp32_wifi_radio_release(WIFI_MODE_STA);
 
+    // The event handler has reported the disconnect already when its event came before the handler was removed
     mutex_lock(&ctx->mutex);
-    ctx->radioState = WIFI_RADIO_STATE_OFF;
+    const WifiStationState station_state = ctx->stationState;
+    ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+    ctx->replacingConnection = false;
+    ctx->associatedSsid[0] = '\0';
+    memset(&ctx->ipInfo, 0, sizeof(ctx->ipInfo));
     mutex_unlock(&ctx->mutex);
 
-    WifiEvent radio_event = {};
-    radio_event.type = WIFI_EVENT_TYPE_RADIO_STATE_CHANGED;
-    radio_event.radio_state = WIFI_RADIO_STATE_OFF;
-    fire_event(ctx, radio_event);
+    if (station_state != WIFI_STATION_STATE_DISCONNECTED) {
+        WifiEvent state_event = {};
+        state_event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
+        state_event.station_state = WIFI_STATION_STATE_DISCONNECTED;
+        fire_event(ctx, state_event);
+    }
+    if (station_state == WIFI_STATION_STATE_CONNECTION_PENDING) {
+        WifiEvent result_event = {};
+        result_event.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
+        result_event.connection_error = WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
+        fire_event(ctx, result_event);
+    }
+}
 
-    LOG_I(TAG, "WiFi radio off");
+/** Returns when the radio is in the requested state, also when another task is changing it already */
+error_t set_radio_on(Esp32WifiCtx* ctx, bool on) {
+    mutex_lock(&ctx->radioTransitionMutex);
+    // Only changes while the transition mutex is held
+    const bool is_on = ctx->radioState == WIFI_RADIO_STATE_ON;
+    error_t error = ERROR_NONE;
+    if (on && !is_on) {
+        set_radio_state(ctx, WIFI_RADIO_STATE_ON_PENDING);
+        error = bring_up_wifi(ctx);
+        set_radio_state(ctx, error == ERROR_NONE ? WIFI_RADIO_STATE_ON : WIFI_RADIO_STATE_OFF);
+        if (error == ERROR_NONE) {
+            LOG_I(TAG, "WiFi radio on");
+        }
+    } else if (!on && is_on) {
+        set_radio_state(ctx, WIFI_RADIO_STATE_OFF_PENDING);
+        bring_down_wifi(ctx);
+        set_radio_state(ctx, WIFI_RADIO_STATE_OFF);
+        LOG_I(TAG, "WiFi radio off");
+    }
+    mutex_unlock(&ctx->radioTransitionMutex);
+    return error;
 }
 
 // ---- WifiApi ----
@@ -828,26 +887,13 @@ error_t api_access_point_get_ipv4_address(Device* device, char* ipv4) {
 error_t api_set_radio_on(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
-
-    mutex_lock(&ctx->mutex);
-    bool already_on = ctx->radioState == WIFI_RADIO_STATE_ON;
-    mutex_unlock(&ctx->mutex);
-    if (already_on) return ERROR_NONE;
-
-    return bring_up_wifi(ctx);
+    return set_radio_on(ctx, true);
 }
 
 error_t api_set_radio_off(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
-
-    mutex_lock(&ctx->mutex);
-    bool already_off = ctx->radioState == WIFI_RADIO_STATE_OFF;
-    mutex_unlock(&ctx->mutex);
-    if (already_off) return ERROR_NONE;
-
-    bring_down_wifi(ctx);
-    return ERROR_NONE;
+    return set_radio_on(ctx, false);
 }
 
 error_t api_get_firmware_ops(Device* /*device*/, const FirmwareOps** ops, void** ctx) {
@@ -896,6 +942,7 @@ error_t start_device(Device* device) {
     new (ctx) Esp32WifiCtx();
 
     ctx->device = device;
+    mutex_construct(&ctx->radioTransitionMutex);
     mutex_construct(&ctx->mutex);
     mutex_construct(&g_radioMutex);
     device_set_driver_data(device, ctx);
@@ -909,9 +956,9 @@ error_t stop_device(Device* device) {
 
     api_access_point_stop(device);
 
-    if (ctx->radioState == WIFI_RADIO_STATE_ON) {
+    if (ctx->radioState != WIFI_RADIO_STATE_OFF) {
         // Stopping the radio accesses NVS in the internal flash, which the caller's task can't do when its stack is in external RAM
-        const error_t error = file_ops_run([](void* context) { bring_down_wifi(static_cast<Esp32WifiCtx*>(context)); }, ctx);
+        const error_t error = file_ops_run([](void* context) { set_radio_on(static_cast<Esp32WifiCtx*>(context), false); }, ctx);
         if (error != ERROR_NONE) {
             LOG_E(TAG, "Can't stop the radio on the file operations task: %s", error_to_string(error));
             return error;
@@ -920,6 +967,7 @@ error_t stop_device(Device* device) {
 
     device_set_driver_data(device, nullptr);
     mutex_destruct(&ctx->mutex);
+    mutex_destruct(&ctx->radioTransitionMutex);
     mutex_destruct(&g_radioMutex);
     ctx->~Esp32WifiCtx();
     tt::OptExternalAllocator<Esp32WifiCtx>().deallocate(ctx, 1);
