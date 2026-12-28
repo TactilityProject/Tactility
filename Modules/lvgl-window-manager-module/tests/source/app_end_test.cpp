@@ -280,6 +280,29 @@ TEST_CASE("the functions of a window run for its app when another app closes the
     CHECK_EQ(destroyed_for, id);
 }
 
+TEST_CASE("the widgets of each app are deleted for that app when the window manager stops") {
+    Fixture fixture;
+    static std::atomic<AppInstanceId> overlay_deleted_for;
+    static std::atomic<AppInstanceId> window_deleted_for;
+    overlay_deleted_for = 0;
+    window_deleted_for = OTHER_APP;
+    const AppInstanceId id = fixture.run([](int, char*[]) -> int32_t {
+        const WindowId window = window_manager_create(OTHER_APP, [](lv_obj_t* root, void*) {
+            lv_obj_add_event_cb(root, [](lv_event_t*) { window_deleted_for = app_resources_current_app(); }, LV_EVENT_DELETE, nullptr);
+        }, nullptr);
+        window_manager_overlay_show([](lv_obj_t* root, void*) {
+            lv_obj_add_event_cb(root, [](lv_event_t*) { overlay_deleted_for = app_resources_current_app(); }, LV_EVENT_DELETE, nullptr);
+        }, nullptr, nullptr);
+        window_manager_stop();
+        CHECK_EQ(window_manager_start(), ERROR_NONE);
+        window_manager_remove(window);
+        return 0;
+    });
+    CHECK_EQ(overlay_deleted_for, id);
+    // OTHER_APP isn't running, so it has no resources of its own
+    CHECK_EQ(window_deleted_for, 0);
+}
+
 // region window_manager_open()
 
 namespace {

@@ -130,7 +130,7 @@ error_t lvgl_arch_start() {
 
     lvgl_devices_attach();
 
-    if (lvgl_module_config.on_start) lvgl_module_config.on_start();
+    lvgl_call_on_start();
 
     return ERROR_NONE;
 }
@@ -140,7 +140,7 @@ error_t lvgl_arch_stop() {
     // It would wait for itself
     check(xTaskGetCurrentTaskHandle() != task);
 
-    if (lvgl_module_config.on_stop) lvgl_module_config.on_stop();
+    lvgl_call_on_stop();
 
     lvgl_devices_detach();
 

@@ -187,8 +187,8 @@ error_t loopbackSendText(void* backend, uint32_t seq, const MeshAddress*, uint8_
     frame[0] = channel;
     const size_t length = strlen(text);
     memcpy(frame + 1, text, length);
-    lastTextSeq = seq;
     lastTextChannel = channel;
+    lastTextSeq = seq;
     return mesh_tx_queue_add(queueOf(backend), frame, length + 1, seq);
 }
 
@@ -1438,15 +1438,33 @@ TEST_CASE("a new channel doesn't get the messages, mute setting and unread count
     REQUIRE_EQ(mesh_set_conversation_notifications(nullptr, 2, false), ERROR_NONE);
     REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
 
+    // Two channels with the same name were counted apart
+    start();
+    receiveOnChannel(3, "same 1");
+    receiveOnChannel(4, "same 2");
+    receiveOnChannel(4, "same 3");
+    REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+
     api.get_channels = channelsGet;
     channels.assign(2, MeshChannel {});
     strcpy(channels[0].name, "Public");
     channels[1].index = 1;
     strcpy(channels[1].name, "#family");
+    for (const uint8_t index : { 3, 4 }) {
+        MeshChannel channel {};
+        channel.index = index;
+        strcpy(channel.name, "#same");
+        channels.push_back(channel);
+    }
     // The channels are only known when the backend runs
     CHECK_EQ(mesh_set_conversation_notifications(nullptr, 1, true), ERROR_INVALID_STATE);
     start();
     CHECK_EQ(mesh_set_conversation_notifications(nullptr, 5, false), ERROR_NOT_FOUND);
+    CHECK_EQ(mesh_get_unread(nullptr, 3), 3);
+    mesh_mark_read(nullptr, 4);
+    CHECK_EQ(mesh_get_unread(nullptr, 3), 0);
+    REQUIRE_EQ(mesh_remove_channel(3), ERROR_NONE);
+    REQUIRE_EQ(mesh_remove_channel(4), ERROR_NONE);
     CHECK_EQ(textsOf(1), "family 1");
     CHECK_FALSE(mesh_get_conversation_notifications(nullptr, 1));
     CHECK_EQ(mesh_get_unread(nullptr, 1), 1);

@@ -7,6 +7,8 @@ wait app tactility.files
 wait settle
 
 require app tactility.notes
+# The folder is only listed after the directory was read
+wait gone tt_spinner
 timeout 500
 wait gone 'files "000test":any'
 timeout 5000

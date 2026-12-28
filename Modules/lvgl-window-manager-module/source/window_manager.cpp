@@ -214,13 +214,21 @@ void hold_display(lv_obj_t* content) {
     lvgl_unlock();
 }
 
+/** Guarded by the LVGL lock: hidden overlays that still have their widgets, with their apps */
+std::vector<std::pair<lv_obj_t*, AppInstanceId>> hidden_overlays;
+
 void delete_overlay_widget(void* widget) {
+    const auto hidden = std::ranges::find_if(hidden_overlays, [widget](const auto& entry) { return entry.first == widget; });
+    // The app can have LV_EVENT_DELETE callbacks on its widgets
+    const AppResourceScope scope(hidden->second);
     lv_obj_delete(static_cast<lv_obj_t*>(widget));
 }
 
 // A pending deletion must not run for a widget that was deleted along with the root widget
 void on_overlay_widget_deleted(lv_event_t* event) {
-    lv_async_call_cancel(delete_overlay_widget, lv_event_get_current_target_obj(event));
+    lv_obj_t* widget = lv_event_get_current_target_obj(event);
+    lv_async_call_cancel(delete_overlay_widget, widget);
+    std::erase_if(hidden_overlays, [widget](const auto& hidden) { return hidden.first == widget; });
 }
 
 // Call while holding the LVGL lock
@@ -237,6 +245,7 @@ void hide_overlay_locked() {
     lv_group_delete(overlay.group);
     // Deleted asynchronously, as this may run inside an event of one of the overlay's widgets
     lv_obj_set_hidden(overlay.widget, true);
+    hidden_overlays.emplace_back(overlay.widget, overlay.app_instance_id);
     lv_async_call(delete_overlay_widget, overlay.widget);
     overlay = {};
 }
@@ -772,7 +781,8 @@ error_t window_manager_stop(void) {
         mutex_unlock(&s.lifecycle_mutex);
         return ERROR_NONE;
     }
-    lv_obj_t* widget = s.real_root_widget;
+    lv_obj_t* root_widget = s.real_root_widget;
+    lv_obj_t* top_widget = s.top_widget;
     // Claim every window's waiter before tearing down. Normally only the topmost window has
     // one set, but every window's widget is torn down here, so every one is checked.
     std::vector<WindowWaitSignal*> waiters;
@@ -809,11 +819,20 @@ error_t window_manager_stop(void) {
     lvgl_lock();
     release_display_locked();
     hide_overlay_locked();
+    // The widgets of each app are deleted for that app, before the root widget
+    while (!hidden_overlays.empty()) {
+        delete_overlay_widget(hidden_overlays.back().first);
+    }
     system_bars_detach();
     lvgl_unlock();
 
-    // Deleting the real widget cascades to everything under it - chrome and top_widget alike.
-    delete_widget(widget, top_app_instance_id, top_destroy_widgets, top_user_data);
+    delete_widget(top_widget, top_app_instance_id, top_destroy_widgets, top_user_data);
+    lvgl_lock();
+    system_bars_window_deleted();
+    if (root_widget != nullptr) {
+        lv_obj_delete(root_widget);
+    }
+    lvgl_unlock();
     dialog_reap_tasks();
 
     mutex_unlock(&s.lifecycle_mutex);

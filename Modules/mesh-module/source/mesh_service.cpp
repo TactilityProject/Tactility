@@ -2269,7 +2269,16 @@ static void refreshChannels(MeshHost* host) {
         }
         if (entry.channel.id == 0) {
             queueUnreadSave(mutedToken(backend, nullptr, entry.channel), 0);
-            entry.channel = getChannelKey(host, entry.channel.index);
+            const MeshStore::ChannelKey channel = getChannelKey(host, entry.channel.index);
+            // Channels with the same name are one conversation
+            if (Globals::UnreadEntry* existing = findUnread(backend, nullptr, channel); existing != nullptr) {
+                existing->count = std::min<uint32_t>(existing->count + entry.count, UNREAD_COUNT_LIMIT);
+                queueUnreadSave(mutedToken(backend, nullptr, channel), existing->count);
+                globals().unread.erase(globals().unread.begin() + i);
+                unreadChanged = true;
+                continue;
+            }
+            entry.channel = channel;
             queueUnreadSave(mutedToken(backend, nullptr, entry.channel), entry.count);
         }
         if (std::find(host->channels.begin(), host->channels.end(), entry.channel) == host->channels.end()) {
@@ -2284,7 +2293,8 @@ static void refreshChannels(MeshHost* host) {
         emitEvent(MESH_EVENT_UNREAD, host->state, 0, MESH_DELIVERY_RECEIVED);
     }
     unlock();
-    if (unreadChanged) {
+    // A channel can be muted from now on, which its index didn't tell
+    if (unreadChanged || hasOldMuted) {
         refreshMessageNotification(host);
     }
 }

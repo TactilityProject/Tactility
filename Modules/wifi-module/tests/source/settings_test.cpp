@@ -12,6 +12,8 @@
 #include <set>
 #include <string>
 
+#include <unistd.h>
+
 namespace {
 
 const char* TEST_ROOT = "/tmp/tactility_wifi_settings_test";
@@ -112,6 +114,14 @@ TEST_CASE("files that are named after the network are converted") {
     writeFile("Old.ap.properties.tt_old", "ssid=Old\npassword=\nautoConnect=true\nchannel=3\n");
     writeFile("settings.properties", "enableOnBoot=true\n");
 
+    // Files that can't be written are converted later
+    std::filesystem::permissions(getDirectory(), std::filesystem::perms::owner_write, std::filesystem::perm_options::remove);
+    // The root user can write anyway
+    if (geteuid() != 0) {
+        CHECK_FALSE(wifi_settings_contains("Home"));
+    }
+    std::filesystem::permissions(getDirectory(), std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+
     CHECK_EQ(getSavedSsids(), std::set<std::string> { "Home", "Open", " Space ", "CASE", "ap-41", "Replaced", "Old" });
     checkSettings("Home", "password1", false, 11);
     checkSettings("Open", "", true, 0);
@@ -133,6 +143,17 @@ TEST_CASE("files that are named after the network are converted") {
         "invalid.ap.properties",
         "settings.properties"
     });
+}
+
+TEST_CASE("removing a network removes its file that wasn't converted, and no other one") {
+    Fixture fixture;
+    REQUIRE_EQ(save("case", "password1"), ERROR_NONE);
+    writeFile("case.ap.properties", "ssid=CASE\npassword=\n");
+    CHECK_EQ(wifi_settings_remove("case"), ERROR_NONE);
+    CHECK_EQ(getFileNames(), std::set<std::string> { "case.ap.properties" });
+    CHECK_EQ(wifi_settings_remove("CASE"), ERROR_NONE);
+    CHECK(getFileNames().empty());
+    CHECK_EQ(wifi_settings_remove("CASE"), ERROR_NOT_FOUND);
 }
 
 TEST_CASE("a network name can have any character") {

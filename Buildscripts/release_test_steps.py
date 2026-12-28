@@ -250,7 +250,10 @@ def app_hub(test):
             raise Failure(f"the catalog doesn't have {', '.join(missing)}")
         raise Skip("every app of this test is already installed")
     _, output = test.command(f"apphub install {app_id}", 90)
-    test.check(f"Installed {app_id}" in output, f"can't install {app_id}: {output.strip()}")
+    # An app that this test didn't install stays
+    if f"Installed {app_id}" not in output:
+        raise Failure(f"can't install {app_id}: {output.strip()}")
+    test.passed += 1
     try:
         check_opens(test, app_id)
     finally:

@@ -185,6 +185,20 @@ static bool equals_when_trimmed(const char* value, size_t length, const char* tr
     return strlen(trimmed) == length && memcmp(value, trimmed, length) == 0;
 }
 
+/** @return false when the file has no valid SSID */
+static bool get_legacy_ssid(PropertiesFile* file, const char* name, char out_ssid[WIFI_SETTINGS_SSID_LIMIT + 1]) {
+    if (properties_file_get(file, AP_PROPERTIES_KEY_SSID, out_ssid, WIFI_SETTINGS_SSID_LIMIT + 1) != ERROR_NONE) {
+        return false;
+    }
+    // Properties lose the spaces around their value, while the file name has them
+    const size_t length = get_legacy_ssid_length(name);
+    if (length <= WIFI_SETTINGS_SSID_LIMIT && equals_when_trimmed(name, length, out_ssid)) {
+        memcpy(out_ssid, name, length);
+        out_ssid[length] = '\0';
+    }
+    return true;
+}
+
 /** The buffers of a conversion, which are too large for the stack of the file operations task */
 struct ConversionBuffers {
     char directory[FILE_MAX_PATH_STRING_LENGTH];
@@ -209,16 +223,10 @@ static bool convert_legacy_file(ConversionBuffers& buffers, const char* name) {
     }
 
     char ssid[WIFI_SETTINGS_SSID_LIMIT + 1];
-    if (properties_file_get(legacy, AP_PROPERTIES_KEY_SSID, ssid, sizeof(ssid)) != ERROR_NONE) {
+    if (!get_legacy_ssid(legacy, name, ssid)) {
         LOG_E(TAG, "File does not contain a valid SSID: %s", legacy_path);
         properties_file_discard(legacy);
         return true;
-    }
-    // Properties lose the spaces around their value, while the file name has them
-    const size_t name_ssid_length = get_legacy_ssid_length(name);
-    if (name_ssid_length <= WIFI_SETTINGS_SSID_LIMIT && equals_when_trimmed(name, name_ssid_length, ssid)) {
-        memcpy(ssid, name, name_ssid_length);
-        ssid[name_ssid_length] = '\0';
     }
     if (get_ap_file_path(ssid, path, sizeof(buffers.path)) != ERROR_NONE) {
         properties_file_discard(legacy);
@@ -260,15 +268,13 @@ static bool convert_legacy_file(ConversionBuffers& buffers, const char* name) {
     return error == ERROR_NONE;
 }
 
-/** Requires settings_mutex(). Returns false when a file can be converted later. */
-static bool convert_legacy_files_in_directory(ConversionBuffers& buffers) {
-    file_replace_recover_directory(buffers.directory);
-    DIR* dir = opendir(buffers.directory);
+/** Requires settings_mutex(). Returns false when the directory can't be read. */
+static bool find_legacy_files(const char* directory, tt::std::vector<tt::std::string>& names) {
+    file_replace_recover_directory(directory);
+    DIR* dir = opendir(directory);
     if (dir == nullptr) {
         return false;
     }
-    // Collected first, as converting changes the directory
-    tt::std::vector<tt::std::string> names;
     dirent* entry;
     while ((entry = readdir(dir)) != nullptr) {
         if (get_legacy_ssid_length(entry->d_name) > 0) {
@@ -276,7 +282,49 @@ static bool convert_legacy_files_in_directory(ConversionBuffers& buffers) {
         }
     }
     closedir(dir);
+    return true;
+}
 
+/**
+ * Removes the files of a network that couldn't be converted, as they would bring it back. Requires settings_mutex().
+ * @retval ERROR_NOT_FOUND when there is none
+ */
+static error_t remove_legacy_files(ConversionBuffers& buffers, const char* ssid) {
+    tt::std::vector<tt::std::string> names;
+    if (!find_legacy_files(buffers.directory, names)) {
+        return ERROR_NOT_FOUND;
+    }
+    error_t result = ERROR_NOT_FOUND;
+    for (const auto& name : names) {
+        const int written = snprintf(buffers.legacy_path, sizeof(buffers.legacy_path), "%s/%s", buffers.directory, name.c_str());
+        if (written < 0 || static_cast<size_t>(written) >= sizeof(buffers.legacy_path)) {
+            continue;
+        }
+        PropertiesFile* file = properties_file_open(buffers.legacy_path);
+        if (file == nullptr) {
+            // It can be the one of this network
+            return ERROR_RESOURCE;
+        }
+        char file_ssid[WIFI_SETTINGS_SSID_LIMIT + 1];
+        const bool is_match = get_legacy_ssid(file, name.c_str(), file_ssid) && strcmp(file_ssid, ssid) == 0;
+        properties_file_discard(file);
+        if (is_match) {
+            result = file_replace_remove(buffers.legacy_path);
+            if (result != ERROR_NONE) {
+                return result;
+            }
+            access_points_revision++;
+        }
+    }
+    return result;
+}
+
+/** Requires settings_mutex(). Returns false when a file can be converted later. */
+static bool convert_legacy_files_in_directory(ConversionBuffers& buffers) {
+    tt::std::vector<tt::std::string> names;
+    if (!find_legacy_files(buffers.directory, names)) {
+        return false;
+    }
     bool success = true;
     for (const auto& name : names) {
         success &= convert_legacy_file(buffers, name.c_str());
@@ -471,17 +519,6 @@ static error_t remove_unlocked(const char* ssid) {
         return ERROR_NOT_FOUND;
     }
     access_points_revision++;
-    error = file_replace_remove(path);
-    if (error != ERROR_NONE || strchr(ssid, '/') != nullptr) {
-        return error;
-    }
-    // A legacy file that couldn't be removed when it was converted would bring the settings back
-    char* file_name = strrchr(path, '/') + 1;
-    const size_t remaining_size = sizeof(path) - (file_name - path);
-    const int written = snprintf(file_name, remaining_size, "%s%s", ssid, LEGACY_AP_FILE_SUFFIX);
-    if (written < 0 || static_cast<size_t>(written) >= remaining_size || !properties_file_exists(path)) {
-        return ERROR_NONE;
-    }
     return file_replace_remove(path);
 }
 
@@ -580,13 +617,33 @@ error_t wifi_settings_set_auto_connect(const char* ssid, bool auto_connect) {
 
 error_t wifi_settings_remove(const char* ssid) {
     convert_legacy_files();
+    // First, so an interruption doesn't leave only the file that would be converted again
+    error_t legacy_error = ERROR_RESOURCE;
+    wifi_run_on_file_task([&] {
+        auto* buffers = tt::newObject<ConversionBuffers>();
+        if (buffers == nullptr) {
+            legacy_error = ERROR_OUT_OF_MEMORY;
+            return;
+        }
+        mutex_lock(settings_mutex());
+        legacy_error = service_paths_get_user_data_directory(WIFI_SERVICE_ID, buffers->directory, sizeof(buffers->directory));
+        if (legacy_error == ERROR_NONE) {
+            legacy_error = remove_legacy_files(*buffers, ssid);
+        }
+        mutex_unlock(settings_mutex());
+        tt::deleteObject(buffers);
+    });
+    if (legacy_error != ERROR_NONE && legacy_error != ERROR_NOT_FOUND) {
+        return legacy_error;
+    }
+
     error_t error = ERROR_RESOURCE;
     wifi_run_on_file_task([&] {
         mutex_lock(settings_mutex());
         error = remove_unlocked(ssid);
         mutex_unlock(settings_mutex());
     });
-    return error;
+    return error == ERROR_NOT_FOUND ? legacy_error : error;
 }
 
 error_t wifi_settings_set_enable(bool enable) {

@@ -29,6 +29,8 @@ error_t stop_result = ERROR_NONE;
 std::atomic<int> draws_while_stopped { 0 };
 std::atomic<int> draws { 0 };
 std::atomic<bool> is_second_mono { false };
+/** The display that on_start of the configuration starts, nullable */
+Device* started_by_callback = nullptr;
 
 error_t start_device(Device*) { return ERROR_NONE; }
 error_t stop_device(Device*) { return stop_result; }
@@ -109,11 +111,15 @@ struct Fixture {
         stop_result = ERROR_NONE;
         draws_while_stopped = 0;
         is_second_mono = false;
+        started_by_callback = nullptr;
         REQUIRE_EQ(driver_construct_add(&display_driver), ERROR_NONE);
         REQUIRE_EQ(device_construct_add(&first, "display_change_test,display"), ERROR_NONE);
         REQUIRE_EQ(device_construct_add(&second, "display_change_test,display"), ERROR_NONE);
         lvgl_module_configure({
             .on_start = [] {
+                if (started_by_callback != nullptr) {
+                    CHECK_EQ(device_start(started_by_callback), ERROR_NONE);
+                }
                 lvgl_lock();
                 const bool has_display = lv_display_get_default() != nullptr;
                 lvgl_unlock();
@@ -257,4 +263,28 @@ TEST_CASE("a start event that arrives after the display stopped is ignored") {
     const DeviceEventInfo event { &fixture.second, DEVICE_EVENT_STARTED };
     event_emit(device_event_channel(), &fixture.second, &event, sizeof(event));
     CHECK_EQ(count_displays(), 1);
+}
+
+TEST_CASE("on_start can start a display") {
+    Fixture fixture;
+    SUBCASE("the first one") {
+        started_by_callback = &fixture.first;
+        REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
+        CHECK_EQ(count_displays(), 1);
+    }
+    SUBCASE("a second one") {
+        started_by_callback = &fixture.second;
+        REQUIRE_EQ(device_start(&fixture.first), ERROR_NONE);
+        REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
+        CHECK_EQ(count_displays(), 2);
+    }
+    SUBCASE("a second one while the first one starts") {
+        REQUIRE_EQ(lvgl_module.start(), ERROR_NONE);
+        started_by_callback = &fixture.second;
+        REQUIRE_EQ(device_start(&fixture.first), ERROR_NONE);
+        CHECK_EQ(count_displays(), 2);
+    }
+    CHECK_EQ(get_default_device(), &fixture.first);
+    fixture.open_window();
+    CHECK(fixture.build_window());
 }

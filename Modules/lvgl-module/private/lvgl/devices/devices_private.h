@@ -15,6 +15,12 @@ void lvgl_lifecycle_unlock(void);
 /** Binds the displays and input devices to LVGL, and follows the ones that start and stop until lvgl_devices_detach() */
 void lvgl_devices_attach(void);
 
+/** Calls on_start of the configuration. Displays can start and stop in it. */
+void lvgl_call_on_start(void);
+
+/** Calls on_stop of the configuration. Displays can start and stop in it. */
+void lvgl_call_on_stop(void);
+
 void lvgl_devices_detach(void);
 
 #ifdef __cplusplus

@@ -44,6 +44,10 @@ bool getDefaultPath(char* out_path, size_t out_size) {
  */
 void* takeSnapshot(lv_draw_buf_t* snapshot) {
     auto* screen = lv_screen_active();
+    // LVGL can run without a display
+    if (screen == nullptr) {
+        return nullptr;
+    }
     lv_obj_update_layout(screen);
     const uint32_t width = lv_obj_get_width(screen);
     const uint32_t height = lv_obj_get_height(screen);

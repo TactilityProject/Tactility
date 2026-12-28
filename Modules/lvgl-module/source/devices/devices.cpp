@@ -531,6 +531,84 @@ void lvgl_lifecycle_unlock(void) {
     mutex_unlock(&lifecycle_mutex());
 }
 
+/** Guarded by the LVGL lock: the task that runs on_start or on_stop, which already runs as part of a lifecycle operation */
+static TaskHandle_t callback_task = nullptr;
+/** Guarded by the LVGL lock: on_start changed the default display, so the UI is built again after it */
+static bool restart_after_callback = false;
+
+static void run_callback(void (*callback)(void)) {
+    if (callback == nullptr) {
+        return;
+    }
+    lvgl_lock();
+    callback_task = xTaskGetCurrentTaskHandle();
+    lvgl_unlock();
+    callback();
+    lvgl_lock();
+    callback_task = nullptr;
+    lvgl_unlock();
+}
+
+void lvgl_call_on_stop(void) {
+    run_callback(lvgl_module_config.on_stop);
+    // The devices are bound again or detached after this
+    lvgl_lock();
+    restart_after_callback = false;
+    lvgl_unlock();
+}
+
+void lvgl_call_on_start(void) {
+    run_callback(lvgl_module_config.on_start);
+    while (true) {
+        lvgl_lock();
+        const bool restart = restart_after_callback;
+        lvgl_unlock();
+        if (!restart) {
+            return;
+        }
+        lvgl_call_on_stop();
+        lvgl_lock();
+        lvgl_unbind_all();
+        lvgl_bind_all(nullptr);
+        lvgl_unlock();
+        run_callback(lvgl_module_config.on_start);
+    }
+}
+
+/** @return false when the device stopped since it sent the event. A device that failed to stop is only ready after the event. */
+static bool can_bind(const struct Device* device, enum DeviceEvent event) {
+    return event == DEVICE_EVENT_STOP_FAILED || device_is_ready(device);
+}
+
+/**
+ * Handles a display that on_start or on_stop starts or stops. Waiting for the lifecycle lock would wait for the callback itself.
+ * @return false when another task sent the event
+ */
+static bool handle_display_event_of_callback(struct Device* device, enum DeviceEvent event) {
+    lvgl_lock();
+    if (callback_task != xTaskGetCurrentTaskHandle()) {
+        lvgl_unlock();
+        return false;
+    }
+    if (devices_attached) {
+        lv_display_t* display = lvgl_find_display_by_device(device);
+        if (event == DEVICE_EVENT_STOPPING) {
+            if (display != nullptr) {
+                restart_after_callback |= display == lv_display_get_default();
+                lvgl_unbind_display(display);
+            }
+        } else if (can_bind(device, event)) {
+            if (lv_display_get_default() == nullptr) {
+                restart_after_callback = true;
+            } else {
+                lvgl_bind_display(device);
+            }
+        }
+    }
+    lvgl_unlock();
+    return true;
+}
+
 /** @return false when the devices were detached, which waits for the callback that calls this */
 static bool lock_lifecycle_while_attached() {
     while (!mutex_try_lock(&lifecycle_mutex(), pdMS_TO_TICKS(10))) {
@@ -550,25 +628,20 @@ static bool lock_lifecycle_while_attached() {
  */
 static int32_t restart_ui(void* context) {
     lvgl_listeners_notify_stopping();
-    if (lvgl_module_config.on_stop) lvgl_module_config.on_stop();
+    lvgl_call_on_stop();
 
     lvgl_lock();
     lvgl_unbind_all();
     lvgl_bind_all(static_cast<struct Device*>(context));
     lvgl_unlock();
 
-    if (lvgl_module_config.on_start) lvgl_module_config.on_start();
+    lvgl_call_on_start();
     lvgl_listeners_notify_started();
     return 0;
 }
 
-/** @return false when the device stopped since it sent the event. A device that failed to stop is only ready after the event. */
-static bool can_bind(const struct Device* device, enum DeviceEvent event) {
-    return event == DEVICE_EVENT_STOP_FAILED || device_is_ready(device);
-}
-
 static void lvgl_on_display_event(struct Device* device, enum DeviceEvent event) {
-    if (!lock_lifecycle_while_attached()) {
+    if (handle_display_event_of_callback(device, event) || !lock_lifecycle_while_attached()) {
         return;
     }
     lvgl_lock();
