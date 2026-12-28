@@ -206,9 +206,8 @@ static void on_sync() {
     if (rc != 0) LOG_E(TAG, "infer addr type failed (rc=%d)", rc);
 
     // Sync GATT handle values — pass the child device so the GATT callbacks
-    // can retrieve child driver data (BleSppCtx / BleMidiCtx) without globals.
+    // can retrieve child driver data (BleSppCtx) without globals.
     ble_spp_init_gatt_handles(ctx->serial_child);
-    ble_midi_init_gatt_handles(ctx->midi_child);
 
     // A connection starts the worker when this fails
     ble_central_start_worker();
@@ -571,6 +570,7 @@ void ble_radio_disable(BleCtx* ctx) {
     ctx->spp_active.store(false);
     ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
     ctx->midi_active.store(false);
+    ble_midi_connection_changed();
     ctx->hid_active.store(false);
     // No link survives a host restart, so linked state has to be cleared here too.
     ctx->central_active.store(false);

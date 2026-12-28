@@ -135,7 +135,7 @@ error_t app_hub_get_icon(const char* id, bool mono, char* path, size_t path_size
 bool app_hub_is_busy(void);
 
 /**
- * Queue a download of the app catalog.
+ * Queue a download of the app catalog. A repository that can't be refreshed keeps its previous apps, see AppHubRepository.refresh_error.
  * Only one refresh is queued or running at a time: while one is pending, its id is returned instead.
  * @param[out] operation_id the id of the queued operation (optional)
  */
@@ -189,6 +189,8 @@ struct AppHubRepository {
     bool enabled;
     /** The repository of the Tactility project. It can be disabled, but not removed. */
     bool official;
+    /** Why the last refresh of this repository failed, or ERROR_NONE. It isn't kept when the device restarts. */
+    error_t refresh_error;
 };
 
 /**
@@ -205,7 +207,7 @@ error_t app_hub_repository_for_each(AppHubRepositoryVisitorFn visitor, void* con
 
 /**
  * Add a repository to the end of the list, enabled.
- * A change of the repositories discards the catalog and queues a refresh.
+ * A change of the repositories queues a refresh.
  * Reads and writes storage, so it must not be called on the LVGL thread.
  * @param[in] url the base URL, which must start with https://. A trailing slash is removed.
  * @retval ERROR_INVALID_ARGUMENT @a url is not a valid HTTPS URL
@@ -215,7 +217,7 @@ error_t app_hub_repository_for_each(AppHubRepositoryVisitorFn visitor, void* con
 error_t app_hub_repository_add(const char* url);
 
 /**
- * Remove a repository. A change of the repositories discards the catalog and queues a refresh.
+ * Remove a repository and its apps from the catalog. A change of the repositories queues a refresh.
  * Reads and writes storage, so it must not be called on the LVGL thread.
  * @retval ERROR_NOT_FOUND the repository isn't in the list
  * @retval ERROR_NOT_ALLOWED the repository is the official one
@@ -224,7 +226,7 @@ error_t app_hub_repository_remove(const char* url);
 
 /**
  * Enable or disable a repository, which includes the official one.
- * A change of the repositories discards the catalog and queues a refresh.
+ * A change of the repositories queues a refresh.
  * Reads and writes storage, so it must not be called on the LVGL thread.
  * @retval ERROR_NOT_FOUND the repository isn't in the list
  */
@@ -237,7 +239,7 @@ error_t app_hub_repository_set_enabled(const char* url, bool enabled);
 enum AppHubEventType {
     /** The catalog download started */
     APP_HUB_EVENT_REFRESHING,
-    /** The catalog download finished, see AppHubEvent.result */
+    /** The catalog download finished. AppHubEvent.result is the error of the last failed repository, ERROR_NONE when all succeeded. */
     APP_HUB_EVENT_REFRESHED,
     /** The installation of AppHubEvent.app_id started */
     APP_HUB_EVENT_INSTALLING,

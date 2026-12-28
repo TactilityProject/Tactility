@@ -5,7 +5,7 @@
 #include <vector>
 
 #include <tactility/driver.h>
-#include <tactility/driver_listener_internal.h>
+#include <tactility/driver_event.h>
 #include <tactility/driver_internal.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
@@ -39,7 +39,13 @@ struct DriverLedger {
 
 static DriverLedger ledger;
 
+static EventChannel event_channel = { .name = "driver", .max_size = sizeof(DriverEventInfo), .internal = nullptr };
+
 extern "C" {
+
+EventChannel* driver_event_channel(void) {
+    return &event_channel;
+}
 
 error_t driver_construct(Driver* driver) {
     driver->internal = new(std::nothrow) DriverInternal;
@@ -94,7 +100,10 @@ error_t driver_add(Driver* driver) {
     ledger.drivers.push_back(driver);
     ledger.add_count++;
     ledger.unlock();
-    driver_listener_notify(driver, DRIVER_EVENT_ADDED);
+    const DriverEventInfo info = { .driver = driver, .event = DRIVER_EVENT_ADDED };
+    if (event_emit(&event_channel, driver, &info, sizeof(info)) != ERROR_NONE) {
+        LOG_E(TAG, "Not all subscribers know that %s was added", driver->name);
+    }
     return ERROR_NONE;
 }
 

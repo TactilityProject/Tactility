@@ -4,6 +4,7 @@
 #include <app/loader.h>
 #include <app/paths.h>
 #include <app/manager.h>
+#include <app/private/manager_internal.h>
 #include <app/start.h>
 #include <app/scheduler.h>
 
@@ -24,7 +25,17 @@ extern ServiceManifest app_internal_loader_service_manifest;
 
 namespace {
 
+// While set, fake_load() waits, like a loader that reads a large binary from a slow SD card
+std::atomic<bool> load_blocked { false };
+std::atomic<bool> load_entered { false };
+std::atomic<int> run_count { 0 };
+std::atomic<int> unload_count { 0 };
+
 error_t fake_load(AppLocation, void** out_runtime) {
+    load_entered = true;
+    while (load_blocked) {
+        delay_millis(1);
+    }
     *out_runtime = nullptr;
     return ERROR_NONE;
 }
@@ -60,6 +71,7 @@ void stash_received_arguments(int argc, char* argv[]) {
 // requested result (argv[0], parsed as an int) immediately (the app's own return value IS the
 // delivered APP_EVENT_RESULT.result - see app_scheduler.cpp's thread_main()).
 int32_t fake_run(void*, uint32_t /*app_instance_id*/, int argc, char* argv[]) {
+    run_count++;
     stash_received_arguments(argc, argv);
 
     if (argc == 1) {
@@ -98,6 +110,7 @@ int32_t fake_run(void*, uint32_t /*app_instance_id*/, int argc, char* argv[]) {
 }
 
 void fake_unload(void*) {
+    unload_count++;
 }
 
 AppLoaderApi fake_loader_api = {
@@ -148,12 +161,6 @@ int32_t fake_app_main(int argc, char* argv[]) {
     return fake_run(nullptr, app_scheduler_current_app_id(), argc, argv);
 }
 
-// Wraps app_manager_get_topmost_instance_id() for terse assertions: 0 if no app is Active.
-AppInstanceId topmost_instance_id() {
-    AppInstanceId id = 0;
-    return app_manager_get_topmost_instance_id(&id) == ERROR_NONE ? id : 0;
-}
-
 bool wait_for_state(uint32_t instance_id, AppInstanceState target, uint32_t timeout_ms) {
     uint32_t waited = 0;
     while (waited < timeout_ms) {
@@ -196,6 +203,90 @@ TEST_CASE("app_start activates an app instance, app_manager_stop terminates it")
     CHECK_EQ(app_manager_get_state(instance_id), APP_INSTANCE_STATE_STOPPED);
 
     app_manager_remove("test.app.a");
+}
+
+TEST_CASE("stopping an app that is still loading cancels its start") {
+    ensure_fake_loader_registered();
+    AppManifest manifest { "test.app.loading", "Loading", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+
+    // The start only returns the id once the app is loaded, so take the next one from an app that started before
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.app.loading", &context), ERROR_NONE);
+    AppInstanceId previous_id = 0;
+    REQUIRE_EQ(app_start_with_context(&context, &previous_id), ERROR_NONE);
+    REQUIRE_EQ(app_manager_stop(previous_id), ERROR_NONE);
+    const AppInstanceId loading_id = previous_id + 1;
+    const int runs = run_count;
+    const int unloads = unload_count;
+
+    load_entered = false;
+    load_blocked = true;
+    static std::atomic<error_t> start_result;
+    start_result = ERROR_UNDEFINED;
+    Thread* starter = thread_alloc_full("starter", 8192, [](void* start_context) -> int32_t {
+        AppInstanceId id = 0;
+        start_result = app_start_with_context(static_cast<AppStartContext*>(start_context), &id);
+        return 0;
+    }, &context, -1);
+    REQUIRE_EQ(thread_start(starter), ERROR_NONE);
+    while (!load_entered) {
+        delay_millis(1);
+    }
+
+    static std::atomic<error_t> stop_result;
+    stop_result = ERROR_UNDEFINED;
+    Thread* stopper = thread_alloc_full("stopper", 8192, [](void* id) -> int32_t {
+        stop_result = app_manager_stop(static_cast<AppInstanceId>(reinterpret_cast<uintptr_t>(id)));
+        return 0;
+    }, reinterpret_cast<void*>(static_cast<uintptr_t>(loading_id)), -1);
+    REQUIRE_EQ(thread_start(stopper), ERROR_NONE);
+    delay_millis(50);
+    // The stop waits for the start to give up
+    CHECK_EQ(stop_result.load(), ERROR_UNDEFINED);
+    CHECK_EQ(app_manager_get_state(loading_id), APP_INSTANCE_STATE_STOPPING);
+    load_blocked = false;
+
+    CHECK_EQ(thread_join(starter, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
+    CHECK_EQ(thread_join(stopper, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
+    thread_free(starter);
+    thread_free(stopper);
+    CHECK_EQ(start_result.load(), ERROR_CANCELLED);
+    CHECK_EQ(stop_result.load(), ERROR_NONE);
+    CHECK_EQ(app_manager_get_state(loading_id), APP_INSTANCE_STATE_STOPPED);
+    CHECK_EQ(run_count, runs);
+    CHECK_EQ(unload_count, unloads + 1);
+    app_manager_remove("test.app.loading");
+}
+
+TEST_CASE("an app that is stopped before it subscribes to its events still receives the close event") {
+    ensure_memory_loader_registered();
+    static std::atomic<bool> may_subscribe;
+    may_subscribe = false;
+    AppMainFn main = [](int argc, char* argv[]) -> int32_t {
+        while (!may_subscribe) {
+            delay_millis(1);
+        }
+        return fake_app_main(argc, argv);
+    };
+    AppManifest manifest { "test.app.late", "Late", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(main) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.app.late", &context), ERROR_NONE);
+    AppInstanceId id = 0;
+    REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
+
+    Thread* stopper = thread_alloc_full("stopper", 8192, [](void* id) -> int32_t {
+        return static_cast<int32_t>(app_manager_stop(static_cast<AppInstanceId>(reinterpret_cast<uintptr_t>(id))));
+    }, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), -1);
+    REQUIRE_EQ(thread_start(stopper), ERROR_NONE);
+    delay_millis(50);
+    may_subscribe = true;
+    CHECK_EQ(thread_join(stopper, pdMS_TO_TICKS(5000), 1), ERROR_NONE);
+    CHECK_EQ(thread_get_return_code(stopper), ERROR_NONE);
+    thread_free(stopper);
+    CHECK_EQ(app_manager_get_state(id), APP_INSTANCE_STATE_STOPPED);
+    app_manager_remove("test.app.late");
 }
 
 TEST_CASE("app_start never touches another already-running app - every instance gets its own task") {
@@ -439,57 +530,6 @@ TEST_CASE("app_start_for_result delivers the child's own return value as the res
     app_manager_remove("test.app.child2");
 }
 
-TEST_CASE("app_manager_get_topmost_instance_id returns NOT_FOUND when nothing is active, then tracks who's on top") {
-    ensure_fake_loader_registered();
-    AppInstanceId id = 999999;
-    CHECK_EQ(app_manager_get_topmost_instance_id(&id), ERROR_NOT_FOUND);
-
-    AppManifest manifest_a { "test.app.top_a", "A", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
-    AppManifest manifest_b { "test.app.top_b", "B", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
-    REQUIRE_EQ(app_manager_add(&manifest_a), ERROR_NONE);
-    REQUIRE_EQ(app_manager_add(&manifest_b), ERROR_NONE);
-
-    uint32_t id_a = 0;
-    AppStartContext context_a;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_a", &context_a), ERROR_NONE);
-    REQUIRE_EQ(app_start_with_context(&context_a, &id_a), ERROR_NONE);
-    CHECK(wait_for_state(id_a, APP_INSTANCE_STATE_ACTIVE, 1000));
-    CHECK_EQ(topmost_instance_id(), id_a);
-
-    // a stays Active - b just has a higher (more recently allocated) instance id, so it becomes
-    // topmost without a superseding/saving.
-    uint32_t id_b = 0;
-    AppStartContext context_b;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_b", &context_b), ERROR_NONE);
-    REQUIRE_EQ(app_start_with_context(&context_b, &id_b), ERROR_NONE);
-    CHECK(wait_for_state(id_b, APP_INSTANCE_STATE_ACTIVE, 1000));
-    CHECK_EQ(topmost_instance_id(), id_b);
-
-    char app_id_buffer[64];
-    REQUIRE_EQ(app_manager_get_topmost_app_id(app_id_buffer, sizeof(app_id_buffer)), ERROR_NONE);
-    CHECK_EQ(std::string(app_id_buffer), "test.app.top_b");
-
-    // A modal child stays Active alongside its parent while shown - the child (started more
-    // recently) must be reported as topmost, not the parent. No parameters, so fake_run() takes
-    // its persistent CLOSE loop branch instead of instantly resolving like a real dialog would -
-    // needed here so there's a reliable window to observe it as topmost.
-    uint32_t id_c = 0;
-    AppStartContext context;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_a", &context), ERROR_NONE);
-    app_start_context_set_parent(&context, id_b);
-    REQUIRE_EQ(app_start_with_context(&context, &id_c), ERROR_NONE);
-    CHECK(wait_for_state(id_c, APP_INSTANCE_STATE_ACTIVE, 1000));
-    CHECK_EQ(topmost_instance_id(), id_c);
-
-    app_manager_stop(id_c);
-    CHECK_EQ(topmost_instance_id(), id_b);
-
-    app_manager_stop(id_a);
-    app_manager_stop(id_b);
-    app_manager_remove("test.app.top_a");
-    app_manager_remove("test.app.top_b");
-}
-
 TEST_CASE("app_start honors a custom AppManifest::stack.depth") {
     ensure_fake_loader_registered();
 
@@ -530,29 +570,6 @@ TEST_CASE("app_start still works when AppManifest::stack is left at its zero-val
     app_manager_remove("test.app.stack.default");
 }
 
-TEST_CASE("app_manager_get_topmost_app_id returns BUFFER_OVERFLOW for a too-small buffer, NOT_FOUND when nothing is active") {
-    ensure_fake_loader_registered();
-
-    char buffer[4];
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, sizeof(buffer)), ERROR_NOT_FOUND);
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, 0), ERROR_BUFFER_OVERFLOW);
-
-    AppManifest manifest { "test.app.top_overflow", "Overflow", APP_CATEGORY_USER, { APP_LOCATION_PATH, nullptr } };
-    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
-
-    uint32_t id = 0;
-    AppStartContext context;
-    REQUIRE_EQ(app_start_context_from_id("test.app.top_overflow", &context), ERROR_NONE);
-    REQUIRE_EQ(app_start_with_context(&context, &id), ERROR_NONE);
-    CHECK(wait_for_state(id, APP_INSTANCE_STATE_ACTIVE, 1000));
-
-    // "test.app.top_overflow" doesn't fit in a 4-byte buffer.
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, sizeof(buffer)), ERROR_BUFFER_OVERFLOW);
-
-    app_manager_stop(id);
-    app_manager_remove("test.app.top_overflow");
-}
-
 TEST_CASE("a package can't register an app id that another package has") {
     PackageManifest first {};
     strcpy(first.id, "test.owner.first");
@@ -588,12 +605,15 @@ TEST_CASE("package listeners are called when a package is added or removed") {
     // A failed add doesn't notify
     CHECK_EQ(app_manager_add_package(&package, app_ids, 1), ERROR_INVALID_ARGUMENT);
     CHECK_EQ(calls, 1);
-    REQUIRE_EQ(app_manager_remove_package("test.listener.package"), ERROR_NONE);
+    // The Launcher shows the apps of the package differently
+    app_manager_set_package_modules_failed("test.listener.package");
     CHECK_EQ(calls, 2);
+    REQUIRE_EQ(app_manager_remove_package("test.listener.package"), ERROR_NONE);
+    CHECK_EQ(calls, 3);
 
     app_manager_remove_package_listener(listener, &calls);
     REQUIRE_EQ(app_manager_add_package(&package, app_ids, 1), ERROR_NONE);
-    CHECK_EQ(calls, 2);
+    CHECK_EQ(calls, 3);
     app_manager_remove_package("test.listener.package");
 }
 

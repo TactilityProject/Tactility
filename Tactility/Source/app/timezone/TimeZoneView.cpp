@@ -122,8 +122,8 @@ void TimeZoneView::onFilterChanged(lv_event_t* event) {
     view->mutex.lock();
     view->filter = string::lowercase(std::string(lv_textarea_get_text(view->textarea)));
     view->mutex.unlock();
-    view->filterTimer->stop();
-    view->filterTimer->start();
+    // stop() waits for a running callback, which waits for the LVGL lock that is held here
+    view->filterTimer->reset();
 }
 
 void TimeZoneView::onDetectPressed(lv_event_t* event) {

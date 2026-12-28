@@ -60,6 +60,7 @@ static const ModuleSymbol SYMBOLS[] = {
     // app/install
     DEFINE_MODULE_SYMBOL(app_get_install_path),
     DEFINE_MODULE_SYMBOL(app_install),
+    DEFINE_MODULE_SYMBOL(app_install_package),
     DEFINE_MODULE_SYMBOL(app_uninstall),
     DEFINE_MODULE_SYMBOL(app_module_for_each),
     DEFINE_MODULE_SYMBOL(app_module_for_each_failure),
@@ -91,8 +92,6 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_manager_find_package),
     DEFINE_MODULE_SYMBOL(app_manager_for_each_package),
     DEFINE_MODULE_SYMBOL(app_manager_get_app_id),
-    DEFINE_MODULE_SYMBOL(app_manager_get_topmost_instance_id),
-    DEFINE_MODULE_SYMBOL(app_manager_get_topmost_app_id),
     DEFINE_MODULE_SYMBOL(app_manager_is_running),
     DEFINE_MODULE_SYMBOL(app_manager_find_running_instance),
     DEFINE_MODULE_SYMBOL(app_manager_install_path_add),

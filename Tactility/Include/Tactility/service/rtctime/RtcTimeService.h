@@ -4,19 +4,21 @@
 
 #include <memory>
 
+#include <cstddef>
+
 struct Device;
-struct SystemEvent;
+struct EventSubscription;
 
 namespace tt::service::rtctime {
 
 class RtcTimeService final : public Service {
 
-    bool timeEventSubscribed = false;
+    EventSubscription* timeChangedSubscription = nullptr;
     Device* rtcDevice = nullptr;
 
     Device* findRtcDevice();
     void onTimeChanged();
-    static void onTimeChangedTrampoline(struct SystemEvent* event, void* context);
+    static void onTimeChangedTrampoline(const void* source, const void* data, size_t size, void* context);
 
 public:
 

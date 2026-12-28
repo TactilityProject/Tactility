@@ -6,6 +6,9 @@ msgstr ""
 msgid "All"
 msgstr "全部"
 
+msgid "Some repositories could not be updated"
+msgstr "部分軟體來源無法更新"
+
 msgid "Cannot reach server"
 msgstr "無法連線伺服器"
 

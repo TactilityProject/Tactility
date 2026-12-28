@@ -11,6 +11,8 @@
 #include <cstring>
 #include <initializer_list>
 
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 extern "C" lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDisplay, bool supportsAnimations);
 
 namespace {

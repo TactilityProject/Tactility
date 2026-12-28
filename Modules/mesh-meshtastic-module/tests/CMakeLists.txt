@@ -3,7 +3,7 @@ project(MeshMeshtasticModuleTests)
 enable_language(C CXX ASM)
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/source/*.cpp)
-add_executable(MeshMeshtasticModuleTests EXCLUDE_FROM_ALL ${TEST_SOURCES})
+add_executable(MeshMeshtasticModuleTests EXCLUDE_FROM_ALL ${TEST_SOURCES} ${PROJECT_SOURCE_DIR}/../../mesh-module/tests/source/fixed_random.cpp)
 
 target_include_directories(MeshMeshtasticModuleTests PRIVATE
     ${DOCTESTINC}

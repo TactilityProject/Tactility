@@ -6,7 +6,7 @@
 When TACTILITY_SDK_PATH is set, its SDK and tools are used instead of downloading them.
 Both ~/.tactility and TACTILITY_SDK_PATH hold sdk/<version>/tools/ and sdk/<version>/platform-<platform>/TactilitySDK/.
 The tt (Linux, macOS) and tt.ps1 (Windows PowerShell) wrappers next to this script run it.
-The SDK version is read from ./manifest.properties, or else from the first Apps/*/manifest.properties or apps/*/manifest.properties.
+The SDK version is read from the manifest.properties of the --path of "tt app", or else from ./manifest.properties, or else from the first Apps/*/manifest.properties or apps/*/manifest.properties.
 A manifest without target.sdk takes sdk.version from tactility.properties in its folder or a parent folder, with the suffix of the branch:
 -dev on main and other branches, the newest published beta SDK of that version on "beta", none on "stable".
 TT_SDK_CHANNEL (develop, beta or stable) overrides the branch.
@@ -29,7 +29,7 @@ import time
 import urllib.request
 import zipfile
 
-TT_VERSION = "1.5.1"
+TT_VERSION = "1.5.3"
 CDN_URL = os.environ.get("TT_CDN", "https://cdn.tactilityproject.org")
 HOME_DIRECTORY = os.path.join(os.path.expanduser("~"), ".tactility")
 INDEX_VALIDITY_SECONDS = 3600
@@ -189,7 +189,7 @@ def print_device_info(info):
 
 
 def resolve_device_target():
-    """Returns the SDK version of the stored device, or None"""
+    """Returns the SDK version of the stored device, or None. Snapshot builds have no SDK of their own and use the -dev SDK."""
     host = read_device_host()
     if host is None:
         return None
@@ -197,7 +197,7 @@ def resolve_device_target():
     if info is None:
         return None
     print_device_info(info)
-    return info["version"]
+    return re.sub("-snapshot$", "-dev", info["version"])
 
 
 def host_command(arguments):
@@ -321,9 +321,20 @@ def sdk_command(arguments):
         fail("usage: tt sdk [version]")
 
 
-def resolve_target():
+def find_app_path_manifest(arguments):
+    """Returns the manifest of the app that "tt app" gets with -p or --path, or None"""
+    if not arguments or arguments[0] != "app":
+        return None
+    for option, value in zip(arguments[1:], arguments[2:]):
+        path = os.path.join(value, "manifest.properties")
+        if option in ("-p", "--path") and os.path.isfile(path):
+            return path
+    return None
+
+
+def resolve_target(arguments):
     """Returns the SDK version and platforms of the app manifest"""
-    manifest_path = find_manifest()
+    manifest_path = find_app_path_manifest(arguments) or find_manifest()
     if manifest_path is None:
         # A project always decides the SDK. Without one, a chosen version beats the device.
         stored_version = read_stored_sdk_version()
@@ -582,7 +593,7 @@ def main(arguments):
         print_help(None, None)
         return
 
-    version, platforms = resolve_target()
+    version, platforms = resolve_target(arguments)
     # Empty counts as unset, like after "export TACTILITY_SDK_PATH="
     local_path = os.environ.get("TACTILITY_SDK_PATH") or None
     is_local = local_path is not None

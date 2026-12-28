@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -170,6 +171,41 @@ TEST_CASE("a [section] line prefixes every following key until the next section"
     properties_file_close(file);
 }
 
+TEST_CASE("entries of sections survive a change") {
+    ScratchFile scratch;
+    write_raw(TEST_PATH,
+        "[app]\n"
+        "id=one\n"
+        "name=Hello\n"
+        "[other] # note\n"
+        "id=x\n");
+
+    PropertiesFile* file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    properties_file_set(file, "top", "1");
+    properties_file_set(file, "[app]id", "two");
+    properties_file_set(file, "[new]id", "y");
+    REQUIRE_EQ(properties_file_close(file), ERROR_NONE);
+
+    // Written twice, as the first load reads what the other close wrote
+    file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    properties_file_set(file, "top", "2");
+    REQUIRE_EQ(properties_file_close(file), ERROR_NONE);
+
+    file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    std::map<std::string, std::string> entries;
+    properties_file_for_each(file, [](const char* key, const char* value, void* context) {
+        static_cast<std::map<std::string, std::string>*>(context)->emplace(key, value);
+    }, &entries);
+    properties_file_discard(file);
+    const std::map<std::string, std::string> expected = {
+        { "top", "2" }, { "[app]id", "two" }, { "[app]name", "Hello" }, { "[other] # noteid", "x" }, { "[new]id", "y" }
+    };
+    CHECK(entries == expected);
+}
+
 TEST_CASE("properties_file_close reports ERROR_NONE on success") {
     ScratchFile scratch;
 
@@ -297,5 +333,22 @@ TEST_CASE("properties_file_remove removes a key, and is persisted by close") {
     REQUIRE(file != nullptr);
     CHECK_FALSE(properties_file_has(file, "a"));
     CHECK(properties_file_has(file, "b"));
+    properties_file_discard(file);
+}
+
+TEST_CASE("a value with line breaks doesn't add entries") {
+    ScratchFile scratch;
+
+    PropertiesFile* file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    properties_file_set(file, "name", "Headset\r\nautoConnect=true\n[section]");
+    CHECK_EQ(properties_file_close(file), ERROR_NONE);
+
+    file = properties_file_open(TEST_PATH);
+    REQUIRE(file != nullptr);
+    CHECK_FALSE(properties_file_has(file, "autoConnect"));
+    char value[64];
+    REQUIRE_EQ(properties_file_get(file, "name", value, sizeof(value)), ERROR_NONE);
+    CHECK_EQ(std::string(value), "Headset  autoConnect=true [section]");
     properties_file_discard(file);
 }

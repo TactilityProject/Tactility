@@ -64,7 +64,7 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out) {
         if (search->found) return;
         if (package->app_id_count == 0 && search->appId == package->package.id) {
             search->found = true;
-            search->out = { package->package.id, {} };
+            search->out = { package->package.id, {}, package->modules_failed };
             return;
         }
         for (size_t i = 0; i < package->app_id_count; i++) {
@@ -72,6 +72,7 @@ bool findPackage(const ::std::string& appId, InstalledPackage& out) {
                 search->found = true;
                 search->out.id = package->package.id;
                 search->out.appIds.assign(package->app_ids, package->app_ids + package->app_id_count);
+                search->out.modulesFailed = package->modules_failed;
                 return;
             }
         }
@@ -186,14 +187,13 @@ struct Context {
     uint32_t actionBit = 0;
     ::std::atomic<Action> requestedAction { Action::None };
 
-    // Written with the LVGL lock held
+    // Written by the app's task and the widgets with the LVGL lock held
     State state;
     lv_draw_buf_t* icon = nullptr;
     bool iconRecolor = false;
     bool busy = false;
 
-    // The parent of the widgets, null while the window is buried
-    lv_obj_t* root = nullptr;
+    WindowId window = 0;
 };
 
 bool isIconShown() {
@@ -225,6 +225,27 @@ bool isRequirementMet(const PackageManifest& package, int keep) {
     return text;
 }
 
+/** Why the modules of a package weren't loaded */
+::std::string getModulesFailedReason(const ::std::string& packageId, const PackageManifest& package) {
+    if (package.target_sdk[0] == '\0') {
+        return tr("Not loaded: built for an unknown SDK version");
+    }
+    if (!app_package_manifest_is_sdk_compatible(package.target_sdk)) {
+        return tr("Not loaded: built for another SDK version");
+    }
+    struct Search {
+        const ::std::string& packageId;
+        ::std::string reason;
+    } search { packageId, {} };
+    app_module_for_each_failure([](const AppModuleFailure* failure, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (search->reason.empty() && search->packageId == failure->package_id) {
+            search->reason = i18n::format(tr("{} failed to load: {}"), { failure->binary, error_to_string(failure->error) });
+        }
+    }, &search);
+    return search.reason.empty() ? tr("Not loaded") : search.reason;
+}
+
 void addPackageDetails(State& state, const char* installPath) {
     const ::std::string manifestPath = ::std::string(installPath) + "/manifest.properties";
     auto* package = newObject<PackageManifest>();
@@ -249,6 +270,9 @@ void addPackageDetails(State& state, const char* installPath) {
     }
     if (package->requires_ram > 0) {
         state.compatibility.push_back({ tr("Memory"), i18n::format(tr("{} MB or more"), { ::std::to_string(package->requires_ram) }), !isRequirementMet(*package, 3) });
+    }
+    if (state.package.modulesFailed) {
+        state.compatibility.push_back({ tr("Modules"), getModulesFailedReason(state.package.id, *package), true });
     }
 
     state.about.push_back({ tr("Version code"), ::std::to_string(package->version_code), false });
@@ -425,9 +449,7 @@ lv_obj_t* createSection(lv_obj_t* parent, const char* title, const ::std::vector
     return card;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->root = parent;
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     const auto& state = ctx->state;
     const auto spacing = lvgl_theme_lerp(LV_DPX(2), LV_DPX(8), lvgl_theme_get_spacing());
 
@@ -488,7 +510,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_column(actions, spacing, LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(actions, spacing, LV_STATE_DEFAULT);
 
-    if (hasApps(state) && (state.compatible || state.needsUpdate)) {
+    if (hasApps(state) && (state.compatible || state.needsUpdate) && !state.package.modulesFailed) {
         auto* open = lvgl_icon_button_create_variant(actions, LVGL_ICON_BUTTON_FILLED);
         lv_obj_add_event_cb(open, onOpenPressed, LV_EVENT_SHORT_CLICKED, ctx);
         lv_label_set_text(lv_label_create(open), tr("Open"));
@@ -511,9 +533,14 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     }
     lvgl_grid_navigation_add(actions);
 
+    const char* warningText = nullptr;
     if (!state.compatible) {
-        const char* text = state.needsUpdate ? tr("This app needs an update to work with this firmware. Update it in App Hub.") : tr("Not compatible with this device");
-        auto* warning = createLabel(content, text, FONT_SIZE_DEFAULT);
+        warningText = state.needsUpdate ? tr("This app needs an update to work with this firmware. Update it in App Hub.") : tr("Not compatible with this device");
+    } else if (state.package.modulesFailed) {
+        warningText = tr("The modules of this app weren't loaded, so it can't start.");
+    }
+    if (warningText != nullptr) {
+        auto* warning = createLabel(content, warningText, FONT_SIZE_DEFAULT);
         lv_obj_set_width(warning, LV_PCT(100));
         lv_label_set_long_mode(warning, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(warning, lv_palette_main(LV_PALETTE_RED), LV_STATE_DEFAULT);
@@ -545,37 +572,37 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     createSection(content, tr("About"), state.about);
 }
 
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->root = nullptr;
-}
-
-/** Builds the widgets again, as the rows and actions change with the state. Call with the LVGL lock held. */
-void rebuildWidgets(Context* ctx) {
-    if (ctx->root != nullptr) {
-        lv_obj_t* root = ctx->root;
-        lv_obj_clean(root);
-        createWidgets(root, ctx);
+/** Changes the state and builds the widgets again, as the rows and actions change with it */
+template<typename Change>
+void changeState(Context* ctx, Change change) {
+    // Without a window no widget uses the state
+    WindowContent content {};
+    const bool shown = window_manager_begin(ctx->window, &content);
+    change();
+    if (shown) {
+        lv_obj_clean(content.root);
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
     }
 }
 
 void refresh(Context* ctx) {
     State state = loadState(ctx->appId);
-    lvgl_lock();
-    ctx->state = ::std::move(state);
-    ctx->busy = false;
-    rebuildWidgets(ctx);
-    lvgl_unlock();
+    changeState(ctx, [&] {
+        ctx->state = ::std::move(state);
+        ctx->busy = false;
+    });
 }
 
 void setBusy(Context* ctx, bool busy) {
-    lvgl_lock();
-    ctx->busy = busy;
-    rebuildWidgets(ctx);
-    lvgl_unlock();
+    changeState(ctx, [&] { ctx->busy = busy; });
 }
 
 int32_t appMain(int argc, char* argv[]) {
-    check(argc >= 1, "Parameters not set");
+    if (argc < 1) {
+        LOG_E(TAG, "No app to show");
+        return 1;
+    }
 
     auto* ctx = newObject<Context>();
     check(ctx != nullptr);
@@ -593,9 +620,8 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &eventGroup) == ERROR_NONE);
 
-    const WindowId window = window_manager_create_ext(ctx->appInstanceId, createWidgets, destroyWidgets, ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx->appInstanceId, &eventGroup, &ctx->window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
 
@@ -606,6 +632,19 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
         if (shouldClose) break;
+
+        WindowContent content {};
+        const bool shown = window_manager_begin(ctx->window, &content);
+        if (shown) {
+            if (content.is_new) {
+                createWidgets(content.root, ctx);
+            }
+            window_manager_end(ctx->window);
+        }
+
+        // These take long, so they wait until the window is back after its confirmation dialog
+        const auto requested = ctx->requestedAction.load();
+        if (!shown && (requested == Action::ClearData || requested == Action::Uninstall)) continue;
 
         switch (ctx->requestedAction.exchange(Action::None)) {
             case Action::Open: {
@@ -636,7 +675,7 @@ int32_t appMain(int argc, char* argv[]) {
                     dialog::alert(ctx->appInstanceId, tr("Uninstall"), tr("The app was uninstalled, but some of its data couldn't be deleted."), { tr("OK") }, onRead, reinterpret_cast<void*>(static_cast<uintptr_t>(ctx->appInstanceId)));
                 } else {
                     LOG_E(TAG, "Failed to uninstall %s: %s", ctx->state.package.id.c_str(), error_to_string(error));
-                    dialog::alert(ctx->appInstanceId, tr("Uninstall"), tr("The app couldn't be uninstalled."));
+                    dialog::alert(ctx->appInstanceId, tr("Uninstall"), error == ERROR_RESOURCE_BUSY ? tr("The app is still in use. Close it and try again.") : tr("The app couldn't be uninstalled."));
                     setBusy(ctx, false);
                 }
                 break;
@@ -653,7 +692,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx->window);
     if (ctx->icon != nullptr) {
         lv_draw_buf_destroy(ctx->icon);
     }

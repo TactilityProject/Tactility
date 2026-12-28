@@ -16,7 +16,6 @@
 #include <lvgl.h>
 #include <lvgl/devices/indev.h>
 #include <lvgl/grid_navigation.h>
-#include <lvgl/widgets/toolbar.h>
 #include <localisation/tr.h>
 
 namespace tt::app::alertdialog {
@@ -29,11 +28,7 @@ namespace {
 
 struct Context {
     uint32_t appInstanceId;
-    // Set once in appMain() from its own argc/argv parameters, read by createWidgets() (which
-    // may run on a different task - the LVGL task, or another app's task via
-    // window_manager_remove()'s cross-thread rebuild-on-remove path). Safe to hold onto without a
-    // lock: the deep copy stays valid for exactly as long as appMain() is running, which is
-    // longer than createWidgets() ever needs it.
+    // The arguments of appMain()
     int argc = 0;
     char** argv = nullptr;
     // The eventual appMain() return value (= this dialog's APP_EVENT_RESULT result code) -
@@ -82,8 +77,7 @@ void scrollMessage(void* messageWrapper, int32_t direction) {
 void onSystemPreviousPage(void* messageWrapper) { scrollMessage(messageWrapper, 1); }
 void onSystemNextPage(void* messageWrapper) { scrollMessage(messageWrapper, -1); }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     // argv layout: [0]=title, [1]=message, [2..argc)=button labels.
     int argc = ctx->argc;
     char** argv = ctx->argv;
@@ -91,7 +85,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    lvgl_toolbar_create(parent, argv[0]);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, argv[0]);
 
     // The message scrolls when it doesn't fit. The spacers center a short message and collapse for a long one.
     lv_obj_t* message_wrapper = lv_obj_create(parent);
@@ -155,6 +149,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
 int32_t appMain(int argc, char* argv[]) {
     LOG_W(TAG, "This app is deprecated and will be removed: use window_manager_alert_dialog()");
+    if (argc < 2) {
+        LOG_E(TAG, "The title and message are missing");
+        return -1;
+    }
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx { appInstanceId };
     ctx.argc = argc;
@@ -166,12 +164,12 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
-
-    while (true) {
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
-        bool shouldClose = false;
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
@@ -179,10 +177,17 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
-        if (shouldClose) break;
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

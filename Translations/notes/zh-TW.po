@@ -23,3 +23,12 @@ msgstr "另存新檔"
 
 msgid "Open"
 msgstr "開啟"
+
+msgid "Unsaved changes"
+msgstr "未儲存的變更"
+
+msgid "Do you want to save this note?"
+msgstr "要儲存此筆記嗎?"
+
+msgid "Discard"
+msgstr "不儲存"

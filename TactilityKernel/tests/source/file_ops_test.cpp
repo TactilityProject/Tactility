@@ -181,3 +181,28 @@ TEST_CASE("file_ops_is_worker is only true inside queued work") {
     file_ops_unsubscribe(&sub);
     task_event_group_destruct(&group);
 }
+
+TEST_CASE("file_ops_run runs the work on the file operations task and waits for it") {
+    struct Context {
+        bool ran = false;
+        bool on_worker = false;
+    } context;
+    REQUIRE_EQ(file_ops_run([](void* data) {
+        auto* context = static_cast<Context*>(data);
+        delay_ticks(5);
+        context->on_worker = file_ops_is_worker();
+        context->ran = true;
+    }, &context), ERROR_NONE);
+    CHECK(context.ran);
+    CHECK(context.on_worker);
+}
+
+TEST_CASE("file_ops_run runs the work directly on the file operations task") {
+    std::atomic<int> runs { 0 };
+    REQUIRE_EQ(file_ops_run([](void* data) {
+        // Queueing would wait for itself
+        CHECK_EQ(file_ops_run([](void* data) { static_cast<std::atomic<int>*>(data)->fetch_add(1); }, data), ERROR_NONE);
+        static_cast<std::atomic<int>*>(data)->fetch_add(1);
+    }, &runs), ERROR_NONE);
+    CHECK_EQ(runs.load(), 2);
+}

@@ -6,6 +6,7 @@
 #include <app/private/event.h>
 #include <app/private/ledger.h>
 #include <app/private/scheduler.h>
+#include <app/private/signal.h>
 #include <app/scheduler.h>
 
 #include <signal.h>
@@ -74,13 +75,14 @@ error_t app_signal_send(AppInstanceId app_instance_id, int sig) {
         event.type = APP_EVENT_SIGNAL;
         event.signal.sig = sig;
     }
-    const error_t emit_result = app_event_emit(app_instance_id, &event);
-    if (emit_result != ERROR_NOT_FOUND) {
-        return emit_result;
-    }
-
+    // Under the lock, so an app that subscribes in the meantime finds either the event or the pending signal
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
+    const error_t emit_result = app_event_emit(app_instance_id, &event);
+    if (emit_result != ERROR_NOT_FOUND) {
+        mutex_unlock(&ledger.mutex);
+        return emit_result;
+    }
     auto iterator = ledger.instances.find(app_instance_id);
     if (iterator == ledger.instances.end()) {
         mutex_unlock(&ledger.mutex);
@@ -94,6 +96,31 @@ error_t app_signal_send(AppInstanceId app_instance_id, int sig) {
     record.pending_signals |= 1u << sig;
     mutex_unlock(&ledger.mutex);
     return ERROR_NONE;
+}
+
+bool app_signal_take_pending(AppInstanceId app_instance_id, int sig) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    const bool pending = iterator != ledger.instances.end() && (iterator->second.pending_signals & (1u << sig)) != 0;
+    if (pending) {
+        iterator->second.pending_signals &= ~(1u << sig);
+    }
+    mutex_unlock(&ledger.mutex);
+    return pending;
+}
+
+bool app_is_ending() {
+    const AppInstanceId app_instance_id = app_scheduler_current_app_id();
+    if (app_instance_id == 0) {
+        return false;
+    }
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.instances.find(app_instance_id);
+    const bool ending = iterator != ledger.instances.end() && iterator->second.ending;
+    mutex_unlock(&ledger.mutex);
+    return ending;
 }
 
 bool app_signal_is_isig_set(AppInstanceId app_instance_id) {
@@ -144,6 +171,12 @@ void app_signal_deliver_pending(void) {
         }
         if (handler == SIG_DFL) {
             app_scheduler_exit_current(128 + sig);
+            // Only returns while the exit is blocked, so the signal is delivered later
+            mutex_lock(&ledger.mutex);
+            if (const auto blocked = ledger.instances.find(app_instance_id); blocked != ledger.instances.end()) {
+                blocked->second.pending_signals |= 1u << sig;
+            }
+            mutex_unlock(&ledger.mutex);
             return;
         }
         handler(sig);

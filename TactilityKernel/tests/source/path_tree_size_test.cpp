@@ -130,3 +130,40 @@ TEST_CASE("path_tree_size doesn't repeat directories that links lead back to") {
 
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE("file_copy keeps the existing target when the copy fails") {
+    char pattern[] = "/tmp/tt_file_copy_failed_XXXXXX";
+    REQUIRE(mkdtemp(pattern) != nullptr);
+    const std::string root = pattern;
+    write_file(root + "/target", 3);
+
+    // Opening a directory works, but reading it fails
+    REQUIRE(directory_make((root + "/source").c_str(), false) == ERROR_NONE);
+    CHECK_EQ(file_copy((root + "/source").c_str(), (root + "/target").c_str(), true), ERROR_RESOURCE);
+    CHECK_EQ(path_tree_size((root + "/target").c_str()), 3);
+    CHECK_EQ(file_copy((root + "/missing").c_str(), (root + "/target").c_str(), true), ERROR_NOT_FOUND);
+    CHECK_EQ(path_tree_size((root + "/target").c_str()), 3);
+    CHECK_FALSE(path_exists((root + "/target.tt_copy").c_str()));
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("directory_remove_tree deletes links instead of what they point to") {
+    char pattern[] = "/tmp/tt_remove_links_XXXXXX";
+    REQUIRE(mkdtemp(pattern) != nullptr);
+    const std::string root = pattern;
+    REQUIRE(directory_make((root + "/kept").c_str(), false) == ERROR_NONE);
+    write_file(root + "/kept/file", 3);
+    REQUIRE(directory_make((root + "/removed").c_str(), false) == ERROR_NONE);
+    REQUIRE_EQ(symlink((root + "/kept").c_str(), (root + "/removed/link").c_str()), 0);
+    REQUIRE_EQ(symlink((root + "/missing").c_str(), (root + "/removed/broken").c_str()), 0);
+    REQUIRE_EQ(symlink((root + "/kept").c_str(), (root + "/link").c_str()), 0);
+
+    CHECK_EQ(directory_remove_tree((root + "/removed").c_str()), ERROR_NONE);
+    CHECK_FALSE(path_exists((root + "/removed").c_str()));
+    CHECK_EQ(directory_remove_tree((root + "/link").c_str()), ERROR_NONE);
+    CHECK_FALSE(std::filesystem::is_symlink(root + "/link"));
+    CHECK(file_exists((root + "/kept/file").c_str()));
+
+    std::filesystem::remove_all(root);
+}

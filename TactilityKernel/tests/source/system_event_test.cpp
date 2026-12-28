@@ -7,6 +7,9 @@
 
 #include <vector>
 
+// Tests the deprecated functions, which stay until they are removed
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 // system_event_emit() snapshots matching subscriptions under the lock, then invokes them
 // after unlocking (see the @warning on system_event_callback_add() in system_event.h), so a
 // callback calling system_event_callback_add()/_unsubscribe()/_emit() must not deadlock -
@@ -449,5 +452,52 @@ TEST_CASE("a subscription node can be re-subscribed after system_event_unsubscri
 
     CHECK_EQ(system_event_unsubscribe(&sub), ERROR_NONE);
 
+    task_event_group_destruct(&event_group);
+}
+
+TEST_CASE("system_event_subscribe refuses a registered subscription") {
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+    SystemEventSubscription sub {};
+    sub.event.type = KERNEL_EVENT_BOOT_COMPLETED;
+    REQUIRE_EQ(system_event_subscribe(&sub, &event_group), ERROR_NONE);
+    const uint32_t bit = sub.bit;
+    CHECK_EQ(system_event_subscribe(&sub, &event_group), ERROR_INVALID_STATE);
+    CHECK_EQ(sub.bit, bit);
+    CHECK_EQ(event_group.claimed_bits, bit);
+
+    REQUIRE_EQ(system_event_unsubscribe(&sub), ERROR_NONE);
+    CHECK_EQ(event_group.claimed_bits, 0);
+    CHECK_EQ(system_event_subscribe(&sub, &event_group), ERROR_NONE);
+    CHECK_EQ(system_event_unsubscribe(&sub), ERROR_NONE);
+    task_event_group_destruct(&event_group);
+}
+
+TEST_CASE("system event subscribers get the time of the emission") {
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+    SystemEventSubscription sub {};
+    sub.event.type = KERNEL_EVENT_BOOT_COMPLETED;
+    REQUIRE_EQ(system_event_subscribe(&sub, &event_group), ERROR_NONE);
+    static uint64_t first_timestamp;
+    static uint64_t second_timestamp;
+    const system_event_callback_t first = [](SystemEvent* event, void*) {
+        first_timestamp = event->timestamp;
+        delay_millis(5);
+    };
+    const system_event_callback_t second = [](SystemEvent* event, void*) { second_timestamp = event->timestamp; };
+    REQUIRE_EQ(system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, first, nullptr), ERROR_NONE);
+    REQUIRE_EQ(system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, second, nullptr), ERROR_NONE);
+
+    const uint64_t before = get_micros_since_boot();
+    CHECK_EQ(system_event_emit(KERNEL_EVENT_BOOT_COMPLETED, nullptr, 0), ERROR_NONE);
+    CHECK_EQ(system_event_poll(&sub), ERROR_NONE);
+    CHECK_GE(first_timestamp, before);
+    CHECK_EQ(second_timestamp, first_timestamp);
+    CHECK_EQ(sub.event.timestamp, first_timestamp);
+
+    CHECK_EQ(system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, first), ERROR_NONE);
+    CHECK_EQ(system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, second), ERROR_NONE);
+    CHECK_EQ(system_event_unsubscribe(&sub), ERROR_NONE);
     task_event_group_destruct(&event_group);
 }

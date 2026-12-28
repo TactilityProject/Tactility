@@ -9,6 +9,9 @@ msgstr "“{}”已存在。"
 msgid "\"{}\" can't be pasted into itself."
 msgstr "無法將“{}”貼上到其自身中。"
 
+msgid "\"{}\" can't be replaced by an item inside it."
+msgstr "無法以“{}”內的項目取代它。"
+
 msgid "\"{}\" changed while the dialog was open."
 msgstr "對話方塊開啟期間“{}”已更改。"
 

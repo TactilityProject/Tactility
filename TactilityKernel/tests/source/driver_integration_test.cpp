@@ -114,3 +114,30 @@ TEST_CASE("driver_begin_destroy refuses new binds and is refused while a device 
     CHECK_EQ(device_destruct(&first_device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&destroy_driver), ERROR_NONE);
 }
+
+TEST_CASE("device_start and device_stop return the error of the driver") {
+    static Driver driver = {
+        .name = "error_driver",
+        .compatible = (const char*[]) { "error,driver", nullptr },
+        .start_device = start,
+        .stop_device = stop,
+        .api = nullptr,
+        .device_type = nullptr,
+        .internal = nullptr
+    };
+    IntegrationDriverConfig config { .startResult = ERROR_IO, .stopResult = ERROR_CANCELLED };
+    Device device { .name = "error_device", .config = &config, .parent = nullptr };
+    REQUIRE_EQ(driver_construct_add(&driver), ERROR_NONE);
+
+    CHECK_EQ(device_construct_add_start_child(&device, nullptr, &driver, nullptr), ERROR_IO);
+    CHECK_FALSE(device_is_constructed(&device));
+
+    config.startResult = ERROR_NONE;
+    REQUIRE_EQ(device_construct_add_start_child(&device, nullptr, &driver, nullptr), ERROR_NONE);
+    CHECK_EQ(device_stop(&device), ERROR_CANCELLED);
+    CHECK(device_is_ready(&device));
+
+    config.stopResult = ERROR_NONE;
+    CHECK_EQ(device_stop_remove_destruct(&device), ERROR_NONE);
+    CHECK_EQ(driver_remove_destruct(&driver), ERROR_NONE);
+}

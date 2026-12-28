@@ -5,6 +5,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -43,17 +44,23 @@ void writePush(DevelopmentRequestContext& context, const DevelopmentFrame& frame
     }
 }
 
-/** Closes the pushed file, and removes it when the push failed or the file is temporary */
+/** Closes the pushed file and moves it into place, or removes it when the push failed. A temporary file is always removed. */
 void closePush(DevelopmentRequestContext& context) {
     if (context.pushFile != nullptr) {
         if (fclose(context.pushFile) != 0 && context.pushError == nullptr) {
             context.pushError = "failed to write file";
         }
         context.pushFile = nullptr;
+        if (context.pushError == nullptr && file_replace(context.pushPartialPath, context.pushPath) != ERROR_NONE) {
+            context.pushError = "failed to replace file";
+        }
+        if (context.pushError != nullptr) {
+            remove(context.pushPartialPath);
+        }
         if (context.pushError == nullptr && context.pushComplete != nullptr) {
             context.pushError = context.pushComplete(context, context.pushPath);
         }
-        if (context.pushError != nullptr || context.pushIsTemporary) {
+        if (context.pushIsTemporary) {
             remove(context.pushPath);
         }
     }
@@ -153,11 +160,14 @@ void development_requests_start_push(DevelopmentRequestContext& context, const c
         return;
     }
     strcpy(context.pushPath, path);
-    if (directory_exists(path)) {
+    const int written = snprintf(context.pushPartialPath, sizeof(context.pushPartialPath), "%s.tt_push", path);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(context.pushPartialPath)) {
+        context.pushError = "path is too long";
+    } else if (directory_exists(path)) {
         context.pushError = "is a directory";
     } else if (!createParentDirectory(path)) {
         context.pushError = "failed to create parent directory";
-    } else if ((context.pushFile = fopen(path, "wb")) == nullptr) {
+    } else if ((context.pushFile = fopen(context.pushPartialPath, "wb")) == nullptr) {
         context.pushError = "failed to open file";
     }
 }

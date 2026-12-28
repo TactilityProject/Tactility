@@ -33,7 +33,6 @@
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/led_strip.h>
 #include <tactility/drivers/radio.h>
-#include <tactility/drivers/pointer.h>
 #include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/pwm.h>
@@ -41,10 +40,14 @@
 #include <tactility/drivers/root.h>
 #include <tactility/drivers/rtc.h>
 #include <tactility/drivers/sdcard.h>
-#include <tactility/drivers/sleep_controller.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/drivers/vibration.h>
+#include <tactility/drivers/gamepad.h>
+#include <tactility/drivers/ble_midi_packet.h>
+#include <tactility/drivers/midi.h>
+#include <tactility/drivers/midi_port.h>
 #include <tactility/drivers/mouse.h>
+#include <tactility/drivers/nfc.h>
 #include <tactility/drivers/touch.h>
 #include <tactility/drivers/trackball.h>
 #include <tactility/drivers/uart_controller.h>
@@ -52,14 +55,16 @@
 #include <tactility/drivers/usb_hid_device.h>
 #include <tactility/drivers/usb_host.h>
 #include <tactility/drivers/usb_host_device.h>
-#include <tactility/drivers/usb_host_midi.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/usb_midi_device.h>
+#include <tactility/drivers/usb_midi_packet.h>
 #include <tactility/drivers/usb_msc_device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/firmware/firmware.h>
 #include <tactility/file_ops.h>
+#include <tactility/kernel_worker.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/filesystem/directory.h>
@@ -72,9 +77,10 @@
 #include <tactility/properties_file.h>
 #include <tactility/radio_settings.h>
 #include <tactility/safe_mode.h>
+#include <tactility/device_event.h>
+#include <tactility/driver_event.h>
 #include <tactility/system_event.h>
 #include <tactility/power.h>
-#include <tactility/system_restart.h>
 #include <tactility/system_time.h>
 #include <tactility/utf8.h>
 #include <tactility/wifi_auto_scan.h>
@@ -98,6 +104,14 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_remove),
     DEFINE_MODULE_SYMBOL(device_start),
     DEFINE_MODULE_SYMBOL(device_stop),
+    DEFINE_MODULE_SYMBOL(device_stop_remove_destruct),
+    DEFINE_MODULE_SYMBOL(device_create),
+    DEFINE_MODULE_SYMBOL(device_destroy),
+    DEFINE_MODULE_SYMBOL(device_set_release),
+    DEFINE_MODULE_SYMBOL(device_stop_remove),
+    DEFINE_MODULE_SYMBOL(device_construct_add_start_child),
+    DEFINE_MODULE_SYMBOL(device_create_child),
+    DEFINE_MODULE_SYMBOL(device_destroy_child),
     DEFINE_MODULE_SYMBOL(device_construct_add),
     DEFINE_MODULE_SYMBOL(device_construct_add_start),
     DEFINE_MODULE_SYMBOL(device_set_parent),
@@ -119,6 +133,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_for_each_of_type),
     DEFINE_MODULE_SYMBOL(device_exists_of_type),
     DEFINE_MODULE_SYMBOL(device_get),
+    DEFINE_MODULE_SYMBOL(device_hotplug_notify),
+    DEFINE_MODULE_SYMBOL(device_get_start_error),
     DEFINE_MODULE_SYMBOL(device_put),
     DEFINE_MODULE_SYMBOL(device_get_by_name),
     DEFINE_MODULE_SYMBOL(device_get_first_by_type),
@@ -218,6 +234,11 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // filesystem/file.h
     DEFINE_MODULE_SYMBOL(file_exists),
     DEFINE_MODULE_SYMBOL(file_read_binary),
+    DEFINE_MODULE_SYMBOL(file_write_binary),
+    DEFINE_MODULE_SYMBOL(file_replace),
+    DEFINE_MODULE_SYMBOL(file_replace_recover),
+    DEFINE_MODULE_SYMBOL(file_replace_recover_directory),
+    DEFINE_MODULE_SYMBOL(file_replace_remove),
     DEFINE_MODULE_SYMBOL(file_remove),
     DEFINE_MODULE_SYMBOL(file_copy),
     DEFINE_MODULE_SYMBOL(file_move),
@@ -225,10 +246,12 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // filesystem/directory.h
     DEFINE_MODULE_SYMBOL(directory_list),
     DEFINE_MODULE_SYMBOL(directory_make),
+    DEFINE_MODULE_SYMBOL(path_is_inside),
     DEFINE_MODULE_SYMBOL(directory_remove),
     DEFINE_MODULE_SYMBOL(directory_remove_tree),
     // filesystem/path.h
     DEFINE_MODULE_SYMBOL(path_exists),
+    DEFINE_MODULE_SYMBOL(path_normalize),
     DEFINE_MODULE_SYMBOL(path_tree_size),
     // memory
     DEFINE_MODULE_SYMBOL(MEMORY_POLICY_DEFAULT),
@@ -315,6 +338,14 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(compass_read_field),
     DEFINE_MODULE_SYMBOL(compass_read_heading),
     DEFINE_MODULE_SYMBOL(COMPASS_TYPE),
+    // drivers/nfc
+    DEFINE_MODULE_SYMBOL(nfc_get_technologies),
+    DEFINE_MODULE_SYMBOL(nfc_set_field_enabled),
+    DEFINE_MODULE_SYMBOL(nfc_detect),
+    DEFINE_MODULE_SYMBOL(nfc_transceive),
+    DEFINE_MODULE_SYMBOL(nfc_type2_write_page),
+    DEFINE_MODULE_SYMBOL(nfc_mifare_authenticate),
+    DEFINE_MODULE_SYMBOL(NFC_TYPE),
     // drivers/vibration
     DEFINE_MODULE_SYMBOL(vibration_set_strength),
     DEFINE_MODULE_SYMBOL(vibration_pulse),
@@ -330,6 +361,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(imu_read_temperature),
     DEFINE_MODULE_SYMBOL(IMU_TYPE),
     // drivers/button
+    DEFINE_MODULE_SYMBOL(button_event_channel),
     DEFINE_MODULE_SYMBOL(button_emit_event),
     DEFINE_MODULE_SYMBOL(button_is_pressed),
     DEFINE_MODULE_SYMBOL(button_subscribe),
@@ -345,7 +377,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(ble_uuid_equals),
     DEFINE_MODULE_SYMBOL(ble_uuid_to_string),
     DEFINE_MODULE_SYMBOL(ble_peer_add_start),
-    DEFINE_MODULE_SYMBOL(ble_peer_stop_remove),
     DEFINE_MODULE_SYMBOL(ble_peer_notify),
     DEFINE_MODULE_SYMBOL(ble_peer_get_address),
     DEFINE_MODULE_SYMBOL(ble_peer_get_name),
@@ -367,7 +398,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLE_PEER_TYPE),
     // drivers/hid
     DEFINE_MODULE_SYMBOL(hid_device_add_start),
-    DEFINE_MODULE_SYMBOL(hid_device_stop_remove),
     DEFINE_MODULE_SYMBOL(hid_report_input),
     DEFINE_MODULE_SYMBOL(hid_get_info),
     DEFINE_MODULE_SYMBOL(hid_get_report_descriptor),
@@ -382,7 +412,12 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(hid_field_get_usage),
     DEFINE_MODULE_SYMBOL(HID_DEVICE_TYPE),
     // drivers/keyboard
+    DEFINE_MODULE_SYMBOL(keyboard_event_channel),
+    DEFINE_MODULE_SYMBOL(keyboard_poll_event),
     DEFINE_MODULE_SYMBOL(keyboard_read_key),
+    DEFINE_MODULE_SYMBOL(keyboard_subscribe),
+    DEFINE_MODULE_SYMBOL(keyboard_unsubscribe),
+    DEFINE_MODULE_SYMBOL(keyboard_poll),
     DEFINE_MODULE_SYMBOL(KEYBOARD_TYPE),
     // drivers/led_strip
     DEFINE_MODULE_SYMBOL(led_strip_set_single_led_color),
@@ -397,21 +432,10 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(led_strip_get_length),
     DEFINE_MODULE_SYMBOL(LED_STRIP_TYPE),
     // drivers/paths
-    DEFINE_MODULE_SYMBOL(paths_get_data_root_path),
+    DEFINE_MODULE_SYMBOL(paths_get_root_path),
+    DEFINE_MODULE_SYMBOL(paths_is_root_mounted),
     DEFINE_MODULE_SYMBOL(paths_get_data_path),
     DEFINE_MODULE_SYMBOL(paths_get_temp_path),
-    // drivers/pointer
-    DEFINE_MODULE_SYMBOL(pointer_enter_sleep),
-    DEFINE_MODULE_SYMBOL(pointer_exit_sleep),
-    DEFINE_MODULE_SYMBOL(pointer_read_data),
-    DEFINE_MODULE_SYMBOL(pointer_get_touched_points),
-    DEFINE_MODULE_SYMBOL(pointer_set_swap_xy),
-    DEFINE_MODULE_SYMBOL(pointer_get_swap_xy),
-    DEFINE_MODULE_SYMBOL(pointer_set_mirror_x),
-    DEFINE_MODULE_SYMBOL(pointer_get_mirror_x),
-    DEFINE_MODULE_SYMBOL(pointer_set_mirror_y),
-    DEFINE_MODULE_SYMBOL(pointer_get_mirror_y),
-    DEFINE_MODULE_SYMBOL(POINTER_TYPE),
     // drivers/power_controller
     DEFINE_MODULE_SYMBOL(power_controller_supports),
     DEFINE_MODULE_SYMBOL(power_controller_get_wake_sources),
@@ -428,8 +452,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(power_supply_supports_quick_charge),
     DEFINE_MODULE_SYMBOL(power_supply_is_quick_charge_enabled),
     DEFINE_MODULE_SYMBOL(power_supply_set_quick_charge_enabled),
-    DEFINE_MODULE_SYMBOL(power_supply_supports_power_off),
-    DEFINE_MODULE_SYMBOL(power_supply_power_off),
     DEFINE_MODULE_SYMBOL(POWER_SUPPLY_TYPE),
     // drivers/pwm
     DEFINE_MODULE_SYMBOL(pwm_set_period),
@@ -457,9 +479,40 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(RTC_TYPE),
     // drivers/sdcard
     DEFINE_MODULE_SYMBOL(SDCARD_TYPE),
-    // drivers/sleep_controller
-    DEFINE_MODULE_SYMBOL(sleep_controller_deep_sleep),
-    DEFINE_MODULE_SYMBOL(SLEEP_CONTROLLER_TYPE),
+    // drivers/gamepad
+    DEFINE_MODULE_SYMBOL(gamepad_get_info),
+    DEFINE_MODULE_SYMBOL(gamepad_get_state),
+    DEFINE_MODULE_SYMBOL(gamepad_set_rumble),
+    DEFINE_MODULE_SYMBOL(gamepad_event_channel),
+    DEFINE_MODULE_SYMBOL(gamepad_axes_event_channel),
+    DEFINE_MODULE_SYMBOL(gamepad_subscribe),
+    DEFINE_MODULE_SYMBOL(gamepad_unsubscribe),
+    DEFINE_MODULE_SYMBOL(gamepad_poll),
+    DEFINE_MODULE_SYMBOL(gamepad_publish),
+    DEFINE_MODULE_SYMBOL(GAMEPAD_TYPE),
+    // drivers/midi
+    DEFINE_MODULE_SYMBOL(midi_get_info),
+    DEFINE_MODULE_SYMBOL(midi_send),
+    DEFINE_MODULE_SYMBOL(midi_event_channel),
+    DEFINE_MODULE_SYMBOL(midi_sysex_event_channel),
+    DEFINE_MODULE_SYMBOL(midi_event_emit),
+    DEFINE_MODULE_SYMBOL(midi_sysex_event_emit),
+    DEFINE_MODULE_SYMBOL(midi_parser_feed),
+    DEFINE_MODULE_SYMBOL(midi_parser_is_idle),
+    DEFINE_MODULE_SYMBOL(midi_parser_receive),
+    DEFINE_MODULE_SYMBOL(MIDI_TYPE),
+    // drivers/midi_port
+    DEFINE_MODULE_SYMBOL(midi_port_create),
+    DEFINE_MODULE_SYMBOL(midi_port_set_connected),
+    DEFINE_MODULE_SYMBOL(midi_port_disconnect),
+    DEFINE_MODULE_SYMBOL(midi_port_free),
+    DEFINE_MODULE_SYMBOL(midi_port_get_device),
+    // drivers/ble_midi_packet
+    DEFINE_MODULE_SYMBOL(ble_midi_encode),
+    DEFINE_MODULE_SYMBOL(ble_midi_receive),
+    // drivers/usb_midi_packet
+    DEFINE_MODULE_SYMBOL(usb_midi_encode),
+    DEFINE_MODULE_SYMBOL(usb_midi_receive),
     // drivers/mouse
     DEFINE_MODULE_SYMBOL(mouse_read_delta),
     DEFINE_MODULE_SYMBOL(mouse_get_button_count),
@@ -512,7 +565,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(uart_controller_flush_input),
     DEFINE_MODULE_SYMBOL(UART_CONTROLLER_TYPE),
     // drivers/bluetooth
-    DEFINE_MODULE_SYMBOL(bluetooth_find_first_ready_device),
     DEFINE_MODULE_SYMBOL(bluetooth_get_radio_state),
     DEFINE_MODULE_SYMBOL(bluetooth_set_radio_enabled),
     DEFINE_MODULE_SYMBOL(bluetooth_is_radio_on_or_pending),
@@ -529,10 +581,12 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(bluetooth_pair_respond),
     DEFINE_MODULE_SYMBOL(bluetooth_set_pair_agent),
     DEFINE_MODULE_SYMBOL(bluetooth_get_connected_peers),
+    DEFINE_MODULE_SYMBOL(bluetooth_event_channel),
+    DEFINE_MODULE_SYMBOL(bluetooth_peer_found_event_channel),
+    DEFINE_MODULE_SYMBOL(bluetooth_event_emit),
     DEFINE_MODULE_SYMBOL(bluetooth_event_subscribe),
     DEFINE_MODULE_SYMBOL(bluetooth_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(bluetooth_event_poll),
-    DEFINE_MODULE_SYMBOL(bluetooth_event_queue),
     DEFINE_MODULE_SYMBOL(bluetooth_set_device_name),
     DEFINE_MODULE_SYMBOL(bluetooth_get_device_name),
     DEFINE_MODULE_SYMBOL(bluetooth_set_identity),
@@ -540,7 +594,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLUETOOTH_TYPE),
     // drivers/bluetooth_serial
     DEFINE_MODULE_SYMBOL(bluetooth_serial_get),
-    DEFINE_MODULE_SYMBOL_ALIAS("bluetooth_serial_get_device", bluetooth_serial_get), // TODO remove in 2027
     DEFINE_MODULE_SYMBOL(bluetooth_serial_start),
     DEFINE_MODULE_SYMBOL(bluetooth_serial_stop),
     DEFINE_MODULE_SYMBOL(bluetooth_serial_write),
@@ -549,7 +602,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLUETOOTH_SERIAL_TYPE),
     // drivers/bluetooth_midi
     DEFINE_MODULE_SYMBOL(bluetooth_midi_get),
-    DEFINE_MODULE_SYMBOL_ALIAS("bluetooth_midi_get_device", bluetooth_midi_get), // TODO remove in 2027
     DEFINE_MODULE_SYMBOL(bluetooth_midi_start),
     DEFINE_MODULE_SYMBOL(bluetooth_midi_stop),
     DEFINE_MODULE_SYMBOL(bluetooth_midi_send),
@@ -557,7 +609,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(BLUETOOTH_MIDI_TYPE),
     // drivers/bluetooth_hid_device
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_get),
-    DEFINE_MODULE_SYMBOL_ALIAS("bluetooth_hid_device_get_device", bluetooth_hid_device_get), // TODO remove in 2027
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_start),
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_stop),
     DEFINE_MODULE_SYMBOL(bluetooth_hid_device_send_key),
@@ -596,6 +647,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(wifi_access_point_start),
     DEFINE_MODULE_SYMBOL(wifi_access_point_stop),
     DEFINE_MODULE_SYMBOL(wifi_access_point_get_ipv4_address),
+    DEFINE_MODULE_SYMBOL(wifi_event_channel),
+    DEFINE_MODULE_SYMBOL(wifi_event_emit),
     DEFINE_MODULE_SYMBOL(wifi_event_subscribe),
     DEFINE_MODULE_SYMBOL(wifi_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(wifi_event_poll),
@@ -613,14 +666,21 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(power_is_supported_with_wake_time),
     DEFINE_MODULE_SYMBOL(power_request),
     DEFINE_MODULE_SYMBOL(power_get_wake_cause),
-    // system_restart
-    DEFINE_MODULE_SYMBOL(system_restart_set_function),
-    DEFINE_MODULE_SYMBOL(system_restart_is_supported),
-    DEFINE_MODULE_SYMBOL(system_restart),
     // system_event
     DEFINE_MODULE_SYMBOL(system_event_callback_add),
     DEFINE_MODULE_SYMBOL(system_event_callback_remove),
     DEFINE_MODULE_SYMBOL(system_event_emit),
+    DEFINE_MODULE_SYMBOL(system_event_channel),
+    DEFINE_MODULE_SYMBOL(device_event_channel),
+    DEFINE_MODULE_SYMBOL(driver_event_channel),
+    DEFINE_MODULE_SYMBOL(event_subscribe_callback),
+    DEFINE_MODULE_SYMBOL(event_subscribe_queue),
+    DEFINE_MODULE_SYMBOL(event_subscription_detach_group),
+    DEFINE_MODULE_SYMBOL(event_subscription_get_bit),
+    DEFINE_MODULE_SYMBOL(event_poll),
+    DEFINE_MODULE_SYMBOL(event_take_lost),
+    DEFINE_MODULE_SYMBOL(event_unsubscribe),
+    DEFINE_MODULE_SYMBOL(event_emit),
     DEFINE_MODULE_SYMBOL(system_event_subscribe),
     DEFINE_MODULE_SYMBOL(system_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(system_event_poll),
@@ -655,6 +715,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(radio_get_region_bands),
     DEFINE_MODULE_SYMBOL(radio_region_to_string),
     DEFINE_MODULE_SYMBOL(radio_region_from_string),
+    DEFINE_MODULE_SYMBOL(radio_state_event_channel),
+    DEFINE_MODULE_SYMBOL(radio_rx_event_channel),
+    DEFINE_MODULE_SYMBOL(radio_tx_event_channel),
     DEFINE_MODULE_SYMBOL(radio_state_event_subscribe),
     DEFINE_MODULE_SYMBOL(radio_state_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(radio_state_event_poll),
@@ -673,8 +736,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     // drivers/usb_host_device
     DEFINE_MODULE_SYMBOL(usb_descriptor_next),
     DEFINE_MODULE_SYMBOL(usb_host_device_add_start),
-    DEFINE_MODULE_SYMBOL(usb_host_device_stop_remove),
     DEFINE_MODULE_SYMBOL(usb_host_device_receive),
+    DEFINE_MODULE_SYMBOL(usb_host_device_data_lost),
     DEFINE_MODULE_SYMBOL(usb_host_device_is_interface_bound),
     DEFINE_MODULE_SYMBOL(usb_host_device_rescan),
     DEFINE_MODULE_SYMBOL(usb_host_get_info),
@@ -691,12 +754,6 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(usb_host_clear_halt),
     DEFINE_MODULE_SYMBOL(USB_HOST_DEVICE_TYPE),
     DEFINE_MODULE_SYMBOL(USB_HOST_INTERFACE_TYPE),
-    // drivers/usb_host_midi
-    DEFINE_MODULE_SYMBOL(usb_midi_event_subscribe),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_unsubscribe),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_poll),
-    DEFINE_MODULE_SYMBOL(usb_midi_event_emit),
-    DEFINE_MODULE_SYMBOL(USB_HOST_MIDI_TYPE),
     // drivers/usb_host_msc
     DEFINE_MODULE_SYMBOL(usb_msc_eject),
     DEFINE_MODULE_SYMBOL(USB_HOST_MSC_TYPE),
@@ -739,8 +796,12 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(file_ops_tag),
     DEFINE_MODULE_SYMBOL(file_ops_unsubscribe),
     DEFINE_MODULE_SYMBOL(file_ops_queue),
+    DEFINE_MODULE_SYMBOL(file_ops_run),
     DEFINE_MODULE_SYMBOL(file_ops_poll),
     DEFINE_MODULE_SYMBOL(file_ops_await),
+    // kernel_worker
+    DEFINE_MODULE_SYMBOL(kernel_worker_queue),
+    DEFINE_MODULE_SYMBOL(kernel_worker_is_current),
     // concurrent/dispatcher
     DEFINE_MODULE_SYMBOL(dispatcher_alloc),
     DEFINE_MODULE_SYMBOL(dispatcher_free),
@@ -788,11 +849,11 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(timer_is_running),
     DEFINE_MODULE_SYMBOL(timer_get_expiry_time),
     DEFINE_MODULE_SYMBOL(timer_set_pending_callback),
-    DEFINE_MODULE_SYMBOL(timer_set_callback_priority),
     // error
     DEFINE_MODULE_SYMBOL(error_to_string),
     // check
     DEFINE_MODULE_SYMBOL(__crash),
+    DEFINE_MODULE_SYMBOL(__check_failed),
     // log
 #ifndef ESP_PLATFORM
     DEFINE_MODULE_SYMBOL(log_generic),
@@ -853,6 +914,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(preferences_put_string),
     DEFINE_MODULE_SYMBOL(preferences_remove),
     // properties_file
+    DEFINE_MODULE_SYMBOL(properties_file_exists),
     DEFINE_MODULE_SYMBOL(properties_file_open),
     DEFINE_MODULE_SYMBOL(properties_file_close),
     DEFINE_MODULE_SYMBOL(properties_file_discard),

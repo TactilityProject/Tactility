@@ -9,12 +9,13 @@
 
 #include "bluez_gatt.h"
 
+#include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
-#include <tactility/driver_listener.h>
+#include <tactility/driver_event.h>
 #include <tactility/drivers/ble_peer.h>
 #include <tactility/drivers/bluetooth.h>
 #include <tactility/log.h>
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -127,9 +129,6 @@ struct BluezCtx {
     TickType_t scan_start_ticks = 0;
     PendingCall pending {};
 
-    Mutex subscriptions_mutex {};
-    BtEventSubscription* subscriptions = nullptr;
-
     BluezGatt* gatt = nullptr;
     // The connected peers that the worker passes to the GATT client
     std::vector<std::string> connected_paths;
@@ -155,6 +154,7 @@ struct BluezCtx {
     std::atomic<bool> dirty { true };
     // Set when a driver for peers was added, so the peers without one are tried again
     std::atomic<bool> peer_drivers_added { false };
+    EventSubscription* driver_subscription = nullptr;
 
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
@@ -424,11 +424,7 @@ void close_system_bus(DBusConnection* connection) {
 // region Events
 
 void publish_event(BluezCtx* ctx, const BtEvent& event) {
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
+    bluetooth_event_emit(ctx->device, &event);
 }
 
 void publish_simple_event(BluezCtx* ctx, BtEventType type) {
@@ -902,19 +898,6 @@ void wake_worker(BluezCtx* ctx) {
     }
 }
 
-// The device whose worker is woken when a driver for peers is added
-struct DriverWatch {
-    Mutex mutex = {};
-    BluezCtx* ctx = nullptr;
-
-    DriverWatch() { mutex_construct(&mutex); }
-};
-
-DriverWatch& driver_watch() {
-    static DriverWatch instance;
-    return instance;
-}
-
 bool is_peer_driver(const Driver* driver) {
     const size_t prefix_length = strlen(BLE_PEER_COMPATIBLE_SERVICE_PREFIX);
     for (const char** compatible = driver->compatible; compatible != nullptr && *compatible != nullptr; compatible++) {
@@ -926,42 +909,12 @@ bool is_peer_driver(const Driver* driver) {
 }
 
 // Runs on the task that added the driver, so the worker does the work
-void on_driver_event(Driver* driver, DriverEvent event, void*) {
-    if (event != DRIVER_EVENT_ADDED || !is_peer_driver(driver)) {
-        return;
-    }
-    DriverWatch& watch = driver_watch();
-    mutex_lock(&watch.mutex);
-    if (watch.ctx != nullptr) {
-        watch.ctx->peer_drivers_added.store(true);
-        wake_worker(watch.ctx);
-    }
-    mutex_unlock(&watch.mutex);
-}
-
-void watch_drivers(BluezCtx* ctx) {
-    DriverWatch& watch = driver_watch();
-    mutex_lock(&watch.mutex);
-    const bool first = watch.ctx == nullptr;
-    if (first) {
-        watch.ctx = ctx;
-    }
-    mutex_unlock(&watch.mutex);
-    if (first) {
-        driver_listener_add(on_driver_event, nullptr);
-    }
-}
-
-void unwatch_drivers(BluezCtx* ctx) {
-    DriverWatch& watch = driver_watch();
-    mutex_lock(&watch.mutex);
-    const bool watching = watch.ctx == ctx;
-    if (watching) {
-        watch.ctx = nullptr;
-    }
-    mutex_unlock(&watch.mutex);
-    if (watching) {
-        driver_listener_remove(on_driver_event, nullptr);
+void on_driver_event(const void*, const void* data, size_t, void* context) {
+    auto* ctx = static_cast<BluezCtx*>(context);
+    const auto& [driver, event] = *static_cast<const DriverEventInfo*>(data);
+    if (event == DRIVER_EVENT_ADDED && is_peer_driver(driver)) {
+        ctx->peer_drivers_added.store(true);
+        wake_worker(ctx);
     }
 }
 
@@ -1236,76 +1189,6 @@ error_t api_get_paired_peers(Device* device, BtPeerRecord* out, size_t* count) {
     return ERROR_NONE;
 }
 
-error_t api_event_subscribe(Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptions_mutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-
-    // A subscriber learns about the connections that exist already, e.g. a keyboard that connected before Tactility
-    mutex_lock(&ctx->mutex);
-    for (size_t i = 0; i < ctx->snapshot.peer_count; i++) {
-        const Peer& peer = ctx->snapshot.peers[i];
-        if (peer.is_hid && peer.record.connected) {
-            BtEvent event = {};
-            event.type = BT_EVENT_PROFILE_STATE_CHANGED;
-            memcpy(event.profile_state.addr, peer.record.addr, BT_ADDR_LEN);
-            event.profile_state.profile = BT_PROFILE_CENTRAL;
-            event.profile_state.state = BT_PROFILE_STATE_CONNECTED;
-            bluetooth_event_queue(sub, &event);
-        }
-    }
-    for (const auto& bound_peer : ctx->bound_peers) {
-        BtEvent event = {};
-        event.type = BT_EVENT_PROFILE_STATE_CHANGED;
-        memcpy(event.profile_state.addr, bound_peer.addr, BT_ADDR_LEN);
-        event.profile_state.profile = BT_PROFILE_CENTRAL;
-        event.profile_state.state = BT_PROFILE_STATE_CONNECTED;
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->mutex);
-    mutex_unlock(&ctx->subscriptions_mutex);
-    return ERROR_NONE;
-}
-
-error_t api_event_unsubscribe(Device* device, BtEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 error_t api_set_device_name(Device* device, const char* name) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr || name == nullptr || strlen(name) > BLE_DEVICE_NAME_MAX) return ERROR_INVALID_ARGUMENT;
@@ -1450,8 +1333,6 @@ const BluetoothApi bluez_bluetooth_api = {
     .get_paired_peers = api_get_paired_peers,
     .host_connect = api_host_connect,
     .host_disconnect = api_host_disconnect,
-    .event_subscribe = api_event_subscribe,
-    .event_unsubscribe = api_event_unsubscribe,
     .set_device_name = api_set_device_name,
     .get_device_name = api_get_device_name,
     .set_identity = api_set_identity,
@@ -1502,7 +1383,6 @@ void destroy_ctx(BluezCtx* ctx) {
     if (ctx->wake_fd >= 0) {
         close(ctx->wake_fd);
     }
-    mutex_destruct(&ctx->subscriptions_mutex);
     mutex_destruct(&ctx->refresh_mutex);
     mutex_destruct(&ctx->mutex);
     tt::deleteObject(ctx);
@@ -1517,7 +1397,6 @@ error_t start_device(Device* device) {
     ctx->device = device;
     mutex_construct(&ctx->mutex);
     mutex_construct(&ctx->refresh_mutex);
-    mutex_construct(&ctx->subscriptions_mutex);
 
     ctx->connection = open_system_bus();
     if (ctx->connection == nullptr || !read_objects(ctx->connection, ctx->adapter_path, &ctx->snapshot)) {
@@ -1566,7 +1445,9 @@ error_t start_device(Device* device) {
         destroy_ctx(ctx);
         return ERROR_RESOURCE;
     }
-    watch_drivers(ctx);
+    if (event_subscribe_callback(driver_event_channel(), nullptr, on_driver_event, ctx, &ctx->driver_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to driver events");
+    }
     return ERROR_NONE;
 }
 
@@ -1576,7 +1457,9 @@ error_t stop_device(Device* device) {
     if (ctx == nullptr) return ERROR_NONE;
 
     // Before the wake fd closes
-    unwatch_drivers(ctx);
+    if (ctx->driver_subscription != nullptr) {
+        event_unsubscribe(ctx->driver_subscription);
+    }
     ctx->running = false;
     wake_worker(ctx);
     thread_join(ctx->thread, portMAX_DELAY, millis_to_ticks(10));
@@ -1597,25 +1480,191 @@ error_t stop_device(Device* device) {
     }
     unregister_agent(ctx);
 
-    // Release the subscribers that never unsubscribed
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        BtEventSubscription* next = sub->internal.next;
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptions_mutex);
-
     device_set_driver_data(device, nullptr);
     destroy_ctx(ctx);
     return ERROR_NONE;
 }
 
 // endregion
+
+// region Presence signals
+
+constexpr auto* PRESENCE_TASK_NAME = "bluez_presence";
+constexpr int PRESENCE_RECONNECT_MS = 5000;
+constexpr const char* PRESENCE_MATCH_RULES[] = {
+    "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager'",
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'",
+};
+
+/** @return true when the interfaces of InterfacesAdded or InterfacesRemoved include the adapter */
+bool lists_adapter(DBusMessage* message) {
+    DBusMessageIter iter;
+    if (!dbus_message_iter_init(message, &iter) || !dbus_message_iter_next(&iter) || dbus_message_iter_get_arg_type(&iter) != DBUS_TYPE_ARRAY) {
+        return false;
+    }
+    DBusMessageIter items;
+    dbus_message_iter_recurse(&iter, &items);
+    while (dbus_message_iter_get_arg_type(&items) != DBUS_TYPE_INVALID) {
+        DBusMessageIter item = items;
+        // InterfacesAdded has a dictionary of interfaces, InterfacesRemoved an array of names
+        if (dbus_message_iter_get_arg_type(&items) == DBUS_TYPE_DICT_ENTRY) {
+            dbus_message_iter_recurse(&items, &item);
+        }
+        if (dbus_message_iter_get_arg_type(&item) == DBUS_TYPE_STRING) {
+            const char* name = nullptr;
+            dbus_message_iter_get_basic(&item, &name);
+            if (strcmp(name, ADAPTER_INTERFACE) == 0) {
+                return true;
+            }
+        }
+        dbus_message_iter_next(&items);
+    }
+    return false;
+}
+
+/** An adapter was added or removed, or BlueZ started or stopped */
+bool changes_presence(DBusMessage* message) {
+    if (dbus_message_is_signal(message, DBUS_INTERFACE_DBUS, "NameOwnerChanged")) {
+        return true;
+    }
+    return (dbus_message_is_signal(message, OBJECT_MANAGER_INTERFACE, "InterfacesAdded") ||
+            dbus_message_is_signal(message, OBJECT_MANAGER_INTERFACE, "InterfacesRemoved")) &&
+        lists_adapter(message);
+}
+
+// endregion
+
+// region Presence watch
+
+/** Watches the signals that change the presence of the device, so it's probed on a change instead of polled */
+struct PresenceWatch {
+    Mutex mutex {};
+    Device* device = nullptr;
+    bool started = false;
+
+    PresenceWatch() { mutex_construct(&mutex); }
+};
+
+PresenceWatch& presence() {
+    static PresenceWatch* instance = tt::newObject<PresenceWatch>();
+    check(instance != nullptr);
+    return *instance;
+}
+
+void notify_presence() {
+    auto& state = presence();
+    mutex_lock(&state.mutex);
+    if (state.device != nullptr) {
+        device_hotplug_notify(state.device);
+    }
+    mutex_unlock(&state.mutex);
+}
+
+DBusHandlerResult on_presence_signal(DBusConnection*, DBusMessage* message, void*) {
+    if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_SIGNAL && changes_presence(message)) {
+        notify_presence();
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+/** @return the connection with the signal matches, or nullptr when there is no system bus or the filter can't be added */
+DBusConnection* open_presence_connection() {
+    const PosixDbusLock dbus_lock;
+    dbus_threads_init_default();
+    DBusConnection* connection = open_system_bus();
+    if (connection == nullptr) {
+        return nullptr;
+    }
+    for (const char* rule : PRESENCE_MATCH_RULES) {
+        dbus_bus_add_match(connection, rule, nullptr);
+    }
+    if (!dbus_connection_add_filter(connection, on_presence_signal, nullptr, nullptr)) {
+        close_system_bus(connection);
+        return nullptr;
+    }
+    return connection;
+}
+
+void close_presence_connection(DBusConnection* connection) {
+    const PosixDbusLock dbus_lock;
+    dbus_connection_remove_filter(connection, on_presence_signal, nullptr);
+    close_system_bus(connection);
+}
+
+int32_t presence_main(void*) {
+    while (true) {
+        DBusConnection* connection = open_presence_connection();
+        if (connection == nullptr) {
+            delay_millis(PRESENCE_RECONNECT_MS);
+            continue;
+        }
+        int fd = -1;
+        {
+            const PosixDbusLock dbus_lock;
+            if (!dbus_connection_get_unix_fd(connection, &fd)) {
+                fd = -1;
+            }
+        }
+        // Signals that were sent before the matches were added are missed
+        notify_presence();
+        while (fd >= 0) {
+            {
+                const PosixDbusLock dbus_lock;
+                dbus_connection_read_write(connection, 0);
+                while (dbus_connection_dispatch(connection) == DBUS_DISPATCH_DATA_REMAINS) {
+                }
+            }
+            pollfd poll_fd = { .fd = fd, .events = POLLIN, .revents = 0 };
+            if (poll(&poll_fd, 1, -1) < 0 && errno != EINTR) {
+                break;
+            }
+            if ((poll_fd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                LOG_W(TAG, "The connection for presence changes was lost");
+                break;
+            }
+        }
+        close_presence_connection(connection);
+        delay_millis(PRESENCE_RECONNECT_MS);
+    }
+}
+
+/** One device per driver is watched, others are polled */
+error_t watch(Device* device, bool enable) {
+    auto& state = presence();
+    error_t error = ERROR_NONE;
+    mutex_lock(&state.mutex);
+    if (!enable) {
+        if (state.device == device) {
+            state.device = nullptr;
+        }
+    } else if (state.device != nullptr) {
+        error = ERROR_RESOURCE_BUSY;
+    } else if (!state.started) {
+        // Connects on its own task, as connecting blocks. It runs until the system stops.
+        auto* thread = thread_alloc_full(PRESENCE_TASK_NAME, 8192, presence_main, nullptr, -1);
+        if (thread == nullptr) {
+            error = ERROR_OUT_OF_MEMORY;
+        } else {
+            // A task that blocks in a system call keeps the CPU of the simulator, so it gets the priority of the idle
+            // task, which then takes turns with it
+            thread_set_priority(thread, THREAD_PRIORITY_NONE);
+            if (thread_start(thread) != ERROR_NONE) {
+                thread_free(thread);
+                error = ERROR_RESOURCE;
+            } else {
+                state.started = true;
+            }
+        }
+    }
+    if (enable && error == ERROR_NONE) {
+        state.device = device;
+    }
+    mutex_unlock(&state.mutex);
+    return error;
+}
+
+// endregion
+
 
 } // namespace
 
@@ -1629,6 +1678,7 @@ Driver bluez_bluetooth_driver = {
     .probe = probe,
     .api = (const void*)&bluez_bluetooth_api,
     .device_type = &BLUETOOTH_TYPE,
+    .watch = watch,
     .internal = nullptr
 };
 

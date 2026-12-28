@@ -58,6 +58,7 @@ struct FileSystemApi {
 
 /**
  * @brief Registers a new file system.
+ * Waits while another task iterates over the file systems. Must not be called from an iteration callback.
  * @param[in] name identifies this file system for file_system_find_by_name(), e.g. "data",
  * "system", "sdcard". Not copied - must outlive the FileSystem (a string literal, typically).
  * @param[in] fs_api the file system API implementation
@@ -82,6 +83,7 @@ const char* file_system_get_name(struct FileSystem* fs);
 
 /**
  * @brief Removes a registered file system.
+ * Waits while another task iterates over the file systems. Must not be called from an iteration callback.
  * @note The file system must be unmounted before removal.
  * @param[in] fs the FileSystem object to remove
  */

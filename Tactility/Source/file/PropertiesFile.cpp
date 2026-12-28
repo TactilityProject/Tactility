@@ -11,7 +11,7 @@ bool loadPropertiesFile(const std::string& filePath, std::function<void(const st
     // Matches the original semantics: a missing file is a real failure the caller checks for
     // (e.g. "no saved settings yet"), unlike properties_file_open() itself, which treats a
     // missing file as a fresh, empty store to be created on close().
-    if (!file_exists(filePath.c_str())) {
+    if (!properties_file_exists(filePath.c_str())) {
         return false;
     }
 
@@ -25,7 +25,7 @@ bool loadPropertiesFile(const std::string& filePath, std::function<void(const st
         (*typed_callback)(key, value);
     }, &callback);
 
-    properties_file_close(file);
+    properties_file_discard(file);
     return true;
 }
 

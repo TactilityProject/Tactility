@@ -7,6 +7,7 @@
 #include <gps/gps.h>
 #include <tactility/device.h>
 #include <tactility/log.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/system_time.h>
 
@@ -49,15 +50,15 @@ void GpsTimeSyncService::onTimer() {
         return;
     }
     // Fixes only come in while something is subscribed to the location, which needs location services to be enabled
-    if (!subscribed && location_is_enabled() && location_subscribe(&subscription, &eventGroup, "Time sync") == ERROR_NONE) {
+    if (!subscribed && location_is_enabled() && location_subscribe_with_precision(&subscription, &eventGroup, "Time sync", LOCATION_PRECISION_APPROXIMATE) == ERROR_NONE) {
         subscribed = true;
     }
 }
 
-void GpsTimeSyncService::onLocationTimeTrampoline(struct SystemEvent* event, void* context) {
-    LocationTimeEvent data;
-    memcpy(&data, event->data, sizeof(data));
-    static_cast<GpsTimeSyncService*>(context)->onLocationTime(data.time_ms);
+void GpsTimeSyncService::onLocationTimeTrampoline(const void*, const void* data, size_t, void* context) {
+    LocationTimeEvent event;
+    memcpy(&event, data, sizeof(event));
+    static_cast<GpsTimeSyncService*>(context)->onLocationTime(event.time_ms);
 }
 
 bool GpsTimeSyncService::onStart(ServiceContext& /*serviceContext*/) {
@@ -67,11 +68,10 @@ bool GpsTimeSyncService::onStart(ServiceContext& /*serviceContext*/) {
     }
     device_put(gps);
 
-    if (system_event_callback_add(KERNEL_EVENT_LOCATION_TIME, &GpsTimeSyncService::onLocationTimeTrampoline, this) != ERROR_NONE) {
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_LOCATION_TIME), nullptr, &GpsTimeSyncService::onLocationTimeTrampoline, this, &locationTimeSubscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to listen for GPS time");
         return true;
     }
-    eventSubscribed = true;
 
     task_event_group_construct(&eventGroup);
     eventGroupConstructed = true;
@@ -87,9 +87,9 @@ void GpsTimeSyncService::onStop(ServiceContext& /*serviceContext*/) {
         timer->stop();
         timer = nullptr;
     }
-    if (eventSubscribed) {
-        system_event_callback_remove(KERNEL_EVENT_LOCATION_TIME, &GpsTimeSyncService::onLocationTimeTrampoline);
-        eventSubscribed = false;
+    if (locationTimeSubscription != nullptr) {
+        event_unsubscribe(locationTimeSubscription);
+        locationTimeSubscription = nullptr;
     }
     if (subscribed.exchange(false)) {
         location_unsubscribe(&subscription);

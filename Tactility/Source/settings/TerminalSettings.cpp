@@ -5,7 +5,7 @@
 #include <Tactility/file/PropertiesFile.h>
 
 #include <tactility/concurrent/mutex.h>
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -65,7 +65,7 @@ bool load(TerminalSettings& settings) {
     settings = getDefault();
     const auto path = getSettingsFilePath();
     std::map<std::string, std::string> map;
-    if (!file_exists(path.c_str()) || !file::loadPropertiesFile(path, map)) {
+    if (!properties_file_exists(path.c_str()) || !file::loadPropertiesFile(path, map)) {
         return false;
     }
 

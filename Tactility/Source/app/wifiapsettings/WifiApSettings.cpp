@@ -51,11 +51,13 @@ struct Context {
     std::atomic<bool> forgetConfirmed = false;
     // Set once in appMain() before subscribing, left null if this device has no WiFi driver
     Device* wifiDevice = nullptr;
-    WifiEventSubscription wifiEventSub {};
+    EventSubscription* wifiSubscription = nullptr;
 
     // Written by the app task under the LVGL lock, read by the widgets
     WifiApSettings settings {};
     bool hasSettings = false;
+    // Set and cleared by the app task
+    bool viewsOutdated = false;
 
     // Requests from LVGL callbacks, handled on the app task
     TaskEventGroup* eventGroup = nullptr;
@@ -76,12 +78,15 @@ void saveEnabledInBackground(void* /*context*/) {
     }
 }
 
-/** Turns the radio on when needed and connects. Blocks while the radio turns on, so it runs on the app task. */
-void connectToAp(const WifiApSettings& ap) {
+/**
+ * Turns the radio on when needed and connects. Blocks while the radio turns on, so it runs on the app task.
+ * @return true when connecting started, which ends with a WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT
+ */
+bool connectToAp(const WifiApSettings& ap) {
     Device* wifi_device = nullptr;
     if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) != ERROR_NONE) {
         LOG_W(TAG, "No WiFi device found");
-        return;
+        return false;
     }
     error_t result = wifi_set_radio_on(wifi_device);
     if (result == ERROR_NONE) {
@@ -94,6 +99,7 @@ void connectToAp(const WifiApSettings& ap) {
         LOG_E(TAG, "Failed to connect (%s)", error_to_string(result));
     }
     device_put(wifi_device);
+    return result == ERROR_NONE;
 }
 
 /** Runs on the app task */
@@ -121,11 +127,6 @@ bool isConnectedToSsid(Context* ctx) {
         station_state == WIFI_STATION_STATE_CONNECTED &&
         wifi_station_get_target_ssid(ctx->wifiDevice, ssid) == ERROR_NONE &&
         ctx->ssid == ssid;
-}
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
 }
 
 void onPressForget(lv_event_t* event) {
@@ -204,12 +205,7 @@ void updateAutoConnectSection(Context* ctx) {
     }
 }
 
-// Runs on whichever thread calls it, not necessarily the LVGL task
 void updateViews(Context* ctx) {
-    if (ctx->connectButton == nullptr) {
-        // Buried
-        return;
-    }
     updateConnectButton(ctx);
     updateBusySpinner(ctx);
     updateAutoConnectSection(ctx);
@@ -233,7 +229,10 @@ void handleRequests(Context* ctx) {
         // Other flows can save newer credentials while this view is open
         WifiApSettings settings {};
         if (wifi_settings_load(ctx->ssid.c_str(), &settings) == ERROR_NONE) {
-            connectToAp(settings);
+            if (!connectToAp(settings)) {
+                // Enables the button again
+                requestViewUpdate(ctx);
+            }
         } else {
             LOG_E(TAG, "Failed to load settings");
             requestViewUpdate(ctx);
@@ -252,32 +251,18 @@ void requestViewUpdate(Context* ctx) {
     }
     ctx->settings = settings;
     ctx->hasSettings = has_settings;
-    updateViews(ctx);
+    ctx->viewsOutdated = true;
     lvgl_unlock();
     if (has_settings && ctx->autoConnectRequest.load() != -1) {
         task_event_group_signal(ctx->eventGroup, ctx->requestBit);
     }
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->busySpinner = nullptr;
-    ctx->connectButton = nullptr;
-    ctx->disconnectButton = nullptr;
-    ctx->autoConnectSwitch = nullptr;
-    ctx->forgetButton = nullptr;
-    ctx->autoConnectWrapper = nullptr;
-}
-
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, ctx->ssid.c_str());
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, ctx->ssid.c_str());
     ctx->busySpinner = lvgl_toolbar_add_spinner_action(toolbar);
 
     auto* wrapper = lv_obj_create(parent);
@@ -351,8 +336,8 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
     Device* wifi_device = nullptr;
-    if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
-        if (wifi_event_subscribe(wifi_device, &ctx.wifiEventSub, &event_group) == ERROR_NONE) {
+    if (device_get_first_active_by_type(&WIFI_TYPE, &wifi_device) == ERROR_NONE) {
+        if (event_subscribe_queue(wifi_event_channel(), wifi_device, &event_group, WIFI_EVENT_QUEUE_CAPACITY, &ctx.wifiSubscription) == ERROR_NONE) {
             ctx.wifiDevice = wifi_device;
         } else {
             LOG_W(TAG, "Failed to subscribe to WiFi events");
@@ -362,19 +347,20 @@ int32_t appMain(int argc, char* argv[]) {
         LOG_W(TAG, "No WiFi device found");
     }
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
 
     requestViewUpdate(&ctx);
 
-    bool shouldClose = false;
     while (!shouldClose) {
         TickType_t wait_timeout = (ctx.wifiDevice == nullptr) ? pdMS_TO_TICKS(500) : portMAX_DELAY;
         task_event_group_wait_any(&event_group, nullptr, wait_timeout);
 
         if (ctx.wifiDevice == nullptr) {
             Device* retry_device = nullptr;
-            if (device_get_first_by_type(&WIFI_TYPE, &retry_device) == ERROR_NONE) {
-                if (wifi_event_subscribe(retry_device, &ctx.wifiEventSub, &event_group) == ERROR_NONE) {
+            if (device_get_first_active_by_type(&WIFI_TYPE, &retry_device) == ERROR_NONE) {
+                if (event_subscribe_queue(wifi_event_channel(), retry_device, &event_group, WIFI_EVENT_QUEUE_CAPACITY, &ctx.wifiSubscription) == ERROR_NONE) {
                     ctx.wifiDevice = retry_device;
                 } else {
                     device_put(retry_device);
@@ -407,20 +393,32 @@ int32_t appMain(int argc, char* argv[]) {
         if (ctx.wifiDevice != nullptr) {
             WifiEvent wifi_event {};
             bool wifi_event_received = false;
-            while (wifi_event_poll(&ctx.wifiEventSub, &wifi_event) == ERROR_NONE) {
+            while (event_poll(ctx.wifiSubscription, nullptr, &wifi_event, sizeof(wifi_event), nullptr) == ERROR_NONE) {
                 wifi_event_received = true;
             }
             if (wifi_event_received) {
                 requestViewUpdate(&ctx);
             }
         }
+
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            if (content.is_new || ctx.viewsOutdated) {
+                ctx.viewsOutdated = false;
+                updateViews(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     if (ctx.wifiDevice != nullptr) {
-        wifi_event_unsubscribe(ctx.wifiDevice, &ctx.wifiEventSub);
+        event_unsubscribe(ctx.wifiSubscription);
         device_put(ctx.wifiDevice);
     }
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.requestBit);
     task_event_group_destruct(&event_group);

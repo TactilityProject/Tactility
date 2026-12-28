@@ -9,7 +9,7 @@ import shutil
 import glob
 import sys
 
-from build_version import read_build_version
+from build_version import read_sdk_version
 
 def map_copy(mappings, target_base):
     """
@@ -122,9 +122,9 @@ def get_common_mappings():
         {'src': 'Libraries/lvgl/include/**/*.h', 'dst': 'Libraries/lvgl/include/include/'},
         {'src': 'Libraries/lvgl/LICENCE*.*', 'dst': 'Libraries/lvgl/'},
         {'src': 'Libraries/lvgl/src/**/*.h', 'dst': 'Libraries/lvgl/include/src/'},
-        # minitar
-        {'src': 'Libraries/minitar/minitar/minitar.h', 'dst': 'Libraries/minitar/include/'},
-        {'src': 'Libraries/minitar/minitar/LICENSE*', 'dst': 'Libraries/minitar/'},
+        # tarlet
+        {'src': 'Libraries/tarlet/tarlet.h', 'dst': 'Libraries/tarlet/include/'},
+        {'src': 'Libraries/tarlet/LICENSE*', 'dst': 'Libraries/tarlet/'},
         # minmea
         {'src': 'Libraries/minmea/Include/**', 'dst': 'Libraries/minmea/include/'},
         {'src': 'Libraries/minmea/CMakeLists.txt', 'dst': 'Libraries/minmea/'},
@@ -134,9 +134,9 @@ def get_common_mappings():
     ]
 
 def write_version_file(target_path):
-    """The SDK's version.txt holds the version of the build, see Buildscripts/build_version.py"""
+    """The SDK's version.txt holds the version of the SDK, see Buildscripts/build_version.py"""
     with open(os.path.join(target_path, "version.txt"), "w") as f:
-        f.write(read_build_version())
+        f.write(read_sdk_version())
 
 def write_module_cmakelists(path, content):
     with open(path, 'w') as f:

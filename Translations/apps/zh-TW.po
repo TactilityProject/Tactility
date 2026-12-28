@@ -12,9 +12,6 @@ msgstr "外觀"
 msgid "Bluetooth"
 msgstr "藍牙"
 
-msgid "Camera"
-msgstr "相機"
-
 msgid "Development"
 msgstr "開發"
 

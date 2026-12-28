@@ -78,13 +78,10 @@ void ble_set_scan_active(struct Device* device, bool v) {
 // ---- Event publishing ----
 
 void ble_publish_event(struct Device* device, struct BtEvent event) {
-    BleCtx* ctx = ble_get_ctx(device);
+    const BleCtx* ctx = ble_get_ctx(device);
     if (!ctx) return;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        bluetooth_event_queue(sub, &event);
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
+    // The device can be a child, but the events are of the Bluetooth device
+    bluetooth_event_emit(ctx->device, &event);
 }
 
 // ---- GAP connection event handler ----
@@ -133,7 +130,7 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
             bool was_midi = (ctx->midi_conn_handle.load() == hdl);
             bool was_hid  = (ble_hid_get_conn_handle(ctx->hid_device_child) == hdl);
             if (was_spp)  ctx->spp_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
-            if (was_midi) { ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE); ctx->midi_use_indicate.store(false); }
+            if (was_midi) { ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE); ctx->midi_use_indicate.store(false); ble_midi_connection_changed(); }
             if (was_hid)  ble_hid_set_conn_handle(ctx->hid_device_child, BLE_HS_CONN_HANDLE_NONE);
             ctx->link_encrypted.store(false);
             // If HID was stopped while connected, switch profile to None now that the
@@ -205,6 +202,7 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                 if (event->subscribe.cur_notify || event->subscribe.cur_indicate) {
                     ctx->midi_conn_handle.store(event->subscribe.conn_handle);
                     ctx->midi_use_indicate.store(event->subscribe.cur_indicate != 0);
+                    ble_midi_connection_changed();
                     LOG_I(TAG, "MIDI client subscribed (midi_io=%u indicate=%d)",
                              midi_io_handle, (int)ctx->midi_use_indicate.load());
                     // Fire PROFILE_STATE_CHANGED so Tactility bridge persists the profile.
@@ -231,6 +229,7 @@ int ble_gap_event_handler(struct ble_gap_event* event, void* arg) {
                 } else {
                     ctx->midi_conn_handle.store(BLE_HS_CONN_HANDLE_NONE);
                     ctx->midi_use_indicate.store(false);
+                    ble_midi_connection_changed();
                     LOG_I(TAG, "MIDI client unsubscribed");
                 }
             } else if (event->subscribe.cur_notify &&
@@ -446,23 +445,24 @@ static error_t api_pair(struct Device* /*device*/, const BtAddr /*addr*/) {
 static error_t api_unpair(struct Device* device, const BtAddr addr) {
     // Remove from NimBLE bond store. Settings file removal is handled by
     // the Tactility bluetooth::unpair() wrapper which calls settings::remove().
-    ble_addr_t ble_addr = {};
-    ble_addr.type = BLE_ADDR_PUBLIC;
-    memcpy(ble_addr.val, addr, BT_ADDR_LEN);
-    struct Job {
-        ble_addr_t addr;
-        bool removed;
-    } job = { ble_addr, false };
-    // Deleting a bond persists the store to NVS
-    if (!ble_run_file_operation([](void* context) {
-        auto* unpair = static_cast<Job*>(context);
-        ble_store_util_delete_peer(&unpair->addr);
-        unpair->removed = ble_central_bonds_remove(unpair->addr.val);
-    }, &job)) {
-        return ERROR_RESOURCE;
+    BleCtx* ctx = ble_get_ctx(device);
+    if (ctx == nullptr) {
+        return ERROR_INVALID_STATE;
     }
-    // A central bond that stays would be installed again when the radio turns on
-    return job.removed ? ERROR_NONE : ERROR_RESOURCE;
+    struct Job {
+        const uint8_t* addr;
+        bool radio_off;
+        bool removed;
+    };
+    xSemaphoreTake(ctx->radio_mutex, portMAX_DELAY);
+    Job job = { addr, ctx->radio_state.load() == BT_RADIO_STATE_OFF, false };
+    // Deleting a bond persists the store to NVS
+    const bool ran = ble_run_file_operation([](void* context) {
+        auto* unpair = static_cast<Job*>(context);
+        unpair->removed = ble_bonds_remove(unpair->addr, unpair->radio_off);
+    }, &job);
+    xSemaphoreGive(ctx->radio_mutex);
+    return ran && job.removed ? ERROR_NONE : ERROR_RESOURCE;
 }
 
 static error_t api_get_paired_peers(struct Device* /*device*/, struct BtPeerRecord* /*out*/, size_t* /*count*/) {
@@ -492,56 +492,6 @@ static error_t api_pair_respond(struct Device* device, const BtAddr addr, bool a
 
 static error_t api_set_pair_agent(struct Device* device, bool registered) {
     return ble_pairing_set_agent(device, registered);
-}
-
-static error_t api_event_subscribe(struct Device* device, BtEventSubscription* sub, TaskEventGroup* event_group) {
-    BleCtx* ctx = (BleCtx*)device_get_driver_data(device);
-    if (!ctx || !sub || !event_group) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptionsMutex);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (BtEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptionsMutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    return ERROR_NONE;
-}
-
-static error_t api_event_unsubscribe(struct Device* device, BtEventSubscription* sub) {
-    BleCtx* ctx = (BleCtx*)device_get_driver_data(device);
-    if (!ctx || !sub) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
 }
 
 static error_t api_set_device_name(struct Device* device, const char* name) {
@@ -627,8 +577,6 @@ const BluetoothApi nimble_bluetooth_api = {
     .get_paired_peers       = api_get_paired_peers,
     .host_connect           = api_host_connect,
     .host_disconnect        = api_host_disconnect,
-    .event_subscribe        = api_event_subscribe,
-    .event_unsubscribe      = api_event_unsubscribe,
     .set_device_name        = api_set_device_name,
     .get_device_name        = api_get_device_name,
     .set_identity           = api_set_identity,
@@ -656,13 +604,17 @@ static void create_child_device(struct Device* parent, const char* name,
     device_start(out);
 }
 
-static void destroy_child_device(struct Device*& child) {
-    if (child == nullptr) return;
-    device_stop(child);
-    device_remove(child);
-    device_destruct(child);
+/** Continues from the step where a previous attempt failed */
+static error_t destroy_child_device(struct Device*& child) {
+    if (child == nullptr) return ERROR_NONE;
+    const error_t error = device_stop_remove_destruct(child);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to destroy %s: %s", child->name, error_to_string(error));
+        return error;
+    }
     delete child;
     child = nullptr;
+    return ERROR_NONE;
 }
 
 static error_t esp32_ble_stop_device(struct Device* device);
@@ -674,8 +626,6 @@ static error_t esp32_ble_start_device(struct Device* device) {
     }
     ctx->radio_mutex = xSemaphoreCreateMutex();
     ctx->gap_mutex = xSemaphoreCreateMutex();
-    mutex_construct(&ctx->subscriptionsMutex);
-    ctx->subscriptions = nullptr;
     mutex_construct(&ctx->pairing_mutex);
     for (auto& pending : ctx->pending_pairings) {
         pending.conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -755,9 +705,10 @@ static error_t esp32_ble_stop_device(struct Device* device) {
     // Destroy child devices before stopping the radio and freeing the context.
     // device_stop() on each child will invoke stop_device (for serial/midi/hid)
     // which frees their driver data.
-    destroy_child_device(ctx->hid_device_child);
-    destroy_child_device(ctx->midi_child);
-    destroy_child_device(ctx->serial_child);
+    for (auto* child : { &ctx->hid_device_child, &ctx->midi_child, &ctx->serial_child }) {
+        const error_t error = destroy_child_device(*child);
+        if (error != ERROR_NONE) return error;
+    }
 
     if (ctx->radio_state.load() != BT_RADIO_STATE_OFF) {
         xSemaphoreTake(ctx->radio_mutex, portMAX_DELAY);
@@ -788,23 +739,6 @@ static error_t esp32_ble_stop_device(struct Device* device) {
         ctx->gap_mutex = nullptr;
     }
 
-    // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still
-    // using this device, so a later bluetooth_event_unsubscribe() would find no ctx and skip
-    // releasing the bit.
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (BtEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        BtEventSubscription* next = sub->internal.next;
-        // Force-close, don't destruct: a concurrent bluetooth_event_poll() may hold/await this
-        // same lock (see BtEventSubscription::internal::closed).
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    mutex_destruct(&ctx->subscriptionsMutex);
     mutex_destruct(&ctx->pairing_mutex);
 
     ble_radio_attach(nullptr);

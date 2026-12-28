@@ -291,8 +291,6 @@ static error_t v4_read_key(Device* device, KeyboardKeyData* data) {
         data->key = event.key;
         data->pressed = event.pressed;
         data->continue_reading = internal->pending_count > 0;
-        data->ctrl = false;
-        data->alt = false;
         data->modifiers = keyboard_modifiers_from_hid(event.hid_modifier);
         data->hid_keycode = event.hid_keycode;
         data->hid_modifier = event.hid_modifier;
@@ -300,8 +298,6 @@ static error_t v4_read_key(Device* device, KeyboardKeyData* data) {
         data->key = 0;
         data->pressed = false;
         data->continue_reading = false;
-        data->ctrl = false;
-        data->alt = false;
         data->hid_keycode = 0;
         data->hid_modifier = 0;
     }

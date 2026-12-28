@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #ifdef __linux__
 
+#include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio.h>
@@ -10,11 +12,15 @@
 #include <tactility/drivers/linux_gpio.h>
 #include <tactility/log.h>
 #include <tactility/Memory.hpp>
+#include <tactility/std/vector.hpp>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <climits>
 #include <linux/gpio.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -44,6 +50,85 @@ struct LinuxGpioInternal {
 };
 
 #define GET_CONFIG(device) ((const LinuxGpioConfig*)(device)->config)
+
+struct Watch {
+    Device* device;
+    int descriptor;
+    /** The file name of the chip in its folder */
+    const char* name;
+};
+
+/** Watches the folders of the chips, so a chip that appears, disappears or changes permissions is probed */
+struct Watcher {
+    Mutex mutex {};
+    int fd = -1;
+    tt::std::vector<Watch> watches {};
+
+    Watcher() { mutex_construct(&mutex); }
+};
+
+Watcher& watcher() {
+    static Watcher* instance = tt::newObject<Watcher>();
+    check(instance != nullptr);
+    return *instance;
+}
+
+constexpr uint32_t WATCH_MASK = IN_CREATE | IN_DELETE | IN_ATTRIB | IN_MOVED_TO | IN_MOVED_FROM;
+
+int32_t watcher_main(void*) {
+    auto& state = watcher();
+    alignas(inotify_event) char buffer[sizeof(inotify_event) + NAME_MAX + 1];
+    while (true) {
+        const ssize_t length = read(state.fd, buffer, sizeof(buffer));
+        if (length <= 0) {
+            if (length < 0 && errno != EINTR) {
+                LOG_E(TAG, "Failed to read inotify events: %s", strerror(errno));
+                return -1;
+            }
+            continue;
+        }
+        mutex_lock(&state.mutex);
+        for (ssize_t offset = 0; offset < length;) {
+            const auto* event = reinterpret_cast<const inotify_event*>(buffer + offset);
+            for (const auto& watch : state.watches) {
+                // Events were lost when the queue overflowed
+                if ((event->mask & IN_Q_OVERFLOW) != 0 || (watch.descriptor == event->wd && event->len > 0 && strcmp(event->name, watch.name) == 0)) {
+                    device_hotplug_notify(watch.device);
+                }
+            }
+            offset += static_cast<ssize_t>(sizeof(inotify_event) + event->len);
+        }
+        mutex_unlock(&state.mutex);
+    }
+}
+
+/** Starts the task that reads the events on first use. It runs until the system stops */
+error_t start_watcher(Watcher& state) {
+    if (state.fd >= 0) {
+        return ERROR_NONE;
+    }
+    const int fd = inotify_init1(IN_CLOEXEC);
+    if (fd < 0) {
+        LOG_E(TAG, "Failed to create inotify instance: %s", strerror(errno));
+        return ERROR_RESOURCE;
+    }
+    auto* thread = thread_alloc_full("linux_gpio_watch", 4096, watcher_main, nullptr, -1);
+    if (thread == nullptr) {
+        close(fd);
+        return ERROR_OUT_OF_MEMORY;
+    }
+    // A task that blocks in a system call keeps the CPU of the simulator, so it gets the priority of the idle task,
+    // which then takes turns with it
+    thread_set_priority(thread, THREAD_PRIORITY_NONE);
+    state.fd = fd;
+    if (thread_start(thread) != ERROR_NONE) {
+        state.fd = -1;
+        close(fd);
+        thread_free(thread);
+        return ERROR_RESOURCE;
+    }
+    return ERROR_NONE;
+}
 #define GET_INTERNAL_FROM_DESCRIPTOR(descriptor) ((LinuxGpioInternal*)(descriptor)->controller_context)
 
 error_t errno_to_error(int error) {
@@ -251,6 +336,65 @@ static error_t probe(Device* device) {
     return access(GET_CONFIG(device)->path, R_OK | W_OK) == 0 ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
+static error_t add_watch(Device* device) {
+    const char* path = GET_CONFIG(device)->path;
+    const char* slash = strrchr(path, '/');
+    char folder[PATH_MAX];
+    if (slash == nullptr) {
+        snprintf(folder, sizeof(folder), ".");
+    } else if (slash == path) {
+        snprintf(folder, sizeof(folder), "/");
+    } else {
+        snprintf(folder, sizeof(folder), "%.*s", static_cast<int>(slash - path), path);
+    }
+    const char* name = slash == nullptr ? path : slash + 1;
+
+    auto& state = watcher();
+    mutex_lock(&state.mutex);
+    error_t error = start_watcher(state);
+    if (error == ERROR_NONE) {
+        const int descriptor = inotify_add_watch(state.fd, folder, WATCH_MASK);
+        if (descriptor < 0) {
+            LOG_W(TAG, "Failed to watch %s, it is polled: %s", folder, strerror(errno));
+            error = ERROR_RESOURCE;
+        } else {
+            state.watches.push_back({ device, descriptor, name });
+        }
+    }
+    mutex_unlock(&state.mutex);
+    return error;
+}
+
+static void remove_watch(Device* device) {
+    auto& state = watcher();
+    mutex_lock(&state.mutex);
+    int descriptor = -1;
+    for (auto it = state.watches.begin(); it != state.watches.end(); ++it) {
+        if (it->device == device) {
+            descriptor = it->descriptor;
+            state.watches.erase(it);
+            break;
+        }
+    }
+    bool shared = false;
+    for (const auto& watch : state.watches) {
+        shared = shared || watch.descriptor == descriptor;
+    }
+    // Chips in the same folder share the descriptor
+    if (descriptor >= 0 && !shared) {
+        inotify_rm_watch(state.fd, descriptor);
+    }
+    mutex_unlock(&state.mutex);
+}
+
+static error_t watch(Device* device, bool enable) {
+    if (!enable) {
+        remove_watch(device);
+        return ERROR_NONE;
+    }
+    return add_watch(device);
+}
+
 static error_t start(Device* device) {
     const auto* config = GET_CONFIG(device);
 
@@ -309,6 +453,7 @@ Driver linux_gpio_driver = {
     .probe = probe,
     .api = static_cast<const void*>(&linux_gpio_api),
     .device_type = &GPIO_CONTROLLER_TYPE,
+    .watch = watch,
     .internal = nullptr
 };
 

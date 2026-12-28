@@ -249,6 +249,9 @@ msgstr "Nie ma miejsca na więcej repozytoriów."
 msgid "Third party apps"
 msgstr "Aplikacje zewnętrzne"
 
+msgid "The list of apps could not be updated."
+msgstr "Nie udało się zaktualizować listy aplikacji."
+
 msgid "This repository is in the list already."
 msgstr "To repozytorium jest już na liście."
 

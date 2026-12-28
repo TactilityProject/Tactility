@@ -12,6 +12,7 @@
 #include <tactility/drivers/usb_host.h>
 #include <tactility/log.h>
 
+#include <atomic>
 #include <cstdlib>
 
 #include <freertos/FreeRTOS.h>
@@ -30,6 +31,7 @@
 constexpr auto USB_LIB_TASK_STACK        = 4096;
 constexpr auto USB_LIB_TASK_PRIORITY     = 10;
 constexpr auto USB_LIB_EVENT_TIMEOUT_MS  = 500;
+constexpr auto USB_LIB_DRAIN_TIMEOUT_MS  = 50;
 constexpr auto USB_HOST_STOP_TIMEOUT_MS  = 3000;
 constexpr auto USB_HOST_STOP_RETRY_MS    = 1000;
 constexpr auto USB_WORKER_TASK_STACK     = 4096;
@@ -37,7 +39,6 @@ constexpr auto USB_WORKER_TASK_PRIORITY  = 5;
 constexpr auto USB_WORKER_QUEUE_SIZE     = 4;
 constexpr auto USB_WORKER_IDLE_TIMEOUT_MS = 1000;
 constexpr auto USB_HOST_CLASS_COUNT           = USB_HOST_CLASS_AUDIO + 1;
-constexpr auto DEVICE_DESTRUCT_RETRIES   = 100;
 
 struct UsbHostWorkerJob {
     // nullptr stops the worker
@@ -55,8 +56,11 @@ struct UsbHostContext {
     SemaphoreHandle_t worker_mutex = nullptr;
     TaskHandle_t      lib_task     = nullptr;
     SemaphoreHandle_t lib_task_done = nullptr;
+    std::atomic<bool> lib_stopping { false };
     // Backend contexts indexed by UsbClass, nullptr when not running
     void* backends[USB_HOST_CLASS_COUNT] = {};
+    // Indexed by UsbClass: the backend failed to stop, so it doesn't work anymore but still holds resources
+    bool backend_stopping[USB_HOST_CLASS_COUNT] = {};
     Esp32UsbHostBus* bus = nullptr;
     // Indexed by UsbClass, for the classes without a backend: their drivers are on the bus
     bool bus_class_enabled[USB_HOST_CLASS_COUNT] = {};
@@ -69,7 +73,8 @@ static void usbLibTask(void* arg) {
 
     while (true) {
         uint32_t flags = 0;
-        esp_err_t err = usb_host_lib_handle_events(pdMS_TO_TICKS(USB_LIB_EVENT_TIMEOUT_MS), &flags);
+        const bool stopping = ctx->lib_stopping;
+        esp_err_t err = usb_host_lib_handle_events(pdMS_TO_TICKS(stopping ? USB_LIB_DRAIN_TIMEOUT_MS : USB_LIB_EVENT_TIMEOUT_MS), &flags);
         if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
             LOG_W(TAG, "usb_host_lib_handle_events: %s", esp_err_to_name(err));
         }
@@ -82,7 +87,8 @@ static void usbLibTask(void* arg) {
             LOG_I(TAG, "all USB devices freed");
         }
 
-        if (ulTaskNotifyTake(pdFALSE, 0) > 0) {
+        // The library can only be uninstalled when every device is freed and no events are pending
+        if (stopping && err == ESP_ERR_TIMEOUT && usb_host_device_free_all() != ESP_ERR_NOT_FINISHED) {
             break;
         }
     }
@@ -243,7 +249,7 @@ error_t esp32_usbhost_try_post_to_worker(struct Device* host, void (*function)(v
 // region Devices
 
 struct DeviceCreateJob {
-    Device* device;
+    Device** out_device;
     Device* parent;
     const char* name;
     Driver* driver;
@@ -253,29 +259,23 @@ struct DeviceCreateJob {
 
 static void device_create_on_worker(void* context) {
     auto* job = static_cast<DeviceCreateJob*>(context);
-    Device* device = job->device;
-    *device = Device {};
-    device->name = job->name;
-
-    job->result = device_construct(device);
-    if (job->result != ERROR_NONE) {
-        LOG_E(TAG, "failed to construct %s", job->name);
-        return;
+    Device* device = nullptr;
+    job->result = device_create(job->parent, job->name, nullptr, 0, &device);
+    if (job->result == ERROR_NONE) {
+        device_set_driver(device, job->driver);
+        device_set_driver_data(device, job->driver_data);
+        job->result = device_add(device);
+        if (job->result == ERROR_NONE) {
+            job->result = device_start(device);
+        }
+        if (job->result != ERROR_NONE) {
+            device_destroy(device);
+        } else {
+            *job->out_device = device;
+        }
     }
-    device_set_driver_data(device, job->driver_data);
-    device_set_parent(device, job->parent);
-    device_set_driver(device, job->driver);
-    job->result = device_add(device);
     if (job->result != ERROR_NONE) {
-        LOG_E(TAG, "failed to add %s", job->name);
-        device_destruct(device);
-        return;
-    }
-    job->result = device_start(device);
-    if (job->result != ERROR_NONE) {
-        LOG_E(TAG, "failed to start %s", job->name);
-        device_remove(device);
-        device_destruct(device);
+        LOG_E(TAG, "failed to start %s: %s", job->name, error_to_string(job->result));
     }
 }
 
@@ -286,34 +286,15 @@ struct DeviceDestroyJob {
 
 static void device_destroy_on_worker(void* context) {
     auto* job = static_cast<DeviceDestroyJob*>(context);
-    Device* device = job->device;
-
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            LOG_E(TAG, "failed to stop %s: %s", device->name, error_to_string(error));
-            job->result = error;
-            return;
-        }
+    const char* name = job->device->name;
+    job->result = device_destroy(job->device);
+    if (job->result != ERROR_NONE) {
+        LOG_E(TAG, "failed to destroy %s: %s", name, error_to_string(job->result));
     }
-
-    // Short-lived device_get() references block destruction
-    error_t error = device_destruct(device);
-    for (int i = 0; error == ERROR_RESOURCE_BUSY && i < DEVICE_DESTRUCT_RETRIES; i++) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        error = device_destruct(device);
-    }
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "failed to destruct %s: %s", device->name, error_to_string(error));
-    }
-    job->result = error;
 }
 
-error_t esp32_usbhost_device_create(Device* host, Device* device, Device* parent, const char* name, Driver* driver, void* driver_data) {
-    DeviceCreateJob job = { device, parent, name, driver, driver_data, ERROR_NONE };
+error_t esp32_usbhost_device_create(Device* host, Device** out_device, Device* parent, const char* name, Driver* driver, void* driver_data) {
+    DeviceCreateJob job = { out_device, parent, name, driver, driver_data, ERROR_NONE };
     error_t error = esp32_usbhost_run_on_worker(host, device_create_on_worker, &job);
     return error != ERROR_NONE ? error : job.result;
 }
@@ -410,7 +391,7 @@ static error_t install_lib(UsbHostContext* ctx, const Esp32UsbHostConfig* cfg) {
 }
 
 static error_t uninstall_lib(UsbHostContext* ctx) {
-    xTaskNotifyGive(ctx->lib_task);
+    ctx->lib_stopping = true;
 
     bool exited = (xSemaphoreTake(ctx->lib_task_done, pdMS_TO_TICKS(USB_HOST_STOP_TIMEOUT_MS)) == pdTRUE);
     if (!exited) {
@@ -469,9 +450,11 @@ static error_t stop_backend(UsbHostContext* ctx, UsbClass usb_class) {
     error_t error = get_backend(usb_class)->stop(ctx->backends[usb_class]);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "failed to stop class %d: %s", usb_class, error_to_string(error));
+        ctx->backend_stopping[usb_class] = true;
         return error;
     }
     ctx->backends[usb_class] = nullptr;
+    ctx->backend_stopping[usb_class] = false;
     return ERROR_NONE;
 }
 
@@ -490,7 +473,7 @@ static error_t is_class_enabled(struct Device* device, enum UsbClass usb_class, 
     xSemaphoreTake(get_backends_mutex(), portMAX_DELAY);
     auto* ctx = static_cast<UsbHostContext*>(device_get_driver_data(device));
     if (ctx != nullptr) {
-        *enabled = is_bus_class(usb_class) ? ctx->bus_class_enabled[usb_class] : ctx->backends[usb_class] != nullptr;
+        *enabled = is_bus_class(usb_class) ? ctx->bus_class_enabled[usb_class] : ctx->backends[usb_class] != nullptr && !ctx->backend_stopping[usb_class];
     }
     xSemaphoreGive(get_backends_mutex());
     return ctx != nullptr ? ERROR_NONE : ERROR_INVALID_STATE;
@@ -511,9 +494,14 @@ static error_t set_class_enabled(struct Device* device, enum UsbClass usb_class,
     } else if (is_bus_class(usb_class)) {
         ctx->bus_class_enabled[usb_class] = enabled;
         error = esp32_usbhost_bus_set_class_enabled(ctx->bus, usb_class, enabled);
-    } else if (enabled && ctx->backends[usb_class] == nullptr) {
-        error = start_backend(device, ctx, usb_class);
-    } else if (!enabled && ctx->backends[usb_class] != nullptr) {
+    } else if (enabled) {
+        if (ctx->backend_stopping[usb_class]) {
+            error = stop_backend(ctx, usb_class);
+        }
+        if (error == ERROR_NONE && ctx->backends[usb_class] == nullptr) {
+            error = start_backend(device, ctx, usb_class);
+        }
+    } else if (ctx->backends[usb_class] != nullptr) {
         error = stop_backend(ctx, usb_class);
     }
     xSemaphoreGive(get_backends_mutex());

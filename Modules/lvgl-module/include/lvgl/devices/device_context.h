@@ -2,7 +2,8 @@
 
 #include <new>
 
-struct Device;
+#include <tactility/check.h>
+#include <tactility/device.h>
 
 /**
  * Common driver-data wrapper attached to every LVGL display/indev created by this module: bundles
@@ -18,7 +19,16 @@ struct LvglDeviceContext {
 
     explicit LvglDeviceContext(void* context) : context(context) {}
 
+    /** Sets the device and holds a reference to it for as long as this context exists */
+    void bind(struct Device* newDevice) {
+        check(device_get(newDevice) == ERROR_NONE);
+        device = newDevice;
+    }
+
     ~LvglDeviceContext() {
+        if (device != nullptr) {
+            device_put(device);
+        }
         if (context != nullptr) {
             ::operator delete(context);
         }

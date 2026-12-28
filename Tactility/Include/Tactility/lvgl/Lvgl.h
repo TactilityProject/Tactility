@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Tactility/settings/LauncherSettings.h>
+
 namespace tt::lvgl {
 
 #ifdef ESP_PLATFORM
@@ -15,5 +17,8 @@ bool isStarted();
 void start();
 
 void stop();
+
+/** Shows the system bars with these settings. Requires the LVGL lock. */
+void applySystemBarsSettings(const settings::launcher::LauncherSettings& settings);
 
 }

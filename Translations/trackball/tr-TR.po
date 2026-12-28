@@ -1,0 +1,22 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Key speed"
+msgstr "Tuş hızı"
+
+msgid "Keys"
+msgstr "Tuşlar"
+
+msgid "No trackball device found."
+msgstr "Trackball aygıtı bulunamadı."
+
+msgid "Pointer"
+msgstr "İşaretçi"
+
+msgid "Pointer speed"
+msgstr "İşaretçi hızı"
+
+msgid "Trackball"
+msgstr "Trackball"

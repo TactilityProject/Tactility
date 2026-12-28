@@ -1,9 +1,12 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <vector>
 
+#include <tactility/concurrent/thread.h>
+#include <tactility/delay.h>
 #include <tactility/filesystem/file_system.h>
 
 static int mount_called = 0;
@@ -209,4 +212,43 @@ TEST_CASE("file_system_get_name returns the name a file system was registered wi
     CHECK_EQ(std::strcmp(file_system_get_name(fs), "sdcard"), 0);
 
     file_system_remove(fs);
+}
+
+TEST_CASE("file_system_add and file_system_remove wait for an iteration of another task") {
+    reset_counters();
+    char path_data[] = "some/path";
+    FileSystem* listed = file_system_add("listed", &test_api, path_data);
+
+    static std::atomic<bool> iterating;
+    static std::atomic<bool> iterated;
+    iterating = false;
+    iterated = false;
+    Thread* thread = thread_alloc_full("fs_iterate", 4096, [](void*) -> int32_t {
+        file_system_for_each(nullptr, [](FileSystem*, void*) {
+            iterating = true;
+            delay_millis(50);
+            return false;
+        });
+        iterated = true;
+        return 0;
+    }, nullptr, tskNO_AFFINITY);
+    REQUIRE_EQ(thread_start(thread), ERROR_NONE);
+    while (!iterating) {
+        delay_millis(1);
+    }
+
+    SUBCASE("add") {
+        FileSystem* added = file_system_add("added", &test_api, path_data);
+        CHECK_EQ(thread_join(thread, pdMS_TO_TICKS(1000), 1), ERROR_NONE);
+        CHECK_EQ(file_system_find_by_name("added"), added);
+        file_system_remove(added);
+        file_system_remove(listed);
+    }
+    SUBCASE("remove") {
+        file_system_remove(listed);
+        CHECK_EQ(thread_join(thread, pdMS_TO_TICKS(1000), 1), ERROR_NONE);
+        CHECK_EQ(file_system_find_by_name("listed"), nullptr);
+    }
+    CHECK(iterated);
+    thread_free(thread);
 }

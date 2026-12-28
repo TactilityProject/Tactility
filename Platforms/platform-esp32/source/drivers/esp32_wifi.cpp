@@ -18,6 +18,7 @@
 #include <tactility/drivers/esp32_wifi_radio.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/error_esp32.h>
+#include <tactility/file_ops.h>
 #include <tactility/log.h>
 #include <tactility/time.h>
 
@@ -51,14 +52,18 @@ constexpr uint32_t ROAM_RETRY_INTERVAL_MS = 60000;
 struct Esp32WifiCtx {
     Device* device = nullptr;
 
+    /** Held while the radio turns on or off. Lock it before the mutex. */
+    Mutex radioTransitionMutex{};
     Mutex mutex{};
     WifiRadioState radioState = WIFI_RADIO_STATE_OFF;
     WifiStationState stationState = WIFI_STATION_STATE_DISCONNECTED;
     WifiAccessPointState accessPointState = WIFI_ACCESS_POINT_STATE_STOPPED;
-    // Exists while the access point runs
-    esp_netif_t* accessPointNetif = nullptr;
     bool scanning = false;
     char targetSsid[33] = {};
+    /** The access point that the station is associated with, or empty */
+    char associatedSsid[33] = {};
+    /** Set while the disconnect that api_station_connect() requested for the previous connection is expected */
+    bool replacingConnection = false;
     esp_netif_ip_info_t ipInfo{};
     wifi_ap_record_t scanResults[WIFI_SCAN_RECORD_LIMIT] = {};
     uint16_t scanResultCount = 0;
@@ -81,9 +86,6 @@ struct Esp32WifiCtx {
     esp_event_base_t lastEventBase = nullptr;
     int32_t lastEventId = -1;
     TickType_t lastEventTick = 0;
-
-    Mutex subscriptionsMutex{};
-    WifiEventSubscription* subscriptions = nullptr;
 };
 
 #define GET_CTX(device) (static_cast<Esp32WifiCtx*>(device_get_driver_data(device)))
@@ -98,9 +100,11 @@ wifi_mode_t g_radioMode = WIFI_MODE_NULL;
 // Owners per mode bit, as several owners can share one: a bit leaves the mode when its last owner released
 int g_staOwnerCount = 0;
 int g_apOwnerCount = 0;
-// The station netif exists for as long as the station bit is active, and it's created before the radio starts,
-// so the netif always handles the station's start event. A netif that is created after the radio started doesn't get an IP address.
+// The netifs are created before the radio starts for the first time, so they always handle the start event.
+// A netif that is created after the radio started doesn't get an IP address.
+// They are never destroyed: received packets that wait in a socket point to the netif, also after the radio stopped.
 esp_netif_t* g_staNetif = nullptr;
+esp_netif_t* g_apNetif = nullptr;
 
 // Netifs that were started and not stopped or destroyed since
 std::mutex g_startedNetifMutex;
@@ -132,13 +136,9 @@ void mark_netif_stopped(const void* netif) {
     }
 }
 
-// Must be called with the radio mutex held
-void destroy_station_netif_if(bool destroy) {
-    if (destroy && g_staNetif != nullptr) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(g_staNetif);
-        esp_netif_destroy(g_staNetif);
-        g_staNetif = nullptr;
-    }
+// Called before the radio stops, because lwip sends packets for as long as the netif is up
+void stop_netif(esp_netif_t* netif) {
+    esp_netif_action_stop(netif, nullptr, 0, nullptr);
 }
 
 int& modeOwnerCount(wifi_mode_t mode_bit) {
@@ -162,19 +162,38 @@ WifiAuthenticationType to_wifi_authentication_type(wifi_auth_mode_t mode) {
     }
 }
 
-void fire_event(Esp32WifiCtx* ctx, WifiEvent event) {
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        mutex_lock(&sub->internal.ring_mutex);
-        if (sub->internal.count < WIFI_EVENT_QUEUE_CAPACITY) {
-            uint8_t tail = (sub->internal.head + sub->internal.count) % WIFI_EVENT_QUEUE_CAPACITY;
-            sub->internal.queue[tail] = event;
-            sub->internal.count++;
-        }
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_signal(sub->internal.event_group, sub->bit);
+WifiStationConnectionError to_connection_error(uint8_t reason) {
+    switch (reason) {
+        case WIFI_REASON_MIC_FAILURE:
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_802_1X_AUTH_FAILED:
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        // The access point needs a password while none was given, or the other way around
+        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+        case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+            return WIFI_STATION_CONNECTION_ERROR_WRONG_CREDENTIALS;
+        case WIFI_REASON_NO_AP_FOUND:
+        case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+            return WIFI_STATION_CONNECTION_ERROR_TARGET_NOT_FOUND;
+        default:
+            return WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
     }
-    mutex_unlock(&ctx->subscriptionsMutex);
+}
+
+void fire_event(Esp32WifiCtx* ctx, const WifiEvent& event) {
+    wifi_event_emit(ctx->device, &event);
+}
+
+void set_radio_state(Esp32WifiCtx* ctx, WifiRadioState state) {
+    mutex_lock(&ctx->mutex);
+    ctx->radioState = state;
+    mutex_unlock(&ctx->mutex);
+
+    WifiEvent event = {};
+    event.type = WIFI_EVENT_TYPE_RADIO_STATE_CHANGED;
+    event.radio_state = state;
+    fire_event(ctx, event);
 }
 
 // ---- Roaming ----
@@ -278,6 +297,23 @@ bool roam_reconnect(Esp32WifiCtx* ctx) {
 
 // ---- ESP-IDF event handling (runs on the esp_event task) ----
 
+/**
+ * Whether a disconnect ended the connection that the pending one replaces, instead of the pending one.
+ * Requires the mutex.
+ */
+bool is_replaced_connection(const Esp32WifiCtx* ctx, const wifi_event_sta_disconnected_t* disconnected) {
+    if (ctx->stationState != WIFI_STATION_STATE_CONNECTION_PENDING || disconnected == nullptr) {
+        return false;
+    }
+    const size_t length = strlen(ctx->targetSsid);
+    const bool is_target = disconnected->ssid_len == length && memcmp(disconnected->ssid, ctx->targetSsid, length) == 0;
+    // The station sends one of these reasons when it leaves, depending on how far the connection got
+    const bool is_leaving = disconnected->reason == WIFI_REASON_ASSOC_LEAVE ||
+        disconnected->reason == WIFI_REASON_AUTH_LEAVE ||
+        disconnected->reason == WIFI_REASON_STA_LEAVING;
+    return (disconnected->ssid_len > 0 && !is_target) || (ctx->replacingConnection && is_leaving);
+}
+
 void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
     auto* ctx = static_cast<Esp32WifiCtx*>(arg);
 
@@ -318,8 +354,13 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         }
 
         mutex_lock(&ctx->mutex);
-        bool was_pending = ctx->stationState == WIFI_STATION_STATE_CONNECTION_PENDING;
-        ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+        const bool is_replaced = is_replaced_connection(ctx, static_cast<wifi_event_sta_disconnected_t*>(event_data));
+        const bool was_pending = ctx->stationState == WIFI_STATION_STATE_CONNECTION_PENDING;
+        if (!is_replaced) {
+            ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+        }
+        ctx->replacingConnection = false;
+        ctx->associatedSsid[0] = '\0';
         memset(&ctx->ipInfo, 0, sizeof(ctx->ipInfo));
         mutex_unlock(&ctx->mutex);
 
@@ -328,10 +369,14 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         state_event.station_state = WIFI_STATION_STATE_DISCONNECTED;
         fire_event(ctx, state_event);
 
-        if (was_pending) {
+        if (is_replaced) {
+            state_event.station_state = WIFI_STATION_STATE_CONNECTION_PENDING;
+            fire_event(ctx, state_event);
+        } else if (was_pending) {
             WifiEvent result_event = {};
             result_event.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
-            result_event.connection_error = WIFI_STATION_CONNECTION_ERROR_TARGET_NOT_FOUND;
+            const auto* disconnected = static_cast<wifi_event_sta_disconnected_t*>(event_data);
+            result_event.connection_error = disconnected != nullptr ? to_connection_error(disconnected->reason) : WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
             fire_event(ctx, result_event);
             NetworkDisconnectedEvent disconnected_event = {
                 .device = ctx->device
@@ -342,6 +387,11 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         if (event_data != nullptr) {
             const auto* connected = static_cast<wifi_event_sta_connected_t*>(event_data);
             LOG_I(TAG, "Associated with '%.*s' on channel %d, auth mode %d", static_cast<int>(connected->ssid_len), connected->ssid, static_cast<int>(connected->channel), static_cast<int>(connected->authmode));
+            mutex_lock(&ctx->mutex);
+            const size_t length = std::min<size_t>(connected->ssid_len, sizeof(ctx->associatedSsid) - 1);
+            memcpy(ctx->associatedSsid, connected->ssid, length);
+            ctx->associatedSsid[length] = '\0';
+            mutex_unlock(&ctx->mutex);
         }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_BSS_RSSI_LOW) {
         start_roam_scan(ctx);
@@ -349,8 +399,14 @@ void on_wifi_or_ip_event(void* arg, esp_event_base_t event_base, int32_t event_i
         auto* got_ip = static_cast<ip_event_got_ip_t*>(event_data);
 
         mutex_lock(&ctx->mutex);
+        if (ctx->associatedSsid[0] != '\0' && strcmp(ctx->associatedSsid, ctx->targetSsid) != 0) {
+            // The address is for a connection that is being replaced
+            mutex_unlock(&ctx->mutex);
+            return;
+        }
         ctx->ipInfo = got_ip->ip_info;
         ctx->stationState = WIFI_STATION_STATE_CONNECTED;
+        ctx->replacingConnection = false;
         mutex_unlock(&ctx->mutex);
 
         WifiEvent state_event = {};
@@ -427,16 +483,6 @@ error_t bring_up_wifi(Esp32WifiCtx* ctx) {
         LOG_W(TAG, "Failed to allocate the roaming timer");
     }
 
-    mutex_lock(&ctx->mutex);
-    ctx->radioState = WIFI_RADIO_STATE_ON;
-    mutex_unlock(&ctx->mutex);
-
-    WifiEvent radio_event = {};
-    radio_event.type = WIFI_EVENT_TYPE_RADIO_STATE_CHANGED;
-    radio_event.radio_state = WIFI_RADIO_STATE_ON;
-    fire_event(ctx, radio_event);
-
-    LOG_I(TAG, "WiFi radio on");
     return ERROR_NONE;
 }
 
@@ -444,7 +490,6 @@ void bring_down_wifi(Esp32WifiCtx* ctx) {
     mutex_lock(&ctx->mutex);
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
     bool was_scanning = ctx->scanning || ctx->roamScanning;
-    ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
     ctx->scanning = false;
     ctx->roamScanning = false;
     ctx->roamReconnectPending = false;
@@ -475,16 +520,50 @@ void bring_down_wifi(Esp32WifiCtx* ctx) {
     // The station netif is destroyed with the last station owner of the radio
     esp32_wifi_radio_release(WIFI_MODE_STA);
 
+    // The event handler has reported the disconnect already when its event came before the handler was removed
     mutex_lock(&ctx->mutex);
-    ctx->radioState = WIFI_RADIO_STATE_OFF;
+    const WifiStationState station_state = ctx->stationState;
+    ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+    ctx->replacingConnection = false;
+    ctx->associatedSsid[0] = '\0';
+    memset(&ctx->ipInfo, 0, sizeof(ctx->ipInfo));
     mutex_unlock(&ctx->mutex);
 
-    WifiEvent radio_event = {};
-    radio_event.type = WIFI_EVENT_TYPE_RADIO_STATE_CHANGED;
-    radio_event.radio_state = WIFI_RADIO_STATE_OFF;
-    fire_event(ctx, radio_event);
+    if (station_state != WIFI_STATION_STATE_DISCONNECTED) {
+        WifiEvent state_event = {};
+        state_event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
+        state_event.station_state = WIFI_STATION_STATE_DISCONNECTED;
+        fire_event(ctx, state_event);
+    }
+    if (station_state == WIFI_STATION_STATE_CONNECTION_PENDING) {
+        WifiEvent result_event = {};
+        result_event.type = WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT;
+        result_event.connection_error = WIFI_STATION_CONNECTION_ERROR_TIMEOUT;
+        fire_event(ctx, result_event);
+    }
+}
 
-    LOG_I(TAG, "WiFi radio off");
+/** Returns when the radio is in the requested state, also when another task is changing it already */
+error_t set_radio_on(Esp32WifiCtx* ctx, bool on) {
+    mutex_lock(&ctx->radioTransitionMutex);
+    // Only changes while the transition mutex is held
+    const bool is_on = ctx->radioState == WIFI_RADIO_STATE_ON;
+    error_t error = ERROR_NONE;
+    if (on && !is_on) {
+        set_radio_state(ctx, WIFI_RADIO_STATE_ON_PENDING);
+        error = bring_up_wifi(ctx);
+        set_radio_state(ctx, error == ERROR_NONE ? WIFI_RADIO_STATE_ON : WIFI_RADIO_STATE_OFF);
+        if (error == ERROR_NONE) {
+            LOG_I(TAG, "WiFi radio on");
+        }
+    } else if (!on && is_on) {
+        set_radio_state(ctx, WIFI_RADIO_STATE_OFF_PENDING);
+        bring_down_wifi(ctx);
+        set_radio_state(ctx, WIFI_RADIO_STATE_OFF);
+        LOG_I(TAG, "WiFi radio off");
+    }
+    mutex_unlock(&ctx->radioTransitionMutex);
+    return error;
 }
 
 // ---- WifiApi ----
@@ -595,16 +674,20 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     if (ctx == nullptr || ssid == nullptr) return ERROR_INVALID_ARGUMENT;
 
     mutex_lock(&ctx->mutex);
-    bool radio_on = ctx->radioState == WIFI_RADIO_STATE_ON;
-    bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
-    ctx->roamReconnectPending = false;
-    mutex_unlock(&ctx->mutex);
-
-    if (!radio_on) {
+    if (ctx->radioState != WIFI_RADIO_STATE_ON) {
+        mutex_unlock(&ctx->mutex);
         return ERROR_INVALID_STATE;
     }
+    const bool was_active = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
+    ctx->roamReconnectPending = false;
+    // Set before disconnecting, so the event handler can tell the disconnect of the previous connection apart
+    strncpy(ctx->targetSsid, ssid, sizeof(ctx->targetSsid) - 1);
+    ctx->targetSsid[sizeof(ctx->targetSsid) - 1] = '\0';
+    ctx->stationState = WIFI_STATION_STATE_CONNECTION_PENDING;
+    ctx->replacingConnection = was_active;
+    mutex_unlock(&ctx->mutex);
 
-    if (was_connected) {
+    if (was_active) {
         esp_wifi_disconnect();
     }
 
@@ -614,33 +697,31 @@ error_t api_station_connect(Device* device, const char* ssid, const char* passwo
     config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     config.sta.threshold.rssi = -127;
     config.sta.pmf_cfg.capable = true;
-    strncpy(reinterpret_cast<char*>(config.sta.ssid), ssid, sizeof(config.sta.ssid) - 1);
+    // The fields have no terminator when the name has 32 bytes or the key 64
+    memcpy(config.sta.ssid, ssid, strnlen(ssid, sizeof(config.sta.ssid)));
     if (password != nullptr && password[0] != '\0') {
-        strncpy(reinterpret_cast<char*>(config.sta.password), password, sizeof(config.sta.password) - 1);
+        memcpy(config.sta.password, password, strnlen(password, sizeof(config.sta.password)));
         config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
     }
 
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
-    if (err != ESP_OK) {
-        return esp_err_to_error(err);
+    if (err == ESP_OK) {
+        err = esp_wifi_connect();
     }
-
-    mutex_lock(&ctx->mutex);
-    strncpy(ctx->targetSsid, ssid, sizeof(ctx->targetSsid) - 1);
-    ctx->targetSsid[sizeof(ctx->targetSsid) - 1] = '\0';
-    ctx->stationState = WIFI_STATION_STATE_CONNECTION_PENDING;
-    mutex_unlock(&ctx->mutex);
-
-    err = esp_wifi_connect();
+    WifiEvent event = {};
+    event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
     if (err != ESP_OK) {
         mutex_lock(&ctx->mutex);
         ctx->stationState = WIFI_STATION_STATE_DISCONNECTED;
+        ctx->replacingConnection = false;
         mutex_unlock(&ctx->mutex);
+        if (was_active) {
+            event.station_state = WIFI_STATION_STATE_DISCONNECTED;
+            fire_event(ctx, event);
+        }
         return esp_err_to_error(err);
     }
 
-    WifiEvent event = {};
-    event.type = WIFI_EVENT_TYPE_STATION_STATE_CHANGED;
     event.station_state = WIFI_STATION_STATE_CONNECTION_PENDING;
     fire_event(ctx, event);
     return ERROR_NONE;
@@ -653,6 +734,7 @@ error_t api_station_disconnect(Device* device) {
     mutex_lock(&ctx->mutex);
     bool was_connected = ctx->stationState != WIFI_STATION_STATE_DISCONNECTED;
     ctx->roamReconnectPending = false;
+    ctx->replacingConnection = false;
     mutex_unlock(&ctx->mutex);
 
     if (!was_connected) {
@@ -683,26 +765,9 @@ constexpr uint8_t ACCESS_POINT_DEFAULT_CHANNEL = 1;
 constexpr uint8_t ACCESS_POINT_MAX_CHANNEL = 13;
 constexpr uint8_t ACCESS_POINT_DEFAULT_MAX_CONNECTIONS = 4;
 
-// Detaches the netif from the internal WiFi event handlers before it is destroyed,
-// otherwise the Wi-Fi driver keeps a pointer to the freed netif.
-void destroy_access_point_netif(Esp32WifiCtx* ctx) {
-    if (ctx->accessPointNetif != nullptr) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(ctx->accessPointNetif);
-        esp_netif_destroy(ctx->accessPointNetif);
-        ctx->accessPointNetif = nullptr;
-    }
-}
-
-// The netif is detached before the radio is released, otherwise esp_netif_destroy() can race with esp_wifi_stop()'s own netif teardown.
-void release_access_point(Esp32WifiCtx* ctx) {
-    if (ctx->accessPointNetif != nullptr) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(ctx->accessPointNetif);
-    }
+void release_access_point() {
+    stop_netif(g_apNetif);
     esp32_wifi_radio_release(WIFI_MODE_AP);
-    if (ctx->accessPointNetif != nullptr) {
-        esp_netif_destroy(ctx->accessPointNetif);
-        ctx->accessPointNetif = nullptr;
-    }
 }
 
 void fire_access_point_event(Esp32WifiCtx* ctx, WifiAccessPointState state) {
@@ -731,8 +796,10 @@ error_t api_access_point_start(Device* device, const WifiAccessPointConfig* conf
     if (started) return ERROR_INVALID_STATE;
 
     // The netif and its address exist before the radio starts, so that the netif handles the start event of the access point
-    ctx->accessPointNetif = esp_netif_create_default_wifi_ap();
-    if (ctx->accessPointNetif == nullptr) {
+    if (g_apNetif == nullptr) {
+        g_apNetif = esp_netif_create_default_wifi_ap();
+    }
+    if (g_apNetif == nullptr) {
         LOG_E(TAG, "esp_netif_create_default_wifi_ap() failed");
         return ERROR_RESOURCE;
     }
@@ -743,21 +810,19 @@ error_t api_access_point_start(Device* device, const WifiAccessPointConfig* conf
     ip_info.gw.addr = ESP_IP4TOADDR(192, 168, 4, 1);
     ip_info.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
 
-    const esp_err_t stop_dhcp_result = esp_netif_dhcps_stop(ctx->accessPointNetif);
-    const esp_err_t set_ip_result = esp_netif_set_ip_info(ctx->accessPointNetif, &ip_info);
-    const esp_err_t start_dhcp_result = esp_netif_dhcps_start(ctx->accessPointNetif);
+    const esp_err_t stop_dhcp_result = esp_netif_dhcps_stop(g_apNetif);
+    const esp_err_t set_ip_result = esp_netif_set_ip_info(g_apNetif, &ip_info);
+    const esp_err_t start_dhcp_result = esp_netif_dhcps_start(g_apNetif);
     if ((stop_dhcp_result != ESP_OK && stop_dhcp_result != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) ||
         set_ip_result != ESP_OK ||
         (start_dhcp_result != ESP_OK && start_dhcp_result != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED)) {
         LOG_E(TAG, "Failed to set up the access point network");
-        destroy_access_point_netif(ctx);
         return ERROR_RESOURCE;
     }
 
     // Acquires the shared radio, which merges into WIFI_MODE_APSTA when the station owns the radio already
     if (!esp32_wifi_radio_acquire(WIFI_MODE_AP)) {
         LOG_E(TAG, "Failed to acquire the radio for the access point");
-        destroy_access_point_netif(ctx);
         return ERROR_RESOURCE;
     }
 
@@ -777,7 +842,7 @@ error_t api_access_point_start(Device* device, const WifiAccessPointConfig* conf
     esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &wifi_config);
     if (err != ESP_OK) {
         LOG_E(TAG, "esp_wifi_set_config(AP) failed: %s", esp_err_to_name(err));
-        release_access_point(ctx);
+        release_access_point();
         return ERROR_RESOURCE;
     }
 
@@ -800,7 +865,7 @@ error_t api_access_point_stop(Device* device) {
     mutex_unlock(&ctx->mutex);
     if (!started) return ERROR_NONE;
 
-    release_access_point(ctx);
+    release_access_point();
     fire_access_point_event(ctx, WIFI_ACCESS_POINT_STATE_STOPPED);
     LOG_I(TAG, "Access point stopped");
     return ERROR_NONE;
@@ -822,76 +887,13 @@ error_t api_access_point_get_ipv4_address(Device* device, char* ipv4) {
 error_t api_set_radio_on(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
-
-    mutex_lock(&ctx->mutex);
-    bool already_on = ctx->radioState == WIFI_RADIO_STATE_ON;
-    mutex_unlock(&ctx->mutex);
-    if (already_on) return ERROR_NONE;
-
-    return bring_up_wifi(ctx);
+    return set_radio_on(ctx, true);
 }
 
 error_t api_set_radio_off(Device* device) {
     auto* ctx = GET_CTX(device);
     if (ctx == nullptr) return ERROR_INVALID_STATE;
-
-    mutex_lock(&ctx->mutex);
-    bool already_off = ctx->radioState == WIFI_RADIO_STATE_OFF;
-    mutex_unlock(&ctx->mutex);
-    if (already_off) return ERROR_NONE;
-
-    bring_down_wifi(ctx);
-    return ERROR_NONE;
-}
-
-error_t api_event_subscribe(Device* device, WifiEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptionsMutex);
-
-    // Avoid cyclic subscription list that would loop forever
-    for (WifiEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptionsMutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptionsMutex);
-    return ERROR_NONE;
-}
-
-error_t api_event_unsubscribe(Device* device, WifiEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (WifiEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptionsMutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
+    return set_radio_on(ctx, false);
 }
 
 error_t api_get_firmware_ops(Device* /*device*/, const FirmwareOps** ops, void** ctx) {
@@ -926,8 +928,6 @@ const WifiApi esp32_wifi_api = {
     .station_connect = api_station_connect,
     .station_disconnect = api_station_disconnect,
     .station_get_rssi = api_station_get_rssi,
-    .event_subscribe = api_event_subscribe,
-    .event_unsubscribe = api_event_unsubscribe,
     .get_firmware_ops = api_get_firmware_ops,
     .access_point_start = api_access_point_start,
     .access_point_stop = api_access_point_stop,
@@ -942,8 +942,8 @@ error_t start_device(Device* device) {
     new (ctx) Esp32WifiCtx();
 
     ctx->device = device;
+    mutex_construct(&ctx->radioTransitionMutex);
     mutex_construct(&ctx->mutex);
-    mutex_construct(&ctx->subscriptionsMutex);
     mutex_construct(&g_radioMutex);
     device_set_driver_data(device, ctx);
 
@@ -956,30 +956,18 @@ error_t stop_device(Device* device) {
 
     api_access_point_stop(device);
 
-    if (ctx->radioState == WIFI_RADIO_STATE_ON) {
-        bring_down_wifi(ctx);
+    if (ctx->radioState != WIFI_RADIO_STATE_OFF) {
+        // Stopping the radio accesses NVS in the internal flash, which the caller's task can't do when its stack is in external RAM
+        const error_t error = file_ops_run([](void* context) { set_radio_on(static_cast<Esp32WifiCtx*>(context), false); }, ctx);
+        if (error != ERROR_NONE) {
+            LOG_E(TAG, "Can't stop the radio on the file operations task: %s", error_to_string(error));
+            return error;
+        }
     }
-
-    // Release any subscribers that never unsubscribed: device_stop() doesn't wait for apps still
-    // using this device, so a later wifi_event_unsubscribe() would find no ctx and skip releasing
-    // the bit.
-    mutex_lock(&ctx->subscriptionsMutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        WifiEventSubscription* next = sub->internal.next;
-        // Force-close, don't destruct: a concurrent wifi_event_poll() may hold/await this same
-        // lock (see WifiEventSubscription::internal::closed).
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptionsMutex);
 
     device_set_driver_data(device, nullptr);
-    mutex_destruct(&ctx->subscriptionsMutex);
     mutex_destruct(&ctx->mutex);
+    mutex_destruct(&ctx->radioTransitionMutex);
     mutex_destruct(&g_radioMutex);
     ctx->~Esp32WifiCtx();
     tt::OptExternalAllocator<Esp32WifiCtx>().deallocate(ctx, 1);
@@ -1003,7 +991,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
     *was_started = !first_owner;
 
     // Before the radio starts, so that the netif handles the station's start event
-    bool created_netif = false;
     if (mode_bit == WIFI_MODE_STA && g_staNetif == nullptr) {
         g_staNetif = esp_netif_create_default_wifi_sta();
         if (g_staNetif == nullptr) {
@@ -1011,7 +998,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
             mutex_unlock(&g_radioMutex);
             return false;
         }
-        created_netif = true;
     }
 
     if (first_owner) {
@@ -1019,7 +1005,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
         esp_err_t err = esp_wifi_init(&init_config);
         if (err != ESP_OK) {
             LOG_E(TAG, "esp32_wifi_radio_acquire: esp_wifi_init failed: %s", esp_err_to_name(err));
-            destroy_station_netif_if(created_netif);
             mutex_unlock(&g_radioMutex);
             return false;
         }
@@ -1033,7 +1018,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
         if (first_owner) {
             esp_wifi_deinit();
         }
-        destroy_station_netif_if(created_netif);
         mutex_unlock(&g_radioMutex);
         return false;
     }
@@ -1044,7 +1028,6 @@ bool esp32_wifi_radio_acquire_ex(wifi_mode_t mode_bit, bool* was_started) {
             LOG_E(TAG, "esp32_wifi_radio_acquire: esp_wifi_start failed: %s", esp_err_to_name(err));
             esp_wifi_set_mode(WIFI_MODE_NULL);
             esp_wifi_deinit();
-            destroy_station_netif_if(created_netif);
             mutex_unlock(&g_radioMutex);
             return false;
         }
@@ -1079,11 +1062,8 @@ void esp32_wifi_radio_release(wifi_mode_t mode_bit) {
     }
     g_radioOwnerCount--;
 
-    // Detach the station netif from the internal WiFi event handlers before stopping,
-    // otherwise esp_netif_destroy() can race with esp_wifi_stop()'s own netif teardown
-    const bool release_netif = mode_bit == WIFI_MODE_STA && g_staOwnerCount <= 0 && g_staNetif != nullptr;
-    if (release_netif) {
-        esp_wifi_clear_default_wifi_driver_and_handlers(g_staNetif);
+    if (mode_bit == WIFI_MODE_STA && g_staOwnerCount <= 0) {
+        stop_netif(g_staNetif);
     }
 
     if (g_radioOwnerCount <= 0) {
@@ -1096,11 +1076,6 @@ void esp32_wifi_radio_release(wifi_mode_t mode_bit) {
         g_radioMode = WIFI_MODE_NULL;
     } else if (g_radioMode != previous_mode) {
         esp_wifi_set_mode(g_radioMode);
-    }
-
-    if (release_netif) {
-        esp_netif_destroy(g_staNetif);
-        g_staNetif = nullptr;
     }
 
     mutex_unlock(&g_radioMutex);

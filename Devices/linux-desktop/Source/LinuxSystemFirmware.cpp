@@ -5,6 +5,7 @@
 #include <tactility/Memory.hpp>
 #include <tactility/firmware/firmware.h>
 #include <tactility/log.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <atomic>
@@ -96,7 +97,9 @@ void resolvePendingResult() {
     LOG_I(TAG, "The update %s", succeeded ? "is running" : "doesn't run");
 }
 
-void onBootCompleted(SystemEvent* /*event*/, void* /*context*/) {
+EventSubscription* bootCompletedSubscription = nullptr;
+
+void onBootCompleted(const void*, const void*, size_t, void*) {
     state->pendingResultKept = true;
 }
 
@@ -271,7 +274,10 @@ error_t systemFirmwareRegister() {
     // A download that was interrupted by an exit
     unlink(state->update);
     resolvePendingResult();
-    system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, onBootCompleted, nullptr);
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, onBootCompleted, nullptr, &bootCompletedSubscription);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     return firmware_register(FIRMWARE_ID_SYSTEM, &systemFirmwareOps, nullptr);
 }
 
@@ -280,7 +286,10 @@ void systemFirmwareUnregister() {
         return;
     }
     firmware_unregister(FIRMWARE_ID_SYSTEM);
-    system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, onBootCompleted);
+    if (bootCompletedSubscription != nullptr) {
+        event_unsubscribe(bootCompletedSubscription);
+        bootCompletedSubscription = nullptr;
+    }
 }
 
 } // namespace linux_desktop

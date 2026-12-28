@@ -9,6 +9,9 @@ msgstr "\"{}\" już istnieje."
 msgid "\"{}\" can't be pasted into itself."
 msgstr "Nie można wkleić \"{}\" do samego siebie."
 
+msgid "\"{}\" can't be replaced by an item inside it."
+msgstr "Nie można zastąpić \"{}\" elementem, który się w nim znajduje."
+
 msgid "\"{}\" changed while the dialog was open."
 msgstr "\"{}\" zmienił się, gdy okno było otwarte."
 

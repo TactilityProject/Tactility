@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/drivers/rtc.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 
 #define RTC_DRIVER_API(driver) ((struct RtcApi*)driver->api)
 
 extern "C" {
 
 error_t rtc_get_time(Device* device, RtcDateTime* dt) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     return RTC_DRIVER_API(driver)->get_time(device, dt);
 }
 
 error_t rtc_set_time(Device* device, const RtcDateTime* dt) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
     const auto* driver = device_get_driver(device);
     return RTC_DRIVER_API(driver)->set_time(device, dt);
 }

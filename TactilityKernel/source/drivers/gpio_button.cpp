@@ -2,6 +2,7 @@
 #include <tactility/drivers/gpio_button.h>
 
 #include <tactility/Memory.hpp>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/timer.h>
 #include <tactility/delay.h>
@@ -40,13 +41,7 @@ struct GpioButtonInternal {
 };
 
 // Guards the driver data against stop() for readers outside of the timer daemon
-struct StateMutex {
-    Mutex handle {};
-    StateMutex() { mutex_construct(&handle); }
-    ~StateMutex() { mutex_destruct(&handle); }
-};
-
-static StateMutex state_mutex;
+static tt::OwnedMutex state_mutex;
 
 static void emit(GpioButtonInternal* internal, uint32_t code, ButtonValue value) {
     button_emit_event(internal->device, ButtonEvent {

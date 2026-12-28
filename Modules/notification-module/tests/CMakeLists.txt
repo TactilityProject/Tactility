@@ -15,5 +15,8 @@ target_link_libraries(NotificationModuleTests PUBLIC
     TactilityKernel
     platform-posix
     notification-module
+    app-module
+    app-posix-module
+    service-module
     mock-drivers-module
 )

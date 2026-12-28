@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "1 minute"
+msgstr "1 dakika"
+
+msgid "15 seconds"
+msgstr "15 saniye"
+
+msgid "2 minutes"
+msgstr "2 dakika"
+
+msgid "30 seconds"
+msgstr "30 saniye"
+
+msgid "5 minutes"
+msgstr "5 dakika"
+
+msgid "Auto backlight off"
+msgstr "Arka ışığı otomatik kapat"
+
+msgid "Keyboard"
+msgstr "Klavye"
+
+msgid "Keyboard backlight"
+msgstr "Klavye arka ışığı"

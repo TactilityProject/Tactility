@@ -56,3 +56,16 @@ TEST_CASE("log listener receives lines until unsubscribed") {
     vTaskDelay(pdMS_TO_TICKS(100));
     CHECK(received.count == countAfterUnsubscribe);
 }
+
+TEST_CASE("log queue flush returns after all lines were written") {
+    log_queue_init();
+    Received received;
+    REQUIRE(log_subscribe(onLine, &received));
+    Subscription subscription { &received };
+
+    for (int i = 0; i < 5; i++) {
+        log_queue_write(TEST_LINE, strlen(TEST_LINE));
+    }
+    CHECK(log_queue_flush(1000));
+    CHECK(received.count == 5);
+}

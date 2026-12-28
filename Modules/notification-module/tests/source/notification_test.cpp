@@ -1,7 +1,11 @@
 #include "doctest.h"
 
 #include <notification/module.h>
+#include <app/loader.h>
+#include <app/manager.h>
 #include <notification/notification.h>
+#include <service/manager.h>
+#include <tactility/delay.h>
 
 #include <service/paths.h>
 
@@ -16,6 +20,8 @@
 #include <cstring>
 #include <string>
 #include <thread>
+
+extern ServiceManifest app_internal_loader_service_manifest;
 
 namespace {
 
@@ -348,6 +354,45 @@ TEST_CASE("an action is called with the notification id and user data") {
     // The action dismissed it
     CHECK_EQ(notification_invoke_action(id), ERROR_NOT_FOUND);
     CHECK_EQ(calls.count, 1);
+}
+
+TEST_CASE("an app action starts the app with its argument") {
+    ModuleFixture fixture;
+    if (service_manager_find_instance(APP_LOADER_MEMORY_SERVICE_ID) == nullptr) {
+        service_manager_add(&app_internal_loader_service_manifest, /*auto_start=*/true);
+    }
+    static std::atomic<int> starts;
+    static std::string received;
+    starts = 0;
+    AppMainFn main = [](int argc, char* argv[]) -> int32_t {
+        received = argc == 1 ? argv[0] : "";
+        starts++;
+        return 0;
+    };
+    AppManifest manifest { "test.action", "Action", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(main) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+
+    NotificationContext context = notification_context_for_app("test.action", "with action");
+    const std::string too_long(NOTIFICATION_ARGUMENT_MAX_LENGTH + 1, 'a');
+    CHECK_EQ(notification_context_set_app_action(&context, "test.action", too_long.c_str()), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(context.action_app_id[0], '\0');
+    REQUIRE_EQ(notification_context_set_app_action(&context, "test.action", "chat/12"), ERROR_NONE);
+    uint32_t id = 0;
+    REQUIRE_EQ(notification_send(&context, &id), ERROR_NONE);
+
+    // An update that starts from the notification keeps the action
+    NotificationContext update {};
+    REQUIRE_EQ(notification_context_for_notification(id, &update), ERROR_NONE);
+    REQUIRE_EQ(notification_update(id, &update, false), ERROR_NONE);
+
+    CHECK_EQ(notification_invoke_action(id), ERROR_NONE);
+    for (int waited = 0; starts == 0 && waited < 2000; waited++) {
+        delay_millis(1);
+    }
+    CHECK_EQ(starts, 1);
+    CHECK_EQ(received, "chat/12");
+    delay_millis(50);
+    app_manager_remove("test.action");
 }
 
 TEST_CASE("a notification without an action can't be invoked") {

@@ -7,6 +7,7 @@
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
 #include <tactility/bindings/esp32_sdmmc.h>
+#include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/gpio_hog.h>
 
 #include <bindings/esp32_led_strip.h>
@@ -124,5 +125,10 @@
 		compatible = "espressif,esp32-led-strip";
 		pin-data = <&gpio0 37 GPIO_FLAG_NONE>;
 		led-count = <1>;
+	};
+
+	usbhost0 {
+		compatible = "espressif,esp32-usbhost";
+		status = "disabled";
 	};
 };

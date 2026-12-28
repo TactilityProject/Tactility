@@ -25,7 +25,6 @@
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/list.h>
-#include <lvgl/widgets/toolbar.h>
 
 #include <string>
 #include <vector>
@@ -81,14 +80,7 @@ bool anyWakeEnabled(const Context* ctx) {
 }
 
 void updateStandbyButton(Context* ctx) {
-    if (ctx->standbyButton != nullptr) {
-        lv_obj_set_state(ctx->standbyButton, LV_STATE_DISABLED, !anyWakeEnabled(ctx));
-    }
-}
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
+    lv_obj_set_state(ctx->standbyButton, LV_STATE_DISABLED, !anyWakeEnabled(ctx));
 }
 
 void onStandbyPressed(lv_event_t* event) {
@@ -154,14 +146,11 @@ lv_obj_t* createSection(lv_obj_t* parent, const char* title) {
     return card;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Standby"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Standby"));
 
     auto* wrapper = lv_obj_create(parent);
     lv_obj_set_style_border_width(wrapper, 0, LV_STATE_DEFAULT);
@@ -206,10 +195,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateStandbyButton(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->standbyButton = nullptr;
-}
-
 /** Mesh can be toggled once it was configured: a backend is selected and the region is set */
 bool isMeshConfigured() {
     char backend[MESH_BACKEND_ID_MAX_LENGTH + 1];
@@ -244,8 +229,8 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    if (window == 0) {
+    WindowId window = 0;
+    if (window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE) {
         // Without a window the app has no way to close, so it ends here
         app_event_unsubscribe(&appEvents);
         task_event_group_destruct(&eventGroup);
@@ -271,10 +256,18 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     // Removing the window waits for its widgets, so no checkbox can signal the destroyed event group
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);
     return 0;

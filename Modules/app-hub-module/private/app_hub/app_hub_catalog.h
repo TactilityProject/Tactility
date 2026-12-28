@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <tactility/std/string.hpp>
+#include <tactility/std/vector.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,8 +17,6 @@ struct AppHubCatalogEntry {
     std::string short_description;
     /** False when the list says that the app has no icon. Without a statement, an app is assumed to have one. */
     bool has_icon = true;
-    /** The index of the repository that the list came from */
-    int32_t repository = 0;
 };
 
 /** What the details file of an app has on top of its catalog entry */
@@ -33,23 +34,22 @@ struct AppHubCatalogDetails {
 };
 
 /**
- * The catalog isn't kept in memory. The pages of the downloaded list are converted into a catalog file with one line per app,
- * which is read one entry at a time.
+ * The catalog isn't kept in memory. Every repository has a catalog file: the pages of its downloaded list are converted into
+ * a file with one line per app, which is read one entry at a time.
  */
 
-/** @return true to add the entry to the catalog */
-using AppHubCatalogAccept = bool (*)(const AppHubCatalogEntry& entry, void* context);
+/** @return the name of the catalog file of a repository, which only depends on its base URL */
+std::string app_hub_catalog_get_catalog_file(const std::string& base_url);
 
 /**
- * Convert a page of the list of this device's platform and append its apps to a catalog file
+ * Convert a page of the list of this device's platform and append its apps to a catalog file.
+ * Entries that aren't valid are skipped. Names and descriptions are cut to the lengths of AppHubApp.
  * @param[in] json_path the list page
  * @param[in] catalog_path the catalog file to append to, which is created when it doesn't exist
  * @param[out] page_count the number of pages of the list
- * @param[in] repository the index of the repository that the list is from, which is stored with each entry
- * @param[in] accept decides per entry whether it is added, or NULL to add all
  * @return false when the JSON is invalid or the catalog file can't be written
  */
-bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count, int32_t repository = 0, AppHubCatalogAccept accept = nullptr, void* context = nullptr);
+bool app_hub_catalog_append_page(const char* json_path, const char* catalog_path, int32_t& page_count);
 
 /**
  * Read which translated lists a repository has, from a page of its untranslated list
@@ -98,13 +98,13 @@ bool app_hub_catalog_is_compatible(const AppHubCatalogDetails& details);
 const char* app_hub_catalog_get_certificate();
 
 /**
- * The folder of the catalog for a firmware version, relative to the base URL of a repository (see ADR 0023).
- * Releases read the stable catalog, and beta, develop and snapshot builds the beta catalog.
+ * The folder of a catalog for a firmware version, relative to the base URL of a repository (see ADR 0023).
  * The folder is named after the major version, or the major and minor version before 1.0.0, because those break compatibility.
+ * @param[in] channel "develop", "beta" or "stable"
  * @param[in] version e.g. 2.1.0, 0.8.0-beta.2 or 0.8.0-dev
  * @return e.g. "stable/2" or "beta/0.8"
  */
-std::string app_hub_catalog_get_catalog_folder(const std::string& version);
+std::string app_hub_catalog_get_catalog_folder(const std::string& channel, const std::string& version);
 
 /** @return the base URL of the official repository */
 const char* app_hub_catalog_get_official_url();
@@ -124,3 +124,10 @@ std::string app_hub_catalog_get_details_file(const std::string& id);
 
 /** @return the name of the icon file of a version of an app */
 std::string app_hub_catalog_get_icon_file(const std::string& id, int32_t version_code, bool mono);
+
+/**
+ * Remove the names of the icon files of all apps in a catalog file from a list
+ * @param[in,out] files names of icon files
+ * @return false when the catalog file can't be read completely
+ */
+bool app_hub_catalog_exclude_icon_files(const char* catalog_path, tt::std::vector<tt::std::string>& files);

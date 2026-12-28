@@ -45,11 +45,6 @@ bool wait_for_state(uint32_t instance_id, AppInstanceState target, uint32_t time
     return app_manager_get_state(instance_id) == target;
 }
 
-AppInstanceId topmost_instance_id() {
-    AppInstanceId id = 0;
-    return app_manager_get_topmost_instance_id(&id) == ERROR_NONE ? id : 0;
-}
-
 // Every APP_LOCATION_PATH-based test below would need its own fake path loader, registered
 // under the same singleton APP_LOADER_PATH_SERVICE_ID that manager_test.cpp's own fake loader
 // already claims - two independent-but-competing registrations in the same test binary is a real
@@ -131,7 +126,7 @@ int32_t argv_echo_app_main(int argc, char* argv[]) {
 
 } // namespace
 
-TEST_CASE("app_execute runs a location with no manifest at all, and reports no topmost app id for it") {
+TEST_CASE("app_execute runs a location with no manifest at all, and reports no app id for it") {
     ensure_memory_loader_registered();
 
     AppLocation location { APP_LOCATION_MEMORY, reinterpret_cast<void*>(location_app_main) };
@@ -140,16 +135,15 @@ TEST_CASE("app_execute runs a location with no manifest at all, and reports no t
     REQUIRE_EQ(app_start_with_context(&context, &instance_id), ERROR_NONE);
     CHECK(wait_for_state(instance_id, APP_INSTANCE_STATE_ACTIVE, 1000));
 
-    CHECK_EQ(topmost_instance_id(), instance_id);
     char buffer[64];
-    // No manifest to report an id from - same NOT_FOUND a caller already sees for "nothing active".
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, sizeof(buffer)), ERROR_NOT_FOUND);
+    // No manifest to report an id from
+    CHECK_EQ(app_manager_get_app_id(instance_id, buffer, sizeof(buffer)), ERROR_NOT_FOUND);
 
     CHECK_EQ(app_manager_stop(instance_id), ERROR_NONE);
     CHECK_EQ(app_manager_get_state(instance_id), APP_INSTANCE_STATE_STOPPED);
 }
 
-TEST_CASE("app_execute doesn't disturb app_manager_get_topmost_app_id for a normal manifest-backed app started afterward") {
+TEST_CASE("app_execute doesn't disturb app_manager_get_app_id for a normal manifest-backed app started afterward") {
     ensure_memory_loader_registered();
 
     AppLocation location { APP_LOCATION_MEMORY, reinterpret_cast<void*>(location_app_main) };
@@ -166,7 +160,7 @@ TEST_CASE("app_execute doesn't disturb app_manager_get_topmost_app_id for a norm
     CHECK(wait_for_state(registered_id, APP_INSTANCE_STATE_ACTIVE, 1000));
 
     char buffer[64];
-    CHECK_EQ(app_manager_get_topmost_app_id(buffer, sizeof(buffer)), ERROR_NONE);
+    CHECK_EQ(app_manager_get_app_id(registered_id, buffer, sizeof(buffer)), ERROR_NONE);
     CHECK_EQ(std::string(buffer), "test.app.execute.after");
 
     app_manager_stop(unregistered_id);

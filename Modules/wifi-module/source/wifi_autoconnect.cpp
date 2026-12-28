@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <wifi/wifi_autoconnect.h>
 #include <wifi/wifi_settings.h>
+#include <wifi/private/connection_failures.h>
 #include <wifi/private/wifi_service.h>
 
 #include <service/manifest.h>
@@ -10,16 +11,19 @@
 #include <tactility/device.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 #include <tactility/safe_mode.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 #include <tactility/wifi_auto_scan.h>
 
 #include <atomic>
+#include <cstring>
 #include <new>
 
 constexpr auto* TAG = "wifi_autoconnect";
-constexpr size_t SCAN_RECORD_LIMIT = 16;
+constexpr size_t SCAN_RECORD_LIMIT = 32;
 constexpr size_t THREAD_STACK_SIZE = 5120;
 constexpr TickType_t AUTO_SCAN_INTERVAL = pdMS_TO_TICKS(10000);
 // Scan more often than AUTO_SCAN_INTERVAL in case of startup or scan lock failure
@@ -40,13 +44,19 @@ struct WifiAutoConnect {
     Thread* thread = nullptr;
     std::atomic<bool> running {false};
     TaskEventGroup event_group {};
-    WifiEventSubscription wifi_event_sub {};
-    bool wifi_event_subscribed = false;
+    EventSubscription* wifi_subscription = nullptr;
     uint32_t stop_bit = 0;
     uint32_t boot_completed_bit = 0;
-    bool boot_event_subscribed = false;
+    EventSubscription* boot_completed_subscription = nullptr;
     bool has_scanned = false;
     TickType_t last_scan_time = 0;
+    ConnectionFailures failures;
+    /** The access point of the attempt that auto-connect started, or empty when it ended */
+    char attempted_ssid[33] = {};
+    /** The driver reported the start of that attempt. When it reports another one, someone else replaced it. */
+    bool attempt_reported = false;
+    /** The settings that the failures apply to, see wifi_settings_get_access_points_revision() */
+    uint32_t settings_revision = 0;
 };
 
 static bool is_radio_on(WifiAutoConnect* data) {
@@ -63,27 +73,48 @@ static bool is_paused() {
     return pause_until_connected.load() || external_scan_pause.load();
 }
 
+/** Finds the access point with the least recent failures, and the strongest one of those */
 static bool find_auto_connect_ap(WifiAutoConnect* data, WifiApSettings* out) {
-    WifiApRecord records[SCAN_RECORD_LIMIT];
+    constexpr MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = alignof(WifiApRecord) };
+    auto* records = static_cast<WifiApRecord*>(memory_alloc_with_policy(SCAN_RECORD_LIMIT * sizeof(WifiApRecord), &policy));
+    if (records == nullptr) {
+        LOG_E(TAG, "Out of memory");
+        return false;
+    }
     size_t count = SCAN_RECORD_LIMIT;
     if (wifi_get_scan_results(data->device, records, &count) != ERROR_NONE) {
+        memory_free(records);
         return false;
+    }
+
+    const uint32_t settings_revision = wifi_settings_get_access_points_revision();
+    if (settings_revision != data->settings_revision) {
+        data->settings_revision = settings_revision;
+        data->failures.clear();
     }
 
     // One file operation for all records, instead of one for every settings call
     bool found = false;
+    size_t found_failure_count = 0;
     wifi_run_on_file_task([&] {
-        for (size_t i = 0; i < count && !found; i++) {
-            if (!wifi_settings_contains(records[i].ssid)) {
+        const TickType_t now = get_ticks();
+        for (size_t i = 0; i < count; i++) {
+            const char* ssid = records[i].ssid;
+            const size_t failure_count = data->failures.getCount(ssid, now);
+            if ((found && failure_count >= found_failure_count) || !data->failures.canConnect(ssid, now) || !wifi_settings_contains(ssid)) {
                 continue;
             }
-            if (wifi_settings_load(records[i].ssid, out) != ERROR_NONE) {
-                LOG_E(TAG, "Failed to load credentials for ssid %s", records[i].ssid);
-            } else {
-                found = out->auto_connect;
+            WifiApSettings settings;
+            if (wifi_settings_load(ssid, &settings) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to load credentials for ssid %s", ssid);
+            } else if (settings.auto_connect) {
+                *out = settings;
+                found = true;
+                found_failure_count = failure_count;
             }
         }
     });
+    memory_free(records);
     return found;
 }
 
@@ -103,9 +134,13 @@ static void auto_connect(WifiAutoConnect* data) {
     WifiApSettings target;
     if (find_auto_connect_ap(data, &target)) {
         LOG_I(TAG, "Auto-connecting to %s", target.ssid);
+        strcpy(data->attempted_ssid, target.ssid);
+        data->attempt_reported = false;
         error_t result = wifi_station_connect(data->device, target.ssid, target.password, target.channel);
         if (result != ERROR_NONE) {
             LOG_E(TAG, "Failed to auto-connect (%s)", error_to_string(result));
+            data->attempted_ssid[0] = '\0';
+            data->failures.add(target.ssid, WIFI_STATION_CONNECTION_ERROR_TIMEOUT, get_ticks());
         }
     }
 }
@@ -128,6 +163,20 @@ static void scan_if_needed(WifiAutoConnect* data) {
     }
 }
 
+static void on_connection_result(WifiAutoConnect* data, WifiStationConnectionError error) {
+    char ssid[33] = {};
+    if (wifi_station_get_target_ssid(data->device, ssid) != ERROR_NONE) {
+        return;
+    }
+    if (error == WIFI_STATION_CONNECTION_ERROR_NONE) {
+        data->failures.remove(ssid);
+    } else if (strcmp(ssid, data->attempted_ssid) == 0) {
+        // Manual attempts don't count, as they can have other credentials than the saved ones
+        data->failures.add(ssid, error, get_ticks());
+    }
+    data->attempted_ssid[0] = '\0';
+}
+
 static void on_wifi_event(WifiAutoConnect* data, const WifiEvent& event) {
     switch (event.type) {
         case WIFI_EVENT_TYPE_RADIO_STATE_CHANGED:
@@ -135,6 +184,7 @@ static void on_wifi_event(WifiAutoConnect* data, const WifiEvent& event) {
                 // Resume auto-connect and scan right away
                 pause_until_connected = false;
                 data->has_scanned = false;
+                data->failures.clear();
             }
             break;
 
@@ -148,6 +198,11 @@ static void on_wifi_event(WifiAutoConnect* data, const WifiEvent& event) {
                 // on it staying set until a new connection is established.
                 NetworkDisconnectedEvent disconnected_event = { .device = data->device };
                 system_event_emit(KERNEL_EVENT_NETWORK_DISCONNECTED, &disconnected_event, sizeof(disconnected_event));
+            } else if (event.station_state == WIFI_STATION_STATE_CONNECTION_PENDING) {
+                if (data->attempt_reported) {
+                    data->attempted_ssid[0] = '\0';
+                }
+                data->attempt_reported = true;
             }
             break;
 
@@ -155,6 +210,7 @@ static void on_wifi_event(WifiAutoConnect* data, const WifiEvent& event) {
             // A finished attempt (manual or automatic) ends the pause, so a failed manual attempt
             // lets auto-connect try other saved access points.
             pause_until_connected = false;
+            on_connection_result(data, event.connection_error);
             break;
 
         default:
@@ -195,7 +251,7 @@ static int32_t thread_main(void* context) {
         }
 
         WifiEvent event {};
-        while (wifi_event_poll(&data->wifi_event_sub, &event) == ERROR_NONE) {
+        while (data->wifi_subscription != nullptr && event_poll(data->wifi_subscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
             on_wifi_event(data, event);
         }
 
@@ -204,7 +260,7 @@ static int32_t thread_main(void* context) {
     return 0;
 }
 
-static void on_boot_completed_event(SystemEvent* /*event*/, void* context) {
+static void on_boot_completed_event(const void*, const void*, size_t, void* context) {
     auto* data = static_cast<WifiAutoConnect*>(context);
     task_event_group_signal(&data->event_group, data->boot_completed_bit);
 }
@@ -223,13 +279,13 @@ static void destroy_service(const ServiceManifest* /*manifest*/, void* data) {
 }
 
 static void release_resources(WifiAutoConnect* data) {
-    if (data->boot_event_subscribed) {
-        system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed_event);
-        data->boot_event_subscribed = false;
+    if (data->boot_completed_subscription != nullptr) {
+        event_unsubscribe(data->boot_completed_subscription);
+        data->boot_completed_subscription = nullptr;
     }
-    if (data->wifi_event_subscribed) {
-        wifi_event_unsubscribe(data->device, &data->wifi_event_sub);
-        data->wifi_event_subscribed = false;
+    if (data->wifi_subscription != nullptr) {
+        event_unsubscribe(data->wifi_subscription);
+        data->wifi_subscription = nullptr;
     }
     task_event_group_destruct(&data->event_group);
     device_stop(data->device);
@@ -261,14 +317,14 @@ static error_t on_start(ServiceInstance* /*instance*/, void* context) {
         return ERROR_RESOURCE;
     }
 
-    if (wifi_event_subscribe(device, &data->wifi_event_sub, &data->event_group) == ERROR_NONE) {
-        data->wifi_event_subscribed = true;
-    } else {
+    if (event_subscribe_queue(wifi_event_channel(), device, &data->event_group, WIFI_EVENT_QUEUE_CAPACITY, &data->wifi_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to WiFi events");
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed_event, data) == ERROR_NONE) {
-        data->boot_event_subscribed = true;
+    const error_t error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed_event, data, &data->boot_completed_subscription);
+    if (error != ERROR_NONE) {
+        release_resources(data);
+        return error;
     }
 
     data->running = true;

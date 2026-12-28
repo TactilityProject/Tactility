@@ -30,6 +30,10 @@ uint32_t mesh_airtime_estimate_ms(const MeshRadioProfile& profile, size_t length
     return (uint32_t)std::ceil(bits * 1000.0 / FALLBACK_BIT_RATE);
 }
 
+uint32_t mesh_airtime_channel_busy_limit_ms(const MeshRadioProfile& profile) {
+    return std::max<uint32_t>(4000, mesh_airtime_estimate_ms(profile, RADIO_RX_MAX_PACKET_LENGTH) + 1000);
+}
+
 uint32_t mesh_airtime_duty_cycle_percent(RadioRegion region, int32_t frequency) {
     switch (region) {
         case RADIO_REGION_EU_868:

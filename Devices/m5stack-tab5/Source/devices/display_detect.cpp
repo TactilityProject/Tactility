@@ -7,7 +7,7 @@
 #include "tab5_keyboard.h"
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/gpio.h>
 #include <tactility/drivers/gpio_controller.h>
 #include <tactility/log.h>
@@ -69,8 +69,8 @@ bool pulse_display_reset_pins(Device* io_expander0) {
 }
 
 // Fires for every device's start/stop in the system.
-static void on_display_detect_event(Device* device, DeviceEvent event, void* context) {
-    (void)context;
+static void on_display_detect_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
 
     static Device* i2c0 = nullptr;
     static Device* io_expander0 = nullptr;
@@ -140,10 +140,13 @@ static void on_display_detect_event(Device* device, DeviceEvent event, void* con
     }
 }
 
-void tab5_detect_start() {
-    device_listener_add(on_display_detect_event, nullptr);
+static EventSubscription* device_subscription = nullptr;
+
+error_t tab5_detect_start() {
+    return event_subscribe_callback(device_event_channel(), nullptr, on_display_detect_event, nullptr, &device_subscription);
 }
 
 void tab5_detect_stop() {
-    device_listener_remove(on_display_detect_event, nullptr);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
 }

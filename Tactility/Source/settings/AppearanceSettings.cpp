@@ -1,4 +1,4 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/settings/AppearanceSettings.h>
 
 #include <Tactility/file/File.h>
@@ -51,7 +51,7 @@ static std::optional<uint32_t> parseColor(const std::map<std::string, std::strin
     return color;
 }
 
-static std::optional<uint8_t> parsePercent(const std::map<std::string, std::string>& map, const char* key) {
+static std::optional<uint8_t> parsePercent(const std::map<std::string, std::string>& map, const char* key, uint8_t max) {
     const auto entry = map.find(key);
     if (entry == map.end() || entry->second.empty()) {
         return std::nullopt;
@@ -59,7 +59,7 @@ static std::optional<uint8_t> parsePercent(const std::map<std::string, std::stri
     const std::string& text = entry->second;
     uint32_t percent = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), percent);
-    if (error != std::errc {} || end != text.data() + text.size() || percent > 100) {
+    if (error != std::errc {} || end != text.data() + text.size() || percent > max) {
         return std::nullopt;
     }
     return static_cast<uint8_t>(percent);
@@ -98,7 +98,7 @@ static std::string getSettingsFilePath() {
 
 bool load(AppearanceSettings& settings) {
     const auto settings_path = getSettingsFilePath();
-    if (settings_path.empty() || !file_exists(settings_path.c_str())) {
+    if (settings_path.empty() || !properties_file_exists(settings_path.c_str())) {
         return false;
     }
 
@@ -139,10 +139,10 @@ bool load(AppearanceSettings& settings) {
     }
     // Present keys win over the old density, also when empty or invalid, which means the device default
     if (map.contains(SETTINGS_KEY_SPACING)) {
-        settings.spacing = parsePercent(map, SETTINGS_KEY_SPACING);
+        settings.spacing = parsePercent(map, SETTINGS_KEY_SPACING, MAX_SPACING);
     }
     if (map.contains(SETTINGS_KEY_SIZE)) {
-        settings.size = parsePercent(map, SETTINGS_KEY_SIZE);
+        settings.size = parsePercent(map, SETTINGS_KEY_SIZE, MAX_SIZE);
     }
     if (const auto entry = map.find(SETTINGS_KEY_ANIMATIONS); entry != map.end()) {
         settings.animationsEnabled = entry->second != "false";
@@ -171,7 +171,7 @@ AppearanceSettings loadOrGetDefault() {
 
 bool loadOrGetDefaultIfMissing(AppearanceSettings& settings) {
     const auto settings_path = getSettingsFilePath();
-    if (!settings_path.empty() && file_exists(settings_path.c_str())) {
+    if (!settings_path.empty() && properties_file_exists(settings_path.c_str())) {
         return load(settings);
     }
     settings = AppearanceSettings();

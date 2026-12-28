@@ -28,6 +28,7 @@ struct Gt911Config {
     uint16_t x_scale;
     uint16_t y_scale;
     bool reset_int_low;
+    bool scale_to_max;
 };
 
 #ifdef __cplusplus

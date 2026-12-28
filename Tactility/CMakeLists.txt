@@ -50,6 +50,7 @@ list(APPEND REQUIRES_LIST
     mesh-meshcore-module
     mesh-meshtastic-module
     nanopb-module
+    nfc-module
     notification-module
     posix-symbols-module
     pthread-module
@@ -60,7 +61,7 @@ list(APPEND REQUIRES_LIST
     wifi-module
     # Libraries/*
     lv_screenshot
-    minitar
+    tarlet
 )
 
 # A device can leave out the audio modules to save flash with "modules.audio=false" in device.properties

@@ -39,6 +39,8 @@ constexpr uint16_t PROTOCOL_REPORT = 1;
 
 constexpr size_t MAX_REPORT_DESCRIPTOR_SIZE = 2048;
 constexpr size_t MAX_REPORT_SIZE = 64;
+// Longer input reports are passed on per packet
+constexpr size_t MAX_INPUT_REPORT_SIZE = 1024;
 constexpr size_t NAME_SIZE = 40;
 constexpr TickType_t REQUEST_TIMEOUT = pdMS_TO_TICKS(1000);
 
@@ -54,7 +56,8 @@ struct UsbHostHid {
     // Guards interface, which is nullptr when the interface device is gone
     Mutex mutex {};
     Device* interface = nullptr;
-    Device hid {};
+    // Created by this driver, which holds a reference until it stops. Its release frees the context.
+    Device* hid = nullptr;
     HidDeviceConfig config {};
     char name[NAME_SIZE] {};
     uint8_t interface_number = 0;
@@ -62,6 +65,14 @@ struct UsbHostHid {
     bool uses_report_ids = false;
     uint8_t report_descriptor[MAX_REPORT_DESCRIPTOR_SIZE] {};
     size_t report_descriptor_length = 0;
+    uint16_t max_packet_size = 0;
+    // The length of the input report with the id of the last report that filled a packet, including the id
+    uint8_t known_report_id = 0;
+    size_t known_report_length = 0;
+    // The packets of an input report that isn't complete
+    uint8_t input_report[MAX_INPUT_REPORT_SIZE] {};
+    size_t input_report_length = 0;
+    size_t input_report_expected = 0;
 
     UsbHostHid() { mutex_construct(&mutex); }
     ~UsbHostHid() { mutex_destruct(&mutex); }
@@ -160,22 +171,63 @@ const HidTransportApi HID_TRANSPORT_API = {
     .send_report = send_report,
 };
 
+void release_context(void* context) {
+    tt::deleteObject(static_cast<UsbHostHid*>(context));
+}
+
 } // namespace
 
 extern "C" {
 
+static void pass_on_report(const UsbHostHid& context, const uint8_t* data, size_t length) {
+    if (context.uses_report_ids) {
+        hid_report_input(context.hid, data[0], data + 1, length - 1);
+    } else {
+        hid_report_input(context.hid, 0, data, length);
+    }
+}
+
+/** @return the length of the input report that starts with this packet, or 0 when the report descriptor doesn't have it */
+static size_t get_input_report_length(UsbHostHid& context, const uint8_t* data) {
+    const uint8_t report_id = context.uses_report_ids ? data[0] : 0;
+    if (context.known_report_length == 0 || context.known_report_id != report_id) {
+        const size_t length = hid_descriptor_get_report_length(context.report_descriptor, context.report_descriptor_length, HID_REPORT_INPUT, report_id);
+        context.known_report_id = report_id;
+        context.known_report_length = length > 0 && context.uses_report_ids ? length + 1 : length;
+    }
+    return context.known_report_length;
+}
+
+/** A report that is longer than a packet arrives in full packets. It ends at its length, or with a packet that isn't full. */
 static void on_data(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
     auto* context = get_context(device);
     if (endpoint_address != context->endpoint || length == 0) {
         return;
     }
-    uint8_t report_id = 0;
-    if (context->uses_report_ids) {
-        report_id = data[0];
-        data++;
-        length--;
+    const bool full = length >= context->max_packet_size;
+    if (context->input_report_length == 0) {
+        const size_t expected = full ? get_input_report_length(*context, data) : 0;
+        if (expected <= length || expected > MAX_INPUT_REPORT_SIZE) {
+            pass_on_report(*context, data, length);
+            return;
+        }
+        context->input_report_expected = expected;
     }
-    hid_report_input(&context->hid, report_id, data, length);
+    const size_t count = std::min(length, context->input_report_expected - context->input_report_length);
+    memcpy(context->input_report + context->input_report_length, data, count);
+    context->input_report_length += count;
+    if (!full || context->input_report_length == context->input_report_expected) {
+        const size_t report_length = context->input_report_length;
+        context->input_report_length = 0;
+        pass_on_report(*context, context->input_report, report_length);
+    }
+}
+
+static void on_data_lost(Device* device, uint8_t endpoint_address) {
+    auto* context = get_context(device);
+    if (endpoint_address == context->endpoint) {
+        context->input_report_length = 0;
+    }
 }
 
 static error_t start_device(Device* device) {
@@ -198,6 +250,7 @@ static error_t start_device(Device* device) {
     context->interface = device;
     context->interface_number = function.interface_number;
     context->endpoint = endpoint.address;
+    context->max_packet_size = endpoint.max_packet_size;
 
     error_t error = usb_host_claim_interface(device, function.interface_number, 0);
     if (error != ERROR_NONE) {
@@ -227,27 +280,27 @@ static error_t start_device(Device* device) {
     context->config.transport = &HID_TRANSPORT_API;
     context->config.transport_context = context;
     snprintf(context->name, sizeof(context->name), "%s_hid", device->name);
-    context->hid.name = context->name;
-    context->hid.config = &context->config;
+    error = device_create(device, context->name, &context->config, sizeof(context->config), &context->hid);
+    if (error != ERROR_NONE) {
+        usb_host_release_interface(device, function.interface_number);
+        tt::deleteObject(context);
+        return error;
+    }
+    device_set_release(context->hid, release_context, context);
 
     device_set_driver_data(device, context);
     // Reports only arrive once this function returned
     error = usb_host_endpoint_listen(device, endpoint.address, true);
     if (error == ERROR_NONE) {
-        error = hid_device_add_start(&context->hid, device);
+        error = hid_device_add_start(context->hid);
     }
     if (error != ERROR_NONE) {
         device_set_driver_data(device, nullptr);
         usb_host_release_interface(device, function.interface_number);
-        if (context->hid.internal == nullptr) {
-            tt::deleteObject(context);
-        } else {
-            // A task that got the HID device while it started still uses it, so its memory is kept
-            LOG_E(TAG, "%s is still referenced", context->name);
-            mutex_lock(&context->mutex);
-            context->interface = nullptr;
-            mutex_unlock(&context->mutex);
-        }
+        mutex_lock(&context->mutex);
+        context->interface = nullptr;
+        mutex_unlock(&context->mutex);
+        device_destroy(context->hid);
         return error;
     }
     return ERROR_NONE;
@@ -257,19 +310,23 @@ static error_t stop_device(Device* device) {
     auto* context = get_context(device);
     // No report is passed on once this returned
     usb_host_endpoint_listen(device, context->endpoint, false);
-    // The HID device lives in the context, so it stays while a reference to it remains
-    const error_t error = hid_device_stop_remove(&context->hid);
+    const error_t error = device_stop_remove(context->hid);
     if (error != ERROR_NONE) {
         return error;
     }
     usb_host_release_interface(device, context->interface_number);
     device_set_driver_data(device, nullptr);
-    tt::deleteObject(context);
+    // Reports that holders of the HID device send fail from now on
+    mutex_lock(&context->mutex);
+    context->interface = nullptr;
+    mutex_unlock(&context->mutex);
+    device_put(context->hid);
     return ERROR_NONE;
 }
 
 static const UsbHostDriverApi USB_HOST_HID_API = {
     .on_data = on_data,
+    .on_data_lost = on_data_lost,
 };
 
 Driver usb_host_hid_driver = {

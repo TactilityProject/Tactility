@@ -3,7 +3,6 @@
 
 #include <drivers/gpio_trackball.h>
 
-#include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -37,8 +36,6 @@ struct GpioTrackballInternal {
     TrackballSettings settings = trackball_settings_get_default();
     Device* child = nullptr;
     GpioTrackballChildState* child_state = nullptr;
-    // The child is stopped and removed, but is still referenced so it can't be destructed yet
-    bool child_detached = false;
     // Set by stop() once the child is gone, so a settings change that was waiting for the lock doesn't create a new one
     bool stopped = false;
 
@@ -131,12 +128,7 @@ static error_t destroy_child(GpioTrackballInternal* internal) {
     if (internal->child == nullptr) {
         return ERROR_NONE;
     }
-    if (!internal->child_detached) {
-        check(device_stop(internal->child) == ERROR_NONE);
-        check(device_remove(internal->child) == ERROR_NONE);
-        internal->child_detached = true;
-    }
-    error_t error = device_destruct(internal->child);
+    error_t error = device_stop_remove_destruct(internal->child);
     if (error != ERROR_NONE) {
         return error;
     }
@@ -144,7 +136,6 @@ static error_t destroy_child(GpioTrackballInternal* internal) {
     delete internal->child_state;
     internal->child = nullptr;
     internal->child_state = nullptr;
-    internal->child_detached = false;
     return ERROR_NONE;
 }
 
@@ -163,25 +154,9 @@ static error_t create_child(Device* parent, GpioTrackballInternal* internal, con
     internal->dx.store(0, std::memory_order_relaxed);
     internal->dy.store(0, std::memory_order_relaxed);
 
-    error_t error = device_construct(child);
+    Driver* driver = settings.mode == TRACKBALL_MODE_MOUSE ? &gpio_trackball_mouse_driver : &gpio_trackball_keyboard_driver;
+    const error_t error = device_construct_add_start_child(child, parent, driver, nullptr);
     if (error != ERROR_NONE) {
-        delete child;
-        delete state;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, settings.mode == TRACKBALL_MODE_MOUSE ? &gpio_trackball_mouse_driver : &gpio_trackball_keyboard_driver);
-
-    error = device_add(child);
-    if (error == ERROR_NONE) {
-        error = device_start(child);
-        if (error != ERROR_NONE) {
-            device_remove(child);
-        }
-    }
-    if (error != ERROR_NONE) {
-        device_destruct(child);
         delete child;
         delete state;
         return error;
@@ -193,13 +168,11 @@ static error_t create_child(Device* parent, GpioTrackballInternal* internal, con
 }
 
 static bool child_matches(const GpioTrackballInternal* internal, const TrackballSettings& settings) {
-    if (internal->child_detached) {
-        return false;
-    }
     if (internal->child == nullptr) {
         return !settings.enabled;
     }
-    return settings.enabled && device_get_driver(internal->child) == (settings.mode == TRACKBALL_MODE_MOUSE ? &gpio_trackball_mouse_driver : &gpio_trackball_keyboard_driver);
+    // A child that isn't ready was in use when it was destroyed
+    return settings.enabled && device_is_ready(internal->child) && device_get_driver(internal->child) == (settings.mode == TRACKBALL_MODE_MOUSE ? &gpio_trackball_mouse_driver : &gpio_trackball_keyboard_driver);
 }
 
 static error_t apply_settings(Device* device, GpioTrackballInternal* internal, const TrackballSettings& settings) {

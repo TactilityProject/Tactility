@@ -17,6 +17,7 @@ enum class Language {
     ko_KR,
     pl_PL,
     pt_BR,
+    tr_TR,
     count
 };
 

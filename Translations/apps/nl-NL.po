@@ -12,9 +12,6 @@ msgstr "Uiterlijk"
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-msgid "Camera"
-msgstr "Camera"
-
 msgid "Development"
 msgstr "Ontwikkeling"
 

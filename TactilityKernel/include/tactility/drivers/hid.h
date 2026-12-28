@@ -18,7 +18,8 @@ struct DeviceType;
  * @file hid.h
  * @brief HID bus: devices that speak HID reports, independent of the transport (USB, Bluetooth LE).
  *
- * A transport creates one HID_DEVICE_TYPE device per HID interface or peer with hid_device_add_start().
+ * A transport creates one HID_DEVICE_TYPE device per HID interface or peer with device_create() and starts it with
+ * hid_device_add_start().
  * The device is bound to the most specific HID driver that matches its compatible string:
  * "hid,vvvv:pppp" (vendor and product id, lower case hex), then "hid,vvvv", then "hid,generic".
  * The kernel's generic driver handles keyboards, mice and consumer controls. A module adds drivers
@@ -66,7 +67,7 @@ struct HidTransportApi {
 };
 
 /**
- * @brief The `config` of a HID_DEVICE_TYPE device, set by the transport. Must stay valid while the device exists.
+ * @brief The `config` of a HID_DEVICE_TYPE device, set by the transport. The memory it points to stays valid until the device is released.
  */
 struct HidDeviceConfig {
     struct HidInfo info;
@@ -100,21 +101,16 @@ extern const struct DeviceType HID_DEVICE_TYPE;
 
 /**
  * @brief Binds @a device to the best matching HID driver, then adds and starts it.
- * The caller sets `name` and `config` (a HidDeviceConfig) of @a device beforehand.
+ * @a device comes from device_create() with a HidDeviceConfig as config. The transport frees the memory that the
+ * config points to in the release function of the device (device_set_release()), and removes the device with
+ * device_destroy(), also when this fails.
  * Starting it starts the driver, which may add child devices: call it from a task that may do that,
  * not from an event callback of a radio or USB stack.
- * @param[in,out] device the device to construct
- * @param[in] parent the parent device, or NULL
+ * @param[in,out] device the device to add
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND no driver matches (not even the generic one)
  */
-error_t hid_device_add_start(struct Device* device, struct Device* parent);
-
-/**
- * @brief Stops, removes and destructs a device that was created with hid_device_add_start().
- * @retval ERROR_RESOURCE_BUSY the device is removed, but a reference to it is held: call again after it was released
- */
-error_t hid_device_stop_remove(struct Device* device);
+error_t hid_device_add_start(struct Device* device);
 
 /**
  * @brief Passes an input report to the driver of @a device.
@@ -181,6 +177,7 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
 #define HID_FIELD_FLAG_SIGNED   (1U << 2)
 
 #define HID_PAGE_GENERIC_DESKTOP 0x01
+#define HID_PAGE_SIMULATION      0x02
 #define HID_PAGE_KEYBOARD        0x07
 #define HID_PAGE_LED             0x08
 #define HID_PAGE_BUTTON          0x09
@@ -192,9 +189,24 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
 #define HID_USAGE_GENERIC_DESKTOP_GAMEPAD  0x05
 #define HID_USAGE_GENERIC_DESKTOP_KEYBOARD 0x06
 #define HID_USAGE_GENERIC_DESKTOP_KEYPAD   0x07
+#define HID_USAGE_GENERIC_DESKTOP_MULTI_AXIS_CONTROLLER 0x08
 #define HID_USAGE_GENERIC_DESKTOP_X        0x30
 #define HID_USAGE_GENERIC_DESKTOP_Y        0x31
+#define HID_USAGE_GENERIC_DESKTOP_Z        0x32
+#define HID_USAGE_GENERIC_DESKTOP_RX       0x33
+#define HID_USAGE_GENERIC_DESKTOP_RY       0x34
+#define HID_USAGE_GENERIC_DESKTOP_RZ       0x35
+#define HID_USAGE_GENERIC_DESKTOP_SLIDER   0x36
+#define HID_USAGE_GENERIC_DESKTOP_DIAL     0x37
 #define HID_USAGE_GENERIC_DESKTOP_WHEEL    0x38
+#define HID_USAGE_GENERIC_DESKTOP_HAT_SWITCH  0x39
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_UP     0x90
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_DOWN   0x91
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_RIGHT  0x92
+#define HID_USAGE_GENERIC_DESKTOP_DPAD_LEFT   0x93
+
+#define HID_USAGE_SIMULATION_ACCELERATOR 0xC4
+#define HID_USAGE_SIMULATION_BRAKE       0xC5
 
 /** Combines a usage page and a usage into one value, as in HidField::application */
 #define HID_USAGE_ID(page, usage) (((uint32_t)(page) << 16) | (uint32_t)(usage))
@@ -204,7 +216,8 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
  * A Variable item with a list of usages is split into one field per usage (e.g. X, Y and Wheel).
  * A Variable item with a usage range stays one field: value i has usage usage_min + i (e.g. buttons).
  * An Array item stays one field: each value selects a usage of usage_min..usage_max (e.g. keys).
- * An Array item with a list of usages is read as the range from the first to the last usage of the list.
+ * An Array item with a list of usages stays one field too: usage_min and usage_max are the lowest and highest usage of
+ * the list, and hid_field_get_usage() finds the usage of a value.
  * Fields that start at a bit offset beyond 65535 are left out.
  */
 struct HidField {
@@ -223,10 +236,16 @@ struct HidField {
     uint8_t flags;
     int32_t logical_min;
     int32_t logical_max;
+    /** The usage list of an Array item in the report descriptor, or NULL. For hid_field_get_usage(). */
+    const uint8_t* usage_items;
+    uint16_t usage_item_count;
+    /** The usage page that applies at usage_items */
+    uint16_t usage_items_page;
 };
 
 /**
  * @brief Parses the input, output and feature fields of a report descriptor. Constant (padding) items are skipped.
+ * @param[in] descriptor the report descriptor, which must exist as long as the fields are used
  * @param[out] out_fields receives at most @a max_fields fields
  * @return the number of fields in the descriptor, which can be more than @a max_fields
  */

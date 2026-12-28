@@ -4,6 +4,7 @@
 #include <tactility/log.h>
 #include <tactility/paths.h>
 #include <tactility/preferences.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/system_time.h>
 
@@ -62,7 +63,7 @@ static void restoreLastKnownTime() {
 }
 
 // Runs on the thread that emitted the event, which may be the LVGL thread
-static void onTimeChanged(SystemEvent* /*event*/, void* /*context*/) {
+static void onTimeChanged(const void*, const void*, size_t, void*) {
     // An RTC can be behind the stored time, which must not be replaced by it
     if (!system_time_is_synced()) {
         return;
@@ -74,7 +75,9 @@ static void onTimeChanged(SystemEvent* /*event*/, void* /*context*/) {
 
 void initLastKnownTime() {
     restoreLastKnownTime();
-    if (system_event_callback_add(KERNEL_EVENT_TIME_CHANGED, onTimeChanged, nullptr) != ERROR_NONE) {
+    // Never removed
+    static EventSubscription* subscription = nullptr;
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_TIME_CHANGED), nullptr, onTimeChanged, nullptr, &subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to listen for time changes");
     }
 }

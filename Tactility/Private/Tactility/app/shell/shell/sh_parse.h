@@ -38,6 +38,7 @@ typedef struct {
 typedef struct node {
     node_kind kind;
     int negated;   // leading `!` inverts this pipeline's exit status
+    int shared;    // number of owners besides the first, see sh_share_node()
 
     // N_LIST / N_PIPE: children
     struct node **children;
@@ -88,6 +89,8 @@ typedef struct node {
 // Parse a token list into an AST (N_LIST). Returns NULL on parse error and
 // sets *errmsg to a static description.
 node *sh_parse(sh_toklist *tl, const char **errmsg);
+// Adds an owner to a node. Every owner releases it with sh_free_node(), and the last one frees it.
+node *sh_share_node(node *n);
 void  sh_free_node(node *n);
 
 #ifdef __cplusplus

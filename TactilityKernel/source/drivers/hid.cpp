@@ -5,8 +5,9 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
-#include <tactility/driver_listener.h>
+#include <tactility/driver_event.h>
 #include <tactility/log.h>
 
 #include <atomic>
@@ -50,7 +51,8 @@ struct ReportGate {
 };
 
 static ReportGate report_gate;
-static std::atomic<bool> driver_listener_added { false };
+static std::atomic<bool> subscribed_to_drivers { false };
+static EventSubscription* driver_subscription = nullptr;
 
 static const HidDeviceConfig* get_config(Device* device) {
     return static_cast<const HidDeviceConfig*>(device->config);
@@ -131,7 +133,8 @@ bool hid_is_replacing_driver(const Device* device) {
     return replacing;
 }
 
-static void on_driver_event(Driver* driver, DriverEvent event, void*) {
+static void on_driver_event(const void*, const void* data, size_t, void*) {
+    const auto& [driver, event] = *static_cast<const DriverEventInfo*>(data);
     if (event != DRIVER_EVENT_ADDED || driver->device_type != &HID_DEVICE_TYPE || is_generic(driver)) {
         return;
     }
@@ -148,10 +151,11 @@ static void on_driver_event(Driver* driver, DriverEvent event, void*) {
     mutex_unlock(&report_gate.swap_mutex);
 }
 
-error_t hid_device_add_start(Device* device, Device* parent) {
+error_t hid_device_add_start(Device* device) {
     // Devices on the generic driver move to a more specific driver that is added later
-    if (!driver_listener_added.exchange(true)) {
-        driver_listener_add(on_driver_event, nullptr);
+    if (!subscribed_to_drivers.exchange(true) && event_subscribe_callback(driver_event_channel(), nullptr, on_driver_event, nullptr, &driver_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to driver events");
+        subscribed_to_drivers.store(false);
     }
     Driver* driver = find_driver(get_config(device)->info);
     if (driver == nullptr) {
@@ -159,22 +163,16 @@ error_t hid_device_add_start(Device* device, Device* parent) {
         return ERROR_NOT_FOUND;
     }
 
-    error_t error = device_construct(device);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_parent(device, parent);
     device_set_driver(device, driver);
-    error = device_add(device);
-    if (error != ERROR_NONE) {
-        device_destruct(device);
-        return error;
+    error_t error = device_add(device);
+    if (error == ERROR_NONE) {
+        error = device_start(device);
+        if (error != ERROR_NONE) {
+            device_remove(device);
+        }
     }
-    error = device_start(device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
-        device_remove(device);
-        device_destruct(device);
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
@@ -190,20 +188,6 @@ error_t hid_device_add_start(Device* device, Device* parent) {
     return ERROR_NONE;
 }
 
-error_t hid_device_stop_remove(Device* device) {
-    // A retry after ERROR_RESOURCE_BUSY finds the device removed already
-    if (device_is_added(device)) {
-        error_t error = device_stop(device);
-        if (error == ERROR_NONE) {
-            error = device_remove(device);
-        }
-        if (error != ERROR_NONE) {
-            return error;
-        }
-    }
-    return device_destruct(device);
-}
-
 void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, size_t length) {
     mutex_lock(&report_gate.mutex);
     if (report_gate.swapping == device) {
@@ -213,7 +197,7 @@ void hid_report_input(Device* device, uint8_t report_id, const uint8_t* data, si
     report_gate.in_flight++;
     mutex_unlock(&report_gate.mutex);
 
-    if (device_is_ready(device)) {
+    if (const DeviceCall call(device); call.error == ERROR_NONE) {
         const auto* api = static_cast<const HidDriverApi*>(device_get_driver(device)->api);
         if (api != nullptr && api->on_input_report != nullptr) {
             api->on_input_report(device, report_id, data, length);

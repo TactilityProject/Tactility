@@ -242,6 +242,8 @@ int32_t ioTask(void* arg) {
     auto* params = static_cast<IoTaskParams*>(arg);
 
     while (!shellFinished) {
+        params->renderer->prepare();
+
         // Keys belong to whichever window is on top, so they are left alone while that is not this one.
         const bool shown = params->renderer->isShown();
         params->keyboards->setExclusive(shown);

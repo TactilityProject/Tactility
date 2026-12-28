@@ -17,6 +17,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/module.h>
+#include <tactility/paths.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -34,6 +35,13 @@ std::atomic<int> g_starts { 0 };
 std::atomic<int> g_stops { 0 };
 // The app that tracked resources are attributed to while the module starts or stops
 AppInstanceId g_owner_in_module = 0;
+// Its next start fails, with a reference that keeps it loaded
+Module* g_stuck_module = nullptr;
+// The next module that starts becomes g_stuck_module
+bool g_stick_next_module = false;
+// An app to start while the module stops, and the result
+const char* g_app_to_start = nullptr;
+error_t g_app_start_result = ERROR_NONE;
 
 const AppLoaderApi& path_loader() {
     if (service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID) == nullptr) {
@@ -43,7 +51,7 @@ const AppLoaderApi& path_loader() {
     return *static_cast<const AppLoaderApi*>(service_instance_get_data(instance));
 }
 
-// Keeps the installed fixture loaded so its static Module stays valid. dlopen() yields the same instance for every load of one file.
+// Keeps the installed fixture loaded so its static Module stays valid. The loader shares a module between its loads.
 Module* hold_fixture(AppRuntime* out_runtime) {
     const auto& loader = path_loader();
     AppLocation location { APP_LOCATION_PATH, const_cast<char*>(MODULE_INSTALL_DIR_BINARY_PATH) };
@@ -56,9 +64,23 @@ Module* hold_fixture(AppRuntime* out_runtime) {
 } // namespace
 
 // Called by the dlopen()ed module fixture
-extern "C" void module_fixture_event(bool started) {
+extern "C" bool module_fixture_event(Module* module, bool started) {
     (started ? g_starts : g_stops)++;
     g_owner_in_module = app_resources_current_app();
+    if (started && g_stick_next_module) {
+        g_stuck_module = module;
+    }
+    if (started && g_stuck_module != nullptr) {
+        CHECK_EQ(module_get_code(g_stuck_module), ERROR_NONE);
+        return false;
+    }
+    if (!started && g_app_to_start != nullptr) {
+        AppStartContext context;
+        CHECK_EQ(app_start_context_from_id(g_app_to_start, &context), ERROR_NONE);
+        AppInstanceId instance_id = 0;
+        g_app_start_result = app_start_with_context(&context, &instance_id);
+    }
+    return true;
 }
 
 TEST_CASE("loader get_module returns the module main() returned") {
@@ -134,15 +156,34 @@ TEST_CASE("module loader keeps a module that is in use loaded") {
     path_loader().unload(holder);
 }
 
-static int count_failures(const char* package_id) {
+// app_ids of the copy is only valid during the visit
+static AppPackage find_registered_package(const char* package_id) {
     struct Search {
         const char* package_id;
+        AppPackage out;
+        bool found;
+    } search { package_id, {}, false };
+    app_manager_for_each_package([](const AppPackage* package, void* context) {
+        auto* search = static_cast<Search*>(context);
+        if (strcmp(package->package.id, search->package_id) == 0) {
+            search->out = *package;
+            search->found = true;
+        }
+    }, &search);
+    REQUIRE(search.found);
+    return search.out;
+}
+
+static int count_failures(const char* package_id, const char* binary = "missing") {
+    struct Search {
+        const char* package_id;
+        const char* binary;
         int count;
-    } search { package_id, 0 };
+    } search { package_id, binary, 0 };
     app_module_for_each_failure([](const AppModuleFailure* failure, void* context) {
         auto* search = static_cast<Search*>(context);
         if (strcmp(failure->package_id, search->package_id) == 0) {
-            CHECK_EQ(std::string(failure->binary), "missing");
+            CHECK_EQ(std::string(failure->binary), search->binary);
             CHECK_NE(failure->error, ERROR_NONE);
             search->count++;
         }
@@ -165,6 +206,25 @@ TEST_CASE("module loader leaves nothing running when a binary is missing") {
     CHECK_EQ(app_module_loader_load_package("test.module.partial", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_NONE);
     CHECK_EQ(count_failures("test.module.partial"), 0);
     app_module_loader_unload_package("test.module.partial");
+}
+
+TEST_CASE("module loader keeps a module that doesn't start and that can't be unloaded") {
+    path_loader();
+    AppRuntime holder = nullptr;
+    Module* module = hold_fixture(&holder);
+
+    g_stuck_module = module;
+    CHECK_EQ(app_module_loader_load_package("test.module.stuck", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_RESOURCE);
+    g_stuck_module = nullptr;
+    CHECK_EQ(count_failures("test.module.stuck", "module_fixture"), 1);
+    CHECK_EQ(app_module_loader_unload_package("test.module.stuck"), ERROR_RESOURCE_BUSY);
+
+    module_put_code(module);
+    CHECK_EQ(app_module_loader_unload_package("test.module.stuck"), ERROR_NONE);
+    CHECK_EQ(module->internal, nullptr);
+    CHECK_EQ(count_failures("test.module.stuck"), 0);
+
+    path_loader().unload(holder);
 }
 
 TEST_CASE("app_module_for_each visits the modules of loaded packages only") {
@@ -249,13 +309,8 @@ TEST_CASE("a scanned package with a module that doesn't load can be uninstalled"
     REQUIRE_EQ(app_manager_install_path_add(root), ERROR_NONE);
     app_manager_install_path_scan();
 
-    bool is_compatible = false;
-    app_manager_for_each_package([](const AppPackage* package, void* context) {
-        if (strcmp(package->package.id, "test.module.broken") == 0) {
-            *static_cast<bool*>(context) = package->compatible;
-        }
-    }, &is_compatible);
-    CHECK(is_compatible);
+    CHECK(find_registered_package("test.module.broken").compatible);
+    CHECK(find_registered_package("test.module.broken").modules_failed);
     CHECK_EQ(count_failures("test.module.broken"), 1);
 
     // The app needs the module
@@ -269,6 +324,75 @@ TEST_CASE("a scanned package with a module that doesn't load can be uninstalled"
     CHECK_EQ(app_manager_find_package("test.module.broken", &package), ERROR_NOT_FOUND);
     CHECK_EQ(count_failures("test.module.broken"), 0);
     CHECK_FALSE(std::filesystem::exists(package_path));
+    std::filesystem::remove_all(root);
+}
+
+/** Writes a ustar archive with regular files */
+static void write_tar(const std::string& path, const std::vector<std::pair<std::string, std::string>>& files) {
+    std::ofstream archive(path, std::ios::binary);
+    for (const auto& [name, content] : files) {
+        char header[512] = {};
+        strncpy(header, name.c_str(), 99);
+        snprintf(header + 100, 8, "%07o", 0644);
+        snprintf(header + 124, 12, "%011o", static_cast<unsigned>(content.size()));
+        header[156] = '0';
+        memcpy(header + 257, "ustar", 6);
+        memcpy(header + 263, "00", 2);
+        memset(header + 148, ' ', 8);
+        unsigned checksum = 0;
+        for (const char byte : header) {
+            checksum += static_cast<unsigned char>(byte);
+        }
+        snprintf(header + 148, 8, "%06o", checksum);
+        archive.write(header, sizeof(header));
+        archive << content << std::string((512 - content.size() % 512) % 512, '\0');
+    }
+    archive << std::string(1024, '\0');
+}
+
+TEST_CASE("an installed package and its module") {
+    path_loader();
+    char root[] = "/tmp/app_module_install_test_XXXXXX";
+    REQUIRE(mkdtemp(root) != nullptr);
+    paths_set_root_path_override(root);
+    std::ifstream fixture(MODULE_INSTALL_DIR_BINARY_PATH, std::ios::binary);
+    const std::string binary((std::istreambuf_iterator<char>(fixture)), std::istreambuf_iterator<char>());
+    const std::string package_path = std::string(root) + "/test.module.live.app";
+    write_tar(package_path, {
+        { "manifest.properties",
+            "manifest.version=0.3\n"
+            "id=test.module.live\n"
+            "version.name=1.0.0\n"
+            "version.code=1\n"
+            "target.sdk=" TT_VERSION "\n"
+            "target.platforms=all\n"
+            "module.0.binary=module_fixture\n"
+            "app.0.id=test.module.live.app\n"
+            "app.0.name=Live\n"
+            "app.0.binary=main\n" },
+        { MODULE_INSTALL_DIR_BINARY_PATH + strlen(MODULE_INSTALL_DIR_PATH) + 1, binary },
+    });
+
+    SUBCASE("its apps don't start while it is removed") {
+        REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+        g_app_start_result = ERROR_NONE;
+        g_app_to_start = "test.module.live.app";
+        CHECK_EQ(app_uninstall("test.module.live"), ERROR_NONE);
+        g_app_to_start = nullptr;
+        CHECK_EQ(g_app_start_result, ERROR_RESOURCE_BUSY);
+    }
+
+    SUBCASE("its apps don't start when its module failed and can't be unloaded") {
+        g_stick_next_module = true;
+        CHECK_EQ(app_install(package_path.c_str()), ERROR_RESOURCE);
+        g_stick_next_module = false;
+        CHECK(find_registered_package("test.module.live").modules_failed);
+        REQUIRE_NE(g_stuck_module, nullptr);
+        module_put_code(g_stuck_module);
+        g_stuck_module = nullptr;
+        CHECK_EQ(app_uninstall("test.module.live"), ERROR_NONE);
+    }
+    paths_set_root_path_override(nullptr);
     std::filesystem::remove_all(root);
 }
 
@@ -294,13 +418,15 @@ TEST_CASE("a scan doesn't remove the package that replaced a scanned one") {
     PackageSummary package;
     REQUIRE_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NONE);
 
-    CHECK_EQ(app_manager_install_path_release("test.module.replaced"), ERROR_NONE);
+    std::string path;
+    CHECK_EQ(app_manager_install_path_release("test.module.replaced", path), ERROR_NONE);
+    CHECK_EQ(path, package_path);
     AppManifest manifest;
     CHECK_EQ(app_manager_find_manifest("test.module.replaced.old", &manifest), ERROR_NOT_FOUND);
     CHECK_EQ(app_manager_find_package("test.module.replaced", &package), ERROR_NOT_FOUND);
     CHECK_EQ(count_failures("test.module.replaced"), 0);
     CHECK(std::filesystem::exists(package_path));
-    CHECK_EQ(app_manager_install_path_release("test.module.replaced"), ERROR_NOT_FOUND);
+    CHECK_EQ(app_manager_install_path_release("test.module.replaced", path), ERROR_NOT_FOUND);
 
     PackageManifest replacement {};
     strcpy(replacement.id, "test.module.replaced");
@@ -314,7 +440,7 @@ TEST_CASE("a scan doesn't remove the package that replaced a scanned one") {
 TEST_CASE("what a module acquires while an app starts or stops it isn't attributed to the app") {
     path_loader();
     constexpr AppInstanceId app_id = 987654;
-    REQUIRE_EQ(app_resources_register(app_id), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(app_id, {}, true), ERROR_NONE);
 
     app_scheduler_set_current_app_id(app_id);
     CHECK_EQ(app_resources_current_app(), app_id);
@@ -338,4 +464,59 @@ TEST_CASE("what a module acquires while an app starts or stops it isn't attribut
     CHECK_EQ(app_resources_current_app(), app_id);
     app_scheduler_set_current_app_id(0);
     app_resources_release(app_id);
+}
+
+TEST_CASE("a scan loads the modules of a package only when it is built for this SDK version") {
+    path_loader();
+    char root[] = "/tmp/app_module_scan_test_XXXXXX";
+    REQUIRE(mkdtemp(root) != nullptr);
+    REQUIRE_EQ(app_manager_install_path_add(root), ERROR_NONE);
+
+    const auto add_package = [&](const std::string& id, const std::string& sdk_line) {
+        const std::string package_path = std::string(root) + "/" + id;
+        const std::string binary_path = package_path + (MODULE_INSTALL_DIR_BINARY_PATH + strlen(MODULE_INSTALL_DIR_PATH));
+        std::filesystem::create_directories(std::filesystem::path(binary_path).parent_path());
+        // std::filesystem::copy_file() fails with EINTR when the tick signal of FreeRTOS interrupts it, file streams retry
+        std::ofstream binary(binary_path, std::ios::binary);
+        binary << std::ifstream(MODULE_INSTALL_DIR_BINARY_PATH, std::ios::binary).rdbuf();
+        binary.close();
+        REQUIRE(binary.good());
+        REQUIRE_EQ(std::filesystem::file_size(binary_path), std::filesystem::file_size(MODULE_INSTALL_DIR_BINARY_PATH));
+        std::ofstream(package_path + "/manifest.properties")
+            << "manifest.version=0.3\n"
+               "id=" << id << "\n"
+               "version.name=1.0.0\n"
+               "version.code=1\n"
+            << sdk_line <<
+               "target.platforms=all\n"
+               "module.0.binary=module_fixture\n"
+               "app.0.id=" << id << ".app\n"
+               "app.0.name=App\n"
+               "app.0.binary=main\n";
+    };
+    add_package("test.module.sdk.older", "target.sdk=0.8.0\n");
+    add_package("test.module.sdk.newer", "target.sdk=99.0.0\n");
+    add_package("test.module.sdk.empty", "target.sdk=\n");
+
+    const int starts_before = g_starts;
+    app_manager_install_path_scan();
+    CHECK_EQ(g_starts, starts_before);
+    for (const char* id : { "test.module.sdk.older", "test.module.sdk.newer", "test.module.sdk.empty" }) {
+        CAPTURE(id);
+        PackageSummary package;
+        CHECK_EQ(app_manager_find_package(id, &package), ERROR_NONE);
+        CHECK(find_registered_package(id).modules_failed);
+        AppStartContext context;
+        REQUIRE_EQ(app_start_context_from_id((std::string(id) + ".app").c_str(), &context), ERROR_NONE);
+        AppInstanceId instance_id = 0;
+        CHECK_EQ(app_start_with_context(&context, &instance_id), ERROR_NOT_SUPPORTED);
+        CHECK_EQ(app_uninstall(id), ERROR_NONE);
+    }
+
+    add_package("test.module.sdk.current", "target.sdk=" TT_VERSION "\n");
+    app_manager_install_path_scan();
+    CHECK_EQ(g_starts, starts_before + 1);
+    CHECK_FALSE(find_registered_package("test.module.sdk.current").modules_failed);
+    CHECK_EQ(app_uninstall("test.module.sdk.current"), ERROR_NONE);
+    std::filesystem::remove_all(root);
 }

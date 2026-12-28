@@ -66,7 +66,6 @@ struct BuiltInIconAsset {
 
 const BuiltInIconAsset BUILT_IN_ICONS[] = {
     BUILT_IN_ICON("tactility.apphub", tactility_apphub),
-    BUILT_IN_ICON("tactility.camera", tactility_camera),
     BUILT_IN_ICON("tactility.chat", tactility_chat),
     BUILT_IN_ICON("tactility.files", tactility_files),
     BUILT_IN_ICON("tactility.i2cscanner", tactility_i2cscanner),
@@ -114,6 +113,8 @@ struct PackageIcons {
     PackageIcon defaultIconGrey {};
     bool builtInLoaded = false;
     bool builtInForMono = false;
+    // The size in pixels of all icons
+    uint32_t size = 0;
     // Replaced images may still be shown by tiles, so they are freed when the grid has deleted its tiles, see releaseRetiredAppIcons()
     std::vector<lv_draw_buf_t*> retired;
 
@@ -185,12 +186,12 @@ void collectManifest(const ::AppManifest* manifest, void* context) {
 struct IncompatibleAppIds {
     // Apps this device can't run (wrong device, too little RAM)
     std::vector<std::string> hidden;
-    // Apps built for another SDK version, which an update can fix (ADR 0023)
+    // Apps built for another SDK version, which an update can fix (ADR 0023), and apps whose modules weren't loaded
     std::vector<std::string> outdated;
 };
 
 void collectIncompatibleAppIds(const AppPackage* package, void* context) {
-    if (package->compatible) {
+    if (package->compatible && !package->modules_failed) {
         return;
     }
     auto* ids = static_cast<IncompatibleAppIds*>(context);
@@ -283,8 +284,8 @@ struct QuickActionsJob {
     ::std::string appId;
     ::std::string name;
     bool hasPackage = false;
-    appdetails::InstalledPackage package;
-    ::std::vector<QuickAction> actions;
+    appdetails::InstalledPackage package = {};
+    ::std::vector<QuickAction> actions = {};
 };
 
 // File operation: removes files and waits for the apps of the package to stop
@@ -444,7 +445,7 @@ bool areAppIconsCurrent() {
     if (!areSvgIconsEnabled()) return true;
     auto& state = packageIcons();
     mutex_lock(&state.mutex);
-    const bool current = state.builtInLoaded && state.builtInForMono == lvgl_theme_is_mono();
+    const bool current = state.builtInLoaded && state.builtInForMono == lvgl_theme_is_mono() && state.size == getTileIconSize();
     mutex_unlock(&state.mutex);
     return current;
 }
@@ -463,7 +464,7 @@ struct PackageApps {
 
 void collectPackageApps(const AppPackage* package, void* context) {
     auto* packages = static_cast<std::vector<PackageApps>*>(context);
-    PackageApps entry { package->package.id, {}, !package->sdk_compatible };
+    PackageApps entry { package->package.id, {}, !package->sdk_compatible || package->modules_failed };
     for (size_t i = 0; i < package->app_id_count; i++) {
         entry.appIds.emplace_back(package->app_ids[i]);
     }
@@ -586,7 +587,8 @@ void loadPackageIcons(void*) {
 
     const auto size = getTileIconSize();
     const bool preferMono = lvgl_theme_is_mono();
-    RasterizeWork work { state, size, preferMono, !state.builtInLoaded || state.builtInForMono != preferMono, {} };
+    const bool sizeChanged = state.size != size;
+    RasterizeWork work { state, size, preferMono, !state.builtInLoaded || state.builtInForMono != preferMono || sizeChanged, {} };
 
     std::vector<PackageApps> packages;
     app_manager_for_each_package(collectPackageApps, &packages);
@@ -613,7 +615,7 @@ void loadPackageIcons(void*) {
 
         // An unchanged icon keeps its image
         bool found = false;
-        for (size_t i = 0; i < state.icons.size(); i++) {
+        for (size_t i = 0; !sizeChanged && i < state.icons.size(); i++) {
             const auto& existing = state.icons[i];
             if (existing.packageId == package.packageId && existing.colourFile == colour_file && existing.monoFile == mono_file && existing.forMono == preferMono && existing.grey == package.outdated && existing.appIds == package.appIds) {
                 loaded.push_back(existing);
@@ -650,6 +652,7 @@ void loadPackageIcons(void*) {
         }
     }
     state.icons = ::std::move(loaded);
+    state.size = size;
     mutex_unlock(&state.mutex);
 }
 

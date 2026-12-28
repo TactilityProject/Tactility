@@ -31,8 +31,15 @@ static int32_t main(int argc, char* argv[]) {
         }
 
         error_t result;
-        if (directory_exists(path)) {
-            result = recursive ? directory_remove_tree(path) : directory_remove(path);
+        if (recursive) {
+            if (isProtectedDirectory(path)) {
+                fprintf(stderr, "rm: %s: can't remove a folder that contains the current folder or a storage\n", argv[i]);
+                status = 1;
+                continue;
+            }
+            result = directory_remove_tree(path);
+        } else if (directory_exists(path)) {
+            result = directory_remove(path);
         } else {
             result = file_remove(path);
         }

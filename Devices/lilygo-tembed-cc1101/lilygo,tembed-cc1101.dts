@@ -23,6 +23,7 @@
 #include <bindings/gpio_encoder.h>
 #include <bindings/esp32_led_strip.h>
 #include <bindings/cc1101.h>
+#include <bindings/pn532.h>
 
 // Reference:
 // https://wiki.lilygo.cc/products/t-embed-series/t-embed-cc1101/
@@ -87,7 +88,12 @@
 			reg = <0x6B>;
 		};
 
-		// TODO - Add PN532 NFC - IRQ GPIO 17, RES GPIO 45, address 0x24 - driver needed
+		nfc {
+			compatible = "nxp,pn532";
+			reg = <0x24>;
+			pin-irq = <&gpio0 17 GPIO_FLAG_NONE>;
+			pin-reset = <&gpio0 45 GPIO_FLAG_NONE>;
+		};
 	};
 
 	display_backlight_pwm {

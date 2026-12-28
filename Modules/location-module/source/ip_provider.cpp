@@ -6,11 +6,13 @@
 
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/file_ops.h>
 #include <tactility/filesystem/file_system.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/network.h>
 #include <tactility/paths.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/time.h>
 
@@ -64,7 +66,7 @@ struct IpProvider {
     std::atomic<bool> running = false;
     TaskEventGroup group {};
     uint32_t stopBit = 0;
-    SystemEventSubscription networkSubscription {};
+    EventSubscription* networkSubscription = nullptr;
 };
 
 // The last lookup result, kept across provider runs until the network isn't tracked anymore.
@@ -75,17 +77,61 @@ CachedLookup* cache = nullptr;
 // A disconnect keeps the last known network, so reconnecting to it doesn't need a new lookup.
 std::atomic<uint64_t> trackedNetwork = 0;
 
-void onNetworkConnected(SystemEvent* event, void*) {
+EventSubscription* trackSubscription = nullptr;
+
+void onNetworkConnected(const void*, const void* data, size_t size, void*) {
     NetworkConnectedEvent connected;
-    if (event->data_len < sizeof(connected)) {
+    if (size < sizeof(connected)) {
         return;
     }
-    memcpy(&connected, event->data, sizeof(connected));
+    memcpy(&connected, data, sizeof(connected));
     trackedNetwork = (static_cast<uint64_t>(connected.ipv4_addr) << 32) | connected.gateway;
 }
 
 uint64_t getUptimeMs() {
     return get_micros_since_boot() / 1000;
+}
+
+/** The file operations of a lookup. They run on the file operations task, as the provider thread can have its stack in external RAM. */
+struct ResponseFile {
+    const char* name;
+    char path[FILE_MAX_PATH_STRING_LENGTH] = "";
+    tt::std::string content;
+    bool success = false;
+};
+
+/** Creates the temp folder and sets the path of the file */
+void prepareResponseFile(void* context) {
+    auto* file = static_cast<ResponseFile*>(context);
+    char temp_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_temp_path(temp_path, sizeof(temp_path)) != ERROR_NONE) {
+        return;
+    }
+    if (!directory_exists(temp_path)) {
+        const error_t error = directory_make(temp_path, true);
+        if (error != ERROR_NONE && error != ERROR_ALREADY_EXISTS) {
+            return;
+        }
+    }
+    const int written = snprintf(file->path, sizeof(file->path), "%s/%s", temp_path, file->name);
+    file->success = written > 0 && static_cast<size_t>(written) < sizeof(file->path);
+}
+
+void takeResponseFile(void* context) {
+    auto* file = static_cast<ResponseFile*>(context);
+    file->content.resize(RESPONSE_MAX_LENGTH);
+    size_t size = file->content.size() - 1;
+    file->success = file_read_binary(file->path, reinterpret_cast<uint8_t*>(file->content.data()), &size) == ERROR_NONE;
+    remove(file->path);
+    if (file->success) {
+        file->content.resize(size);
+    }
+}
+
+/** @return false when the operation failed or couldn't run */
+bool runFileOperation(file_ops_work_fn_t operation, ResponseFile& file) {
+    file.success = false;
+    return file_ops_run(operation, &file) == ERROR_NONE && file.success;
 }
 
 /**
@@ -95,19 +141,8 @@ uint64_t getUptimeMs() {
  * @return false when the lookup failed or was cancelled
  */
 bool fetchLookup(const char* file_name, TaskEventGroup* group, const std::atomic<bool>& running, IpLookupResponse* out) {
-    char temp_path[FILE_MAX_PATH_STRING_LENGTH];
-    char target_path[FILE_MAX_PATH_STRING_LENGTH];
-    if (paths_get_temp_path(temp_path, sizeof(temp_path)) != ERROR_NONE) {
-        return false;
-    }
-    if (!directory_exists(temp_path)) {
-        const error_t error = directory_make(temp_path, true);
-        if (error != ERROR_NONE && error != ERROR_ALREADY_EXISTS) {
-            return false;
-        }
-    }
-    const int written = snprintf(target_path, sizeof(target_path), "%s/%s", temp_path, file_name);
-    if (written <= 0 || static_cast<size_t>(written) >= sizeof(target_path)) {
+    ResponseFile file { .name = file_name, .content = {} };
+    if (!runFileOperation(prepareResponseFile, file)) {
         return false;
     }
 
@@ -115,7 +150,7 @@ bool fetchLookup(const char* file_name, TaskEventGroup* group, const std::atomic
     if (http_download_subscribe(&subscription, group) != ERROR_NONE) {
         return false;
     }
-    if (http_download_start(API_URL, certificate_pem, target_path, &subscription) != ERROR_NONE) {
+    if (http_download_start(API_URL, certificate_pem, file.path, &subscription) != ERROR_NONE) {
         http_download_unsubscribe(&subscription);
         return false;
     }
@@ -140,15 +175,10 @@ bool fetchLookup(const char* file_name, TaskEventGroup* group, const std::atomic
         return false;
     }
 
-    tt::std::string response(RESPONSE_MAX_LENGTH, '\0');
-    size_t size = response.size() - 1;
-    const error_t error = file_read_binary(target_path, reinterpret_cast<uint8_t*>(response.data()), &size);
-    remove(target_path);
-    if (error != ERROR_NONE) {
+    if (!runFileOperation(takeResponseFile, file)) {
         return false;
     }
-    response[size] = '\0';
-    if (!ip_lookup_parse_response(response.c_str(), out)) {
+    if (!ip_lookup_parse_response(file.content.c_str(), out)) {
         LOG_W(TAG, "Malformed response");
         return false;
     }
@@ -217,7 +247,8 @@ int32_t threadMain(void* context) {
         }
 
         // The public IP address can change with the network
-        if (system_event_poll(&provider.networkSubscription) == ERROR_NONE) {
+        NetworkConnectedEvent connected;
+        if (event_poll(provider.networkSubscription, nullptr, &connected, sizeof(connected), nullptr) == ERROR_NONE) {
             nextAttemptMs = attempted ? lastAttemptMs + MIN_INTERVAL_MS : 0;
         }
 
@@ -266,8 +297,7 @@ void* create(LocationHost* host) {
         tt::deleteObject(provider);
         return nullptr;
     }
-    provider->networkSubscription.event.type = KERNEL_EVENT_NETWORK_CONNECTED;
-    if (system_event_subscribe(&provider->networkSubscription, &provider->group) != ERROR_NONE) {
+    if (event_subscribe_queue(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, &provider->group, 1, &provider->networkSubscription) != ERROR_NONE) {
         task_event_group_destruct(&provider->group);
         tt::deleteObject(provider);
         return nullptr;
@@ -275,14 +305,14 @@ void* create(LocationHost* host) {
 
     provider->thread = thread_alloc_full("location_ip", 4608,threadMain, provider, -1);
     if (provider->thread != nullptr) {
-        // Settings are loaded before providers start, so the thread doesn't access flash
+        // Settings are loaded before providers start, and lookups access files on the file operations task
         thread_set_stack_external(provider->thread, true);
     }
     if (provider->thread == nullptr || thread_start(provider->thread) != ERROR_NONE) {
         if (provider->thread != nullptr) {
             thread_free(provider->thread);
         }
-        system_event_unsubscribe(&provider->networkSubscription);
+        event_unsubscribe(provider->networkSubscription);
         task_event_group_destruct(&provider->group);
         tt::deleteObject(provider);
         return nullptr;
@@ -302,7 +332,7 @@ bool waitStopped(void* context, TickType_t timeout) {
         return false;
     }
     thread_free(provider->thread);
-    system_event_unsubscribe(&provider->networkSubscription);
+    event_unsubscribe(provider->networkSubscription);
     task_event_group_destruct(&provider->group);
     tt::deleteObject(provider);
     return true;
@@ -317,11 +347,14 @@ bool isTimeZoneCharacter(char character) {
 } // namespace
 
 error_t ip_provider_track_network(void) {
-    return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
+    return event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &trackSubscription);
 }
 
 void ip_provider_untrack_network(void) {
-    system_event_callback_remove(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected);
+    if (trackSubscription != nullptr) {
+        event_unsubscribe(trackSubscription);
+        trackSubscription = nullptr;
+    }
     if (cache != nullptr) {
         tt::deleteObject(cache);
         cache = nullptr;

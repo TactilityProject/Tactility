@@ -53,6 +53,7 @@ error_t directory_remove(const char* path);
 
 /**
  * @brief Recursively deletes a directory and everything under it (or a plain file at @a path).
+ * Links are deleted themselves, not what they point to.
  * @warning Depth is bounded. A directory tree deeper than that is left partially deleted rather
  * than overflowing the stack.
  * @retval ERROR_NONE on success

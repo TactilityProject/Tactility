@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Standby"
+msgstr "Bekleme"
+
+msgid "Keep awake"
+msgstr "Uyanık tut"
+
+msgid "Wake on"
+msgstr "Uyandırma kaynağı"
+
+msgid "Standby now"
+msgstr "Şimdi beklemeye al"
+
+msgid "Standby..."
+msgstr "Beklemeye alınıyor..."
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Keyboard"
+msgstr "Klavye"
+
+msgid "Touch"
+msgstr "Dokunmatik"
+
+msgid "Encoder"
+msgstr "Kodlayıcı"
+
+msgid "Button"
+msgstr "Düğme"
+
+msgid "Display"
+msgstr "Ekran"

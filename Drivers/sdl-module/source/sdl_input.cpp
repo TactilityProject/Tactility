@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <sdl/sdl_input.h>
 #include <sdl/sdl_display.h>
+#include <sdl/sdl_gamepad.h>
 
 #include <tactility/Memory.hpp>
 #include <tactility/check.h>
@@ -277,8 +278,10 @@ void sdl_input_pump() {
             text_input_started = true;
         }
 
+        sdl_gamepad_pump();
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            sdl_gamepad_handle_event(&event);
             switch (event.type) {
                 case SDL_MOUSEMOTION: {
                     // Read like a press does: event.motion.x/y can differ from the live position, e.g. on a scaled display,

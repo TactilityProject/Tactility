@@ -50,7 +50,7 @@ enum HttpTlsVersion {
 
 /** How an HttpClient connects. Fill it in with http_client_config_init() first, then change what is needed. */
 struct HttpClientConfig {
-    /** The time to wait for the server per step (connect, read, write) */
+    /** The time to wait for the server per step (connect, read, write). The lookup of the server's name comes on top of it. */
     uint32_t timeout_ms;
     /** PEM text of the one root certificate that verifies the servers, or NULL for the trusted roots of the platform */
     const char* certificate_pem;
@@ -90,7 +90,7 @@ error_t http_client_set_header(struct HttpClient* client, const char* name, cons
  */
 void http_client_remove_header(struct HttpClient* client, const char* name);
 
-/** The time to wait for the server per step (connect, read, write). The default is 10 seconds. Also applies to an open response. */
+/** The time to wait for the server per step, see HttpClientConfig. The default is 10 seconds. Also applies to an open response. */
 void http_client_set_timeout(struct HttpClient* client, uint32_t timeout_ms);
 
 /**
@@ -167,6 +167,8 @@ const char* http_client_get_header(struct HttpClient* client, const char* name);
 /**
  * Reads the next part of the body, without any chunked transfer encoding.
  * @return the number of bytes read, 0 at the end of the body, or -1 on failure (including a body that ended early).
+ * A body without a length ends when the server closes the connection. With HTTPS, a connection that isn't closed as TLS
+ * requires is a failure. With HTTP, such a body can be incomplete without a failure.
  * With the failure HTTP_CLIENT_FAILURE_TIMEOUT the server was too slow, and the response is still open: call again to wait on.
  */
 int http_client_read(struct HttpClient* client, void* buffer, size_t size);
@@ -176,7 +178,8 @@ enum HttpClientFailure http_client_get_failure(struct HttpClient* client);
 
 /**
  * Makes the current and following calls fail with HTTP_CLIENT_FAILURE_CANCELLED. Safe to call from any task.
- * A call that is waiting for the server returns within about 200 ms.
+ * A call that is waiting for the server returns within about 200 ms. The lookup of the server's name can't be cancelled:
+ * it can take about 7 seconds for each DNS server that doesn't answer.
  * The client stays cancelled until http_client_reset().
  */
 void http_client_cancel(struct HttpClient* client);

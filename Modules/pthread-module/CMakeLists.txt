@@ -13,6 +13,10 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     list(APPEND REQUIRES_LIST
         Threads::Threads
     )
+else ()
+    list(APPEND REQUIRES_LIST
+        pthread
+    )
 endif ()
 
 tactility_add_module(pthread-module

@@ -32,3 +32,6 @@ msgstr "Assinantes"
 
 msgid "Waiting for location..."
 msgstr "Aguardando localização..."
+
+msgid "{} (approximate)"
+msgstr "{} (aproximada)"

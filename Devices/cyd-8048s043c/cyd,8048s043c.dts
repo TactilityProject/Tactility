@@ -31,6 +31,8 @@
 			reg = <0x5D>;
 			x-max = <800>;
 			y-max = <480>;
+			// Some units have a controller that is configured for 480x272
+			scale-to-max;
 		};
 	};
 

@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Connection failed"
+msgstr "Bağlantı başarısız"
+
+msgid "Network"
+msgstr "Ağ"
+
+msgid "Password"
+msgstr "Parola"
+
+msgid "Password too long"
+msgstr "Parola çok uzun"
+
+msgid "Remember"
+msgstr "Hatırla"
+
+msgid "SSID too long"
+msgstr "SSID çok uzun"
+
+msgid "Wi-Fi Connect"
+msgstr "Wi-Fi Bağlantısı"

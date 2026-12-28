@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tactility/properties_file.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/log.h>
+#include <tactility/std/map.hpp>
+#include <tactility/std/string.hpp>
 
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <new>
-#include <string>
-#include <unordered_map>
 
 constexpr auto* TAG = "properties_file";
 
 namespace {
 
-std::string trim(const std::string& value, const char* chars) {
+tt::std::string trim(const tt::std::string& value, const char* chars) {
     size_t start = value.find_first_not_of(chars);
-    if (start == std::string::npos) {
+    if (start == tt::std::string::npos) {
         return "";
     }
     size_t end = value.find_last_not_of(chars);
     return value.substr(start, end - start + 1);
 }
 
-bool split_key_value(const std::string& line, std::string& key, std::string& value) {
+bool split_key_value(const tt::std::string& line, tt::std::string& key, tt::std::string& value) {
     size_t index = line.find('=');
-    if (index == std::string::npos) {
+    if (index == tt::std::string::npos) {
         return false;
     }
     key = line.substr(0, index);
@@ -38,8 +39,15 @@ bool split_key_value(const std::string& line, std::string& key, std::string& val
 // Definition of the opaque handle declared in tactility/properties_file.h - C callers only
 // ever see it through a PropertiesFile* pointer, never its members.
 struct PropertiesFile {
-    std::string path;
-    std::unordered_map<std::string, std::string> entries;
+    struct Entry {
+        tt::std::string value;
+        /** The length of the "[section]" line that the key starts with, or 0 */
+        size_t section_length;
+    };
+
+    tt::std::string path;
+    tt::std::map<tt::std::string, Entry> entries;
+    bool changed = false;
 };
 
 namespace {
@@ -52,6 +60,15 @@ namespace {
 // (fgetc()'s EOF return doesn't by itself distinguish clean end-of-file from a read error -
 // ferror() after the loop does); true otherwise, including for a missing file (ENOENT).
 bool load_from_file(PropertiesFile* file) {
+    const error_t recovered = file_replace_recover(file->path.c_str());
+    if (recovered != ERROR_NONE) {
+        if (recovered == ERROR_NOT_FOUND) {
+            return true;
+        }
+        LOG_E(TAG, "Failed to open %s", file->path.c_str());
+        return false;
+    }
+
     FILE* handle = std::fopen(file->path.c_str(), "r");
     if (handle == nullptr) {
         const int open_error = errno;
@@ -62,13 +79,13 @@ bool load_from_file(PropertiesFile* file) {
         return false;
     }
 
-    std::string key_prefix;
-    std::string raw_line;
+    tt::std::string key_prefix;
+    tt::std::string raw_line;
     uint32_t line_number = 0;
 
     auto flush_line = [&]() {
         line_number++;
-        std::string trimmed_line = trim(raw_line, " \t\r\n");
+        tt::std::string trimmed_line = trim(raw_line, " \t\r\n");
         raw_line.clear();
 
         if (trimmed_line.empty() || trimmed_line.starts_with("#")) {
@@ -79,12 +96,12 @@ bool load_from_file(PropertiesFile* file) {
             return;
         }
 
-        std::string key, value;
+        tt::std::string key, value;
         if (!split_key_value(trimmed_line, key, value)) {
             LOG_E(TAG, "Failed to parse line %u of %s (skipped)", line_number, file->path.c_str());
             return;
         }
-        file->entries[key_prefix + trim(key, " \t")] = trim(value, " \t");
+        file->entries[key_prefix + trim(key, " \t")] = { trim(value, " \t"), key_prefix.size() };
     };
 
     int c;
@@ -106,64 +123,29 @@ bool load_from_file(PropertiesFile* file) {
     return read_ok;
 }
 
-// Writes to a temporary file in the same directory, then atomically replaces the real path -
-// opening the real path directly with "w" would truncate it immediately, so any failure
-// partway through (full filesystem, I/O error, a reset before close) would discard the
-// previously-good content instead of leaving it intact. Same directory so rename() stays on one
-// filesystem, which is what makes it atomic.
-// @return true if the backing file was fully replaced with the current entries; false (leaving
-// the previous on-disk content untouched) if any step failed.
 bool save_to_file(const PropertiesFile* file) {
-    std::string temp_path = file->path + ".tmp";
-
-    FILE* handle = std::fopen(temp_path.c_str(), "w");
-    if (handle == nullptr) {
-        LOG_E(TAG, "Failed to open %s", temp_path.c_str());
-        return false;
+    // Sorted, so the entries without a section come before the first section line
+    tt::std::map<tt::std::string, tt::std::string> sections;
+    for (const auto& [key, entry] : file->entries) {
+        sections[key.substr(0, entry.section_length)].append(key, entry.section_length).append("=").append(entry.value).append("\n");
     }
-
-    for (const auto& [key, value] : file->entries) {
-        std::fprintf(handle, "%s=%s\n", key.c_str(), value.c_str());
+    tt::std::string contents;
+    for (const auto& [section, lines] : sections) {
+        if (!section.empty()) {
+            contents.append(section).append("\n");
+        }
+        contents.append(lines);
     }
-
-    // Order matters: ferror()/fflush() need the still-open handle, fclose() consumes it.
-    bool write_ok = std::ferror(handle) == 0;
-    bool flush_ok = std::fflush(handle) == 0;
-    bool close_ok = std::fclose(handle) == 0;
-
-    if (!write_ok || !flush_ok || !close_ok) {
-        LOG_E(TAG, "Failed to write %s", temp_path.c_str());
-        std::remove(temp_path.c_str());
-        return false;
-    }
-
-    // Most filesystems replace the destination by a rename
-    if (std::rename(temp_path.c_str(), file->path.c_str()) == 0) {
-        return true;
-    }
-
-    // rename() may not overwrite an existing destination on some filesystems (e.g. FAT on ESP32). The current file is
-    // moved aside instead of removed, so a failure after this point can put it back.
-    std::string backup_path = file->path + ".old";
-    std::remove(backup_path.c_str());
-    if (std::rename(file->path.c_str(), backup_path.c_str()) != 0) {
-        LOG_E(TAG, "Failed to replace %s", file->path.c_str());
-        std::remove(temp_path.c_str());
-        return false;
-    }
-    if (std::rename(temp_path.c_str(), file->path.c_str()) != 0) {
-        LOG_E(TAG, "Failed to replace %s, restoring the previous file", file->path.c_str());
-        std::rename(backup_path.c_str(), file->path.c_str());
-        std::remove(temp_path.c_str());
-        return false;
-    }
-    std::remove(backup_path.c_str());
-    return true;
+    return file_write_binary(file->path.c_str(), contents.data(), contents.size()) == ERROR_NONE;
 }
 
 } // namespace
 
 extern "C" {
+
+bool properties_file_exists(const char* path) {
+    return file_replace_recover(path) == ERROR_NONE && file_exists(path);
+}
 
 PropertiesFile* properties_file_open(const char* path) {
     auto* file = new (std::nothrow) PropertiesFile();
@@ -179,7 +161,7 @@ PropertiesFile* properties_file_open(const char* path) {
 }
 
 error_t properties_file_close(PropertiesFile* file) {
-    bool saved = save_to_file(file);
+    const bool saved = !file->changed || save_to_file(file);
     delete file;
     return saved ? ERROR_NONE : ERROR_RESOURCE;
 }
@@ -197,7 +179,7 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
     if (entry == file->entries.end()) {
         return ERROR_NOT_FOUND;
     }
-    const std::string& value = entry->second;
+    const tt::std::string& value = entry->second.value;
     if (value.size() + 1 > out_value_size) {
         return ERROR_BUFFER_OVERFLOW;
     }
@@ -205,17 +187,34 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
     return ERROR_NONE;
 }
 
-void properties_file_set(PropertiesFile* file, const char* key, const char* value) {
-    file->entries[key] = value;
+void properties_file_set(PropertiesFile* file, const char* key, const char* text) {
+    tt::std::string value = text;
+    for (char& character : value) {
+        if (character == '\n' || character == '\r') {
+            character = ' ';
+        }
+    }
+    const auto entry = file->entries.find(key);
+    if (entry == file->entries.end()) {
+        const char* section_end = key[0] == '[' ? std::strchr(key, ']') : nullptr;
+        const size_t section_length = section_end != nullptr ? section_end - key + 1 : 0;
+        file->entries[key] = { value, section_length };
+        file->changed = true;
+    } else if (entry->second.value != value) {
+        entry->second.value = value;
+        file->changed = true;
+    }
 }
 
 void properties_file_remove(PropertiesFile* file, const char* key) {
-    file->entries.erase(key);
+    if (file->entries.erase(key) > 0) {
+        file->changed = true;
+    }
 }
 
 void properties_file_for_each(const PropertiesFile* file, PropertiesFileVisitorFn visitor, void* context) {
-    for (const auto& [key, value] : file->entries) {
-        visitor(key.c_str(), value.c_str(), context);
+    for (const auto& [key, entry] : file->entries) {
+        visitor(key.c_str(), entry.value.c_str(), context);
     }
 }
 

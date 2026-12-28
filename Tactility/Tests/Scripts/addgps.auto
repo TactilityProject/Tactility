@@ -1,0 +1,12 @@
+# Add GPS: pressing Add without a selected bus shows an alert and keeps the app open.
+# Needs a device with the Add GPS app, and English as the language.
+require app tactility.addgps
+start tactility.addgps
+wait app tactility.addgps
+wait settle
+click button[text="Add"]:any
+wait "You must select a bus/uart."
+click "OK"
+wait app tactility.addgps
+wait button[text="Add"]:any
+stop tactility.addgps

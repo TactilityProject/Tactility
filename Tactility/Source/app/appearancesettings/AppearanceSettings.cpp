@@ -56,14 +56,19 @@ struct ColorRowWidgets {
 
 struct Context {
     uint32_t appInstanceId = 0;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t selectColorBit = 0;
     uint32_t applyBit = 0;
     uint32_t fontsBit = 0;
+    uint32_t systemBarsBit = 0;
 
     settings::appearance::AppearanceSettings savedSettings;
     /** Accessed with the LVGL lock held */
     settings::appearance::AppearanceSettings pendingSettings;
+    settings::launcher::LauncherSettings savedSystemBars {};
+    /** What the chips show. Accessed with the LVGL lock held. */
+    settings::launcher::LauncherSettings pendingSystemBars {};
     std::atomic<bool> applying = false;
     /** Whether the Fonts app is registered, which opens from here */
     bool hasFontSettings = false;
@@ -78,7 +83,6 @@ struct Context {
     int32_t contentScrollY = 0;
 
     // Valid while the window is shown
-    lv_obj_t* content = nullptr;
     lv_obj_t* applyButton = nullptr;
     lv_obj_t* spinner = nullptr;
     lv_obj_t* lightChip = nullptr;
@@ -191,9 +195,6 @@ void updateThemeWidgets(Context* ctx) {
 
 /** Updates the widgets to the pending settings. Requires the LVGL lock. */
 void updateWidgets(Context* ctx) {
-    if (ctx->applyButton == nullptr) {
-        return;
-    }
     const bool applying = ctx->applying;
     setHidden(ctx->applyButton, applying || ctx->pendingSettings == ctx->savedSettings);
     setHidden(ctx->spinner, !applying);
@@ -294,11 +295,6 @@ void onColorButtonPressed(lv_event_t* event) {
     task_event_group_signal(ctx->eventGroup, ctx->selectColorBit);
 }
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 void onApplyPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     task_event_group_signal(ctx->eventGroup, ctx->applyBit);
@@ -397,12 +393,12 @@ void createThemeCard(lv_obj_t* parent, Context* ctx) {
 
     // 0% is compact and 100% is regular
     lv_label_set_text(lv_label_create(card), tr("Spacing (%)"));
-    ctx->spacingSlider = lvgl_sliderbox_create(card, 0, 100, settings::appearance::DENSITY_STEP, getSpacing(ctx->pendingSettings));
+    ctx->spacingSlider = lvgl_sliderbox_create(card, 0, settings::appearance::MAX_SPACING, settings::appearance::SPACING_STEP, getSpacing(ctx->pendingSettings));
     lv_obj_set_width(ctx->spacingSlider, LV_PCT(100));
     lvgl_sliderbox_add_value_changed_cb(ctx->spacingSlider, onSpacingChanged, ctx);
 
     lv_label_set_text(lv_label_create(card), tr("Size (%)"));
-    ctx->sizeSlider = lvgl_sliderbox_create(card, 0, 100, settings::appearance::DENSITY_STEP, getSize(ctx->pendingSettings));
+    ctx->sizeSlider = lvgl_sliderbox_create(card, 0, settings::appearance::MAX_SIZE, settings::appearance::SIZE_STEP, getSize(ctx->pendingSettings));
     lv_obj_set_width(ctx->sizeSlider, LV_PCT(100));
     lvgl_sliderbox_add_value_changed_cb(ctx->sizeSlider, onSizeChanged, ctx);
 
@@ -412,8 +408,9 @@ void createThemeCard(lv_obj_t* parent, Context* ctx) {
     lv_obj_add_event_cb(animations_switch, onAnimationsChanged, LV_EVENT_VALUE_CHANGED, ctx);
 }
 
-void updateSystemBarsWidgets(Context* ctx, const settings::launcher::LauncherSettings& settings) {
+void updateSystemBarsWidgets(Context* ctx) {
     using settings::launcher::SystemBarsLayout;
+    const auto& settings = ctx->pendingSystemBars;
     const bool custom = settings.systemBarsMode == settings::launcher::SystemBarsMode::Custom;
     setChecked(ctx->alignLeftChip, settings.alignment == settings::launcher::SystemBarsAlignment::Left);
     setChecked(ctx->alignRightChip, settings.alignment == settings::launcher::SystemBarsAlignment::Right);
@@ -434,13 +431,12 @@ void updateSystemBarsWidgets(Context* ctx, const settings::launcher::LauncherSet
     }
 }
 
-// Saves the system bars setting of the pressed chip and shows the system bars with it
 void onSystemBarsChipPressed(lv_event_t* event) {
     using settings::launcher::SystemBarsLayout;
     using settings::launcher::SystemBarsMode;
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* chip = lv_event_get_target_obj(event);
-    auto settings = settings::launcher::loadOrGetDefault();
+    auto& settings = ctx->pendingSystemBars;
     if (chip == ctx->alignLeftChip || chip == ctx->alignRightChip) {
         settings.alignment = chip == ctx->alignRightChip ? settings::launcher::SystemBarsAlignment::Right : settings::launcher::SystemBarsAlignment::Left;
     } else if (chip == ctx->systemBarsAutoChip || chip == ctx->systemBarsCustomChip) {
@@ -450,15 +446,8 @@ void onSystemBarsChipPressed(lv_event_t* event) {
     } else {
         settings.landscapeLayout = chip == ctx->landscapeSideChip ? SystemBarsLayout::Side : SystemBarsLayout::Split;
     }
-    if (!settings::launcher::save(settings)) {
-        LOG_E(TAG, "Failed to save system bars settings");
-        // The chips show what is applied, which is what the file still has
-        updateSystemBarsWidgets(ctx, settings::launcher::loadOrGetDefault());
-        dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to save the system bars settings"));
-        return;
-    }
-    updateSystemBarsWidgets(ctx, settings);
-    system_bars_refresh();
+    updateSystemBarsWidgets(ctx);
+    task_event_group_signal(ctx->eventGroup, ctx->systemBarsBit);
 }
 
 void createSystemBarsCard(lv_obj_t* parent, Context* ctx) {
@@ -501,7 +490,7 @@ void createSystemBarsCard(lv_obj_t* parent, Context* ctx) {
         ctx->landscapeSideChip = createChip(ctx->landscapeRow, tr("Side"), onSystemBarsChipPressed, ctx);
     }
 
-    updateSystemBarsWidgets(ctx, settings::launcher::loadOrGetDefault());
+    updateSystemBarsWidgets(ctx);
 }
 
 void createColorsCard(lv_obj_t* parent, Context* ctx) {
@@ -524,18 +513,22 @@ void createColorsCard(lv_obj_t* parent, Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** Keeps the scroll position for when the window is shown again */
+void onContentDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->contentScrollY = lv_obj_get_scroll_y(lv_event_get_current_target_obj(event));
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Appearance"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Appearance"));
     ctx->spinner = lvgl_toolbar_add_spinner_action(toolbar);
     ctx->applyButton = lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_OK, onApplyPressed, ctx);
 
     auto* content = lv_obj_create(parent);
-    ctx->content = content;
+    lv_obj_add_event_cb(content, onContentDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_width(content, LV_PCT(100));
     lv_obj_set_flex_grow(content, 1);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
@@ -566,36 +559,42 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_scroll_to_y(content, ctx->contentScrollY, LV_ANIM_OFF);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    // The LVGL lock is already held, so the content can still be read
-    ctx->contentScrollY = lv_obj_get_scroll_y(ctx->content);
-    ctx->content = nullptr;
-    ctx->applyButton = nullptr;
-    ctx->spinner = nullptr;
-    ctx->lightChip = nullptr;
-    ctx->darkChip = nullptr;
-    ctx->spacingSlider = nullptr;
-    ctx->sizeSlider = nullptr;
-    ctx->regularThemeChip = nullptr;
-    ctx->monoThemeChip = nullptr;
-    ctx->colorsTitle = nullptr;
-    ctx->colorsCard = nullptr;
-    for (auto& row : ctx->colorRows) {
-        row = {};
-    }
-    ctx->surfaceTintRow = nullptr;
-    for (auto& chip : ctx->surfaceTintChips) {
-        chip = nullptr;
+/** Shows the current state, when the window is shown */
+void showWindow(Context* ctx) {
+    WindowContent content {};
+    if (window_manager_begin(ctx->window, &content)) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
+            updateWidgets(ctx);
+            updateSystemBarsWidgets(ctx);
+        }
+        window_manager_end(ctx->window);
     }
 }
 
-/** Ends an apply, keeping the changes pending */
-void cancelApply(Context* ctx) {
+/** Saves the system bars settings and shows the system bars with them */
+void applySystemBars(Context* ctx) {
     lvgl_lock();
-    ctx->applying = false;
-    updateWidgets(ctx);
+    const auto settings = ctx->pendingSystemBars;
     lvgl_unlock();
+    if (!settings::launcher::save(settings)) {
+        LOG_E(TAG, "Failed to save system bars settings");
+        lvgl_lock();
+        // Another chip can be pressed while saving, which has its own save
+        if (ctx->pendingSystemBars == settings) {
+            ctx->pendingSystemBars = ctx->savedSystemBars;
+        }
+        lvgl_unlock();
+        dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to save the system bars settings"));
+        return;
+    }
+    ctx->savedSystemBars = settings;
+    // LVGL reads the saved settings when it starts
+    if (lvgl_try_lock(portMAX_DELAY)) {
+        lvgl::applySystemBarsSettings(settings);
+        lvgl_unlock();
+    }
 }
 
 void startApply(Context* ctx) {
@@ -613,9 +612,9 @@ void startApply(Context* ctx) {
     }
     lvgl_lock();
     ctx->applying = true;
-    updateWidgets(ctx);
     auto applied_settings = ctx->pendingSettings;
     lvgl_unlock();
+    showWindow(ctx);
     applied_settings.fontSize = persisted.fontSize;
     applied_settings.regularFontPath = persisted.regularFontPath;
     applied_settings.monoFontPath = persisted.monoFontPath;
@@ -623,7 +622,7 @@ void startApply(Context* ctx) {
     if (!settings::appearance::save(applied_settings)) {
         // Settings that aren't saved would revert on the next boot: keep the changes pending for a retry
         LOG_E(TAG, "Failed to save settings");
-        cancelApply(ctx);
+        ctx->applying = false;
         return;
     }
     lvgl_lock();
@@ -671,7 +670,6 @@ void onColorSelectionResult(Context* ctx) {
     } else {
         color = ctx->colorPicked;
     }
-    updateWidgets(ctx);
     lvgl_unlock();
 }
 
@@ -680,6 +678,8 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.appInstanceId = app_scheduler_current_app_id();
     ctx.savedSettings = settings::appearance::loadOrGetDefault();
     ctx.pendingSettings = ctx.savedSettings;
+    ctx.savedSystemBars = settings::launcher::loadOrGetDefault();
+    ctx.pendingSystemBars = ctx.savedSystemBars;
     AppManifest fontSettingsManifest {};
     ctx.hasFontSettings = app_manager_find_manifest("tactility.fontsettings", &fontSettingsManifest) == ERROR_NONE;
 
@@ -690,13 +690,13 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.colorResultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.applyBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.fontsBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.systemBarsBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool should_close = false;
+    // Without a window the app has no way to close, so it ends
+    bool should_close = window_manager_open(ctx.appInstanceId, &event_group, &ctx.window, nullptr) != ERROR_NONE;
     while (!should_close) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
@@ -706,6 +706,9 @@ int32_t appMain(int argc, char* argv[]) {
         }
         if (flags & ctx.colorResultBit) {
             onColorSelectionResult(&ctx);
+        }
+        if (flags & ctx.systemBarsBit) {
+            applySystemBars(&ctx);
         }
         if (flags & ctx.applyBit) {
             startApply(&ctx);
@@ -743,9 +746,17 @@ int32_t appMain(int argc, char* argv[]) {
                 lvgl_unlock();
             }
         }
+
+        if (!should_close) {
+            showWindow(&ctx);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
+    // A chip can be pressed right before closing
+    if (ctx.pendingSystemBars != ctx.savedSystemBars) {
+        applySystemBars(&ctx);
+    }
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
     return 0;

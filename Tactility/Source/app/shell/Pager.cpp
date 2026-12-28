@@ -8,6 +8,7 @@
 #include <tactility/paths.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdint>
 #include <unistd.h>
 
@@ -30,12 +31,15 @@ bool isWide(uint32_t character) {
 }
 
 int readTerminalKey(void*) {
-    const int unreadKey = takeUnreadKey();
-    if (unreadKey >= 0) {
-        return unreadKey;
+    int key = takeUnreadKey();
+    if (key < 0) {
+        unsigned char character;
+        key = read(STDIN_FILENO, &character, 1) == 1 ? character : -1;
     }
-    unsigned char key;
-    return read(STDIN_FILENO, &key, 1) == 1 ? key : -1;
+    if (key == CTRL_C) {
+        interruptScript(SIGINT);
+    }
+    return key;
 }
 
 /** @return false when reading or writing failed */

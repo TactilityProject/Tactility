@@ -9,6 +9,9 @@ msgstr "Todas"
 msgid "App Hub"
 msgstr "App Hub"
 
+msgid "Some repositories could not be updated"
+msgstr "No se pudieron actualizar algunos repositorios"
+
 msgid "Cannot reach server"
 msgstr "No se puede conectar con el servidor"
 

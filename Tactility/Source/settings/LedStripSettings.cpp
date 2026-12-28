@@ -1,4 +1,4 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/settings/LedStripSettings.h>
 
 #include <Tactility/file/File.h>
@@ -96,7 +96,7 @@ LedStripSettings getDefault() {
 
 bool load(const char* deviceName, LedStripSettings& settings) {
     const auto path = getSettingsFilePath(deviceName);
-    if (!file_exists(path.c_str())) {
+    if (!properties_file_exists(path.c_str())) {
         return false;
     }
 

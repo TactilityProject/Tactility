@@ -1,4 +1,5 @@
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/log.h>
 #include <tactility/module.h>
 #include <tactility/device.h>
@@ -10,9 +11,9 @@ constexpr auto* TAG = "tembed-cc1101-plus";
 
 extern "C" {
 
-static void on_boot_completed(SystemEvent* event, void* context) {
-    (void)event;
-    (void)context;
+static EventSubscription* boot_completed_subscription = nullptr;
+
+static void on_boot_completed(const void*, const void*, size_t, void*) {
     Device* device = nullptr;
     if (device_get_first_by_type(&LED_STRIP_TYPE, &device) != ERROR_NONE) {
         LOG_W(TAG, "No LED strip found during boot restore");
@@ -30,11 +31,11 @@ static void on_boot_completed(SystemEvent* event, void* context) {
 }
 
 static error_t start() {
-    return system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed, nullptr);
+    return event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed, nullptr, &boot_completed_subscription);
 }
 
 static error_t stop() {
-    return system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
+    return event_unsubscribe(boot_completed_subscription);
 }
 
 Module lilygo_tembed_cc1101_plus_module = {

@@ -7,6 +7,7 @@
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/error.h>
+#include <tactility/event.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -107,7 +108,7 @@ enum BtEventType {
     BT_EVENT_SCAN_STARTED,
     /** Finished scanning for peers */
     BT_EVENT_SCAN_FINISHED,
-    /** A new peer was found during scan */
+    /** A peer was found during a scan. Emitted on bluetooth_peer_found_event_channel(). */
     BT_EVENT_PEER_FOUND,
     /** Pairing needs the user: see BtPairAction, answer with bluetooth_pair_respond() */
     BT_EVENT_PAIR_REQUEST,
@@ -127,7 +128,7 @@ enum BtPairResult {
     BT_PAIR_RESULT_SUCCESS,
     BT_PAIR_RESULT_FAILED,
     BT_PAIR_RESULT_REJECTED,
-    /** Stale bond detected and removed; fresh pairing will follow */
+    /** The peer lost its keys, so the bond is removed. A peripheral that this device connected to only pairs again when the user connects it again. */
     BT_PAIR_RESULT_BOND_LOST,
 };
 
@@ -171,44 +172,8 @@ struct BtEvent {
     };
 };
 
-/** Number of events a BtEventSubscription holds. When it's full, the oldest BT_EVENT_PEER_FOUND
- * makes room, else the new event is dropped (see bluetooth_event_queue()). */
+/** A queue depth that suits most subscribers of bluetooth_event_channel() and bluetooth_peer_found_event_channel() */
 #define BT_EVENT_QUEUE_CAPACITY 8
-
-/**
- * Caller-owned subscription node, registered with bluetooth_event_subscribe() and polled with
- * bluetooth_event_poll(). Like wifi_event, queues events by value (FIFO) rather than coalescing
- * to the latest one.
- * @warning Fields other than `bit` are for internal use only; do not read or write them
- * directly.
- */
-struct BtEventSubscription {
-    /** Set by bluetooth_event_subscribe(). Read-only for the caller: OR it into a
-     * task_event_group_wait() mask (alongside other subscriptions sharing the same
-     * `event_group`) to block on this subscription and other event sources with one call. */
-    uint32_t bit;
-
-    struct {
-        /** Caller-owned, borrowed; set by bluetooth_event_subscribe(). */
-        struct TaskEventGroup* event_group;
-        /** Guards `queue`/`head`/`count`/`closed` between the driver publishing events (driver thread)
-         * and bluetooth_event_poll() (caller's thread) - the two live in different translation
-         * units with no other shared lock. */
-        struct Mutex ring_mutex;
-        struct BtEvent queue[BT_EVENT_QUEUE_CAPACITY];
-        uint8_t head;
-        uint8_t count;
-        /** Set under `ring_mutex` when the device is torn down while still subscribed (see
-         * esp32_ble_stop_device()). `ring_mutex` stays constructed - only the subscription's own
-         * bluetooth_event_unsubscribe() destructs it, since that can't race its own polling. */
-        bool closed;
-        /** True while `ring_mutex` is constructed. Read without locking `ring_mutex`: it's what
-         * decides whether locking it is safe. */
-        bool constructed;
-
-        struct BtEventSubscription* next;
-    } internal;
-};
 
 // ---- Top-level Bluetooth API ----
 
@@ -298,32 +263,6 @@ struct BluetoothApi {
     error_t (*host_disconnect)(struct Device* device, const BtAddr addr);
 
     /**
-     * Register a subscription for this device's BtEvents.
-     * @warning Does not work in ISR context.
-     * @param[in] device the bluetooth device
-     * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
-     * stationary) until unsubscribed
-     * @param[in] event_group caller-owned group to wait on; must outlive @a sub (i.e. be
-     * destructed only after event_unsubscribe()). To block for an event, call
-     * task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit into the
-     * mask, or use _wait_any() to include every subscription sharing it), then drain with
-     * bluetooth_event_poll().
-     * @retval ERROR_NONE on success
-     * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
-     * @retval ERROR_INVALID_STATE @a sub is already registered
-     */
-    error_t (*event_subscribe)(struct Device* device, struct BtEventSubscription* sub, struct TaskEventGroup* event_group);
-
-    /**
-     * Remove a previously registered subscription.
-     * @warning Does not work in ISR context.
-     * @param[in] device the bluetooth device
-     * @param[in] sub subscription to remove, as passed to event_subscribe()
-     * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
-     */
-    error_t (*event_unsubscribe)(struct Device* device, struct BtEventSubscription* sub);
-
-    /**
      * Set the BLE device name used in advertising and the GAP service.
      * Can be called before or after the radio is enabled.
      * If called while advertising is active, advertising restarts with the new name.
@@ -372,7 +311,7 @@ struct BluetoothApi {
     error_t (*get_identity)(struct Device* device, char* buf, size_t buf_len);
 
     /**
-     * Connect to whichever of these bonded peers advertises first, without a scan.
+     * Connect to whichever of these peers advertises first, without a scan.
      * Stays pending until one connects. A scan, host_connect() or another call ends it, so a
      * call with a count of 0 only ends the pending one.
      * NULL when not supported.
@@ -380,7 +319,8 @@ struct BluetoothApi {
      * @param[in] addrs the peer addresses, NULL when count is 0
      * @param[in] count the number of addresses
      * @retval ERROR_RESOURCE_BUSY another connection is being made
-     * @retval ERROR_NOT_FOUND no peer to wait for, or a peer that isn't bonded and needs a scan
+     * @retval ERROR_NOT_FOUND no peer to wait for now, as each is connected or failed recently. Try again later.
+     * @retval ERROR_RESOURCE the driver can't wait for these peers, so they need a scan
      */
     error_t (*host_connect_any)(struct Device* device, const BtAddr* addrs, size_t count);
 
@@ -416,14 +356,6 @@ extern const struct DeviceType BLUETOOTH_TYPE;
 // ---- Public C API ----
 // These are the only functions external code should call.
 // The BluetoothApi struct above is the internal driver interface only.
-
-/**
- * Find the first ready Bluetooth device.
- * Use this instead of referencing BLUETOOTH_TYPE directly from external apps,
- * since data symbols may not be exported by the ELF loader.
- * @return the first ready Device of BLUETOOTH_TYPE, or NULL if none found.
- */
-struct Device* bluetooth_find_first_ready_device(void);
 
 error_t bluetooth_get_radio_state(struct Device* device, enum BtRadioState* state);
 error_t bluetooth_set_radio_enabled(struct Device* device, bool enabled);
@@ -461,7 +393,7 @@ error_t bluetooth_host_connect(struct Device* device, const BtAddr addr);
 error_t bluetooth_host_disconnect(struct Device* device, const BtAddr addr);
 
 /**
- * Connect to whichever of these bonded peers advertises first, without a scan (see BluetoothApi::host_connect_any).
+ * Connect to whichever of these peers advertises first, without a scan (see BluetoothApi::host_connect_any).
  * @retval ERROR_NOT_SUPPORTED connect them one by one after a scan
  */
 error_t bluetooth_host_connect_any(struct Device* device, const BtAddr* addrs, size_t count);
@@ -512,45 +444,59 @@ error_t bluetooth_set_identity(struct Device* device, const char* identity);
 error_t bluetooth_get_identity(struct Device* device, char* buf, size_t buf_len);
 
 /**
- * Register a subscription for @a device's BtEvents.
- * @warning Does not work in ISR context.
- * @param[in] device the bluetooth device
- * @param[in,out] sub subscription to register; owns the storage, must stay alive (and
- * stationary) until unsubscribed
- * @param[in] event_group caller-owned group to wait on; must outlive @a sub. To block for an
- * event, call task_event_group_wait()/task_event_group_wait_any() on this group (OR sub->bit
- * into the mask, or use _wait_any() to include every subscription sharing it), then drain with
- * bluetooth_event_poll().
- * @retval ERROR_NONE on success
- * @retval ERROR_RESOURCE @a event_group has no free bits left to claim; @a sub was not registered
- * @retval ERROR_INVALID_STATE @a sub is already registered
+ * The channel of the events of all Bluetooth devices, with the device as source and a BtEvent as data.
+ * It has all events except BT_EVENT_PEER_FOUND. A subscription stays while the device or its radio stops and starts.
+ * Get the peers that connected before the subscription with bluetooth_get_connected_peers().
+ * Callbacks run on the task of the driver, so they must not block or call the device.
  */
+struct EventChannel* bluetooth_event_channel(void);
+
+/**
+ * The channel of the peers that scans find, with the Bluetooth device as source and a BtPeerRecord as data.
+ * A scan can report a peer many times, so its events are apart from the ones that must not be lost.
+ * Subscribers of both channels read the peers first when they handle BT_EVENT_SCAN_FINISHED.
+ */
+struct EventChannel* bluetooth_peer_found_event_channel(void);
+
+/**
+ * For drivers: emits an event. BT_EVENT_PEER_FOUND goes to bluetooth_peer_found_event_channel(), the others to
+ * bluetooth_event_channel().
+ * @param[in] device the bluetooth device
+ * @param[in] event the event
+ */
+error_t bluetooth_event_emit(struct Device* device, const struct BtEvent* event);
+
+/**
+ * @deprecated Use event_subscribe_queue() with bluetooth_event_channel() and bluetooth_peer_found_event_channel().
+ * Fields other than `bit` are for internal use only.
+ */
+struct BtEventSubscription {
+    /** The bit of the event group that an event signals */
+    uint32_t bit;
+
+    struct {
+        struct EventSubscription* subscription;
+        struct EventSubscription* peer_found_subscription;
+        struct TaskEventGroup* event_group;
+        /** Guards the queue */
+        struct Mutex mutex;
+        struct BtEvent queue[BT_EVENT_QUEUE_CAPACITY];
+        uint8_t head;
+        uint8_t count;
+    } internal;
+};
+
+/** @deprecated Use event_subscribe_queue() with bluetooth_event_channel() */
+__attribute__((deprecated("Use event_subscribe_queue() with bluetooth_event_channel()")))
 error_t bluetooth_event_subscribe(struct Device* device, struct BtEventSubscription* sub, struct TaskEventGroup* event_group);
 
-/**
- * Remove a previously registered subscription.
- * @warning Does not work in ISR context.
- * @return ERROR_NONE on success, ERROR_NOT_FOUND if no matching subscription exists
- */
+/** @deprecated Use event_unsubscribe() */
+__attribute__((deprecated("Use event_unsubscribe()")))
 error_t bluetooth_event_unsubscribe(struct Device* device, struct BtEventSubscription* sub);
 
-/**
- * Non-blocking: pop the next event for @a sub if one is already queued.
- * @warning Never blocks. To wait for an event, block in task_event_group_wait()/
- * task_event_group_wait_any() on @a sub's event group first (see bluetooth_event_subscribe()),
- * then drain with this in a loop.
- * @retval ERROR_NONE @a out_event was filled
- * @retval ERROR_TIMEOUT nothing queued right now
- */
+/** @deprecated Use event_poll() */
+__attribute__((deprecated("Use event_poll()")))
 error_t bluetooth_event_poll(struct BtEventSubscription* sub, struct BtEvent* out_event);
-
-/**
- * For drivers: queue an event for a subscription and signal its event group.
- * When the queue is full, a new BT_EVENT_PEER_FOUND is dropped. Another event takes the place of
- * the oldest BT_EVENT_PEER_FOUND, or is dropped when there is none.
- * Call with the list of subscriptions locked, so the subscription stays registered.
- */
-void bluetooth_event_queue(struct BtEventSubscription* sub, const struct BtEvent* event);
 
 #ifdef __cplusplus
 }

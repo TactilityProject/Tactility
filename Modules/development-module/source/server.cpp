@@ -11,6 +11,7 @@
 #include <service/manifest.h>
 #include <service/paths.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
@@ -76,17 +77,11 @@ struct ServerData {
     SessionSlot slots[DEVELOPMENT_SERVER_MAX_SESSIONS] = {};
 };
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
 // Serializes starting and stopping. Held while waiting for the listener and session app to stop,
 // so those must never take it.
-GlobalMutex controlMutex;
+tt::OwnedMutex controlMutex;
 // Guards the server pointer and the fields of ServerData that the listener and session app share.
-GlobalMutex stateMutex;
+tt::OwnedMutex stateMutex;
 
 ServerData* server = nullptr;
 uint16_t configuredPort = DEVELOPMENT_SERVER_DEFAULT_PORT;
@@ -104,9 +99,6 @@ bool getSettingsPath(const ServerData* data, char* outPath, size_t outSize) {
 bool loadEnableOnBoot(const ServerData* data) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (!getSettingsPath(data, path, sizeof(path))) {
-        return false;
-    }
-    if (!path_exists(path)) {
         return false;
     }
     PropertiesFile* file = properties_file_open(path);

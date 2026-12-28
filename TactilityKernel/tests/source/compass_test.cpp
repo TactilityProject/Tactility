@@ -57,9 +57,11 @@ void with_device(Driver* driver, Body body) {
     REQUIRE_EQ(device_construct(&device), ERROR_NONE);
     device_set_driver(&device, driver);
     REQUIRE_EQ(device_add(&device), ERROR_NONE);
+    REQUIRE_EQ(device_start(&device), ERROR_NONE);
 
     body(&device);
 
+    CHECK_EQ(device_stop(&device), ERROR_NONE);
     CHECK_EQ(device_remove(&device), ERROR_NONE);
     CHECK_EQ(device_destruct(&device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(driver), ERROR_NONE);

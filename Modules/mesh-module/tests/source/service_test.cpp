@@ -2,6 +2,7 @@
 
 #include <mesh/backend.h>
 #include <mesh/mesh.h>
+#include <mesh/mesh_airtime.h>
 #include <mesh/mesh_service.h>
 #include <mesh/mesh_settings.h>
 #include <mesh/mesh_store.h>
@@ -17,16 +18,21 @@
 #include <tactility/drivers/radio.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/paths.h>
+#include <tactility/power.h>
 #include <tactility/properties_file.h>
+#include <tactility/system_event.h>
 
 #include <service/paths.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <unistd.h>
 
@@ -49,7 +55,17 @@ struct Loopback {
 MeshHost* hostOf(void* backend) { return static_cast<Loopback*>(backend)->host; }
 MeshTxQueue* queueOf(void* backend) { return static_cast<Loopback*>(backend)->queue; }
 
+// A test can send a text while the backend restarts
+std::atomic<bool> sendTextOnCreate = false;
+std::atomic<uint32_t> createTextSeq = 0;
+
 void* loopbackCreate(MeshHost* host) {
+    if (sendTextOnCreate.exchange(false)) {
+        uint32_t seq = 0;
+        if (mesh_send_text(nullptr, 0, "during restart", &seq) == ERROR_NONE) {
+            createTextSeq = seq;
+        }
+    }
     // Backends load their state here
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (mesh_host_get_data_path(host, "state.bin", path, sizeof(path)) != ERROR_NONE) {
@@ -138,7 +154,18 @@ void loopbackOnTransmitDone(void* backend, MeshTransmitResult result) {
     mesh_tx_queue_on_transmit_done(queueOf(backend), result);
 }
 
-void loopbackCancelSend(void* backend, uint32_t seq) { mesh_tx_queue_cancel(queueOf(backend), seq); }
+// Reports a message as if its backend didn't know yet that it was cancelled
+std::atomic<bool> reportAfterCancel = false;
+
+void loopbackCancelSend(void* backend, uint32_t seq) {
+    if (reportAfterCancel) {
+        mesh_host_set_retry(hostOf(backend), seq, 1, 2);
+        mesh_host_set_repeats(hostOf(backend), seq, 1);
+        mesh_host_set_delivery(hostOf(backend), seq, MESH_DELIVERY_DELIVERED);
+        reportAfterCancel = false;
+    }
+    mesh_tx_queue_cancel(queueOf(backend), seq);
+}
 
 error_t loopbackSendRaw(void* backend, const uint8_t* data, size_t length) { return mesh_tx_queue_add(queueOf(backend), data, length, 0); }
 
@@ -154,11 +181,13 @@ bool loopbackIsValidContactAddress(void*, const MeshAddress* address) { return a
 std::atomic<int> nameChangeCount = 0;
 void loopbackOnNodeNameChanged(void*) { nameChangeCount++; }
 
+std::atomic<uint8_t> lastTextChannel = 0;
 error_t loopbackSendText(void* backend, uint32_t seq, const MeshAddress*, uint8_t channel, const char* text) {
     uint8_t frame[1 + MESH_TEXT_MAX_LENGTH];
     frame[0] = channel;
     const size_t length = strlen(text);
     memcpy(frame + 1, text, length);
+    lastTextChannel = channel;
     lastTextSeq = seq;
     return mesh_tx_queue_add(queueOf(backend), frame, length + 1, seq);
 }
@@ -278,6 +307,60 @@ Driver espNowDriver = {
 
 // endregion
 
+// region Loopback backend with channels
+
+std::vector<MeshChannel> channels;
+
+error_t channelsGet(void*, MeshChannel* out, size_t maxCount, size_t* count) {
+    *count = std::min(maxCount, channels.size());
+    std::copy_n(channels.begin(), *count, out);
+    return ERROR_NONE;
+}
+
+error_t channelsRemove(void*, uint8_t index) {
+    return std::erase_if(channels, [index](const MeshChannel& channel) { return channel.index == index; }) > 0 ? ERROR_NONE : ERROR_NOT_FOUND;
+}
+
+error_t channelsSet(void* backend, const MeshChannel* channel) {
+    channelsRemove(backend, channel->index);
+    channels.push_back(*channel);
+    return ERROR_NONE;
+}
+
+// Stands for a received channel message: the index of the channel, followed by the text
+error_t channelsSendRaw(void* backend, const uint8_t* data, size_t length) {
+    const std::string text(reinterpret_cast<const char*>(data + 1), length - 1);
+    mesh_host_receive_text(hostOf(backend), nullptr, data[0], "peer", text.c_str(), -80, 5, 0);
+    return ERROR_NONE;
+}
+
+void receiveOnChannel(uint8_t channel, const char* text) {
+    const std::string frame = std::string(1, static_cast<char>(channel)) + text;
+    REQUIRE_EQ(mesh_raw_send("channels", reinterpret_cast<const uint8_t*>(frame.data()), frame.size()), ERROR_NONE);
+}
+
+error_t joinChannel(uint8_t index, const char* name) {
+    MeshChannel channel {};
+    channel.index = index;
+    strcpy(channel.name, name);
+    return mesh_set_channel(&channel);
+}
+
+/** @return the texts of a channel, newest first and separated by commas */
+std::string textsOf(uint8_t channel) {
+    static MeshMessage messages[8];
+    size_t count = 0;
+    REQUIRE_EQ(mesh_conversation_get(nullptr, channel, 0, messages, 8, &count), ERROR_NONE);
+    std::string texts;
+    for (size_t i = 0; i < count; i++) {
+        CHECK_EQ(messages[i].channel, channel);
+        texts += (i > 0 ? "," : "") + std::string(messages[i].text);
+    }
+    return texts;
+}
+
+// endregion
+
 bool waitFor(const std::function<bool()>& condition) {
     for (int i = 0; i < 300; i++) {
         if (condition()) {
@@ -286,6 +369,31 @@ bool waitFor(const std::function<bool()>& condition) {
         delay_millis(10);
     }
     return false;
+}
+
+/** @return whether a stored file of the backend contains the text */
+bool isTextStored(const char* text) {
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    REQUIRE_EQ(service_paths_get_user_data_path(MESH_SERVICE_ID, "backends/loopback", path, sizeof(path)), ERROR_NONE);
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(path)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string content(entry.file_size(), '\0');
+        FILE* file = fopen(entry.path().c_str(), "rb");
+        REQUIRE_NE(file, nullptr);
+        content.resize(fread(content.data(), 1, content.size(), file));
+        fclose(file);
+        if (content.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void emitPowerPrepare(PowerAction action) {
+    const PowerEvent event { .action = action, .wake_cause = POWER_WAKE_CAUSE_NONE };
+    REQUIRE_EQ(system_event_emit(KERNEL_EVENT_POWER_PREPARE, &event, sizeof(event)), ERROR_NONE);
 }
 
 MeshDeliveryState getDelivery(uint32_t seq) {
@@ -484,6 +592,24 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         }));
         CHECK(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
         REQUIRE_EQ(mesh_set_preset(nullptr, "Default"), ERROR_NONE);
+    }
+
+    SUBCASE("a text sent while the backend restarts is sent after it") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+
+        createTextSeq = 0;
+        sendTextOnCreate = true;
+        REQUIRE_EQ(mesh_set_backend("loopback"), ERROR_NONE);
+        REQUIRE(waitFor([] { return createTextSeq != 0; }));
+        CHECK(waitFor([] { return getDelivery(createTextSeq) == MESH_DELIVERY_SENT; }));
+
+        MeshMessage messages[4];
+        size_t count = 0;
+        REQUIRE_EQ(mesh_conversation_get(nullptr, 0, 0, messages, 4, &count), ERROR_NONE);
+        REQUIRE_EQ(count, 1);
+        CHECK_EQ(std::string(messages[0].text), "during restart");
     }
 
     SUBCASE("each backend has its own messages and contacts") {
@@ -957,11 +1083,18 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "after busy", &seq), ERROR_NONE);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
 
-        // A frame is tried for at least 4 seconds, and then counts as one failed frame
+        // Only the attempt that was sent counts for the duty cycle
+        MeshRadioProfile profile;
+        loopbackGetRadioProfile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile);
+        MeshInfo sent;
+        REQUIRE_EQ(mesh_get_info(&sent), ERROR_NONE);
+        CHECK_EQ(sent.airtime_used_ms - before.airtime_used_ms, mesh_airtime_estimate_ms(profile, 1 + strlen("after busy")));
+
+        // A frame is tried until the limit of 1 second in short_channel_busy_limit.cpp, and then counts as one failed frame
         reportBusy = true;
         busyCount = 0;
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
-        delay_millis(3000);
+        delay_millis(600);
         CHECK_NE(getDelivery(seq), MESH_DELIVERY_FAILED);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
         CHECK_GT(busyCount, 4);
@@ -978,8 +1111,39 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
         CHECK_EQ(after.frames_failed, before.frames_failed + 1);
 
-        reportBusy = false;
         cancelWhileTransmitting = false;
+
+        // The backend can report a message before it hears that it was cancelled
+        REQUIRE_EQ(mesh_send_text(nullptr, 3, "late report", &seq), ERROR_NONE);
+        reportAfterCancel = true;
+        REQUIRE_EQ(mesh_cancel(seq), ERROR_NONE);
+        CHECK(waitFor([] { return !reportAfterCancel; }));
+        CHECK_EQ(getDelivery(seq), MESH_DELIVERY_CANCELLED);
+
+        reportBusy = false;
+    }
+
+    SUBCASE("messages are stored before the power goes") {
+        REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        for (const PowerAction action : { POWER_ACTION_RESTART, POWER_ACTION_POWER_OFF, POWER_ACTION_DEEP_SLEEP }) {
+            const std::string text = "before action " + std::to_string(action);
+            uint32_t seq = 0;
+            REQUIRE_EQ(mesh_send_text(nullptr, 3, text.c_str(), &seq), ERROR_NONE);
+
+            // The RAM is kept, so the message can wait
+            emitPowerPrepare(POWER_ACTION_LIGHT_SLEEP);
+            CHECK_FALSE(isTextStored(text.c_str()));
+
+            emitPowerPrepare(action);
+            CHECK(isTextStored(text.c_str()));
+        }
+
+        // A stopped service has nothing to store
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        emitPowerPrepare(POWER_ACTION_RESTART);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
     }
 
     SUBCASE("messages travel both ways") {
@@ -1006,8 +1170,8 @@ TEST_CASE("mesh service sends and receives through the active backend") {
 
         TaskEventGroup group {};
         task_event_group_construct(&group);
-        static RadioRxEventSubscription remoteRx {};
-        REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
+        static EventSubscription* remoteRx = nullptr;
+        REQUIRE_EQ(event_subscribe_queue(radio_rx_event_channel(), &remote, &group, RADIO_RX_EVENT_QUEUE_CAPACITY, &remoteRx), ERROR_NONE);
         MeshEventSubscription meshEvents {};
         REQUIRE_EQ(mesh_event_subscribe(&meshEvents, &group), ERROR_NONE);
 
@@ -1017,7 +1181,7 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_SENT; }));
 
         static RadioRxEvent rxEvent;
-        REQUIRE_EQ(radio_rx_event_poll(&remoteRx, &rxEvent), ERROR_NONE);
+        REQUIRE_EQ(event_poll(remoteRx, nullptr, &rxEvent, sizeof(rxEvent), nullptr), ERROR_NONE);
         CHECK_EQ(rxEvent.data[0], 3);
         CHECK_EQ(std::string(reinterpret_cast<const char*>(rxEvent.data + 1), rxEvent.length - 1), "hello mesh");
 
@@ -1149,7 +1313,7 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         }));
 
         CHECK_EQ(mesh_event_unsubscribe(&meshEvents), ERROR_NONE);
-        CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE);
+        CHECK_EQ(event_unsubscribe(remoteRx), ERROR_NONE);
         task_event_group_destruct(&group);
     }
 
@@ -1241,4 +1405,138 @@ TEST_CASE("saving settings of two backends at the same time keeps both") {
     CHECK_EQ(loaded.radio_settings.power, ROUNDS);
 
     paths_set_root_path_override(nullptr);
+}
+
+TEST_CASE("a new channel doesn't get the messages, mute setting and unread count of a channel that was left") {
+    char dataPath[] = "/tmp/mesh_channels_test_XXXXXX";
+    REQUIRE_NE(mkdtemp(dataPath), nullptr);
+    paths_set_root_path_override(dataPath);
+    static Device radio { .name = "channels_radio", .config = nullptr, .parent = nullptr };
+    REQUIRE_EQ(device_construct_add(&radio, "mock,radio"), ERROR_NONE);
+    REQUIRE_EQ(device_start(&radio), ERROR_NONE);
+    REQUIRE_EQ(radio_set_region(&radio, RADIO_REGION_EU_868), ERROR_NONE);
+
+    static MeshBackendApi api = loopbackApi;
+    api.id = "channels";
+    api.set_channel = channelsSet;
+    api.remove_channel = channelsRemove;
+    api.send_raw = channelsSendRaw;
+    api.features |= MESH_FEATURE_FIXED_PRIMARY_CHANNEL;
+    REQUIRE_EQ(mesh_backend_register(&api), ERROR_NONE);
+    REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
+    REQUIRE_EQ(mesh_set_backend("channels"), ERROR_NONE);
+    const auto start = [] {
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+    };
+
+    // Without a list of channels everything is stored by index, like older versions do
+    start();
+    receiveOnChannel(1, "family 1");
+    receiveOnChannel(2, "left before");
+    REQUIRE_EQ(mesh_set_conversation_notifications(nullptr, 1, false), ERROR_NONE);
+    REQUIRE_EQ(mesh_set_conversation_notifications(nullptr, 2, false), ERROR_NONE);
+    REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+
+    // Two channels with the same name were counted apart
+    start();
+    receiveOnChannel(3, "same 1");
+    receiveOnChannel(4, "same 2");
+    receiveOnChannel(4, "same 3");
+    REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+
+    api.get_channels = channelsGet;
+    channels.assign(2, MeshChannel {});
+    strcpy(channels[0].name, "Public");
+    channels[1].index = 1;
+    strcpy(channels[1].name, "#family");
+    for (const uint8_t index : { 3, 4 }) {
+        MeshChannel channel {};
+        channel.index = index;
+        strcpy(channel.name, "#same");
+        channels.push_back(channel);
+    }
+    // The channels are only known when the backend runs
+    CHECK_EQ(mesh_set_conversation_notifications(nullptr, 1, true), ERROR_INVALID_STATE);
+    start();
+    CHECK_EQ(mesh_set_conversation_notifications(nullptr, 5, false), ERROR_NOT_FOUND);
+    CHECK_EQ(mesh_get_unread(nullptr, 3), 3);
+    mesh_mark_read(nullptr, 4);
+    CHECK_EQ(mesh_get_unread(nullptr, 3), 0);
+    REQUIRE_EQ(mesh_remove_channel(3), ERROR_NONE);
+    REQUIRE_EQ(mesh_remove_channel(4), ERROR_NONE);
+    CHECK_EQ(textsOf(1), "family 1");
+    CHECK_FALSE(mesh_get_conversation_notifications(nullptr, 1));
+    CHECK_EQ(mesh_get_unread(nullptr, 1), 1);
+    REQUIRE_EQ(joinChannel(2, "#new"), ERROR_NONE);
+    CHECK_EQ(textsOf(2), "");
+    CHECK(mesh_get_conversation_notifications(nullptr, 2));
+    CHECK_EQ(mesh_get_unread(nullptr, 2), 0);
+    REQUIRE_EQ(mesh_remove_channel(2), ERROR_NONE);
+
+    receiveOnChannel(1, "family 2");
+    CHECK_EQ(mesh_get_unread(nullptr, 1), 2);
+    REQUIRE_EQ(mesh_remove_channel(1), ERROR_NONE);
+    uint32_t seq = 0;
+    CHECK_EQ(mesh_send_text(nullptr, 1, "nobody", &seq), ERROR_NOT_FOUND);
+    MeshMessage message {};
+    size_t count = 0;
+    REQUIRE_EQ(mesh_history_get(0, &message, 1, &count), ERROR_NONE);
+    CHECK_EQ(message.channel, MESH_CHANNEL_NONE);
+
+    REQUIRE_EQ(joinChannel(1, "#test"), ERROR_NONE);
+    CHECK_EQ(textsOf(1), "");
+    CHECK(mesh_get_conversation_notifications(nullptr, 1));
+    CHECK_EQ(mesh_get_unread(nullptr, 1), 0);
+    REQUIRE_EQ(mesh_send_text(nullptr, 1, "hello test", &seq), ERROR_NONE);
+    CHECK_EQ(textsOf(1), "hello test");
+
+    // The channel comes back on another index with its messages and mute setting, also after a restart
+    REQUIRE_EQ(joinChannel(2, "#family"), ERROR_NONE);
+    for (int round = 0; round < 2; round++) {
+        CHECK_EQ(textsOf(2), "family 2,family 1");
+        CHECK_FALSE(mesh_get_conversation_notifications(nullptr, 2));
+        CHECK_EQ(mesh_get_unread(nullptr, 2), 0);
+        CHECK_EQ(textsOf(1), "hello test");
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        start();
+    }
+
+    // The primary channel keeps its messages when its name follows another preset
+    receiveOnChannel(0, "primary");
+    REQUIRE_EQ(joinChannel(0, "Renamed"), ERROR_NONE);
+    CHECK_EQ(textsOf(0), "primary");
+
+    REQUIRE_EQ(mesh_delete_conversation(nullptr, 1), ERROR_NONE);
+    CHECK_EQ(textsOf(1), "");
+    CHECK_EQ(textsOf(2), "family 2,family 1");
+
+    // Channels with the same name can have another key, so a message goes out on the channel that was selected
+    REQUIRE_EQ(joinChannel(3, "#family"), ERROR_NONE);
+    REQUIRE_EQ(mesh_send_text(nullptr, 3, "to 3", &seq), ERROR_NONE);
+    REQUIRE(waitFor([&seq] { return lastTextSeq == seq; }));
+    CHECK_EQ(lastTextChannel, 3);
+
+    // A channel that was muted by its index stays unmuted after a restart
+    REQUIRE_EQ(mesh_set_conversation_notifications(nullptr, 2, true), ERROR_NONE);
+    REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+
+    // A primary channel that can be left is known by its name, like the other channels
+    api.features &= ~static_cast<uint32_t>(MESH_FEATURE_FIXED_PRIMARY_CHANNEL);
+    start();
+    CHECK(mesh_get_conversation_notifications(nullptr, 2));
+    receiveOnChannel(0, "renamed");
+    REQUIRE_EQ(joinChannel(0, "#other"), ERROR_NONE);
+    CHECK_EQ(textsOf(0), "");
+    REQUIRE_EQ(joinChannel(0, "Renamed"), ERROR_NONE);
+    CHECK_EQ(textsOf(0), "renamed");
+
+    CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+    CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE);
+    CHECK_EQ(mesh_backend_unregister(&api), ERROR_NONE);
+    CHECK_EQ(device_stop(&radio), ERROR_NONE);
+    CHECK_EQ(device_remove(&radio), ERROR_NONE);
+    CHECK_EQ(device_destruct(&radio), ERROR_NONE);
+    paths_set_root_path_override(nullptr);
+    std::filesystem::remove_all(dataPath);
 }

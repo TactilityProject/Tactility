@@ -20,11 +20,11 @@ extern "C" Driver ble_battery_power_supply_driver;
 
 struct BleBattery {
     Device* peer = nullptr;
-    Device device {};
+    // The power supply, which holds the battery until it is released
+    Device* device = nullptr;
     char name[32] {};
     uint16_t handle = 0;
     bool subscribed = false;
-    bool added = false;
     std::atomic<int> level { 0 };
 };
 
@@ -33,6 +33,10 @@ namespace {
 constexpr uint16_t UUID_BATTERY_SERVICE = 0x180F;
 constexpr uint16_t UUID_BATTERY_LEVEL = 0x2A19;
 constexpr TickType_t GATT_TIMEOUT = pdMS_TO_TICKS(10000);
+
+void release_battery(void* battery) {
+    tt::deleteObject(static_cast<BleBattery*>(battery));
+}
 
 const BleGattCharacteristic* find_battery_level(Device* peer) {
     BleUuid uuid;
@@ -73,7 +77,6 @@ error_t get_property(Device* device, PowerSupplyProperty property, PowerSupplyPr
 
 bool supports_false(Device*) { return false; }
 error_t set_not_supported(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 const PowerSupplyApi POWER_SUPPLY_API = {
     .supports_property = supports_property,
@@ -84,8 +87,6 @@ const PowerSupplyApi POWER_SUPPLY_API = {
     .supports_quick_charge = supports_false,
     .is_quick_charge_enabled = supports_false,
     .set_quick_charge_enabled = set_not_supported,
-    .supports_power_off = supports_false,
-    .power_off = power_off,
 };
 
 // endregion
@@ -121,21 +122,14 @@ error_t ble_battery_add_start(Device* peer, BleBattery** out_battery) {
     }
 
     snprintf(battery->name, sizeof(battery->name), "%s_battery", peer->name);
-    battery->device.name = battery->name;
-    error = device_construct(&battery->device);
+    error = device_create(peer, battery->name, nullptr, 0, &battery->device);
     if (error == ERROR_NONE) {
-        device_set_driver_data(&battery->device, battery);
-        device_set_parent(&battery->device, peer);
-        device_set_driver(&battery->device, &ble_battery_power_supply_driver);
-        error = device_add(&battery->device);
+        device_set_release(battery->device, release_battery, battery);
+        device_set_driver(battery->device, &ble_battery_power_supply_driver);
+        device_set_driver_data(battery->device, battery);
+        error = device_add(battery->device);
         if (error == ERROR_NONE) {
-            error = device_start(&battery->device);
-            if (error != ERROR_NONE) {
-                device_remove(&battery->device);
-            }
-        }
-        if (error != ERROR_NONE) {
-            device_destruct(&battery->device);
+            error = device_start(battery->device);
         }
     }
     if (error != ERROR_NONE) {
@@ -143,10 +137,13 @@ error_t ble_battery_add_start(Device* peer, BleBattery** out_battery) {
         if (battery->subscribed) {
             ble_peer_set_notify(peer, battery->handle, false, GATT_TIMEOUT);
         }
-        tt::deleteObject(battery);
+        if (battery->device != nullptr) {
+            device_destroy(battery->device);
+        } else {
+            tt::deleteObject(battery);
+        }
         return error;
     }
-    battery->added = true;
     *out_battery = battery;
     return ERROR_NONE;
 }
@@ -162,28 +159,15 @@ bool ble_battery_on_notify(BleBattery* battery, uint16_t handle, const uint8_t* 
 }
 
 error_t ble_battery_stop_remove(BleBattery* battery) {
-    if (battery->added) {
-        // A retry after ERROR_RESOURCE_BUSY finds the device removed already
-        if (device_is_added(&battery->device)) {
-            error_t error = device_stop(&battery->device);
-            if (error == ERROR_NONE) {
-                error = device_remove(&battery->device);
-            }
-            if (error != ERROR_NONE) {
-                return error;
-            }
-        }
-        const error_t error = device_destruct(&battery->device);
-        if (error != ERROR_NONE) {
-            LOG_W(TAG, "Failed to remove %s: %s", battery->name, error_to_string(error));
-            return error;
-        }
-        battery->added = false;
+    const error_t error = device_stop_remove(battery->device);
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Failed to remove %s: %s", battery->name, error_to_string(error));
+        return error;
     }
     if (battery->subscribed && ble_peer_is_connected(battery->peer)) {
         ble_peer_set_notify(battery->peer, battery->handle, false, GATT_TIMEOUT);
     }
-    tt::deleteObject(battery);
+    device_put(battery->device);
     return ERROR_NONE;
 }
 

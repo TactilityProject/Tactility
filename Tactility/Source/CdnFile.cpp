@@ -1,5 +1,6 @@
 #include <Tactility/CdnFile.h>
 
+#include <Tactility/BuildInfo.h>
 #include <Tactility/file/File.h>
 
 #include <generated_assets.h>
@@ -11,6 +12,7 @@
 #include <tactility/memory.h>
 
 #include <cstdio>
+#include <cstring>
 
 namespace tt::cdn {
 
@@ -67,29 +69,6 @@ error_t download(const ::std::string& cdnPath, const ::std::string& targetPath, 
     }
 }
 
-/**
- * Moves the verified file onto the target. The target is moved aside first and restored when the move fails, as file systems
- * differ in whether a move replaces an existing file.
- */
-static bool commitPartial(const ::std::string& partialPath, const ::std::string& targetPath) {
-    if (!path_exists(targetPath.c_str())) {
-        return file_move(partialPath.c_str(), targetPath.c_str(), false) == ERROR_NONE;
-    }
-    const auto backupPath = targetPath + ".old";
-    if (path_exists(backupPath.c_str())) {
-        file_remove(backupPath.c_str());
-    }
-    if (file_move(targetPath.c_str(), backupPath.c_str(), false) != ERROR_NONE) {
-        return false;
-    }
-    if (file_move(partialPath.c_str(), targetPath.c_str(), false) != ERROR_NONE) {
-        file_move(backupPath.c_str(), targetPath.c_str(), false);
-        return false;
-    }
-    file_remove(backupPath.c_str());
-    return true;
-}
-
 error_t downloadVerified(const ::std::string& cdnPath, const ::std::string& targetPath, size_t size, uint32_t crc32, TaskEventGroup* events, uint32_t stopBits, const ProgressFn& onProgress) {
     const auto partialPath = targetPath + PARTIAL_SUFFIX;
     if (!file::findOrCreateParentDirectory(targetPath, 0777)) {
@@ -111,7 +90,7 @@ error_t downloadVerified(const ::std::string& cdnPath, const ::std::string& targ
         file_remove(partialPath.c_str());
         return ERROR_NOT_SUPPORTED;
     }
-    if (!commitPartial(partialPath, targetPath)) {
+    if (file_replace(partialPath.c_str(), targetPath.c_str()) != ERROR_NONE) {
         LOG_E(TAG, "Failed to move %s to %s", partialPath.c_str(), targetPath.c_str());
         file_remove(partialPath.c_str());
         return ERROR_UNDEFINED;
@@ -162,7 +141,7 @@ error_t copyVerified(const ::std::string& sourcePath, const ::std::string& targe
         file_remove(partialPath.c_str());
         return ERROR_NOT_SUPPORTED;
     }
-    if (!commitPartial(partialPath, targetPath)) {
+    if (file_replace(partialPath.c_str(), targetPath.c_str()) != ERROR_NONE) {
         LOG_E(TAG, "Failed to move %s to %s", partialPath.c_str(), targetPath.c_str());
         file_remove(partialPath.c_str());
         return ERROR_UNDEFINED;
@@ -170,9 +149,17 @@ error_t copyVerified(const ::std::string& sourcePath, const ::std::string& targe
     return ERROR_NONE;
 }
 
+::std::string getFirmwareDataPath() {
+    ::std::string version = TT_VERSION;
+    if (strcmp(tt_build_source, "local") == 0) {
+        version = version.substr(0, version.find('-')) + "-dev";
+    }
+    return "firmware-data/" + version + "/";
+}
+
 ::std::string getRemoteAssetPath(const RemoteAsset& asset) {
     const ::std::string path = asset.path;
-    return ::std::string("firmware-data/") + TT_VERSION + "/" + path.substr(0, path.find_last_of('/') + 1) + asset.remote_name;
+    return getFirmwareDataPath() + path.substr(0, path.find_last_of('/') + 1) + asset.remote_name;
 }
 
 bool getFileSize(const ::std::string& path, size_t& size) {

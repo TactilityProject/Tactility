@@ -48,6 +48,8 @@ struct LauncherSettings {
     /** Used for landscape screens in SystemBarsMode::Custom */
     SystemBarsLayout landscapeLayout;
     SystemBarsAlignment alignment;
+
+    bool operator==(const LauncherSettings&) const = default;
 };
 
 bool load(LauncherSettings& settings);

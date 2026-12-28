@@ -9,6 +9,7 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include <atomic>
@@ -31,6 +32,9 @@ struct PwmVibrationInternal {
     TaskHandle_t task = nullptr;
     /** Incremented by every pulse/strength request so a stale pulse does not clear a newer one. */
     std::atomic<uint32_t> generation { 0 };
+    std::atomic<bool> stopping { false };
+    /** Given by the task as its last use of the driver data */
+    SemaphoreHandle_t task_done = nullptr;
 };
 
 error_t apply_strength(Device* device, float percent) {
@@ -65,24 +69,28 @@ error_t apply_strength(Device* device, float percent) {
 
 void pulse_task(void* arg) {
     auto* device = static_cast<Device*>(arg);
+    auto* internal = GET_INTERNAL(device);
     PulseRequest request = {};
-    while (true) {
-        if (xQueueReceive(GET_INTERNAL(device)->queue, &request, portMAX_DELAY) != pdTRUE) {
+    while (!internal->stopping.load()) {
+        if (xQueueReceive(internal->queue, &request, portMAX_DELAY) != pdTRUE) {
             continue;
         }
         // A newer pulse or set_strength() superseded this request before it was applied. Skip it
         // so it cannot switch the motor on after the newer request already took effect.
-        if (GET_INTERNAL(device)->generation.load() != request.generation) {
+        if (internal->generation.load() != request.generation) {
             continue;
         }
         apply_strength(device, request.percent);
-        vTaskDelay(pdMS_TO_TICKS(request.duration_ms));
+        // Only stop() sends a notification, which ends the pulse
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(request.duration_ms));
         // A newer pulse or a sustained set_strength() supersedes this pulse. Only switch the
         // motor off when this request is still the active one.
-        if (GET_INTERNAL(device)->generation.load() == request.generation) {
+        if (internal->generation.load() == request.generation) {
             apply_strength(device, 0.0f);
         }
     }
+    xSemaphoreGive(internal->task_done);
+    vTaskDelete(nullptr);
 }
 
 // region Driver lifecycle
@@ -104,6 +112,12 @@ error_t start(Device* device) {
         delete internal;
         return ERROR_OUT_OF_MEMORY;
     }
+    internal->task_done = xSemaphoreCreateBinary();
+    if (internal->task_done == nullptr) {
+        vQueueDelete(internal->queue);
+        delete internal;
+        return ERROR_OUT_OF_MEMORY;
+    }
 
     // Set the driver data before starting the task. The task looks it up immediately after
     // creation, so starting it first can run the (higher-priority) task against a null pointer.
@@ -111,6 +125,7 @@ error_t start(Device* device) {
 
     if (xTaskCreate(&pulse_task, "pwm_vibration", 3072, device, 3, &internal->task) != pdPASS) {
         device_set_driver_data(device, nullptr);
+        vSemaphoreDelete(internal->task_done);
         vQueueDelete(internal->queue);
         delete internal;
         return ERROR_OUT_OF_MEMORY;
@@ -123,18 +138,17 @@ error_t start(Device* device) {
 error_t stop(Device* device) {
     auto* internal = GET_INTERNAL(device);
     if (internal != nullptr) {
-        // Delete the pulse task first: it dereferences the driver data on every loop iteration, so
-        // clearing the data while it can still run would crash.
-        if (internal->task != nullptr) {
-            vTaskDelete(internal->task);
-            internal->task = nullptr;
-        }
-        // The task is gone, so API calls that start now see no driver state.
+        // The task ends itself, as deleting it during a PWM call would leave that call unfinished and
+        // the PWM device could never stop. A request with an old generation wakes it without a pulse.
+        const PulseRequest wake = { .duration_ms = 0, .percent = 0.0f, .generation = internal->generation.fetch_add(1) };
+        // Notified first, as the task can be gone once it sees that it must stop
+        xTaskNotifyGive(internal->task);
+        internal->stopping.store(true);
+        xQueueOverwrite(internal->queue, &wake);
+        xSemaphoreTake(internal->task_done, portMAX_DELAY);
         device_set_driver_data(device, nullptr);
-        if (internal->queue != nullptr) {
-            vQueueDelete(internal->queue);
-            internal->queue = nullptr;
-        }
+        vSemaphoreDelete(internal->task_done);
+        vQueueDelete(internal->queue);
         apply_strength(device, 0.0f);
         delete internal;
     }

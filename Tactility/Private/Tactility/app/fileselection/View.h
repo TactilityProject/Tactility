@@ -57,7 +57,6 @@ class View final {
     static void onNameTextChanged(lv_event_t* event);
     /** Emits an async APP_EVENT_CLOSE for appInstanceId - see FileSelection.cpp's appMain() for
      * why this indirection (rather than calling app_manager_stop() here) is required. */
-    static void onBackPressedCallback(lv_event_t* event);
 
 public:
 

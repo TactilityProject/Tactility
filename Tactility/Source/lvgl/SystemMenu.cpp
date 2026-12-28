@@ -999,23 +999,16 @@ static lv_obj_t* createTopRow(lv_obj_t* parent) {
     lv_obj_set_style_pad_column(topRow, LV_DPX(8), LV_STATE_DEFAULT);
     menu->topRow = topRow;
 
-    // A keyboard or encoder can't tap outside of the card or swipe up, so it needs a button to close the menu
-    lv_obj_t* closeButton = nullptr;
-    if (lvgl_indev_exists(LV_INDEV_TYPE_KEYPAD) || lvgl_indev_exists(LV_INDEV_TYPE_ENCODER)) {
-        closeButton = createTile(topRow, LVGL_ICON_SHARED_CLOSE);
-        lv_obj_add_event_cb(closeButton, onCloseClicked, LV_EVENT_SHORT_CLICKED, nullptr);
-    }
+    // A keyboard or encoder can't tap outside of the card or swipe up, and on a small display there is little room outside of the card to tap
+    lv_obj_t* closeButton = createTile(topRow, LVGL_ICON_SHARED_CLOSE);
+    lv_obj_add_event_cb(closeButton, onCloseClicked, LV_EVENT_SHORT_CLICKED, nullptr);
 
     // Between the buttons, with a gap as wide as a button where one is missing, so the rings are in the middle of the row
     const bool hasPower = menu->kind == Kind::Settings && systemMenuHasPowerOptions();
     if (menu->kind == Kind::Settings) {
-        const auto tileSize = getTileSize();
-        if (closeButton == nullptr && hasPower) {
-            createGap(topRow, tileSize);
-        }
         createMemoryRow(topRow);
-        if (closeButton != nullptr && !hasPower) {
-            createGap(topRow, tileSize);
+        if (!hasPower) {
+            createGap(topRow, getTileSize());
         }
     }
 
@@ -1101,7 +1094,7 @@ static void createWidgets(lv_obj_t* parent, void* userData) {
         system_bars_set_notification_unread(false);
     }
 
-    if (close_button != nullptr) {
+    if (lvgl_indev_exists(LV_INDEV_TYPE_KEYPAD) || lvgl_indev_exists(LV_INDEV_TYPE_ENCODER)) {
         // The row is in the focus group, and it focuses the button for the keys. The power button when it opened the power options.
         lv_obj_t* focused_button = (showPowerOptions && menu->powerButton != nullptr) ? menu->powerButton : close_button;
         lv_group_focus_obj(menu->topRow);

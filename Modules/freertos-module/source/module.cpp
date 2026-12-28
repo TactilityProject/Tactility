@@ -135,6 +135,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(xTimerPendFunctionCall),
     DEFINE_MODULE_SYMBOL(xTimerPendFunctionCallFromISR),
     DEFINE_MODULE_SYMBOL(xTimerGetPeriod),
+    DEFINE_MODULE_SYMBOL(xTimerGetTimerDaemonTaskHandle),
     DEFINE_MODULE_SYMBOL(uxTimerGetReloadMode),
     DEFINE_MODULE_SYMBOL(uxTimerGetTimerNumber),
     DEFINE_MODULE_SYMBOL(vTimerSetReloadMode),
@@ -156,6 +157,7 @@ static const ModuleSymbol SYMBOLS[] = {
 #ifdef ESP_PLATFORM
     // freertos_tasks_c_additions.h - Xtensa_ESP32 port / ESP-IDF newlib integration only.
     DEFINE_MODULE_SYMBOL(xPortInIsrContext),
+    DEFINE_MODULE_SYMBOL(vPortAssertIfInISR),
     DEFINE_MODULE_SYMBOL(xPortCanYield),
     DEFINE_MODULE_SYMBOL(xPortGetCoreID),
     DEFINE_MODULE_SYMBOL(xPortGetTickRateHz),

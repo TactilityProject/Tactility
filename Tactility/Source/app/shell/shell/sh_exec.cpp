@@ -180,7 +180,9 @@ int Machine::run(Frame root)
         st.last_status = 2;
         return 2;
     }
+    const FlowFlags flow = FlowFlags::save(st);
     while (!frames.empty()) {
+        if (const int interruptStatus = sh_port_interrupt_status(); interruptStatus != 0) return abort(interruptStatus, flow);
         Step step = std::visit([this](auto& frame) { return frame.step(*this); }, frames.back());
         if (step == Step::Return) {
             frames.pop();
@@ -190,16 +192,21 @@ int Machine::run(Frame root)
         pending.reset();
         if (!pushed) {
             fprintf(stderr, "sh: nesting too deep\n");
-            // Popping runs every frame's cleanup: streams, temp files, scopes and loop depth are restored.
-            while (!frames.empty()) frames.pop();
-            st.brk = 0;
-            st.cont = 0;
-            st.returning = 0;
-            st.last_status = 2;
-            return 2;
+            return abort(2, flow);
         }
     }
     return result.status;
+}
+
+int Machine::abort(int status, const FlowFlags& flow)
+{
+    while (!frames.empty()) frames.pop();
+    flow.restore(st);
+    st.brk = 0;
+    st.cont = 0;
+    st.returning = 0;
+    st.last_status = status;
+    return status;
 }
 
 // endregion
@@ -328,8 +335,7 @@ Step ExecNode::body(Machine& m)
         case N_CASE: return m.call(ExecCase { .n = n, .exempt = inner });
         case N_GROUP: return m.call(ExecGroup(n, inner));
         case N_FUNCDEF:
-            sh_func_define(&m.st, n->func_name, n->body);
-            n->body = nullptr;   // ownership transferred; keep sh_free_node(root) from freeing it
+            sh_func_define(&m.st, n->func_name, sh_share_node(n->body));
             break;
     }
     return finish(m, 0);
@@ -548,49 +554,18 @@ Step ExecCase::nextPattern(Machine& m)
 
 // region Groups and subshells
 
-ExecGroup::~ExecGroup()
+void SubshellScope::begin(sh_state& st)
 {
-    if (state == nullptr) return;
-    sh_state& st = *state;
-    // Restore. Option changes (set -e/-u) inside a subshell must not leak out.
-    free_vars(st.vars);
-    st.vars = savedVars;
-    for (const sh_var* v = st.subshell_env; v; v = v->next) {
-        if (v->value) sh_port_setenv(v->name, v->value);
-        else sh_port_unsetenv(v->name);
-    }
-    free_vars(st.subshell_env);
-    st.subshell_env = savedEnvironment;
-    st.in_subshell = savedInSubshell;
-    free_positional(st.pos, st.npos);
-    st.pos = savedPositional;
-    st.npos = savedPositionalCount;
-    free(st.arg0);
-    st.arg0 = savedArg0;
-    free(st.cwd);
-    st.cwd = savedLogicalCwd;
-    sh_port_chdir(savedCwd.c_str());
-    savedFlow.restore(st);
-    st.opt_errexit = savedErrexit;
-    st.opt_nounset = savedNounset;
-}
-
-Step ExecGroup::step(Machine& m)
-{
-    sh_state& st = m.st;
-    if (started) {
-        return m.done(m.result.status);
-    }
-    started = true;
-    if (!n->subshell) return m.call(ExecNode(n->body, exempt));
-
-    // Subshell ( list ): snapshot vars, positional params, cwd, and control
-    // flags; run isolated; the destructor restores everything but the resulting $?.
     savedVars = clone_vars(st.vars);
+    savedFunctions = st.funcs;
+    st.funcs = sh_funcs_clone(savedFunctions);
     savedEnvironment = st.subshell_env;
     savedInSubshell = st.in_subshell;
     st.subshell_env = nullptr;
     st.in_subshell = 1;
+    // `local` in a subshell must not add to the frame of the function around it
+    hasLocalFrame = st.scopes != nullptr;
+    if (hasLocalFrame) sh_scope_push(&st);
     savedPositional = st.pos;
     savedPositionalCount = st.npos;
     savedArg0 = st.arg0 ? strdup(st.arg0) : nullptr;
@@ -609,6 +584,48 @@ Step ExecGroup::step(Machine& m)
     savedErrexit = st.opt_errexit;
     savedNounset = st.opt_nounset;
     state = &st;
+}
+
+void SubshellScope::end()
+{
+    if (!state) return;
+    sh_state& st = *state;
+    state = nullptr;
+    if (hasLocalFrame) sh_scope_pop(&st);
+    free_vars(st.vars);
+    st.vars = savedVars;
+    sh_funcs_free(st.funcs);
+    st.funcs = savedFunctions;
+    for (const sh_var* v = st.subshell_env; v; v = v->next) {
+        if (v->value) sh_port_setenv(v->name, v->value);
+        else sh_port_unsetenv(v->name);
+    }
+    free_vars(st.subshell_env);
+    st.subshell_env = savedEnvironment;
+    st.in_subshell = savedInSubshell;
+    free_positional(st.pos, st.npos);
+    st.pos = savedPositional;
+    st.npos = savedPositionalCount;
+    free(st.arg0);
+    st.arg0 = savedArg0;
+    free(st.cwd);
+    st.cwd = savedLogicalCwd;
+    char cwd[512];
+    sh_port_getcwd(cwd, sizeof(cwd));
+    if (savedCwd != cwd) sh_port_chdir(savedCwd.c_str());
+    savedFlow.restore(st);
+    // Option changes (set -e/-u) inside a subshell must not leak out
+    st.opt_errexit = savedErrexit;
+    st.opt_nounset = savedNounset;
+}
+
+Step ExecGroup::step(Machine& m)
+{
+    if (started) {
+        return m.done(m.result.status);
+    }
+    started = true;
+    if (n->subshell) subshell.begin(m.st);
     return m.call(ExecNode(n->body, exempt));
 }
 
@@ -641,12 +658,13 @@ Step ExecPipe::step(Machine& m)
         return startStage(m);
     }
 
-    // A stage finished. Each stage runs like a subshell for control flow: an inner
+    // A stage finished. The last stage is only a subshell for control flow: an inner
     // `exit`, `return`, or errexit abort stays local to the stage (real shells fork
     // each stage). Only the final stage's status becomes the pipeline's, and
     // errexit is decided at the pipeline level (see ExecNode).
     status = m.result.status;
     savedFlow.restore(m.st);
+    subshell.end();
     sh_redir_restore(stageIo.get());
     stageRedirected = false;
     previousOutput = (stage < n->nchild - 1) ? ((stage % 2) ? tempA.c_str() : tempB.c_str()) : nullptr;
@@ -668,6 +686,7 @@ Step ExecPipe::startStage(Machine& m)
     }
     stageRedirected = true;
     savedFlow = FlowFlags::save(m.st);
+    if (output) subshell.begin(m.st);
     return m.call(ExecNode(n->children[stage], exempt));
 }
 
@@ -814,7 +833,7 @@ Step ExecSimple::run(Machine& m)
 
     // Functions override non-special builtins and externals (dash order).
     if (sh_func* function = sh_func_find(&st, command.c_str())) {
-        return m.call(CallFunction(function, argv, exempt));
+        return m.call(CallFunction(function->body, argv, exempt));
     }
 
     if (command == "eval") {
@@ -908,7 +927,7 @@ Step CallFunction::step(Machine& m)
         return m.done(st.returning ? st.return_code : st.last_status);
     }
     if (st.call_depth >= SH_MAX_CALL_DEPTH) {
-        fprintf(stderr, "%s: recursion too deep\n", function->name);
+        fprintf(stderr, "%s: recursion too deep\n", argv[0].c_str());
         return m.done(1);
     }
     savedPositional = st.pos;
@@ -923,7 +942,7 @@ Step CallFunction::step(Machine& m)
     previousReturning = st.returning;
     st.returning = 0;
     state = &st;
-    return m.call(ExecNode(function->body, exempt));
+    return m.call(ExecNode(body.get(), exempt));
 }
 
 // endregion
@@ -1013,15 +1032,13 @@ CommandSubst::~CommandSubst()
 }
 
 // Run `command` as command substitution: execute it with stdout captured to a temp
-// file, read the output back, and strip trailing newlines (POSIX). Control-flow
-// flags are saved/restored so an inner `exit`/`break`/`continue` stays local to
-// the substitution.
+// file, read the output back, and strip trailing newlines (POSIX). It runs in a
+// subshell, so what it changes stays local to the substitution.
 Step CommandSubst::step(Machine& m)
 {
     if (!started) {
         started = true;
         tempFile = temp_path(2);
-        savedFlow = FlowFlags::save(m.st);
         sh_redir_rt item = { 1, SH_RD_OUT, tempFile.c_str(), 0 };
         io = std::make_unique<sh_redir_saved>();
         if (sh_redir_apply(&item, 1, io.get()) != 0) {
@@ -1029,9 +1046,11 @@ Step CommandSubst::step(Machine& m)
             return finish(m, {});
         }
         redirected = true;
+        subshell.begin(m.st);
         return m.call(RunProgram(command, RunProgram::Mode::Plain));
     }
 
+    subshell.end();
     sh_redir_restore(io.get());
     redirected = false;
     std::string output;
@@ -1055,7 +1074,6 @@ Step CommandSubst::finish(Machine& m, std::string output)
     // the last one (POSIX). The program left it in last_status.
     st.cmdsub_ran = 1;
     st.cmdsub_status = st.last_status;
-    savedFlow.restore(st);
     while (!output.empty() && output.back() == '\n') output.pop_back();
     return m.done(std::move(output));
 }

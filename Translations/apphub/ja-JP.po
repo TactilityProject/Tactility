@@ -6,6 +6,9 @@ msgstr ""
 msgid "All"
 msgstr "すべて"
 
+msgid "Some repositories could not be updated"
+msgstr "一部のリポジトリを更新できませんでした"
+
 msgid "Cannot reach server"
 msgstr "サーバーに接続できません"
 

@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Sound"
+msgstr "Ses"
+
+msgid "Microphone"
+msgstr "Mikrofon"
+
+msgid "Mute"
+msgstr "Sessiz"
+
+msgid "No audio hardware available"
+msgstr "Ses donanımı kullanılamıyor"
+
+msgid "No supported audio controls"
+msgstr "Desteklenen ses denetimi yok"
+
+msgid "Speaker"
+msgstr "Hoparlör"
+
+msgid "Volume"
+msgstr "Ses seviyesi"
+
+msgid "Device"
+msgstr "Cihaz"
+
+msgid "Automatic"
+msgstr "Otomatik"
+
+msgid "{} (disconnected)"
+msgstr "{} (bağlantısı kesildi)"
+
+msgid "Switch to connected devices"
+msgstr "Bağlı cihazlara geç"

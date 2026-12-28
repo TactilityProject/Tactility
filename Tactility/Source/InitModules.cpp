@@ -42,6 +42,7 @@
 #include <lodepng/module.h>
 #include <miniz_module/module.h>
 #include <nanopb_module/module.h>
+#include <nfc/module.h>
 #include <localisation/module.h>
 #include <location/module.h>
 #include <lvgl/module.h>
@@ -52,6 +53,7 @@
 #include <mesh_meshtastic/module.h>
 #include <notification/module.h>
 #include <pthread/module.h>
+#include <service/module.h>
 #include <sound/module.h>
 #include <wifi/module.h>
 
@@ -88,6 +90,7 @@ static Module* const BASE_MODULES[] = {
     &miniz_module,
     &nanopb_module,
     &binfont_module,
+    &service_module,
     &app_module,
     &notification_module,
     &coreutils_module,
@@ -98,6 +101,7 @@ static Module* const BASE_MODULES[] = {
     &mbedtls_module,
     &gps_module,
     &gps_uart_module,
+    &nfc_module,
 #ifdef ESP_PLATFORM
     &app_esp32_module,
 #elif TT_IS_POSIX

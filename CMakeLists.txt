@@ -49,7 +49,7 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         "TactilityKernel"
         "TactilityFreeRtos"
         "Libraries/lv_screenshot"
-        "Libraries/minitar"
+        "Libraries/tarlet"
         "Libraries/minmea"
         "Libraries/nanosvg"
         "Libraries/QRCode"
@@ -102,6 +102,10 @@ if (DEFINED ENV{ESP_IDF_VERSION})
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_netif_action_start" APPEND)
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_netif_action_stop" APPEND)
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=esp_netif_destroy" APPEND)
+
+    # NimBLE pairs again when a bonded peripheral claims that it lost its keys, so another device could take its place.
+    # See Platforms/platform-esp32/source/drivers/bluetooth/esp32_ble_central.cpp.
+    idf_build_set_property(COMPILE_DEFINITIONS "MYNEWT_VAL_BLE_RESTART_PAIR=0" APPEND)
 
     # exit() from an app ends only that app (see app_scheduler_exit_current()) instead of aborting.
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=exit" APPEND)
@@ -216,7 +220,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     endif ()
     add_subdirectory(Libraries/lv_screenshot)
     add_subdirectory(Libraries/QRCode)
-    add_subdirectory(Libraries/minitar)
+    add_subdirectory(Libraries/tarlet)
     add_subdirectory(Libraries/minmea)
     add_subdirectory(Libraries/nanosvg)
     add_subdirectory(Modules/lvgl-module)
@@ -241,6 +245,7 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Modules/mesh-module)
     add_subdirectory(Modules/mesh-meshcore-module)
     add_subdirectory(Modules/mesh-meshtastic-module)
+    add_subdirectory(Modules/nfc-module)
     add_subdirectory(Modules/notification-module)
     add_subdirectory(Modules/posix-symbols-module)
     add_subdirectory(Modules/pthread-module)
@@ -254,6 +259,9 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Modules/app-posix-module)
     add_subdirectory(Modules/lvgl-window-manager-module)
     add_subdirectory(Drivers/gps-uart-module)
+    # Built on sim so their protocol code is covered by their tests
+    add_subdirectory(Drivers/pn532-module)
+    add_subdirectory(Drivers/st25r3916-module)
     add_subdirectory(Drivers/mock-drivers-module)
     # Kernel-only software aggregate; built on sim so its device-lifecycle behavior
     # is covered by Drivers/audio-stream-module/tests.
@@ -282,7 +290,11 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     # EmbedTLS
     set(ENABLE_TESTING OFF)
     set(ENABLE_PROGRAMS OFF)
+    # Always optimized, as a TLS handshake takes about 100 ms without it
+    set(TACTILITY_C_FLAGS "${CMAKE_C_FLAGS}")
+    string(APPEND CMAKE_C_FLAGS " -O2")
     add_subdirectory(Libraries/mbedtls)
+    set(CMAKE_C_FLAGS "${TACTILITY_C_FLAGS}")
 
     # SDL
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -295,6 +307,8 @@ if (NOT DEFINED ENV{ESP_IDF_VERSION})
     add_subdirectory(Libraries/lvgl) # Added as idf component for ESP and as library for other targets
     # PUBLIC: lvgl.h includes the SDL driver headers when LV_USE_PRIVATE_API is set
     target_link_libraries(lvgl PUBLIC SDL2-static)
+    # lvgl calls the memory functions of lvgl-module, so the linker must scan lvgl-module again after lvgl
+    target_link_libraries(lvgl INTERFACE $<LINK_ONLY:lvgl-module>)
 
     # Tests
     add_subdirectory(Tests)

@@ -19,20 +19,6 @@ extern const ::AppManifest manifest;
 
 namespace {
 
-struct CreateContext {
-    View* view;
-    uint32_t appInstanceId;
-};
-
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<CreateContext*>(userData);
-    ctx->view->init(ctx->appInstanceId, parent);
-}
-
-void destroyWidgets(void* userData) {
-    static_cast<CreateContext*>(userData)->view->destroyWidgets();
-}
-
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     auto state = ::std::make_shared<State>();
@@ -44,31 +30,27 @@ int32_t appMain(int argc, char* argv[]) {
     {
         View view(state, &event_group);
         view.loadIcons();
-        CreateContext createContext { &view, appInstanceId };
 
         AppEventSubscription sub {};
         check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-        WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &createContext);
+        WindowId window = 0;
+        // Without a window the app has no way to close, so it ends
+        bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
 
-        bool shouldClose = false;
-        while (!shouldClose) {
+        // File operations that were started are finished first
+        while (!shouldClose || view.isBusy()) {
             uint32_t flags = 0;
             task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
 
-            if (flags & view.getPasteBit()) {
-                view.onPasteRequested();
-            }
-
-            if (flags & view.getDialogBit()) {
-                view.onDialogResult();
-            }
+            view.onEvents(flags);
 
             AppEvent event {};
             while (app_event_poll(&sub, &event) == ERROR_NONE) {
                 switch (event.type) {
                     case APP_EVENT_CLOSE:
                         shouldClose = true;
+                        view.setClosing();
                         break;
                     case APP_EVENT_RESULT:
                         // An app that was started from here has ended
@@ -79,9 +61,20 @@ int32_t appMain(int argc, char* argv[]) {
                 }
                 if (shouldClose) break;
             }
+
+            WindowContent content {};
+            const bool isShown = window_manager_begin(window, &content);
+            if (isShown && content.is_new) {
+                view.init(appInstanceId, content.root);
+            }
+            view.onMenuResult(isShown);
+            if (isShown) {
+                window_manager_end(window);
+            }
+            view.startJobs();
         }
 
-        window_manager_remove(window);
+        window_manager_close(window);
         check(app_event_unsubscribe(&sub) == ERROR_NONE);
     }
 

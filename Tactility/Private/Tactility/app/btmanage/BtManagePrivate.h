@@ -3,6 +3,8 @@
 #include "./View.h"
 #include "./State.h"
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <Tactility/Mutex.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/drivers/bluetooth.h>
@@ -13,12 +15,15 @@ namespace tt::app::btmanage {
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     Mutex mutex;
     Bindings bindings {};
     State state;
     View view = View(&bindings, &state);
     Device* btDevice = nullptr;
-    BtEventSubscription btEventSub {};
+    EventSubscription* btSubscription = nullptr;
+    // Only tells that a scan found peers, as their records come from the Bluetooth service
+    EventSubscription* btPeerSubscription = nullptr;
 
     // Requested from LVGL callbacks, handled on the app task: -1 none, 0 turn off, 1 turn on
     TaskEventGroup* eventGroup = nullptr;

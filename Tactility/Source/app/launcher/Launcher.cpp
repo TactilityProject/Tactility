@@ -22,6 +22,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/safe_mode.h>
+#include <tactility/time.h>
 
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/i18n/AppNames.h>
@@ -105,6 +106,13 @@ void onPackagesChanged(void* userData) {
     task_event_group_signal(ctx->eventGroup, ctx->packagesChangedBit);
 }
 
+// Not in the context of the app: a queued start still runs after the app has closed
+std::atomic<bool> isStartQueued = false;
+/** When the last app started, or 0 when the launcher was shown again since then */
+std::atomic<size_t> appStartMillis = 0;
+// An app needs some time to show its window, and the launcher can still be tapped until then
+constexpr size_t APP_WINDOW_TIMEOUT_MS = 1000;
+
 struct StartAppJob {
     std::string appId;
 };
@@ -115,16 +123,25 @@ void startApp(void* context) {
     uint32_t instance_id = 0;
     AppStartContext start_context;
     if (app_start_context_from_id(job->appId.c_str(), &start_context) == ERROR_NONE) {
-        app_start_with_context(&start_context, &instance_id);
+        if (app_start_with_context(&start_context, &instance_id) == ERROR_NONE) {
+            appStartMillis = get_millis();
+        }
     }
     delete job;
+    isStartQueued = false;
 }
 
 void onAppClicked(lv_obj_t*, const LvglTileGridItem* item, void*) {
+    const size_t startMillis = appStartMillis;
+    if (isStartQueued || (startMillis != 0 && get_millis() - startMillis < APP_WINDOW_TIMEOUT_MS)) {
+        return;
+    }
+    isStartQueued = true;
     auto* job = new (::std::nothrow) StartAppJob { item->id };
     if (job == nullptr || file_ops_queue(startApp, job, nullptr) != ERROR_NONE) {
         LOG_E(TAG, "Failed to queue starting %s", item->id);
         delete job;
+        isStartQueued = false;
     }
 }
 
@@ -178,9 +195,15 @@ void onModeButtonPressed(void* userData) {
     system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+// Other tasks use the grid with the LVGL lock held, so they must know that it is gone
+void onGridDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->widgetsExist = false;
+    ctx->page = lvgl_tile_grid_get_page(ctx->grid);
+    ctx->grid = nullptr;
+}
 
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -208,17 +231,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
         LOG_E(TAG, "Failed to create the grid");
         return;
     }
+    lv_obj_add_event_cb(parent, onGridDeleted, LV_EVENT_DELETE, ctx);
     system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
     ctx->widgetsExist = true;
-}
-
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->widgetsExist = false;
-    if (ctx->grid != nullptr) {
-        ctx->page = lvgl_tile_grid_get_page(ctx->grid);
-    }
-    ctx->grid = nullptr;
+    appStartMillis = 0;
 }
 
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
@@ -358,7 +374,9 @@ int32_t appMain(int argc, char* argv[]) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
         if (!windowCreated && file_ops_poll(&file_ops_sub) == ERROR_NONE) {
-            window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
+            if (window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to open the window");
+            }
             windowCreated = true;
             // The file operations run in order: the favourites are available when auto-start runs
             queueAutoStart(appInstanceId, false);
@@ -418,10 +436,18 @@ int32_t appMain(int argc, char* argv[]) {
 #endif
         }
         if (shouldClose) break;
+
+        WindowContent content {};
+        if (windowCreated && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
     if (windowCreated) {
-        window_manager_remove(window);
+        window_manager_close(window);
     }
     // No tile shows an icon image anymore
     releaseRetiredAppIcons();

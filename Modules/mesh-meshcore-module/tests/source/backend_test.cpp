@@ -32,15 +32,16 @@ namespace {
 /** The radio of the other node: a mock radio device that the test polls */
 class DeviceRadio final : public mesh::Radio {
     Device* device;
-    RadioRxEventSubscription* subscription;
+    /** Refers to the variable, as each subcase makes a new subscription */
+    EventSubscription*& subscription;
     RadioRxEvent event {};
     bool sending = false;
 
 public:
-    DeviceRadio(Device* device, RadioRxEventSubscription* subscription) : device(device), subscription(subscription) {}
+    DeviceRadio(Device* device, EventSubscription*& subscription) : device(device), subscription(subscription) {}
 
     int recvRaw(uint8_t* bytes, int size) override {
-        if (radio_rx_event_poll(subscription, &event) != ERROR_NONE) {
+        if (event_poll(subscription, nullptr, &event, sizeof(event), nullptr) != ERROR_NONE) {
             return 0;
         }
         const int length = std::min(static_cast<int>(event.length), size);
@@ -154,18 +155,26 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
     REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
     teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
+    REQUIRE_EQ(mesh_set_backend("meshcore"), ERROR_NONE);
+    // Fast modulation: the library waits less than 500 ms for the transmission of even the longest packet
+    const MeshRadioSettings settings = { .frequency = 869525000, .bandwidth = 250000, .spreading_factor = 7 };
+    REQUIRE_EQ(mesh_set_radio_settings("meshcore", &settings), ERROR_NONE);
     REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
     teardown.add([] { CHECK_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE); });
-    REQUIRE_EQ(mesh_set_backend("meshcore"), ERROR_NONE);
     REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+    // The backend announces itself with a zero hop and a flooded advert, which must not compete with the messages below
+    REQUIRE(waitFor([] {
+        MeshInfo info;
+        return mesh_get_info(&info) == ERROR_NONE && info.frames_sent >= 2;
+    }));
 
     // Tune the other node's radio like the backend
     MeshRadioProfile profile;
     REQUIRE_EQ(meshcore_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, 0, &profile), ERROR_NONE);
     REQUIRE_EQ(radio_set_modulation(&remote, profile.modulation), ERROR_NONE);
-    radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, profile.frequency);
-    radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, profile.bandwidth);
-    radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, profile.spreading_factor);
+    radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, settings.frequency);
+    radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, settings.bandwidth);
+    radio_set_parameter(&remote, RADIO_PARAMETER_SPREADING_FACTOR, settings.spreading_factor);
     radio_set_parameter(&remote, RADIO_PARAMETER_SYNC_WORD, profile.sync_word);
     REQUIRE_EQ(radio_set_enabled(&remote, true), ERROR_NONE);
     teardown.add([] { radio_set_enabled(&remote, false); });
@@ -173,16 +182,16 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     TaskEventGroup group {};
     task_event_group_construct(&group);
     teardown.add([&group] { task_event_group_destruct(&group); });
-    static RadioRxEventSubscription remoteRx {};
-    REQUIRE_EQ(radio_rx_event_subscribe(&remoteRx, &group, &remote), ERROR_NONE);
-    teardown.add([] { CHECK_EQ(radio_rx_event_unsubscribe(&remoteRx), ERROR_NONE); });
+    static EventSubscription* remoteRx = nullptr;
+    REQUIRE_EQ(event_subscribe_queue(radio_rx_event_channel(), &remote, &group, RADIO_RX_EVENT_QUEUE_CAPACITY, &remoteRx), ERROR_NONE);
+    teardown.add([] { CHECK_EQ(event_unsubscribe(remoteRx), ERROR_NONE); });
 
     static RealClock clock;
     static TestRandom random;
     static TestTime time;
     static StaticPoolPacketManager packets { 8 };
     static SimpleMeshTables tables;
-    static DeviceRadio radio { &remote, &remoteRx };
+    static DeviceRadio radio { &remote, remoteRx };
     static TestNode other { radio, clock, random, time, packets, tables };
     other.begin();
 
@@ -195,6 +204,32 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
     MeshAddress otherAddress { .length = PUB_KEY_SIZE, .bytes = {} };
     memcpy(otherAddress.bytes, other.self_id.pub_key, PUB_KEY_SIZE);
     REQUIRE_EQ(mesh_add_contact(&otherAddress, "other"), ERROR_NONE);
+
+    SUBCASE("the identity survives a failure to read it") {
+        if (geteuid() == 0) {
+            // Root can read every file
+            return;
+        }
+        std::filesystem::path identity;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(dataPath)) {
+            if (entry.path().filename() == "identity.bin") {
+                identity = entry.path();
+            }
+        }
+        REQUIRE_FALSE(identity.empty());
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        std::filesystem::permissions(identity, std::filesystem::perms::none);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        CHECK(waitFor([] { return mesh_get_state() == MESH_STATE_ERROR; }));
+
+        REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+        std::filesystem::permissions(identity, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+        REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+        REQUIRE(waitFor([] { return mesh_get_state() == MESH_STATE_ON; }));
+        char restored[256];
+        REQUIRE_EQ(mesh_get_contact_uri(nullptr, restored, sizeof(restored)), ERROR_NONE);
+        CHECK_EQ(std::string(restored), std::string(uri));
+    }
 
     SUBCASE("an advert of the other node is verified and heard") {
         other.sendSelfAdvert("other node");
@@ -215,7 +250,7 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
 
     SUBCASE("a transmission that takes longer than the library expects isn't reported as failed") {
         // Like a radio that listens before it talks
-        mock_radio_set_tx_delay(&local, 1500);
+        mock_radio_set_tx_delay(&local, 500);
         uint32_t seq = 0;
         REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "slow radio", &seq), ERROR_NONE);
         bool failed = false;
@@ -231,7 +266,7 @@ TEST_CASE("the MeshCore backend exchanges messages with a node of the MeshCore l
 
     SUBCASE("a frame that finds the channel busy longer than the library waits is still sent") {
         // Like a radio that receives a packet
-        mock_radio_set_busy_for(&local, 1500);
+        mock_radio_set_busy_for(&local, 500);
         uint32_t seq = 0;
         REQUIRE_EQ(mesh_send_text(&otherAddress, 0, "busy radio", &seq), ERROR_NONE);
         bool failed = false;

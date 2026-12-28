@@ -113,27 +113,10 @@ ScannedDevice* register_device(const std::string& file_name, const char* compati
         : static_cast<const void*>(&scanned->i2c_config);
 
     Device* device = &scanned->device;
-    if (device_construct(device) != ERROR_NONE) {
-        device_put(root);
-        delete scanned;
-        return nullptr;
-    }
-    device_set_parent(device, root);
+    const error_t start_error = device_construct_add_start_child(device, root, driver, nullptr);
     device_put(root);
-    device_set_driver(device, driver);
-
-    if (device_add(device) != ERROR_NONE) {
-        if (log_failure) LOG_E(TAG, "Failed to add %s", scanned->path.c_str());
-        device_destruct(device);
-        delete scanned;
-        return nullptr;
-    }
-
-    error_t start_error = device_start(device);
     if (start_error != ERROR_NONE) {
         if (log_failure) LOG_E(TAG, "Failed to start %s: %s", scanned->path.c_str(), error_to_string(start_error));
-        device_remove(device);
-        device_destruct(device);
         delete scanned;
         return nullptr;
     }

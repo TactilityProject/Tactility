@@ -90,7 +90,7 @@ TEST_CASE("display_set_hook observes display calls") {
     };
 
     CHECK_EQ(driver_construct_add(&fake_display_driver), ERROR_NONE);
-    CHECK_EQ(device_construct_add(&fake_device, "display_hook_test,fake"), ERROR_NONE);
+    CHECK_EQ(device_construct_add_start(&fake_device, "display_hook_test,fake"), ERROR_NONE);
 
     uint16_t pixel = 0;
 
@@ -132,6 +132,7 @@ TEST_CASE("display_set_hook observes display calls") {
     CHECK_EQ(display_swap_xy(&fake_device, true), ERROR_NONE);
     CHECK_EQ(hook_swap_count, 2);
 
+    CHECK_EQ(device_stop(&fake_device), ERROR_NONE);
     CHECK_EQ(device_remove(&fake_device), ERROR_NONE);
     CHECK_EQ(device_destruct(&fake_device), ERROR_NONE);
     CHECK_EQ(driver_remove_destruct(&fake_display_driver), ERROR_NONE);

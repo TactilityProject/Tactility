@@ -23,7 +23,7 @@ static const ModuleSymbol notification_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(notification_context_set_title),
     DEFINE_MODULE_SYMBOL(notification_context_set_severity),
     DEFINE_MODULE_SYMBOL(notification_context_get_data),
-    DEFINE_MODULE_SYMBOL(notification_context_set_action),
+    DEFINE_MODULE_SYMBOL(notification_context_set_app_action),
     DEFINE_MODULE_SYMBOL(notification_context_set_sticky),
     DEFINE_MODULE_SYMBOL(notification_send),
     DEFINE_MODULE_SYMBOL(notification_update),

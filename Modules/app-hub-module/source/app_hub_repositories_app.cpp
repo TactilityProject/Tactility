@@ -21,6 +21,7 @@
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
+#include <lvgl/theme.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/toolbar.h>
 
@@ -48,13 +49,14 @@ struct RepositoryItem {
     tt::std::string url;
     bool enabled;
     bool official;
+    error_t refreshError;
 };
 
 struct Context {
     AppInstanceId appInstanceId;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t requestBit = 0;
-    /** What the widgets show. Filled by the app's task, with the LVGL lock held while the widgets use it. */
+    /** What the widgets show. Filled by the app's task, together with the rows that refer to it. */
     tt::std::vector<RepositoryItem> repositories;
     /** Queued by the widgets with the LVGL lock held, handled by the app's task because the repositories are stored in files */
     tt::std::deque<Action> actions;
@@ -62,14 +64,10 @@ struct Context {
     uint32_t addressBit = 0;
     bool addressConfirmed = false;
     tt::std::string addressText;
-    /** nullptr while the widgets don't exist */
+    WindowId window = 0;
+    /** Only valid while the window is shown */
     lv_obj_t* list = nullptr;
 };
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
 
 /** Requires the LVGL lock, which widget callbacks hold. The URL is taken now, while the row matches the list. */
 void signal(Context* ctx, Request request, size_t index, bool enabled) {
@@ -125,6 +123,8 @@ tt::std::string getName(const RepositoryItem& repository) {
 
 /** Requires the LVGL lock. Fills the card with a row per repository. */
 void populateList(Context* ctx) {
+    LvglThemeSettings theme;
+    lvgl_theme_get_settings(&theme);
     lv_obj_clean(ctx->list);
     for (size_t i = 0; i < ctx->repositories.size(); i++) {
         const auto& repository = ctx->repositories[i];
@@ -150,6 +150,17 @@ void populateList(Context* ctx) {
         lv_label_set_long_mode(url, LV_LABEL_LONG_MODE_DOTS);
         lv_label_set_text(url, repository.url.c_str());
 
+        if (repository.enabled && repository.refreshError != ERROR_NONE) {
+            auto* error = lv_label_create(texts);
+            lv_obj_set_width(error, LV_PCT(100));
+            lv_obj_set_style_text_font(error, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
+            // The monochrome theme has no error colour
+            if (!lvgl_theme_is_mono()) {
+                lv_obj_set_style_text_color(error, theme.color_error, LV_STATE_DEFAULT);
+            }
+            lv_label_set_text(error, tr("The list of apps could not be updated."));
+        }
+
         if (!repository.official) {
             auto* remove = lv_button_create(row);
             lv_obj_set_user_data(remove, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
@@ -166,14 +177,11 @@ void populateList(Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("App Hub Repositories"));
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("App Hub Repositories"));
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_PLUS, onAddPressed, ctx);
 
     auto* wrapper = lv_obj_create(parent);
@@ -190,23 +198,25 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     populateList(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->list = nullptr;
-}
-
 /** Reads the repositories. It reads storage, so it is called without the LVGL lock. */
 void loadRepositories(Context* ctx) {
     tt::std::vector<RepositoryItem> repositories;
     app_hub_repository_for_each([](const AppHubRepository* repository, void* context) {
-        static_cast<tt::std::vector<RepositoryItem>*>(context)->push_back({ repository->url, repository->enabled, repository->official });
+        static_cast<tt::std::vector<RepositoryItem>*>(context)->push_back({ repository->url, repository->enabled, repository->official, repository->refresh_error });
         return true;
     }, &repositories);
-    lvgl_lock();
+    // Without a window no row uses the repositories
+    WindowContent content {};
+    const bool shown = window_manager_begin(ctx->window, &content);
     ctx->repositories = std::move(repositories);
-    if (ctx->list != nullptr) {
-        populateList(ctx);
+    if (shown) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
+            populateList(ctx);
+        }
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void showError(Context* ctx, error_t error) {
@@ -318,11 +328,14 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
 
+    AppHubEventSubscription appHubEvents {};
+    check(app_hub_event_subscribe(&appHubEvents, &eventGroup) == ERROR_NONE);
+
     loadRepositories(&ctx);
 
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
-    if (window == 0) {
+    if (window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE) {
         // Without a window the app has no way to close, so it ends here
+        app_hub_event_unsubscribe(&appHubEvents);
         app_event_unsubscribe(&appEvents);
         task_event_group_destruct(&eventGroup);
         return -1;
@@ -344,6 +357,12 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
             changed = true;
         }
 
+        AppHubEvent appHubEvent {};
+        while (app_hub_event_poll(&appHubEvents, &appHubEvent) == ERROR_NONE) {
+            // The refresh determines which repositories have an error
+            changed = changed || appHubEvent.type == APP_HUB_EVENT_REFRESHED;
+        }
+
         AppEvent event {};
         while (app_event_poll(&appEvents, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
@@ -355,10 +374,19 @@ int32_t appMain(int /*argc*/, char* /*argv*/[]) {
         if (changed && !shouldClose) {
             loadRepositories(&ctx);
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(ctx.window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(ctx.window);
+        }
     }
 
     // Removing the window waits for its widgets, so no widget can signal the destroyed event group
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
+    check(app_hub_event_unsubscribe(&appHubEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);
     return 0;

@@ -25,8 +25,7 @@ static int32_t main(int argc, char* argv[]) {
     }
 
     char target[FILE_MAX_PATH_STRING_LENGTH];
-    if (!buildTarget(source, argv[2], target, sizeof(target))) {
-        fprintf(stderr, "cp: path too long\n");
+    if (!buildTarget("cp", source, argv[2], target, sizeof(target))) {
         return 1;
     }
 
@@ -44,7 +43,7 @@ extern const ::AppManifest manifest = {
     .category = APP_CATEGORY_SYSTEM,
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(main) },
     .flags = APP_MANIFEST_FLAG_HEADLESS,
-    .stack = { .depth = 4096, .desired_memory_capability = 0 },
+    .stack = { .depth = 6144, .desired_memory_capability = 0 },
 };
 
 } // namespace coreutils::cp

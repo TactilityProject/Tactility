@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Reboot"
+msgstr "Yeniden başlat"
+
+msgid "USB drive mode"
+msgstr "USB sürücü modu"
+
+msgid "USB drive mode (SD card)"
+msgstr "USB sürücü modu (SD kart)"
+
+msgid "USB drive mode (internal)"
+msgstr "USB sürücü modu (dahili)"
+
+msgid "USB driver not supported"
+msgstr "USB sürücüsü desteklenmiyor"
+
+msgid "USB host"
+msgstr "USB ana bilgisayarı"
+
+msgid "USB host failed to start. Reboot the device to enable it."
+msgstr "USB ana bilgisayarı başlatılamadı. Etkinleştirmek için cihazı yeniden başlatın."
+
+msgid "USB storage not available"
+msgstr "USB depolama kullanılamıyor"

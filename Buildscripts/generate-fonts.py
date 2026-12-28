@@ -223,6 +223,7 @@ def build_tool(work_folder: str) -> tuple:
             "-I" + os.path.join(ROOT, "TactilityKernel", "include"),
             os.path.join(ROOT, "Buildscripts", "BinfontTool", "binfont_gen.cpp"),
             os.path.join(ROOT, "Modules", "binfont-module", "source", "generator.cpp"),
+            os.path.join(ROOT, "Modules", "binfont-module", "source", "ttf_font.cpp"),
             os.path.join(ROOT, "TactilityKernel", "source", "memory_posix.cpp"),
             "-o", tool,
         ]

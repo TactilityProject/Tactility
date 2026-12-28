@@ -8,10 +8,20 @@
 
 extern "C" {
 
+#pragma GCC diagnostic push
+// Deprecated functions remain exported for existing apps
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(window_manager_create),
     DEFINE_MODULE_SYMBOL(window_manager_create_ext),
     DEFINE_MODULE_SYMBOL(window_manager_remove),
+    DEFINE_MODULE_SYMBOL(window_event_channel),
+    DEFINE_MODULE_SYMBOL(window_manager_open),
+    DEFINE_MODULE_SYMBOL(window_manager_begin),
+    DEFINE_MODULE_SYMBOL(window_manager_end),
+    DEFINE_MODULE_SYMBOL(window_manager_close),
+    DEFINE_MODULE_SYMBOL(window_manager_get_topmost_app),
+    DEFINE_MODULE_SYMBOL(window_manager_toolbar_create),
     DEFINE_MODULE_SYMBOL(window_manager_get_state),
     DEFINE_MODULE_SYMBOL(window_manager_await_state_change),
     DEFINE_MODULE_SYMBOL(window_manager_overlay_show),
@@ -42,6 +52,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(system_bars_is_menu_swipe_zone_pressed),
     MODULE_SYMBOL_TERMINATOR,
 };
+#pragma GCC diagnostic pop
 
 Module lvgl_window_manager_module = {
     .name = "lvgl-window-manager",

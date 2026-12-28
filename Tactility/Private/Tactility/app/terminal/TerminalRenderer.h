@@ -61,6 +61,9 @@ public:
     int columns() const { return cols; }
     int rows() const { return rowCount; }
 
+    /** Called by the I/O task before every pass, e.g. to make the widgets when the window is shown */
+    virtual void prepare() {}
+
     /** False while the terminal is not on screen, e.g. when another app's window covers it. */
     virtual bool isShown() const { return true; }
 

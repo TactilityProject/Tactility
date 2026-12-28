@@ -7,11 +7,13 @@
 #include "cl32_v3.h"
 
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/i2c_controller.h>
 #include <tactility/log.h>
 
 #include <cstring>
+
+#include <initializer_list>
 
 constexpr auto* TAG = "cl32-detect";
 
@@ -34,9 +36,8 @@ static Cl32HardwareRevision cl32_detect(Device* i2c0) {
 }
 
 // Fires for every device's start/stop in the system.
-static void on_i2c0_started(Device* device, DeviceEvent event, void* context) {
-    (void)context;
-
+static void on_i2c0_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (did_probe || event != DEVICE_EVENT_STARTED || strcmp(device->name, "i2c0") != 0) {
         return;
     }
@@ -63,20 +64,29 @@ Cl32HardwareRevision cl32_hardware_revision() {
     return cl32_revision;
 }
 
-void cl32_teardown_devices() {
+error_t cl32_teardown_devices() {
     // The keyboards bind the shared ti,tca8418 driver (owned by tca8418-module), so they don't block
     // this module's driver destruction. They are torn down so a later start can recreate them.
-    cl32_destroy_keyboard();
-    cl32_v3_destroy_keyboard();
-    cl32_v3_destroy_fuel_gauge();
+    for (const error_t error : { cl32_destroy_keyboard(), cl32_v3_destroy_keyboard(), cl32_v3_destroy_fuel_gauge() }) {
+        if (error != ERROR_NONE) {
+            return error;
+        }
+    }
 
     did_probe = false;
+    return ERROR_NONE;
 }
 
-void cl32_power_detect_start() {
-    device_listener_add(on_i2c0_started, nullptr);
+static EventSubscription* device_subscription = nullptr;
+
+error_t cl32_power_detect_start() {
+    return event_subscribe_callback(device_event_channel(), nullptr, on_i2c0_started, nullptr, &device_subscription);
 }
 
 void cl32_power_detect_stop() {
-    device_listener_remove(on_i2c0_started, nullptr);
+    // The module stops again when a teardown failed
+    if (device_subscription != nullptr) {
+        event_unsubscribe(device_subscription);
+        device_subscription = nullptr;
+    }
 }

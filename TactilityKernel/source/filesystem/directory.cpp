@@ -45,6 +45,18 @@ bool make_directory(const char* path) {
     return errno == EEXIST;
 }
 
+/** @return true for a directory, but not for a link to one */
+bool is_directory_without_link(const char* path) {
+    struct stat info;
+#ifdef ESP_PLATFORM
+    // ESP-IDF has no lstat(), and its file systems have no links
+    const int result = stat(path, &info);
+#else
+    const int result = lstat(path, &info);
+#endif
+    return result == 0 && S_ISDIR(info.st_mode);
+}
+
 error_t directory_remove_tree_at(const char* path, int depth) {
     if (depth > MAX_RECURSION_DEPTH) {
         return ERROR_RESOURCE;
@@ -110,7 +122,7 @@ error_t directory_remove_tree_at(const char* path, int depth) {
                 continue;
             }
 
-            const error_t child_result = directory_exists(child_path)
+            const error_t child_result = is_directory_without_link(child_path)
                 ? directory_remove_tree_at(child_path, depth + 1)
                 : file_remove(child_path);
 
@@ -232,7 +244,7 @@ error_t directory_remove(const char* path) {
 }
 
 error_t directory_remove_tree(const char* path) {
-    return directory_remove_tree_at(path, 0);
+    return is_directory_without_link(path) ? directory_remove_tree_at(path, 0) : file_remove(path);
 }
 
 } // extern "C"

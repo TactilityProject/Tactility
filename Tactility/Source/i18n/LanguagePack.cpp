@@ -12,7 +12,7 @@
 
 #ifdef TT_LANGUAGE_PACKS
 #include <generated_assets.h>
-#include <minitar.h>
+#include <tarlet.h>
 
 #include <tactility/Allocator.hpp>
 #include <tactility/Memory.hpp>
@@ -179,6 +179,7 @@ constexpr SetupCatalog FR_FR_SETUP_CATALOGS[] = { SETUP_CATALOGS(fr_FR) };
 constexpr SetupCatalog NL_NL_SETUP_CATALOGS[] = { SETUP_CATALOGS(nl_NL) };
 constexpr SetupCatalog PL_PL_SETUP_CATALOGS[] = { SETUP_CATALOGS(pl_PL) };
 constexpr SetupCatalog PT_BR_SETUP_CATALOGS[] = { SETUP_CATALOGS(pt_BR) };
+constexpr SetupCatalog TR_TR_SETUP_CATALOGS[] = { SETUP_CATALOGS(tr_TR) };
 constexpr SetupCatalog ZH_CN_SETUP_CATALOGS[] = { SETUP_CATALOGS(zh_CN) };
 constexpr SetupCatalog ZH_TW_SETUP_CATALOGS[] = { SETUP_CATALOGS(zh_TW) };
 constexpr SetupCatalog JA_JP_SETUP_CATALOGS[] = { SETUP_CATALOGS(ja_JP) };
@@ -194,6 +195,7 @@ constexpr PackLanguage PACK_LANGUAGES[] = {
     PACK_LANGUAGE(nl_NL, "nl-NL", nl_NL, NL_NL_SETUP_CATALOGS),
     PACK_LANGUAGE(pl_PL, "pl-PL", pl_PL, PL_PL_SETUP_CATALOGS),
     PACK_LANGUAGE(pt_BR, "pt-BR", pt_BR, PT_BR_SETUP_CATALOGS),
+    PACK_LANGUAGE(tr_TR, "tr-TR", tr_TR, TR_TR_SETUP_CATALOGS),
     PACK_LANGUAGE(zh_CN, "zh-CN", zh_CN, ZH_CN_SETUP_CATALOGS),
     PACK_LANGUAGE(zh_TW, "zh-TW", zh_TW, ZH_TW_SETUP_CATALOGS),
     PACK_LANGUAGE(ja_JP, "ja-JP", ja_JP, JA_JP_SETUP_CATALOGS),
@@ -299,60 +301,6 @@ void deleteCatalogs(const char* locale) {
     }
 }
 
-constexpr size_t TAR_BLOCK_SIZE = 512;
-
-uint64_t parseTarOctal(const char* field, size_t length) {
-    uint64_t value = 0;
-    for (size_t i = 0; i < length && field[i] >= '0' && field[i] <= '7'; i++) {
-        value = value * 8 + static_cast<uint64_t>(field[i] - '0');
-    }
-    return value;
-}
-
-/**
- * Checks that the archive is a complete ustar archive: whole blocks, valid headers, contents that fit and an end marker.
- * minitar reads a cut archive as one that ends there, skips damaged headers, and aborts on a block that is cut.
- */
-bool isCompleteArchive(const std::string& path) {
-    size_t size = 0;
-    if (!cdn::getFileSize(path, size) || size == 0 || size % TAR_BLOCK_SIZE != 0) {
-        return false;
-    }
-    FILE* stream = fopen(path.c_str(), "rb");
-    if (stream == nullptr) {
-        return false;
-    }
-    bool complete = false;
-    uint8_t header[TAR_BLOCK_SIZE];
-    size_t offset = 0;
-    while (offset + TAR_BLOCK_SIZE <= size) {
-        if (fseek(stream, static_cast<long>(offset), SEEK_SET) != 0 || fread(header, 1, sizeof(header), stream) != sizeof(header)) {
-            break;
-        }
-        if (std::all_of(header, header + sizeof(header), [](uint8_t byte) { return byte == 0; })) {
-            complete = true;
-            break;
-        }
-        // The checksum is the sum of the header bytes with the checksum field as spaces
-        uint64_t checksum = 0;
-        for (size_t i = 0; i < sizeof(header); i++) {
-            checksum += (i >= 148 && i < 156) ? ' ' : header[i];
-        }
-        const auto* fields = reinterpret_cast<const char*>(header);
-        if (memcmp(fields + 257, "ustar", 5) != 0 || parseTarOctal(fields + 148, 8) != checksum) {
-            break;
-        }
-        const uint64_t entrySize = parseTarOctal(fields + 124, 12);
-        const uint64_t next = offset + TAR_BLOCK_SIZE + (entrySize + TAR_BLOCK_SIZE - 1) / TAR_BLOCK_SIZE * TAR_BLOCK_SIZE;
-        if (next > size) {
-            break;
-        }
-        offset = static_cast<size_t>(next);
-    }
-    fclose(stream);
-    return complete;
-}
-
 /** @return whether a bit of @a stopBits is signalled, which stays signalled for the caller */
 bool isStopRequested(TaskEventGroup* events, uint32_t stopBits) {
     uint32_t flags = 0;
@@ -370,24 +318,25 @@ constexpr auto* STAGED_CATALOGS_FOLDER = "catalogs";
  * pack.properties to the folder itself. @return false when it failed or @a isStopped returned true
  */
 bool extract(const LanguagePackInfo& info, const std::string& archivePath, const std::string& staging, const std::function<bool()>& isStopped) {
-    if (!isCompleteArchive(archivePath)) {
+    if (!tarlet_is_complete(archivePath.c_str())) {
         LOG_E(TAG, "%s is damaged or incomplete", archivePath.c_str());
         return false;
     }
-    minitar archive {};
-    if (minitar_open(archivePath.c_str(), &archive) != 0) {
+    tarlet archive {};
+    if (tarlet_open(archivePath.c_str(), &archive) != 0) {
         LOG_E(TAG, "Failed to open %s", archivePath.c_str());
         return false;
     }
     bool success = true;
-    minitar_entry entry {};
-    while (success && minitar_read_entry(&archive, &entry) == 0) {
+    tarlet_entry entry {};
+    int readResult = 0;
+    while (success && (readResult = tarlet_read_entry(&archive, &entry)) == 0) {
         if (isStopped()) {
             success = false;
             break;
         }
         const char* name = entry.metadata.path;
-        if (entry.metadata.type != MTAR_REGULAR || !isPlainFileName(name)) {
+        if (entry.metadata.type != TARLET_REGULAR || !isPlainFileName(name)) {
             LOG_E(TAG, "Unexpected entry %s in %s", name, archivePath.c_str());
             success = false;
             break;
@@ -407,12 +356,16 @@ bool extract(const LanguagePackInfo& info, const std::string& archivePath, const
         } else {
             continue;
         }
-        if (!file::findOrCreateParentDirectory(target, 0777) || !minitar_read_contents_to_file(&archive, &entry, target.c_str())) {
+        if (!file::findOrCreateParentDirectory(target, 0777) || !tarlet_read_contents_to_file(&archive, &entry, target.c_str())) {
             LOG_E(TAG, "Failed to extract %s to %s", name, target.c_str());
             success = false;
         }
     }
-    minitar_close(&archive);
+    tarlet_close(&archive);
+    if (readResult == TARLET_ERROR) {
+        LOG_E(TAG, "Failed to read %s", archivePath.c_str());
+        success = false;
+    }
     return success;
 }
 
@@ -425,21 +378,21 @@ struct StorageSearch {
 
 /** @return whether the archive is complete and its pack.properties is for the locale and the pack id */
 bool isArchiveOfPack(const std::string& path, const char* locale, uint32_t packId) {
-    if (!isCompleteArchive(path)) {
+    if (!tarlet_is_complete(path.c_str())) {
         return false;
     }
-    minitar archive {};
-    if (minitar_open(path.c_str(), &archive) != 0) {
+    tarlet archive {};
+    if (tarlet_open(path.c_str(), &archive) != 0) {
         return false;
     }
-    minitar_entry entry {};
+    tarlet_entry entry {};
     char properties[256] = {};
     bool matches = false;
-    if (minitar_find_by_name(&archive, PROPERTIES_FILE_NAME, &entry) == 0 && entry.metadata.size < sizeof(properties)) {
-        const size_t read = minitar_read_contents(&archive, &entry, properties, sizeof(properties) - 1);
+    if (tarlet_find_by_name(&archive, PROPERTIES_FILE_NAME, &entry) == 0 && entry.metadata.size < sizeof(properties)) {
+        const size_t read = tarlet_read_contents(&archive, &entry, properties, sizeof(properties) - 1);
         matches = isLanguagePackFor(std::string(properties, read), locale, packId);
     }
-    minitar_close(&archive);
+    tarlet_close(&archive);
     return matches;
 }
 
@@ -546,7 +499,7 @@ bool getLanguagePackInfo(const char* locale, LanguagePackInfo& info) {
 static std::string getCdnPath(const char* locale, uint32_t packId, const char* extension) {
     char name[32];
     snprintf(name, sizeof(name), "%s-%08lx%s", locale, static_cast<unsigned long>(packId), extension);
-    return std::string("firmware-data/") + TT_VERSION + "/" + CDN_FOLDER + name;
+    return cdn::getFirmwareDataPath() + CDN_FOLDER + name;
 }
 
 error_t fetchLanguagePackDownload(const char* locale, TaskEventGroup* events, uint32_t stopBits) {

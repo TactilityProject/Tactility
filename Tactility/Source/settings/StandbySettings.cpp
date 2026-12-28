@@ -3,7 +3,7 @@
 #include <Tactility/file/File.h>
 #include <Tactility/file/PropertiesFile.h>
 
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <tactility/paths.h>
 
 #include <cstring>
@@ -58,7 +58,7 @@ StandbySettings getDefault() {
 
 bool load(StandbySettings& settings) {
     ::std::string path;
-    if (!getSettingsFilePath(path) || !file_exists(path.c_str())) {
+    if (!getSettingsFilePath(path) || !properties_file_exists(path.c_str())) {
         return false;
     }
 

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#define LV_USE_PRIVATE_API 1
+#include <lvgl.h>
+
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/devices/device_context.h>
 #include <lvgl/devices/keyboard_private.h>
@@ -8,9 +11,6 @@
 #include <tactility/drivers/keyboard.h>
 
 #include <lvgl/widgets/textarea.h>
-
-#define LV_USE_PRIVATE_API 1
-#include <lvgl.h>
 
 #include <tactility/log.h>
 
@@ -237,7 +237,7 @@ error_t lvgl_keyboard_add(struct Device* device, lv_display_t* display, lv_indev
     if (wrapper == NULL) {
         return ERROR_OUT_OF_MEMORY;
     }
-    wrapper->device = device;
+    wrapper->bind(device);
 
     lv_indev_t* indev = lv_indev_create();
     if (indev == NULL) {

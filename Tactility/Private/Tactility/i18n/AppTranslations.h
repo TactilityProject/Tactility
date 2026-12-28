@@ -24,7 +24,7 @@ const AppTranslation* getAppTranslations(size_t& count);
 /** @return the domains that stay open, for texts that are shown outside of an app */
 const char* const* getPermanentDomains(size_t& count);
 
-/** Opens the domains that stay open and opens the domains of an app when it starts, see app_scheduler_set_task_hook() */
+/** Opens the domains that stay open and opens the domains of an app when it starts, see app_scheduler_add_listener() */
 void initAppTranslations();
 
 /**

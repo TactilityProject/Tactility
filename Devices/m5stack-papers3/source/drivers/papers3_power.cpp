@@ -121,8 +121,6 @@ static error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPOR
 static bool ps_supports_quick_charge(Device*) { return false; }
 static bool ps_is_quick_charge_enabled(Device*) { return false; }
 static error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool ps_supports_power_off(Device*) { return false; }
-static error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi PAPERS3_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -133,8 +131,6 @@ static constexpr PowerSupplyApi PAPERS3_POWER_SUPPLY_API = {
     .supports_quick_charge = ps_supports_quick_charge,
     .is_quick_charge_enabled = ps_is_quick_charge_enabled,
     .set_quick_charge_enabled = ps_set_quick_charge_enabled,
-    .supports_power_off = ps_supports_power_off,
-    .power_off = ps_power_off,
 };
 
 // Registered (driver_construct_add() in module.cpp) so driver_bind() has a valid ->internal, but
@@ -185,51 +181,6 @@ Driver papers3_power_controller_driver = {
 
 // endregion
 
-// region Child devices
-
-static error_t create_child(Device* parent, const char* name, Driver* driver, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = name, .config = nullptr, .parent = nullptr, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-static void destroy_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
-
-// endregion
-
 // region Driver lifecycle
 
 static error_t acquire_input(const GpioPinSpec& pin, GpioDescriptor** out_descriptor) {
@@ -267,7 +218,7 @@ static error_t start(Device* device) {
     }
     gpio_descriptor_set_level(internal->power_off_descriptor, false);
 
-    error_t error = create_child(device, "papers3-power-supply", &papers3_power_supply_driver, internal->power_supply_device);
+    error_t error = device_create_child(device, "papers3-power-supply", &papers3_power_supply_driver, &internal->power_supply_device);
     if (error != ERROR_NONE) {
         gpio_descriptor_release(internal->power_off_descriptor);
         gpio_descriptor_release(internal->usb_detect_descriptor);
@@ -276,9 +227,9 @@ static error_t start(Device* device) {
         return error;
     }
 
-    error = create_child(device, "papers3-power-controller", &papers3_power_controller_driver, internal->power_controller_device);
+    error = device_create_child(device, "papers3-power-controller", &papers3_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
-        destroy_child(internal->power_supply_device);
+        check(device_destroy_child(&internal->power_supply_device) == ERROR_NONE);
         gpio_descriptor_release(internal->power_off_descriptor);
         gpio_descriptor_release(internal->usb_detect_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
@@ -292,8 +243,13 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Papers3PowerInternal*>(device_get_driver_data(device));
-    destroy_child(internal->power_controller_device);
-    destroy_child(internal->power_supply_device);
+    error_t error = device_destroy_child(&internal->power_controller_device);
+    if (error == ERROR_NONE) {
+        error = device_destroy_child(&internal->power_supply_device);
+    }
+    if (error != ERROR_NONE) {
+        return error;
+    }
     gpio_descriptor_release(internal->power_off_descriptor);
     gpio_descriptor_release(internal->usb_detect_descriptor);
     gpio_descriptor_release(internal->charge_status_descriptor);

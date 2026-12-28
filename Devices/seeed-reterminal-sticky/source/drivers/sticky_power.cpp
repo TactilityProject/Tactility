@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sticky_power.h"
 
-#include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/driver.h>
+#include <tactility/event.h>
 #include <tactility/drivers/gpio_controller.h>
 #include <tactility/drivers/power_controller.h>
 #include <tactility/drivers/power_supply.h>
@@ -55,6 +55,7 @@ struct StickyPowerInternal {
     GpioDescriptor* charge_status_descriptor = nullptr;
     GpioDescriptor* external_power_descriptor = nullptr;
     Device* power_controller_device = nullptr;
+    EventSubscription* power_prepare_subscription = nullptr;
 };
 
 void drive_output(const GpioPinSpec& spec, int level) {
@@ -128,8 +129,8 @@ void prepare_deep_sleep(Device* device) {
     LOG_I(TAG, "Peripheral rails held for deep sleep");
 }
 
-void on_power_prepare(SystemEvent* event, void* context) {
-    if (reinterpret_cast<const PowerEvent*>(event->data)->action != POWER_ACTION_DEEP_SLEEP) {
+void on_power_prepare(const void*, const void* data, size_t, void* context) {
+    if (static_cast<const PowerEvent*>(data)->action != POWER_ACTION_DEEP_SLEEP) {
         return;
     }
     prepare_deep_sleep(static_cast<Device*>(context));
@@ -162,8 +163,6 @@ error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPORTED; }
 bool ps_supports_quick_charge(Device*) { return false; }
 bool ps_is_quick_charge_enabled(Device*) { return false; }
 error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-bool ps_supports_power_off(Device*) { return false; }
-error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 constexpr PowerSupplyApi STICKY_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -174,8 +173,6 @@ constexpr PowerSupplyApi STICKY_POWER_SUPPLY_API = {
     .supports_quick_charge = ps_supports_quick_charge,
     .is_quick_charge_enabled = ps_is_quick_charge_enabled,
     .set_quick_charge_enabled = ps_set_quick_charge_enabled,
-    .supports_power_off = ps_supports_power_off,
-    .power_off = ps_power_off,
 };
 
 // endregion
@@ -199,47 +196,6 @@ constexpr PowerControllerApi STICKY_POWER_CONTROLLER_API = {
     .get_wake_sources = nullptr,
     .get_wake_cause = nullptr,
 };
-
-error_t create_power_controller_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "sticky-power-controller", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, &sticky_power_controller_driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-void destroy_power_controller_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
 
 // endregion
 
@@ -274,7 +230,7 @@ error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
-    if (system_event_callback_add(KERNEL_EVENT_POWER_PREPARE, on_power_prepare, device) != ERROR_NONE) {
+    if (event_subscribe_callback(system_event_channel(KERNEL_EVENT_POWER_PREPARE), nullptr, on_power_prepare, device, &internal->power_prepare_subscription) != ERROR_NONE) {
         LOG_E(TAG, "Failed to subscribe to deep-sleep events");
         gpio_descriptor_release(internal->external_power_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
@@ -282,10 +238,10 @@ error_t start(Device* device) {
         return ERROR_RESOURCE;
     }
 
-    error_t error = create_power_controller_child(device, internal->power_controller_device);
+    error_t error = device_create_child(device, "sticky-power-controller", &sticky_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to create power-controller device");
-        system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+        event_unsubscribe(internal->power_prepare_subscription);
         gpio_descriptor_release(internal->external_power_descriptor);
         gpio_descriptor_release(internal->charge_status_descriptor);
         delete internal;
@@ -309,8 +265,11 @@ error_t stop(Device* device) {
         return ERROR_NONE;
     }
 
-    destroy_power_controller_child(internal->power_controller_device);
-    system_event_callback_remove(KERNEL_EVENT_POWER_PREPARE, on_power_prepare);
+    const error_t error = device_destroy_child(&internal->power_controller_device);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    event_unsubscribe(internal->power_prepare_subscription);
     gpio_descriptor_release(internal->external_power_descriptor);
     gpio_descriptor_release(internal->charge_status_descriptor);
     device_set_driver_data(device, nullptr);

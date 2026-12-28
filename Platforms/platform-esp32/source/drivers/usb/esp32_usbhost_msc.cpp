@@ -24,6 +24,9 @@
 #include <usb/msc_host_vfs.h>
 #include <esp_vfs_fat.h>
 
+#include <algorithm>
+#include <iterator>
+
 namespace {
 auto constexpr TAG = "esp32_usbhost_msc";
 }
@@ -35,7 +38,7 @@ constexpr auto MAX_MSC_DEVICES      = 2;
 constexpr auto MSC_EVENT_QUEUE_SIZE = 8;
 constexpr auto MSC_PROC_TASK_STACK  = 4096;
 constexpr auto MSC_PROC_TASK_PRIORITY = 5;
-constexpr auto MSC_STOP_TIMEOUT_MS  = 2000;
+constexpr auto MSC_STOP_TIMEOUT_MS  = 2500;
 
 typedef struct {
     uint8_t usb_addr;
@@ -71,7 +74,7 @@ struct UsbMscContext {
     std::atomic<bool> proc_running{false};
     Device*           host                  = nullptr;
     // USB_HOST_MSC_TYPE device per mounted drive, indexed by slot
-    Device            devices[MAX_MSC_DEVICES] = {};
+    Device*           devices[MAX_MSC_DEVICES] = {};
     bool              device_active[MAX_MSC_DEVICES] = {};
 };
 
@@ -80,8 +83,15 @@ extern "C" Driver esp32_usbhost_msc_driver;
 static const char* const MSC_DEVICE_NAMES[] = { "usb_msc0", "usb_msc1" };
 static_assert(sizeof(MSC_DEVICE_NAMES) / sizeof(MSC_DEVICE_NAMES[0]) == MAX_MSC_DEVICES);
 
-static error_t usb_fs_mount(void* /*data*/) { return ERROR_NONE; }
-static error_t usb_fs_unmount(void* /*data*/) { return ERROR_NONE; }
+// The drive is registered with the VFS before mounting and unregistered after unmounting
+static error_t usb_fs_mount(void* data) {
+    static_cast<msc_dev_entry_t*>(data)->mounted = true;
+    return ERROR_NONE;
+}
+static error_t usb_fs_unmount(void* data) {
+    static_cast<msc_dev_entry_t*>(data)->mounted = false;
+    return ERROR_NONE;
+}
 static bool    usb_fs_is_mounted(void* data) {
     if (!data) return false;
     return static_cast<msc_dev_entry_t*>(data)->mounted;
@@ -124,8 +134,9 @@ static error_t msc_device_destroy(UsbMscContext* ctx, int slot) {
     if (!ctx->device_active[slot]) {
         return ERROR_NONE;
     }
-    error_t error = esp32_usbhost_device_destroy(ctx->host, &ctx->devices[slot]);
+    error_t error = esp32_usbhost_device_destroy(ctx->host, ctx->devices[slot]);
     if (error == ERROR_NONE) {
+        ctx->devices[slot] = nullptr;
         ctx->device_active[slot] = false;
     }
     return error;
@@ -143,7 +154,7 @@ static void free_msc_device(UsbMscContext* ctx, int slot) {
     msc_device_destroy(ctx, slot);
     if (!ctx->devs[slot]) return;
     if (ctx->devs[slot]->fs_entry) {
-        ctx->devs[slot]->mounted = false;
+        file_system_unmount(ctx->devs[slot]->fs_entry);
         file_system_remove(ctx->devs[slot]->fs_entry);
         ctx->devs[slot]->fs_entry = nullptr;
     }
@@ -263,7 +274,7 @@ static void msc_proc_task(void* arg) {
                 free_msc_device(ctx, slot);
                 continue;
             }
-            ctx->devs[slot]->mounted = true;
+            file_system_mount(ctx->devs[slot]->fs_entry);
             msc_device_create(ctx, slot);
 
         } else if (msg.id == MscMsgId::Disconnected) {
@@ -288,7 +299,8 @@ static void msc_proc_task(void* arg) {
 static bool api_eject(struct Device* device, const char* mount_path) {
     auto* ctx = static_cast<UsbMscContext*>(device_get_driver_data(device));
     if (!ctx) return false;
-    const int slot = static_cast<int>(device - ctx->devices);
+    const int slot = static_cast<int>(std::find(std::begin(ctx->devices), std::end(ctx->devices), device) - std::begin(ctx->devices));
+    if (slot == MAX_MSC_DEVICES) return false;
 
     taskENTER_CRITICAL(&ctx->devs_lock);
     msc_dev_entry_t* entry = nullptr;
@@ -304,7 +316,7 @@ static bool api_eject(struct Device* device, const char* mount_path) {
         LOG_I(TAG, "ejecting USB drive at %s (slot %d)", mount_path, found);
         // Free outside the lock; slot is already claimed (nullptr) so msc_proc_task won't touch it.
         if (entry->fs_entry) {
-            entry->mounted = false;
+            file_system_unmount(entry->fs_entry);
             file_system_remove(entry->fs_entry);
             entry->fs_entry = nullptr;
         }
@@ -403,17 +415,10 @@ static error_t backend_stop(void* context) {
     if (ctx->proc_task != nullptr) {
         ctx->proc_running = false;
 
-        bool exited = (xSemaphoreTake(ctx->proc_task_done, pdMS_TO_TICKS(MSC_STOP_TIMEOUT_MS)) == pdTRUE);
-        if (!exited) {
-            // Retry once with a short extra wait before resorting to force-delete.
-            exited = (xSemaphoreTake(ctx->proc_task_done, pdMS_TO_TICKS(500)) == pdTRUE);
-        }
-        if (!exited) {
-            LOG_W(TAG, "MSC proc task stop timed out, force terminating");
-            vTaskDeleteWithCaps(ctx->proc_task);
-            vTaskDelay(pdMS_TO_TICKS(50));
-            // Task was killed mid-cleanup — free devices ourselves as best-effort.
-            free_all_msc_devices(ctx);
+        if (xSemaphoreTake(ctx->proc_task_done, pdMS_TO_TICKS(MSC_STOP_TIMEOUT_MS)) != pdTRUE) {
+            // The USB host worker can still use the stack of the task, so it must exit by itself. Stopping again retries.
+            LOG_E(TAG, "MSC proc task stop timed out, resources retained");
+            return ERROR_RESOURCE;
         }
         ctx->proc_task = nullptr;
         vSemaphoreDelete(ctx->proc_task_done);

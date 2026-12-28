@@ -57,10 +57,6 @@ struct BleCtx {
     // Set while the central has peers that are connecting or connected
     std::atomic<bool>         central_active;
 
-    // Event subscriptions (guarded by subscriptionsMutex)
-    Mutex subscriptionsMutex;
-    BtEventSubscription* subscriptions;
-
     // Guards pending_pairings
     Mutex pairing_mutex;
     BlePendingPairing pending_pairings[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
@@ -212,6 +208,20 @@ bool ble_central_bonds_save(const ble_addr_t* peer_addr);
 bool ble_central_bonds_remove(const uint8_t addr[BT_ADDR_LEN]);
 
 /**
+ * Removes the bonds with a peer from the bond store and the central bonds, whatever the type of its address.
+ * Writes NVS, see ble_central_bonds_save().
+ * @param[in] radio_off the bonds are loaded from NVS first, which needs radio_mutex to keep the radio off
+ * @return false when a bond could not be removed
+ */
+bool ble_bonds_remove(const uint8_t addr[BT_ADDR_LEN], bool radio_off);
+
+/**
+ * Finds the bond with a peer by its address value, as callers don't know the type of the address.
+ * @param[out] out_addr the address with its type
+ */
+bool ble_bonds_find(const uint8_t addr[BT_ADDR_LEN], ble_addr_t* out_addr);
+
+/**
  * Writes the central bonds to the bond store, on the file operations task.
  * Called after the store loaded a bond set.
  */
@@ -283,7 +293,6 @@ error_t ble_spp_start_internal(struct Device* serial_child);
 
 // ---- MIDI GATT (defined in esp32_ble_midi.cpp) ----
 // device must be the midi child Device*.
-void    ble_midi_init_gatt_handles(struct Device* midi_child);
 error_t ble_midi_start_internal(struct Device* midi_child);
 
 // ---- Cross-module GATT char / service arrays ----

@@ -13,6 +13,7 @@
 #include <app/loader.h>
 #include <app/location.h>
 
+#include <tactility/code_range.h>
 #include <tactility/error.h>
 #include <tactility/check.h>
 #include <tactility/log.h>
@@ -230,12 +231,19 @@ bool api_is_executable(AppLocation location) {
     return is_executable_file(elf_path);
 }
 
+void api_get_code_range(AppRuntime runtime_ptr, CodeRange* out_range) {
+    auto* runtime = static_cast<Esp32AppRuntime*>(runtime_ptr);
+    const uintptr_t start = esp_elf_runtime_base(&runtime->elf);
+    *out_range = { start, start + get_code_size(runtime->elf) };
+}
+
 AppLoaderApi loader_api = {
     .load = api_load,
     .run = api_run,
     .unload = api_unload,
     .is_executable = api_is_executable,
     .get_module = api_get_module,
+    .get_code_range = api_get_code_range,
 };
 
 void* create_service(const ServiceManifest*) {

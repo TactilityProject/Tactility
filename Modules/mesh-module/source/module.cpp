@@ -8,9 +8,11 @@
 
 #include <tactility/error.h>
 #include <tactility/module.h>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
 #include <tactility/safe_mode.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 
 #include <atomic>
@@ -20,15 +22,9 @@ constexpr auto* TAG = "mesh";
 // Kept across module restarts, as the boot event is only emitted once
 static std::atomic<bool> boot_completed = false;
 
-struct LifecycleMutex {
-    Mutex handle {};
-    LifecycleMutex() { mutex_construct(&handle); }
-    ~LifecycleMutex() { mutex_destruct(&handle); }
-};
-
 // Serializes the boot callback with starting and stopping the module. A callback that was already
 // dispatched can still run after the subscription was removed, so it checks module_active under the lock.
-static LifecycleMutex lifecycle_mutex;
+static tt::OwnedMutex lifecycle_mutex;
 static bool module_active = false;
 
 extern "C" {
@@ -40,9 +36,9 @@ static void start_service_if_enabled() {
     }
 }
 
-static void on_boot_completed(SystemEvent* event, void* context) {
-    (void)event;
-    (void)context;
+static EventSubscription* boot_completed_subscription = nullptr;
+
+static void on_boot_completed(const void*, const void*, size_t, void*) {
     boot_completed = true;
     mutex_lock(&lifecycle_mutex.handle);
     if (module_active) {
@@ -64,7 +60,7 @@ static error_t start() {
         mutex_unlock(&lifecycle_mutex.handle);
         return error;
     }
-    error = system_event_callback_add(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed, nullptr);
+    error = event_subscribe_callback(system_event_channel(KERNEL_EVENT_BOOT_COMPLETED), nullptr, on_boot_completed, nullptr, &boot_completed_subscription);
     if (error != ERROR_NONE) {
         service_manager_remove(mesh_service_manifest.id);
         app_manager_remove(mesh_command_manifest.id);
@@ -102,7 +98,7 @@ static error_t stop() {
     }
     mutex_unlock(&lifecycle_mutex.handle);
 
-    system_event_callback_remove(KERNEL_EVENT_BOOT_COMPLETED, on_boot_completed);
+    event_unsubscribe(boot_completed_subscription);
     return ERROR_NONE;
 }
 

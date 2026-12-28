@@ -78,12 +78,13 @@ struct Fixture {
         lv_group_add_obj(group, button);
         lv_obj_add_event_cb(button, onKey, LV_EVENT_KEY, nullptr);
         REQUIRE_EQ(driver_construct_add(&fakeMouseDriver), ERROR_NONE);
-        REQUIRE_EQ(device_construct_add(&fakeMouseDevice, "mouse_test,fake_mouse"), ERROR_NONE);
+        REQUIRE_EQ(device_construct_add_start(&fakeMouseDevice, "mouse_test,fake_mouse"), ERROR_NONE);
         REQUIRE_EQ(lvgl_mouse_add(&fakeMouseDevice, display, &indev), ERROR_NONE);
     }
 
     ~Fixture() {
         lvgl_mouse_remove(indev);
+        device_stop(&fakeMouseDevice);
         device_remove(&fakeMouseDevice);
         device_destruct(&fakeMouseDevice);
         driver_remove_destruct(&fakeMouseDriver);

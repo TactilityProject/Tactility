@@ -18,6 +18,25 @@ TEST_CASE("LoRa airtime matches the Semtech calculator") {
     CHECK_EQ(airtime, 478);
 }
 
+TEST_CASE("A busy channel is waited for longer than the longest packet, and at least 4 seconds") {
+    MeshRadioProfile profile = {
+        .modulation = RADIO_MODULATION_LORA,
+        .frequency = 869525000,
+        .bandwidth = 250000,
+        .spreading_factor = 7,
+        .coding_rate = 5,
+        .sync_word = 0x2B,
+        .preamble_length = 16,
+        .power = 14,
+    };
+    CHECK_EQ(mesh_airtime_channel_busy_limit_ms(profile), 4000);
+
+    // SF12, 125 kHz: 255 bytes take 9282 ms
+    profile.bandwidth = 125000;
+    profile.spreading_factor = 12;
+    CHECK_EQ(mesh_airtime_channel_busy_limit_ms(profile), 10282);
+}
+
 TEST_CASE("Duty cycle depends on region and sub-band") {
     CHECK_EQ(mesh_airtime_duty_cycle_percent(RADIO_REGION_EU_868, 869525000), 10);
     CHECK_EQ(mesh_airtime_duty_cycle_percent(RADIO_REGION_EU_868, 868100000), 1);

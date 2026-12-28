@@ -1,0 +1,23 @@
+description: STMicroelectronics ST25R3916 NFC reader. Reads and writes ISO 14443A (NTAG), FeliCa and ISO 15693 tags.
+
+compatible: "st,st25r3916"
+
+bus: spi
+
+properties:
+  reg:
+    type: int
+    required: true
+    description: Chip-select index on the parent SPI controller, must match the node's unit address
+  spi-frequency-khz:
+    type: int
+    default: 5000
+    description: SPI clock frequency in kHz, up to 10000
+  pin-irq:
+    type: phandles
+    required: true
+    description: Interrupt line, active high
+  pin-enable:
+    type: phandles
+    default: GPIO_PIN_SPEC_NONE
+    description: Optional pin that switches the power of the reader (any GPIO controller)

@@ -150,8 +150,6 @@ static error_t ps_set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPOR
 static bool ps_supports_quick_charge(Device*) { return false; }
 static bool ps_is_quick_charge_enabled(Device*) { return false; }
 static error_t ps_set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool ps_supports_power_off(Device*) { return false; }
-static error_t ps_power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi BQ24295_POWER_SUPPLY_API = {
     .supports_property = ps_supports_property,
@@ -162,8 +160,6 @@ static constexpr PowerSupplyApi BQ24295_POWER_SUPPLY_API = {
     .supports_quick_charge = ps_supports_quick_charge,
     .is_quick_charge_enabled = ps_is_quick_charge_enabled,
     .set_quick_charge_enabled = ps_set_quick_charge_enabled,
-    .supports_power_off = ps_supports_power_off,
-    .power_off = ps_power_off,
 };
 
 // Registered (driver_construct_add() in module.cpp) so driver_bind() has a valid ->internal,
@@ -183,47 +179,6 @@ struct Bq24295Internal {
     Device* power_supply_device = nullptr;
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = new(std::nothrow) Device { .address = 0, .name = "bq24295-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        delete child;
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, &bq24295_power_supply_driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        delete child;
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-static void destroy_power_supply_child(Device* child) {
-    check(device_stop(child) == ERROR_NONE);
-    check(device_remove(child) == ERROR_NONE);
-    check(device_destruct(child) == ERROR_NONE);
-    delete child;
-}
-
 // endregion
 
 static error_t start(Device* device) {
@@ -235,7 +190,7 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = device_create_child(device, "bq24295-power-supply", &bq24295_power_supply_driver, &internal->power_supply_device);
     if (error != ERROR_NONE) {
         delete internal;
         return error;
@@ -247,7 +202,10 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Bq24295Internal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    const error_t error = device_destroy_child(&internal->power_supply_device);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     device_set_driver_data(device, nullptr);
     delete internal;
     return ERROR_NONE;

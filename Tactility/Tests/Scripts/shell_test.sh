@@ -159,6 +159,11 @@ check "subshell exit status" 3 "$?"
 { y=4; }
 check "brace group" 4 "$y"
 
+before=$PWD
+sub=$(cd / && y=5 && pwd)
+check "command substitution in another folder" / "$sub"
+check "command substitution isolation" "$before 4" "$PWD $y"
+
 check "nested command substitution" deep "$(echo $(echo $(echo deep)))"
 check "trailing newlines stripped" a "$(echo a; echo; echo)"
 check "backticks" tick "`echo tick`"

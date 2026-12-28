@@ -1,0 +1,7 @@
+description: STMicroelectronics ST25R3916 NFC reader on an I2C bus, such as the M5Stack Unit NFC. It is started when it is connected.
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "st,st25r3916-i2c"
+
+bus: i2c

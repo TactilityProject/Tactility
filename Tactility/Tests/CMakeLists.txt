@@ -92,6 +92,7 @@ target_link_libraries(TactilityTests PRIVATE
     miniz-module
     mbedtls-module
     mesh-module
+    nfc-module
     notification-module
     mesh-meshcore-module
     mesh-meshtastic-module
@@ -103,7 +104,7 @@ target_link_libraries(TactilityTests PRIVATE
     bluetooth-module
     wifi-module
     lv_screenshot
-    minitar
+    tarlet
     lvgl
     SDL2::SDL2-static SDL2-static
 )

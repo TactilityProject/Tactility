@@ -23,3 +23,12 @@ msgstr "다른 이름으로 저장"
 
 msgid "Open"
 msgstr "열기"
+
+msgid "Unsaved changes"
+msgstr "저장되지 않은 변경 사항"
+
+msgid "Do you want to save this note?"
+msgstr "이 메모를 저장하시겠습니까?"
+
+msgid "Discard"
+msgstr "저장 안 함"

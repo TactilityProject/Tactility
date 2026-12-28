@@ -310,3 +310,33 @@ TEST_CASE("exit() in a dlopen()ed app with live C++ objects ends only that app, 
 
     app_manager_remove("test.posix.exit_parent");
 }
+
+TEST_CASE("every load of an app has its own global variables") {
+    ensure_path_loader_registered();
+    const auto* loader = static_cast<const AppLoaderApi*>(service_instance_get_data(service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID)));
+    const AppLocation location { APP_LOCATION_PATH, const_cast<char*>(GLOBALS_FIXTURE_APP_PATH) };
+    AppRuntime first = nullptr;
+    AppRuntime second = nullptr;
+    REQUIRE_EQ(loader->load(location, &first), ERROR_NONE);
+    REQUIRE_EQ(loader->load(location, &second), ERROR_NONE);
+    CHECK_EQ(loader->run(first, 0, 0, nullptr), 1);
+    CHECK_EQ(loader->run(second, 0, 0, nullptr), 1);
+    CHECK_EQ(loader->run(first, 0, 0, nullptr), 2);
+    CodeRange first_code {};
+    CodeRange second_code {};
+    loader->get_code_range(first, &first_code);
+    loader->get_code_range(second, &second_code);
+#ifndef __APPLE__
+    // The code range isn't known on macOS
+    CHECK_NE(first_code.start, second_code.start);
+#endif
+
+    // The second one doesn't depend on the first one
+    loader->unload(first);
+    CHECK_EQ(loader->run(second, 0, 0, nullptr), 2);
+    AppRuntime third = nullptr;
+    REQUIRE_EQ(loader->load(location, &third), ERROR_NONE);
+    CHECK_EQ(loader->run(third, 0, 0, nullptr), 1);
+    loader->unload(third);
+    loader->unload(second);
+}

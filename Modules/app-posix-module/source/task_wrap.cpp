@@ -5,9 +5,12 @@
 // FreeRTOS tasks go through the hooks of freertos_task_hooks.h, pthreads through a plain strong definition,
 // like the ones in stdio_wrap_elf.cpp. A task the app creates runs as part of that app, within its image.
 #include <app_posix/malloc_wrap.h>
+#include <app_posix/resources_lock.h>
 #include <app_posix/task_wrap.h>
 
 #include <app/resources.h>
+
+#include <tactility/concurrent/task_suspend.h>
 
 #include <freertos_task_hooks.h>
 
@@ -27,21 +30,21 @@ struct TaskStart {
     uintptr_t image_end;
 };
 
-/** Allocates the parameters for a trampoline, also tracked as an allocation of the app, so it's freed when the task never ran. */
+/** Allocates the parameters for a trampoline */
 template<typename Start>
 Start* start_create() {
     auto* start = static_cast<Start*>(malloc(sizeof(Start)));
     if (start != nullptr) {
         start->task.app_instance_id = app_resources_current_app();
         app_posix_get_current_image(&start->task.image_start, &start->task.image_end);
-        app_resources_track_alloc(start);
+        app_resources_track_task_start(start->task.app_instance_id, start);
     }
     return start;
 }
 
 template<typename Start>
 void start_free(Start* start) {
-    app_resources_untrack_alloc(start);
+    app_resources_untrack_task_start(start->task.app_instance_id, start);
     free(start);
 }
 
@@ -50,6 +53,9 @@ void start_free(Start* start) {
  * @return false when the task must end without running app code
  */
 bool enter_task(const TaskStart& start, bool freertos_task) {
+    if (!freertos_task) {
+        app_posix_set_plain_thread();
+    }
     const bool entered = freertos_task ? app_resources_enter_task(start.app_instance_id) : app_resources_enter_thread(start.app_instance_id);
     if (!entered) {
         return false;
@@ -78,8 +84,13 @@ void freertos_task_trampoline(void* context) {
     function(parameter);
 }
 
-void freertos_task_delete(void* handle) {
-    freertos_real_vTaskDelete(static_cast<TaskHandle_t>(handle));
+bool freertos_task_delete(void* handle, bool force) {
+    const auto task = static_cast<TaskHandle_t>(handle);
+    if (!task_suspend_unless_locked(task) && !force) {
+        return false;
+    }
+    freertos_real_vTaskDelete(task);
+    return true;
 }
 
 struct FreeRtosTaskCreate {
@@ -110,7 +121,7 @@ BaseType_t create_hook(const void* caller, TaskFunction_t function, const char* 
     start->function = function;
     start->parameter = parameter;
     FreeRtosTaskCreate create { start, name, stack_depth, priority, nullptr };
-    if (!app_resources_create_task(freertos_task_create, &create, freertos_task_delete, nullptr)) {
+    if (!app_resources_create_task(start->task.app_instance_id, freertos_task_create, &create, freertos_task_delete, nullptr)) {
         start_free(start);
         return errCOULD_NOT_ALLOCATE_REQUIRED_MEMORY;
     }
@@ -166,8 +177,9 @@ pthread_t thread_of(void* handle) {
 }
 
 // Only takes effect at the thread's next cancellation point
-void thread_delete(void* handle) {
+bool thread_delete(void* handle, bool) {
     pthread_cancel(thread_of(handle));
+    return true;
 }
 
 // A detached thread can't be joined, and might still be running app code when the app is unloaded
@@ -217,7 +229,7 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*
     start->function = function;
     start->argument = argument;
     ThreadCreate create { thread, attributes, start };
-    if (!app_resources_create_task(thread_create, &create, thread_delete, thread_join)) {
+    if (!app_resources_create_task(start->task.app_instance_id, thread_create, &create, thread_delete, thread_join)) {
         start_free(start);
         return EAGAIN;
     }
@@ -225,7 +237,10 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*
 }
 
 void pthread_exit(void* result) {
-    app_resources_untrack_task(thread_key(pthread_self()));
+    // FreeRTOS calls this too, on the thread of a task that it deleted. Such a thread can't use FreeRTOS anymore.
+    if (app_posix_is_plain_thread()) {
+        app_resources_untrack_task(thread_key(pthread_self()));
+    }
     static auto real = reinterpret_cast<void (*)(void*)>(dlsym(RTLD_NEXT, "pthread_exit"));
     real(result);
     __builtin_unreachable();

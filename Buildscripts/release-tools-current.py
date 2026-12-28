@@ -5,7 +5,7 @@ import os
 import shutil
 import sys
 
-from build_version import read_build_version
+from build_version import read_sdk_version
 
 ROOT_PATH = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 TOOLS_PATH = os.path.join(ROOT_PATH, "Buildscripts", "TactilitySDK", "Tools")
@@ -13,7 +13,7 @@ NEW_PROJECT_PATH = os.path.join(ROOT_PATH, "Buildscripts", "TactilitySDK", "NewP
 
 
 if __name__ == "__main__":
-    version = read_build_version(ROOT_PATH)
+    version = read_sdk_version(ROOT_PATH)
     output_path = os.path.join(ROOT_PATH, "release", "sdk", version, "tools")
     shutil.rmtree(output_path, ignore_errors=True)
     os.makedirs(output_path)

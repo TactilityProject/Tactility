@@ -15,7 +15,7 @@ class TerminalRendererLvgl : public TerminalRenderer {
 public:
     ~TerminalRendererLvgl() override;
 
-    /** Sizes the grid to the canvas given to attachCanvas(), which must happen first. */
+    /** Sizes the grid to the canvas given to attachCanvas(), which must happen first, and the space below it in its parent. */
     bool begin(Device* display) override;
 
     /** Releases all resources and deletes the attached canvas, since it would still show the freed buffer. */

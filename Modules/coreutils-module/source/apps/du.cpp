@@ -11,7 +11,7 @@ namespace coreutils::du {
 
 static int32_t main(int argc, char* argv[]) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!resolvePathArg("du", argc > 1 ? argv[1] : "", path, sizeof(path))) {
+    if (!resolvePathArg("du", argc > 1 ? argv[1] : ".", path, sizeof(path))) {
         return 1;
     }
 

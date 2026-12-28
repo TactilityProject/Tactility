@@ -27,6 +27,8 @@ Action getAction(uint16_t code) {
 
 namespace {
 
+EventSubscription* subscription = nullptr;
+
 /** The actions are done by the shutdown app, as the callback runs on the task of the button driver and must not block */
 void startShutdown(const char* mode) {
     if (!app_manager_is_running(SHUTDOWN_APP_ID)) {
@@ -34,7 +36,9 @@ void startShutdown(const char* mode) {
     }
 }
 
-void onButtonEvent(Device* device, const ButtonEvent* event, void* /*context*/) {
+void onButtonEvent(const void* source, const void* data, size_t /*size*/, void* /*context*/) {
+    auto* device = static_cast<Device*>(const_cast<void*>(source));
+    const auto* event = static_cast<const ButtonEvent*>(data);
     // A release ends the wake gesture, also while the end of standby is still being recovered
     if (event->value == BUTTON_VALUE_RELEASED) {
         standby::endWakeGesture(device);
@@ -70,7 +74,7 @@ void* createService(const ::ServiceManifest* /*manifest*/) {
 void destroyService(const ::ServiceManifest* /*manifest*/, void* /*data*/) {}
 
 error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
-    const error_t error = button_callback_add(onButtonEvent, nullptr);
+    const error_t error = event_subscribe_callback(button_event_channel(), nullptr, onButtonEvent, nullptr, &subscription);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to listen to buttons: %s", error_to_string(error));
     }
@@ -78,7 +82,8 @@ error_t onStart(::ServiceInstance* /*instance*/, void* /*data*/) {
 }
 
 void onStop(::ServiceInstance* /*instance*/, void* /*data*/) {
-    button_callback_remove(onButtonEvent);
+    event_unsubscribe(subscription);
+    subscription = nullptr;
 }
 
 }

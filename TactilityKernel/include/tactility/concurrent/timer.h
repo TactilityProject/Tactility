@@ -33,7 +33,9 @@ struct Timer;
 struct Timer* timer_alloc(enum TimerType type, TickType_t ticks, timer_callback_t callback, void* context);
 
 /**
- * @brief Destroys a timer instance.
+ * @brief Destroys a timer instance. Waits for its callback when that is running, so what the callback uses can be freed after it.
+ * A callback can destroy its own timer.
+ * @warning Don't call it while holding a lock that the callback takes.
  * @param[in] timer The timer instance to destroy.
  */
 void timer_free(struct Timer* timer);
@@ -100,13 +102,6 @@ TickType_t timer_get_expiry_time(struct Timer* timer);
  * @return ERROR_NONE on success, ERROR_TIMEOUT if the command queue was full.
  */
 error_t timer_set_pending_callback(struct Timer* timer, timer_pending_callback_t callback, void* context, uint32_t arg, TickType_t timeout);
-
-/**
- * @brief Set callback priority (priority of the timer daemon task).
- * @param[in] timer The timer instance.
- * @param[in] priority The priority.
- */
-void timer_set_callback_priority(struct Timer* timer, enum ThreadPriority priority);
 
 #ifdef __cplusplus
 }

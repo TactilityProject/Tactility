@@ -114,7 +114,7 @@ void advanceTo(Context* ctx, size_t index) {
             step.choice = step.defaultChoice();
         }
     }
-    // Covered by a step's app: createWidgets() renders the current page when the window is shown again
+    // Without widgets, createWidgets() renders the current page when the window is shown
     if (ctx->titleLabel != nullptr) {
         renderCurrent(ctx);
     }
@@ -275,9 +275,30 @@ static void onButtonRowFocused(lv_event_t* event) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** The events and the time zone view check these */
+void onWindowDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    system_bars_set_statusbar_visible(true);
+    ctx->content = nullptr;
+    ctx->contentInner = nullptr;
+    ctx->titleLabel = nullptr;
+    ctx->descriptionLabel = nullptr;
+    ctx->progressView = nullptr;
+    ctx->progressBar = nullptr;
+    ctx->backButton = nullptr;
+    ctx->skipButton = nullptr;
+    ctx->continueButton = nullptr;
+    ctx->stepIndicator = nullptr;
+    ctx->bottom = nullptr;
+    ctx->timeZoneContainer = nullptr;
+    ctx->choiceChips = nullptr;
+    ctx->wifiContainer = nullptr;
+    ctx->timeZoneView->destroyWidgets();
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     system_bars_set_statusbar_visible(false);
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, ctx);
 
     ctx->content = lv_obj_create(parent);
     lv_obj_remove_style_all(ctx->content);
@@ -395,34 +416,37 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     renderCurrent(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    system_bars_set_statusbar_visible(true);
-    ctx->content = nullptr;
-    ctx->contentInner = nullptr;
-    ctx->titleLabel = nullptr;
-    ctx->descriptionLabel = nullptr;
-    ctx->progressView = nullptr;
-    ctx->progressBar = nullptr;
-    ctx->backButton = nullptr;
-    ctx->skipButton = nullptr;
-    ctx->continueButton = nullptr;
-    ctx->stepIndicator = nullptr;
-    ctx->bottom = nullptr;
-    ctx->timeZoneContainer = nullptr;
-    ctx->choiceChips = nullptr;
-    ctx->wifiContainer = nullptr;
-    ctx->timeZoneView->destroyWidgets();
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
+    }
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
+    }
+    return true;
+}
+
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
+    }
 }
 
 /** Shows the current page again, after the steps were rebuilt. Runs on the app task. */
 void renderAgain(Context* ctx) {
     ctx->rebuildSteps();
-    lvgl_lock();
-    if (ctx->titleLabel != nullptr) {
+    if (beginUpdate(ctx)) {
         renderCurrent(ctx);
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void setPackStatus(Context* ctx, const char* status, bool busy) {
@@ -521,10 +545,11 @@ bool downloadPack(Context* ctx, const char* locale, const i18n::LanguagePackInfo
         const auto percent = static_cast<int32_t>(total > 0 ? static_cast<uint64_t>(done) * 100 / total : 0);
         lvgl_lock();
         ctx->packProgress = percent;
-        if (ctx->progressBar != nullptr) {
-            lv_bar_set_value(ctx->progressBar, percent, LV_ANIM_OFF);
-        }
         lvgl_unlock();
+        if (beginUpdate(ctx)) {
+            lv_bar_set_value(ctx->progressBar, percent, LV_ANIM_OFF);
+            window_manager_end(ctx->window);
+        }
     });
     // Making the fonts has no progress
     lvgl_lock();
@@ -694,12 +719,12 @@ int32_t appMain(int argc, char* argv[]) {
                     // The order of the choices: precise, approximate, disabled
                     const int32_t choice = ctx.steps[ctx.stepIndex].choice;
                     locationEnabled = choice == 0 || choice == 1;
-                    if (locationEnabled) {
-                        location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
-                        location_set_enabled(true);
-                    } else {
-                        location_set_enabled(false);
-                    }
+                    runOnAppTask(&ctx, [choice, enabled = locationEnabled] {
+                        if (enabled) {
+                            location_set_precision(choice == 0 ? LOCATION_PRECISION_PRECISE : LOCATION_PRECISION_APPROXIMATE);
+                        }
+                        location_set_enabled(enabled);
+                    });
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::Choice,
@@ -716,7 +741,7 @@ int32_t appMain(int argc, char* argv[]) {
                 .title = tr("Time Zone"),
                 .description = "",
                 .run = [&ctx] {
-                    settings::setTimeZone(ctx.timeZoneName);
+                    runOnAppTask(&ctx, [name = ctx.timeZoneName] { settings::setTimeZone(name); });
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::TimeZones
@@ -730,7 +755,8 @@ int32_t appMain(int argc, char* argv[]) {
                 .description = tr("Set time from satellite at boot?"),
                 .run = [&ctx] {
                     // The order of the choices: enabled, disabled
-                    settings::setGpsTimeSyncAtBoot(ctx.steps[ctx.stepIndex].choice == 0);
+                    const bool enabled = ctx.steps[ctx.stepIndex].choice == 0;
+                    runOnAppTask(&ctx, [enabled] { settings::setGpsTimeSyncAtBoot(enabled); });
                     advanceTo(&ctx, ctx.stepIndex + 1);
                 },
                 .content = StepConfiguration::Content::Choice,
@@ -851,11 +877,11 @@ int32_t appMain(int argc, char* argv[]) {
     }
     wifiStart(&ctx, &event_group);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &ctx.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+        buildWindow(&ctx);
 
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
@@ -886,7 +912,7 @@ int32_t appMain(int argc, char* argv[]) {
 
     wifiStop(&ctx);
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

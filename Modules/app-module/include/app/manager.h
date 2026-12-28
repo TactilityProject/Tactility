@@ -121,6 +121,8 @@ struct AppPackage {
     const char* const* app_ids;
     /** Compatible apart from target_sdk when the package was registered: its apps can be started. */
     bool runnable;
+    /** The modules of the package weren't loaded, so its apps can't start. See app_module_for_each_failure() for the reason. */
+    bool modules_failed;
 };
 
 typedef void (*AppPackageVisitorFn)(const struct AppPackage* pkg, void* context);
@@ -163,9 +165,8 @@ error_t app_manager_stop(AppInstanceId app_instance_id);
 /**
  * Resolves an instance id to the manifest id of the app it was started from.
  *
- * Use this instead of app_manager_get_topmost_app_id() when a component needs its own app's
- * identity: the topmost app can change while a dialog or another instance is started, while the
- * instance id is stable for the lifetime of the task.
+ * To find the app that is shown, use window_manager_get_topmost_app()
+ * (lvgl_window_manager/window_manager.h) with it.
  *
  * @param[in] app_instance_id the instance id (see app_scheduler_current_app_id())
  * @param[out] buffer always NULL-terminated on return, even on failure (empty string if
@@ -179,28 +180,6 @@ error_t app_manager_get_app_id(AppInstanceId app_instance_id, char* buffer, size
 
 /** @return the instance's current state, or APP_INSTANCE_STATE_STOPPED if the id is unknown. */
 AppInstanceState app_manager_get_state(AppInstanceId app_instance_id);
-
-/**
- * @param[out] out_app_instance_id set to the instance id of the topmost currently-Active app -
- * the most recently started of whichever instances are Active (a modal child launched via
- * app_start_for_result() (app/start.h) stays Active alongside its parent while shown, so this
- * correctly picks the child, not the parent, while a dialog is up).
- * @retval ERROR_NOT_FOUND no app is Active
- * @retval ERROR_NONE on success
- */
-error_t app_manager_get_topmost_instance_id(AppInstanceId* out_app_instance_id);
-
-/**
- * Same as app_manager_get_topmost_instance_id(), but resolves straight to the topmost app's
- * manifest id string.
- * @param[out] buffer always NULL-terminated on return, even on failure (empty string if
- * @a buffer_size == 0 - nothing is written in that case; otherwise at least "" is written)
- * @retval ERROR_NOT_FOUND no app is Active
- * @retval ERROR_BUFFER_OVERFLOW @a buffer_size is too small to hold the id (including the NULL
- * terminator)
- * @retval ERROR_NONE on success
- */
-error_t app_manager_get_topmost_app_id(char* buffer, size_t buffer_size);
 
 /**
  * @param[in] app_id the manifest id of an app
@@ -239,7 +218,7 @@ void app_manager_install_path_scan(void);
  * Uninstalls an app that was registered via app_manager_install_path_scan() (i.e. discovered on
  * disk, not installed via app_install()). Stops running instances, removes the manifest
  * registration, and deletes the app directory. Returns ERROR_NOT_FOUND if the app id is not in
- * the scan registry.
+ * the scan registry, and ERROR_RESOURCE_BUSY if an app doesn't stop or a kernel module is in use.
  */
 error_t app_manager_install_path_uninstall(const char* app_id);
 

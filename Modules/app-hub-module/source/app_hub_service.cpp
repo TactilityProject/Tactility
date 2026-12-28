@@ -13,8 +13,11 @@
 
 #include <service/paths.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/filesystem/directory.h>
+#include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
@@ -38,20 +41,26 @@
 namespace {
 
 constexpr auto* TAG = "app_hub";
-constexpr auto* CATALOG_FILE_NAME = "index.txt";
+// The catalog of firmware before 0.11.0, which had the apps of all repositories
+constexpr auto* OLD_CATALOG_FILE_NAME = "index.txt";
 constexpr auto* REPOSITORIES_FILE_NAME = "repositories.txt";
-constexpr auto* CATALOG_TEMP_FILE_NAME = "index.txt.tmp";
+constexpr auto* CATALOG_TEMP_FILE_NAME = "catalog.tmp";
 constexpr auto* CATALOG_DOWNLOAD_FILE_NAME = "index.json.tmp";
 constexpr auto* ICONS_DIRECTORY_NAME = "icons";
 // Guards against a list with an absurd page count
 constexpr int CATALOG_MAX_PAGES = 100;
 constexpr size_t WORKER_STACK_SIZE = 8192;
-constexpr TickType_t WORKER_IDLE_TIMEOUT = pdMS_TO_TICKS(5000);
 
 struct Operation {
     uint32_t id;
     AppHubOperationType type;
     PackageId app_id;
+};
+
+/** A repository of which the last refresh failed */
+struct RefreshFailure {
+    tt::std::string url;
+    error_t error;
 };
 
 struct InstalledPackage {
@@ -62,13 +71,7 @@ struct InstalledPackage {
 
 using AppList = tt::std::vector<AppHubApp>;
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
-GlobalMutex globalMutex;
+tt::OwnedMutex globalMutex;
 
 void lock() { mutex_lock(&globalMutex.handle); }
 void unlock() { mutex_unlock(&globalMutex.handle); }
@@ -80,8 +83,9 @@ struct State {
     Operation runningOperation {};
     bool operationRunning = false;
     uint32_t nextOperationId = 1;
-    /** Changes with the list of repositories, so a refresh that started before a change is redone */
-    uint32_t repositoriesGeneration = 0;
+    tt::std::vector<RefreshFailure> refreshFailures;
+    /** The URLs of the repositories that the running refresh is done with */
+    tt::std::vector<tt::std::string> refreshedUrls;
     AppHubEventSubscription* subscriptions = nullptr;
 
     bool serviceRunning = false;
@@ -156,24 +160,143 @@ void emitEvent(AppHubEventType type, const Operation& operation, const char* app
 
 // endregion
 
-// region Catalog
+// region Repositories
 
-bool getCatalogPath(const char* fileName, char* path, size_t pathSize) {
+bool getUserDataPath(const char* fileName, char* path, size_t pathSize) {
     return service_paths_get_user_data_path(APP_HUB_SERVICE_ID, fileName, path, pathSize) == ERROR_NONE;
 }
 
+error_t ensureDirectory(const char* path) {
+    const error_t error = directory_make(path, true);
+    return (error == ERROR_ALREADY_EXISTS) ? ERROR_NONE : error;
+}
+
+struct Repository {
+    tt::std::string url;
+    bool enabled = true;
+    bool official = false;
+};
+
+using RepositoryList = tt::std::vector<Repository>;
+
+/** Where a catalog app is downloaded from */
+struct Source {
+    tt::std::string url;
+    bool official = false;
+};
+
+const char* getCertificate(bool official) {
+    return official ? app_hub_catalog_get_certificate() : "";
+}
+
 /**
- * @param[out] path the path of the catalog file
- * @return false when there is no catalog
+ * Requires the global lock. The official repository is first, followed by the others in the order of the file.
+ * A line of the file is "<1 or 0 for enabled>\t<url>", the official repository has an empty url.
+ * @return false when the file can't be read, so it must not be replaced. The list then holds what could be read.
  */
-bool getCatalogFile(char* path, size_t pathSize) {
-    return getCatalogPath(CATALOG_FILE_NAME, path, pathSize) && path_exists(path);
+bool loadRepositories(RepositoryList& repositories) {
+    repositories.clear();
+    repositories.push_back({ tt::std::string(app_hub_catalog_get_official_url()), true, true });
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (!getUserDataPath(REPOSITORIES_FILE_NAME, path, sizeof(path))) {
+        return false;
+    }
+    const error_t recovered = file_replace_recover(path);
+    if (recovered != ERROR_NONE) {
+        return recovered == ERROR_NOT_FOUND;
+    }
+    FILE* file = fopen(path, "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    char line[APP_HUB_REPOSITORY_URL_MAX_LENGTH + 8];
+    while (fgets(line, sizeof(line), file) != nullptr) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if ((line[0] != '0' && line[0] != '1') || line[1] != '\t') {
+            continue;
+        }
+        const bool enabled = line[0] == '1';
+        const char* url = line + 2;
+        if (url[0] == '\0') {
+            repositories[0].enabled = enabled;
+        } else if (repositories.size() < APP_HUB_REPOSITORY_MAX_COUNT) {
+            repositories.push_back({ tt::std::string(url), enabled, false });
+        }
+    }
+    const bool complete = ferror(file) == 0;
+    fclose(file);
+    return complete;
 }
 
 /** Requires the global lock */
-bool findCatalogEntry(const char* id, AppHubCatalogEntry& entry) {
+bool saveRepositories(const RepositoryList& repositories) {
+    char directory[FILE_MAX_PATH_STRING_LENGTH];
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    return getCatalogFile(path, sizeof(path)) && app_hub_catalog_find(path, id, entry);
+    if (service_paths_get_user_data_directory(APP_HUB_SERVICE_ID, directory, sizeof(directory)) != ERROR_NONE ||
+        !getUserDataPath(REPOSITORIES_FILE_NAME, path, sizeof(path)) ||
+        ensureDirectory(directory) != ERROR_NONE) {
+        return false;
+    }
+    tt::std::string content;
+    for (const auto& repository : repositories) {
+        content += repository.enabled ? "1\t" : "0\t";
+        content += repository.official ? "" : repository.url.c_str();
+        content += '\n';
+    }
+    return file_write_binary(path, content.data(), content.size()) == ERROR_NONE;
+}
+
+// endregion
+
+// region Catalog
+
+/** @param[out] path the path of the catalog file of a repository, which doesn't have to exist */
+bool getCatalogPath(const Repository& repository, char* path, size_t pathSize) {
+    return getUserDataPath(app_hub_catalog_get_catalog_file(repository.url.c_str()).c_str(), path, pathSize);
+}
+
+/**
+ * Requires the global lock
+ * @param[out] path the path of the catalog file of a repository
+ * @return false when the repository is disabled, or when its list was never downloaded
+ */
+bool getCatalogFile(const Repository& repository, char* path, size_t pathSize) {
+    return repository.enabled && getCatalogPath(repository, path, pathSize) && file_replace_recover(path) == ERROR_NONE;
+}
+
+/**
+ * Requires the global lock
+ * @param[out] source the repository that has the entry
+ */
+bool findCatalogEntry(const char* id, AppHubCatalogEntry& entry, Source& source) {
+    RepositoryList repositories;
+    loadRepositories(repositories);
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    for (const auto& repository : repositories) {
+        if (getCatalogFile(repository, path, sizeof(path)) && app_hub_catalog_find(path, id, entry)) {
+            source = { repository.url, repository.official };
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Requires the global lock */
+error_t getRefreshError(const Repository& repository) {
+    for (const auto& failure : state->refreshFailures) {
+        if (failure.url == repository.url) {
+            return failure.error;
+        }
+    }
+    return ERROR_NONE;
+}
+
+/** Requires the global lock */
+void setRefreshError(const Repository& repository, error_t error) {
+    std::erase_if(state->refreshFailures, [&repository](const RefreshFailure& failure) { return failure.url == repository.url; });
+    if (error != ERROR_NONE) {
+        state->refreshFailures.push_back({ repository.url, error });
+    }
 }
 
 // endregion
@@ -232,8 +355,10 @@ const Operation* findPendingOperation(const char* id) {
 }
 
 struct CollectContext {
-    AppList* apps;
+    AppList& apps;
     const char* onlyId;
+    /** The number of apps that are from earlier repositories */
+    size_t earlierCount;
 };
 
 /**
@@ -242,17 +367,23 @@ struct CollectContext {
  */
 AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages, const char* onlyId = nullptr) {
     AppList apps;
+    RepositoryList repositories;
+    loadRepositories(repositories);
     char catalogPath[FILE_MAX_PATH_STRING_LENGTH];
-    if (getCatalogFile(catalogPath, sizeof(catalogPath))) {
-        CollectContext collectContext { &apps, onlyId };
+    for (const auto& repository : repositories) {
+        if (!getCatalogFile(repository, catalogPath, sizeof(catalogPath))) {
+            continue;
+        }
+        CollectContext collectContext { apps, onlyId, apps.size() };
         app_hub_catalog_for_each(catalogPath, [](const AppHubCatalogEntry& entry, void* context) {
             auto* collect = static_cast<CollectContext*>(context);
-            // An ID that doesn't fit a PackageId would be listed truncated, which can't be looked up or installed
-            if (entry.id.size() >= sizeof(PackageId)) {
-                return true;
-            }
             if (collect->onlyId != nullptr && entry.id != collect->onlyId) {
                 return true;
+            }
+            for (size_t i = 0; i < collect->earlierCount; i++) {
+                if (entry.id == collect->apps[i].id) {
+                    return true;
+                }
             }
             AppHubApp app {};
             copyString(app.id, sizeof(app.id), entry.id.c_str());
@@ -261,7 +392,7 @@ AppList collectApps(const tt::std::vector<InstalledPackage>& installedPackages, 
             app.version_code = static_cast<uint64_t>(entry.version_code);
             app.has_icon = entry.has_icon;
             app.in_catalog = true;
-            collect->apps->push_back(app);
+            collect->apps.push_back(app);
             return collect->onlyId == nullptr;
         }, &collectContext);
     }
@@ -378,108 +509,7 @@ error_t downloadInterruptible(const AppHubInterrupt* interrupt, Download downloa
     return error;
 }
 
-error_t ensureDirectory(const char* path) {
-    const error_t error = directory_make(path, true);
-    return (error == ERROR_ALREADY_EXISTS) ? ERROR_NONE : error;
-}
-
-// region Repositories
-
-struct Repository {
-    tt::std::string url;
-    bool enabled = true;
-    bool official = false;
-};
-
-using RepositoryList = tt::std::vector<Repository>;
-
-/** Where a catalog app is downloaded from */
-struct Source {
-    tt::std::string url;
-    bool official = false;
-};
-
-const char* getCertificate(bool official) {
-    return official ? app_hub_catalog_get_certificate() : "";
-}
-
-/**
- * Requires the global lock. The official repository is first, followed by the others in the order of the file.
- * A line of the file is "<1 or 0 for enabled>\t<url>", the official repository has an empty url.
- */
-RepositoryList loadRepositories() {
-    RepositoryList repositories;
-    repositories.push_back({ tt::std::string(app_hub_catalog_get_official_url()), true, true });
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!getCatalogPath(REPOSITORIES_FILE_NAME, path, sizeof(path))) {
-        return repositories;
-    }
-    FILE* file = fopen(path, "rb");
-    if (file == nullptr) {
-        return repositories;
-    }
-    char line[APP_HUB_REPOSITORY_URL_MAX_LENGTH + 8];
-    while (fgets(line, sizeof(line), file) != nullptr) {
-        line[strcspn(line, "\r\n")] = '\0';
-        if ((line[0] != '0' && line[0] != '1') || line[1] != '\t') {
-            continue;
-        }
-        const bool enabled = line[0] == '1';
-        const char* url = line + 2;
-        if (url[0] == '\0') {
-            repositories[0].enabled = enabled;
-        } else if (repositories.size() < APP_HUB_REPOSITORY_MAX_COUNT) {
-            repositories.push_back({ tt::std::string(url), enabled, false });
-        }
-    }
-    fclose(file);
-    return repositories;
-}
-
-/** Requires the global lock */
-bool saveRepositories(const RepositoryList& repositories) {
-    char directory[FILE_MAX_PATH_STRING_LENGTH];
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (service_paths_get_user_data_directory(APP_HUB_SERVICE_ID, directory, sizeof(directory)) != ERROR_NONE ||
-        !getCatalogPath(REPOSITORIES_FILE_NAME, path, sizeof(path)) ||
-        ensureDirectory(directory) != ERROR_NONE) {
-        return false;
-    }
-    FILE* file = fopen(path, "wb");
-    if (file == nullptr) {
-        return false;
-    }
-    bool success = true;
-    for (const auto& repository : repositories) {
-        success &= fprintf(file, "%c\t%s\n", repository.enabled ? '1' : '0', repository.official ? "" : repository.url.c_str()) > 0;
-    }
-    return (fclose(file) == 0) && success;
-}
-
-/**
- * The entries of the catalog have the index of their repository, so the catalog is discarded when the repositories change.
- * Requires the global lock.
- */
-void discardCatalog() {
-    char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (getCatalogFile(path, sizeof(path))) {
-        file_remove(path);
-    }
-    state->repositoriesGeneration++;
-}
-
-/** @return false when the app's repository doesn't exist anymore */
-bool getSource(int32_t repositoryIndex, Source& source) {
-    lock();
-    const RepositoryList repositories = loadRepositories();
-    unlock();
-    if (repositoryIndex < 0 || static_cast<size_t>(repositoryIndex) >= repositories.size()) {
-        return false;
-    }
-    source.url = repositories[repositoryIndex].url;
-    source.official = repositories[repositoryIndex].official;
-    return true;
-}
+// region Changing repositories
 
 /** @return false when the text is not an HTTPS URL that can be stored */
 bool normalizeUrl(const char* input, tt::std::string& url) {
@@ -505,20 +535,25 @@ bool normalizeUrl(const char* input, tt::std::string& url) {
 }
 
 /**
- * Applies a change to the list, saves it and refreshes the catalog.
+ * Applies a change to the list, saves it and queues a refresh.
  * @param[in] change changes the list and sets its second parameter when there is something to save
+ * @param[in] onSaved called with the global lock held, after the changed list was saved
  */
-template <typename Change>
-error_t changeRepositories(Change change) {
+template <typename Change, typename OnSaved>
+error_t changeRepositories(Change change, OnSaved onSaved) {
     if (!lockState()) {
         return ERROR_INVALID_STATE;
     }
-    RepositoryList repositories = loadRepositories();
+    RepositoryList repositories;
+    if (!loadRepositories(repositories)) {
+        unlock();
+        return ERROR_RESOURCE;
+    }
     bool changed = false;
     error_t error = change(repositories, changed);
     if (error == ERROR_NONE && changed) {
         if (saveRepositories(repositories)) {
-            discardCatalog();
+            onSaved();
         } else {
             error = ERROR_RESOURCE;
         }
@@ -545,15 +580,8 @@ Repository* findRepository(RepositoryList& repositories, const char* url) {
 
 // endregion
 
-/**
- * Downloads the list of a repository and appends its apps to the catalog file, except the ones of earlier repositories
- * @param[in,out] knownIds the ids of the apps of the earlier repositories, which get the ids of this repository
- */
-error_t refreshRepository(const Repository& repository, int32_t index, tt::std::vector<tt::std::string>& knownIds, const char* downloadPath, const char* tempCatalogPath) {
-    struct Filter {
-        const tt::std::vector<tt::std::string>& known;
-        tt::std::vector<tt::std::string> added;
-    } filter { knownIds, {} };
+/** Downloads the list of a repository and appends its apps to a catalog file */
+error_t downloadList(const Repository& repository, const char* downloadPath, const char* catalogPath) {
     // The untranslated list says which translated lists there are: the one of the device's language replaces it
     std::string listLocale;
     bool checkLocales = true;
@@ -589,82 +617,157 @@ error_t refreshRepository(const Repository& repository, int32_t index, tt::std::
                 continue;
             }
         }
-        const bool appended = app_hub_catalog_append_page(downloadPath, tempCatalogPath, pageCount, index, [](const AppHubCatalogEntry& entry, void* context) {
-            auto* filter = static_cast<Filter*>(context);
-            for (const auto& id : filter->known) {
-                if (strcmp(id.c_str(), entry.id.c_str()) == 0) {
-                    return false;
-                }
-            }
-            filter->added.emplace_back(entry.id.c_str());
-            return true;
-        }, &filter);
+        const bool appended = app_hub_catalog_append_page(downloadPath, catalogPath, pageCount);
         file_remove(downloadPath);
         if (!appended || pageCount > CATALOG_MAX_PAGES) {
             return ERROR_INVALID_ARGUMENT;
         }
     }
-    for (auto& id : filter.added) {
-        knownIds.push_back(std::move(id));
-    }
     return ERROR_NONE;
 }
 
+/**
+ * Requires the global lock
+ * @retval ERROR_NONE when @a next is the next repository to refresh
+ * @retval ERROR_NOT_FOUND when there are no more repositories to refresh
+ * @retval ERROR_RESOURCE when there can be more repositories, but the list can't be read
+ */
+error_t findNextRepository(Repository& next) {
+    RepositoryList repositories;
+    const bool complete = loadRepositories(repositories);
+    for (const auto& repository : repositories) {
+        if (repository.enabled && std::ranges::find(state->refreshedUrls, repository.url) == state->refreshedUrls.end()) {
+            next = repository;
+            return ERROR_NONE;
+        }
+    }
+    return complete ? ERROR_NOT_FOUND : ERROR_RESOURCE;
+}
+
+/** Requires the global lock. Replaces the catalog file of a repository, unless the repository was removed. */
+error_t storeCatalog(const Repository& repository, const char* tempCatalogPath) {
+    RepositoryList repositories;
+    const bool complete = loadRepositories(repositories);
+    char catalogPath[FILE_MAX_PATH_STRING_LENGTH];
+    if (findRepository(repositories, repository.url.c_str()) == nullptr) {
+        return complete ? ERROR_NONE : ERROR_RESOURCE;
+    }
+    if (!getCatalogPath(repository, catalogPath, sizeof(catalogPath))) {
+        return ERROR_NOT_FOUND;
+    }
+    return file_replace(tempCatalogPath, catalogPath);
+}
+
+/** Marks all enabled repositories as failed. @return the error */
+error_t failRefresh(error_t error) {
+    lock();
+    RepositoryList repositories;
+    loadRepositories(repositories);
+    for (const auto& repository : repositories) {
+        if (repository.enabled) {
+            setRefreshError(repository, error);
+        }
+    }
+    unlock();
+    return error;
+}
+
+/** Removes the cached icons of app versions that aren't in the catalog of any repository */
+void removeUnusedIcons() {
+    char directory[FILE_MAX_PATH_STRING_LENGTH];
+    if (!getUserDataPath(ICONS_DIRECTORY_NAME, directory, sizeof(directory))) {
+        return;
+    }
+    tt::std::vector<tt::std::string> files;
+    file_replace_recover_directory(directory);
+    directory_list(directory, &files, [](const DirectoryEntry* entry, void* context) {
+        // Other files can be downloads that are still running
+        if (!entry->is_directory && std::string_view(entry->name).ends_with(".svg")) {
+            static_cast<tt::std::vector<tt::std::string>*>(context)->push_back(entry->name);
+        }
+    });
+    if (files.empty()) {
+        return;
+    }
+
+    lock();
+    RepositoryList repositories;
+    bool complete = loadRepositories(repositories);
+    for (const auto& repository : repositories) {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        const error_t error = getCatalogPath(repository, path, sizeof(path)) ? file_replace_recover(path) : ERROR_RESOURCE;
+        // A repository without a catalog file was never downloaded
+        if (error != ERROR_NOT_FOUND && (error != ERROR_NONE || !app_hub_catalog_exclude_icon_files(path, files))) {
+            complete = false;
+        }
+    }
+    unlock();
+    if (!complete) {
+        return;
+    }
+    for (const auto& file : files) {
+        file_replace_remove((tt::std::string(directory) + "/" + file).c_str());
+    }
+}
+
+/** @return the error of the last repository that failed. A repository that fails keeps its previous catalog file. */
 error_t executeRefresh() {
     char directory[FILE_MAX_PATH_STRING_LENGTH];
     char downloadPath[FILE_MAX_PATH_STRING_LENGTH];
-    char catalogPath[FILE_MAX_PATH_STRING_LENGTH];
     char tempCatalogPath[FILE_MAX_PATH_STRING_LENGTH];
+    char oldCatalogPath[FILE_MAX_PATH_STRING_LENGTH];
     if (service_paths_get_user_data_directory(APP_HUB_SERVICE_ID, directory, sizeof(directory)) != ERROR_NONE ||
-        !getCatalogPath(CATALOG_DOWNLOAD_FILE_NAME, downloadPath, sizeof(downloadPath)) ||
-        !getCatalogPath(CATALOG_FILE_NAME, catalogPath, sizeof(catalogPath)) ||
-        !getCatalogPath(CATALOG_TEMP_FILE_NAME, tempCatalogPath, sizeof(tempCatalogPath))) {
-        return ERROR_NOT_FOUND;
+        !getUserDataPath(CATALOG_DOWNLOAD_FILE_NAME, downloadPath, sizeof(downloadPath)) ||
+        !getUserDataPath(CATALOG_TEMP_FILE_NAME, tempCatalogPath, sizeof(tempCatalogPath)) ||
+        !getUserDataPath(OLD_CATALOG_FILE_NAME, oldCatalogPath, sizeof(oldCatalogPath))) {
+        return failRefresh(ERROR_NOT_FOUND);
     }
-    error_t error = ensureDirectory(directory);
-    if (error != ERROR_NONE) {
-        return error;
+    const error_t directoryError = ensureDirectory(directory);
+    if (directoryError != ERROR_NONE) {
+        return failRefresh(directoryError);
     }
+    file_remove(oldCatalogPath);
 
+    lock();
+    state->refreshedUrls.clear();
+    unlock();
+    error_t lastError = ERROR_NONE;
     while (true) {
+        // The list is read again for every repository, as it can change during the refresh
+        Repository repository;
         lock();
-        const uint32_t generation = state->repositoriesGeneration;
-        const RepositoryList repositories = loadRepositories();
+        const bool stop = state->stopping;
+        const error_t found = stop ? ERROR_INVALID_STATE : findNextRepository(repository);
         unlock();
-
-        // The catalog file is only replaced by a complete download of the lists of all enabled repositories
-        file_remove(tempCatalogPath);
-        tt::std::vector<tt::std::string> knownIds;
-        for (size_t index = 0; index < repositories.size(); index++) {
-            if (!repositories[index].enabled) {
-                continue;
-            }
-            error = refreshRepository(repositories[index], static_cast<int32_t>(index), knownIds, downloadPath, tempCatalogPath);
-            if (error != ERROR_NONE) {
-                file_remove(downloadPath);
-                file_remove(tempCatalogPath);
-                return error;
-            }
-        }
-        // Without enabled repositories the catalog is empty, but it exists
-        if (FILE* file = fopen(tempCatalogPath, "ab")) {
-            fclose(file);
-        }
-
-        lock();
-        if (state->stopping) {
-            unlock();
-            file_remove(tempCatalogPath);
+        if (stop) {
             return ERROR_INVALID_STATE;
         }
-        // The repositories changed during the refresh, so the lists are downloaded again
-        if (generation != state->repositoriesGeneration) {
-            unlock();
-            continue;
+        if (found != ERROR_NONE) {
+            if (found != ERROR_NOT_FOUND) {
+                return found;
+            }
+            removeUnusedIcons();
+            return lastError;
         }
-        error = file_move(tempCatalogPath, catalogPath, true);
+
+        file_remove(tempCatalogPath);
+        error_t error = downloadList(repository, downloadPath, tempCatalogPath);
+        lock();
+        if (error == ERROR_NONE) {
+            error = storeCatalog(repository, tempCatalogPath);
+        }
+        const bool stopped = state->stopping;
+        if (!stopped) {
+            setRefreshError(repository, error);
+        }
+        state->refreshedUrls.push_back(repository.url);
         unlock();
-        return error;
+        file_remove(downloadPath);
+        file_remove(tempCatalogPath);
+        if (error != ERROR_NONE && !stopped) {
+            LOG_E(TAG, "Failed to refresh %s: %s", repository.url.c_str(), error_to_string(error));
+            lastError = error;
+        }
     }
 }
 
@@ -699,14 +802,11 @@ error_t fetchDetails(const char* id, const Source& source, AppHubCatalogDetails&
 
 error_t executeInstall(const char* id) {
     AppHubCatalogEntry entry;
+    Source source;
     lock();
-    const bool found = findCatalogEntry(id, entry);
+    const bool found = findCatalogEntry(id, entry, source);
     unlock();
     if (!found) {
-        return ERROR_NOT_FOUND;
-    }
-    Source source;
-    if (!getSource(entry.repository, source)) {
         return ERROR_NOT_FOUND;
     }
     AppHubCatalogDetails details;
@@ -734,7 +834,7 @@ error_t executeInstall(const char* id) {
 
     error = download(app_hub_catalog_get_download_url(source.url.c_str(), file).c_str(), getCertificate(source.official), tempPath.c_str(), &state->workerEvents, state->stopBit);
     if (error == ERROR_NONE) {
-        error = app_install(tempPath.c_str());
+        error = app_install_package(tempPath.c_str(), id);
         if (error != ERROR_NONE) {
             LOG_E(TAG, "Install of %s failed: %s", id, error_to_string(error));
         }
@@ -805,7 +905,7 @@ int32_t workerMain(void* /*context*/) {
         if (state->queue.empty()) {
             unlock();
             uint32_t flags = 0;
-            const error_t waited = task_event_group_wait(&state->workerEvents, state->queueBit | state->stopBit, false, &flags, WORKER_IDLE_TIMEOUT);
+            const error_t waited = task_event_group_wait(&state->workerEvents, state->queueBit | state->stopBit, false, &flags, pdMS_TO_TICKS(app_hub_get_worker_idle_timeout_ms()));
             if (waited == ERROR_TIMEOUT) {
                 // An operation can be queued between the wait and taking the lock
                 lock();
@@ -1037,14 +1137,11 @@ error_t app_hub_get_app(const char* id, AppHubApp* app) {
 
 error_t app_hub_get_details(const char* id, char* description, size_t description_size, AppHubAppDetails* app_details, const AppHubInterrupt* interrupt) {
     AppHubCatalogEntry entry;
+    Source source;
     lock();
-    const bool found = findCatalogEntry(id, entry);
+    const bool found = findCatalogEntry(id, entry, source);
     unlock();
     if (!found) {
-        return ERROR_NOT_FOUND;
-    }
-    Source source;
-    if (!getSource(entry.repository, source)) {
         return ERROR_NOT_FOUND;
     }
     AppHubCatalogDetails details;
@@ -1065,18 +1162,15 @@ error_t app_hub_get_details(const char* id, char* description, size_t descriptio
 
 error_t app_hub_get_icon(const char* id, bool mono, char* path, size_t path_size, const AppHubInterrupt* interrupt) {
     AppHubCatalogEntry entry;
+    Source source;
     lock();
-    const bool found = findCatalogEntry(id, entry);
+    const bool found = findCatalogEntry(id, entry, source);
     unlock();
     if (!found) {
         return ERROR_NOT_FOUND;
     }
     char directory[FILE_MAX_PATH_STRING_LENGTH];
-    if (!getCatalogPath(ICONS_DIRECTORY_NAME, directory, sizeof(directory))) {
-        return ERROR_NOT_FOUND;
-    }
-    Source source;
-    if (!getSource(entry.repository, source)) {
+    if (!getUserDataPath(ICONS_DIRECTORY_NAME, directory, sizeof(directory))) {
         return ERROR_NOT_FOUND;
     }
     error_t error = ensureDirectory(directory);
@@ -1098,7 +1192,6 @@ error_t app_hub_get_icon(const char* id, bool mono, char* path, size_t path_size
             return download(url.c_str(), getCertificate(source.official), cachePath.c_str(), events, stopBits);
         });
         if (error != ERROR_NONE) {
-            file_remove(cachePath.c_str());
             return error;
         }
     }
@@ -1143,13 +1236,20 @@ error_t app_hub_repository_for_each(AppHubRepositoryVisitorFn visitor, void* con
     if (!lockState()) {
         return ERROR_INVALID_STATE;
     }
-    const RepositoryList repositories = loadRepositories();
-    unlock();
+    RepositoryList repositories;
+    loadRepositories(repositories);
+    tt::std::vector<error_t> refreshErrors;
     for (const auto& repository : repositories) {
+        refreshErrors.push_back(getRefreshError(repository));
+    }
+    unlock();
+    for (size_t i = 0; i < repositories.size(); i++) {
+        const auto& repository = repositories[i];
         AppHubRepository result {};
         copyString(result.url, sizeof(result.url), repository.url.c_str());
         result.enabled = repository.enabled;
         result.official = repository.official;
+        result.refresh_error = refreshErrors[i];
         if (!visitor(&result, context)) {
             break;
         }
@@ -1172,13 +1272,21 @@ error_t app_hub_repository_add(const char* url) {
             return ERROR_OUT_OF_RANGE;
         }
         repositories.push_back({ normalized, true, false });
+        // A reset during a removal can leave its catalog file
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        if (getCatalogPath(repositories.back(), path, sizeof(path))) {
+            file_replace_remove(path);
+        }
+        // A running refresh can be done with a repository that was removed and added again
+        std::erase(state->refreshedUrls, normalized);
         changed = true;
         return ERROR_NONE;
-    });
+    }, [] {});
 }
 
 error_t app_hub_repository_remove(const char* url) {
-    return changeRepositories([url](RepositoryList& repositories, bool& changed) {
+    Repository removed;
+    return changeRepositories([url, &removed](RepositoryList& repositories, bool& changed) {
         auto* repository = findRepository(repositories, url);
         if (repository == nullptr) {
             return ERROR_NOT_FOUND;
@@ -1186,9 +1294,16 @@ error_t app_hub_repository_remove(const char* url) {
         if (repository->official) {
             return ERROR_NOT_ALLOWED;
         }
+        removed = *repository;
         repositories.erase(repositories.begin() + (repository - repositories.data()));
         changed = true;
         return ERROR_NONE;
+    }, [&removed] {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        if (getCatalogPath(removed, path, sizeof(path))) {
+            file_replace_remove(path);
+        }
+        setRefreshError(removed, ERROR_NONE);
     });
 }
 
@@ -1201,7 +1316,7 @@ error_t app_hub_repository_set_enabled(const char* url, bool enabled) {
         changed = repository->enabled != enabled;
         repository->enabled = enabled;
         return ERROR_NONE;
-    });
+    }, [] {});
 }
 
 // endregion

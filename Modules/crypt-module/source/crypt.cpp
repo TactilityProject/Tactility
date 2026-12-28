@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <crypt/crypt.h>
 
+#include <tactility/MutexGuard.hpp>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/check.h>
 #include <tactility/log.h>
 
@@ -90,28 +92,42 @@ static void get_hardware_key(uint8_t key[32]) {
  * Adding the MAC doesn't add a lot of extra security, but I think it's worth it.
  *
  * @param[out] key the output key
+ * @return false when the key can't be read or stored. A new key is only made when there is none, as data that was
+ * encrypted with the old one can't be decrypted anymore.
  */
-static void get_nvs_key(uint8_t key[32]) {
+static bool get_nvs_key(uint8_t key[32]) {
+    // Two tasks must not both create the first key
+    static tt::OwnedMutex mutex;
+    tt::MutexGuard lock(mutex);
+
     nvs_handle_t handle;
     esp_err_t result = nvs_open(TT_NVS_NAMESPACE, NVS_READWRITE, &handle);
-
     if (result != ESP_OK) {
-        LOG_E(TAG, "Failed to get key from NVS (%s)", esp_err_to_name(result));
-        check(false, "NVS error");
+        LOG_E(TAG, "Failed to open NVS (%s)", esp_err_to_name(result));
+        return false;
     }
 
     size_t length = 32;
-    if (nvs_get_blob(handle, "key", key, &length) == ESP_OK) {
-        LOG_I(TAG, "Fetched key from NVS (%zu bytes)", length);
-        check(length == 32);
-    } else {
+    result = nvs_get_blob(handle, "key", key, &length);
+    if (result == ESP_OK && length != 32) {
+        result = ESP_ERR_NVS_INVALID_LENGTH;
+    } else if (result == ESP_ERR_NVS_NOT_FOUND) {
         fill_random(key, 32);
-        ESP_ERROR_CHECK(nvs_set_blob(handle, "key", key, 32));
-        ESP_ERROR_CHECK(nvs_commit(handle));
-        LOG_I(TAG, "Stored new key in NVS");
+        result = nvs_set_blob(handle, "key", key, 32);
+        if (result == ESP_OK) {
+            result = nvs_commit(handle);
+        }
+        if (result == ESP_OK) {
+            LOG_I(TAG, "Stored new key in NVS");
+        }
     }
-
     nvs_close(handle);
+
+    if (result != ESP_OK) {
+        LOG_E(TAG, "Failed to get key from NVS (%s)", esp_err_to_name(result));
+        return false;
+    }
+    return true;
 }
 #endif
 
@@ -131,8 +147,9 @@ static void xorKey(const uint8_t* inLeft, const uint8_t* inRight, uint8_t* out, 
 /**
  * Combines a stored key and a hardware key into a single reliable key value.
  * @param[out] key the key output
+ * @return false when the stored key isn't available
  */
-static void getKey(uint8_t key[32]) {
+static bool getKey(uint8_t key[32]) {
 #if !defined(CONFIG_SECURE_BOOT) || !defined(CONFIG_SECURE_FLASH_ENC_ENABLED)
     LOG_W(TAG, "Using tt_secure_* code with secure boot and/or flash encryption disabled.");
     LOG_W(TAG, "An attacker with physical access to your ESP32 can decrypt your secure data.");
@@ -143,13 +160,15 @@ static void getKey(uint8_t key[32]) {
     uint8_t nvs_key[32];
 
     get_hardware_key(hardware_key);
-    get_nvs_key(nvs_key);
+    const bool available = get_nvs_key(nvs_key);
     xorKey(hardware_key, nvs_key, key, 32);
     mbedtls_platform_zeroize(hardware_key, sizeof(hardware_key));
     mbedtls_platform_zeroize(nvs_key, sizeof(nvs_key));
+    return available;
 #else
     LOG_W(TAG, "Using unsafe key for debugging purposes.");
     memset(key, 0, 32);
+    return true;
 #endif
 }
 
@@ -211,7 +230,9 @@ static int aes256CryptCbc(
 
 int crypt_encrypt(const uint8_t iv[16], const uint8_t* inData, uint8_t* outData, size_t dataLength) {
     uint8_t key[32];
-    getKey(key);
+    if (!getKey(key)) {
+        return -1;
+    }
 
     // TODO: Is this still needed after switching to regular AES functions?
     uint8_t iv_copy[16];
@@ -225,7 +246,9 @@ int crypt_encrypt(const uint8_t iv[16], const uint8_t* inData, uint8_t* outData,
 
 int crypt_decrypt(const uint8_t iv[16], const uint8_t* inData, uint8_t* outData, size_t dataLength) {
     uint8_t key[32];
-    getKey(key);
+    if (!getKey(key)) {
+        return -1;
+    }
 
     // TODO: Is this still needed after switching to regular AES functions?
     uint8_t iv_copy[16];

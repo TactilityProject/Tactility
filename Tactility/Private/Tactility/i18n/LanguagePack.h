@@ -24,7 +24,7 @@
 /**
  * A language pack holds the translations of a language other than English and, for a language whose characters the system
  * fonts don't have, its font. It's a tar archive (see Buildscripts/language-pack.py) with an id: the CRC32 of what it's made
- * from, which the firmware knows from its build. On the CDN it's firmware-data/<TT_VERSION>/language-packs/<locale>-<id>.tar,
+ * from, which the firmware knows from its build. On the CDN it's language-packs/<locale>-<id>.tar in cdn::getFirmwareDataPath(),
  * with <locale>-<id>.json that has its size and CRC32. On an SD card it's languages/<locale>.tar. Its pack.properties names its
  * locale and id, which are checked. It's extracted:
  * - the catalog of each domain to <data path>/system/translations/<domain>/<locale>.tlc, which the localisation module reads

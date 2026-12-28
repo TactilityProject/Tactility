@@ -6,8 +6,10 @@
 #include <lvgl.h>
 
 #include <tactility/error.h>
+#include <tactility/event.h>
 #include <tactility/freertos/freertos.h>
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -17,10 +19,10 @@ extern "C" {
 typedef uint32_t WindowId;
 
 enum WindowState {
-    /** id is the current topmost window and has live widgets. */
+    /** id is the current topmost window and has live widgets, or they are being built. */
     WINDOW_STATE_GRANTED,
-    /** id is not currently topmost - either buried under a newer window (its widgets don't
-     * exist right now, but it may resurface and get rebuilt if everything above it is removed)
+    /** id has no widgets - either it's buried under a newer window (it may resurface and get
+     * rebuilt if everything above it is removed), its widgets weren't built yet since it was shown,
      * or it no longer exists at all (removed). */
     WINDOW_STATE_REVOKED,
 };
@@ -106,6 +108,8 @@ typedef void (*WindowCreateWidgetsFn)(lv_obj_t* root, void* user_data);
 typedef void (*WindowDestroyWidgetsFn)(void* user_data);
 
 /**
+ * @deprecated Use window_manager_open() and build the widgets on the app's own task.
+ *
  * Creates a new window on top of the stack (last created = topmost). Deletes the previously
  * topmost window's widgets (if any) and builds this window's widgets immediately via
  * @a create_widgets - only the topmost window ever has live widgets.
@@ -115,26 +119,111 @@ typedef void (*WindowDestroyWidgetsFn)(void* user_data);
  * can run on. Typically the calling app's own Context*.
  * @return the new window's id, or 0 if window_manager_start() hasn't been called
  */
+[[deprecated("Use window_manager_open()")]]
 WindowId window_manager_create(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, void* user_data);
 
 /**
+ * @deprecated Use window_manager_open() and build the widgets on the app's own task.
+ *
  * Same as window_manager_create(), but also registers @a destroy_widgets - see its docs.
  * @param[in] destroy_widgets may be NULL to opt out (equivalent to window_manager_create())
  */
+[[deprecated("Use window_manager_open()")]]
 WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, WindowDestroyWidgetsFn destroy_widgets, void* user_data);
 
-/**
- * Removes a window, wherever it is in the stack - not necessarily the topmost one. If it was
- * topmost, its widgets are deleted and whichever window is now on top (if any) has its
- * create_widgets called again to rebuild its widgets. Removal waits until any result callback
- * for a dialog belonging to the app has returned, so the app may release callback context after
- * this function returns.
- * @warning Do not call synchronously from that app's dialog result callback, or while holding a
- * lock needed by one; removal waits for the callback to finish.
- */
+/** @deprecated Use window_manager_close(), which does the same. */
+[[deprecated("Use window_manager_close()")]]
 void window_manager_remove(WindowId id);
 
-/** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried or doesn't exist. */
+enum WindowEventType {
+    /** The window became the topmost one. It has no widgets yet, or was built already by window_manager_create(). */
+    WINDOW_EVENT_SHOWN,
+    /** The window isn't the topmost one anymore, or was removed. Its widgets are deleted. */
+    WINDOW_EVENT_HIDDEN,
+};
+
+struct WindowEvent {
+    enum WindowEventType type;
+    WindowId window;
+};
+
+/**
+ * The events of all windows, with a WindowEvent as data. Their source is the WindowId as a pointer.
+ * Apps get the events of their own window from window_manager_open().
+ */
+struct EventChannel* window_event_channel(void);
+
+/** What window_manager_begin() gives access to. Only valid until window_manager_end(). */
+struct WindowContent {
+    /** A full-size container without padding */
+    lv_obj_t* root;
+    /** True the first time after the window was shown: the container is empty and must be filled */
+    bool is_new;
+};
+
+/**
+ * Creates a window on top of the others, whose widgets the app builds on its own task.
+ * Whenever @a event_group is signaled, the app calls window_manager_begin(). When that returns true, it builds the
+ * widgets if they're new, updates them, and calls window_manager_end().
+ * The display keeps its old contents until the first window_manager_end(), for at most 200 ms.
+ * @param[in] app_instance_id the app that the window belongs to
+ * @param[in] event_group signaled when the window is shown or hidden, starting with the first time that it's shown.
+ * It must outlive the window.
+ * @param[out] out_window the window, which is closed with window_manager_close()
+ * @param[out] out_events a queue that keeps the latest WindowEvent, or NULL when not needed. The window owns it.
+ * Reading it isn't needed, as window_manager_begin() has the current state.
+ * @warning Don't call it with the LVGL lock held, such as from an LVGL event callback.
+ * @retval ERROR_NONE on success
+ * @retval ERROR_INVALID_ARGUMENT @a app_instance_id is 0
+ * @retval ERROR_INVALID_STATE the window manager isn't started
+ * @retval ERROR_RESOURCE @a event_group has no free bit
+ * @retval ERROR_OUT_OF_MEMORY the subscription couldn't be allocated
+ */
+error_t window_manager_open(AppInstanceId app_instance_id, struct TaskEventGroup* event_group, WindowId* out_window, struct EventSubscription** out_events);
+
+/**
+ * Starts working with the widgets of a window, which exist until window_manager_end(). Takes the LVGL lock.
+ * exit() and abort() end only the app here.
+ * @param[in] id the window
+ * @param[out] out_content the contents of the window
+ * @return false when the window isn't shown, in which case the lock isn't held and window_manager_end() must not be called
+ */
+bool window_manager_begin(WindowId id, struct WindowContent* out_content);
+
+/** Ends what a successful window_manager_begin() started, on the same task */
+void window_manager_end(WindowId id);
+
+/**
+ * Closes a window, wherever it is in the stack, and frees its event queue. If it was the topmost one, its widgets are
+ * deleted and the window below it is shown. Waits until a running result function of a dialog of the app has returned,
+ * so the app can free the state that the function uses.
+ * @warning Don't call it from a result function of a dialog of the app, or while holding a lock that one needs.
+ * @warning Don't call it between window_manager_begin() and window_manager_end().
+ */
+void window_manager_close(WindowId id);
+
+/**
+ * Finds the app of the topmost window. Apps without a window, such as shell commands, are never the topmost app.
+ * Use app_manager_get_app_id() (app/manager.h) to get its manifest id.
+ * @param[out] out_app_instance_id untouched on failure
+ * @retval ERROR_NOT_FOUND there is no window
+ * @retval ERROR_NONE on success
+ */
+error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id);
+
+/**
+ * Creates a toolbar with a close button that sends a close event to an app.
+ * Change what the button does with lvgl_toolbar_set_nav_action() (lvgl/widgets/toolbar.h), which also has the
+ * functions for the title and the actions.
+ * @param[in] parent the parent object for the new toolbar
+ * @param[in] app_instance_id the app that the close button closes
+ * @param[in] title the toolbar title
+ * @return the created toolbar
+ * @warning The LVGL lock must be held. May be called from WindowCreateWidgetsFn.
+ */
+lv_obj_t* window_manager_toolbar_create(lv_obj_t* parent, AppInstanceId app_instance_id, const char* title);
+
+/** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried, not built yet or doesn't exist. */
 enum WindowState window_manager_get_state(WindowId id);
 
 /**

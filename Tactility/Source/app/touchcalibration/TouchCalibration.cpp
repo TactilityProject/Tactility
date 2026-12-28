@@ -55,6 +55,8 @@ struct Context {
     uint32_t finishBit = 0;
     // Set with the LVGL lock held, when the outcome is shown: taps before that don't close the app
     bool finished = false;
+    std::string outcomeTitle;
+    std::string outcomeHint;
 
     lv_obj_t* root = nullptr;
     lv_obj_t* target = nullptr;
@@ -76,8 +78,12 @@ lv_point_t getTargetPoint(uint8_t index, lv_coord_t width, lv_coord_t height) {
     }
 }
 
+/** Requires the LVGL lock */
 void updateUi(Context* ctx) {
-    if (ctx->target == nullptr || ctx->root == nullptr || ctx->titleLabel == nullptr || ctx->hintLabel == nullptr) {
+    if (ctx->finished) {
+        lv_label_set_text(ctx->titleLabel, ctx->outcomeTitle.c_str());
+        lv_label_set_text(ctx->hintLabel, ctx->outcomeHint.c_str());
+        lv_obj_set_hidden(ctx->target, true);
         return;
     }
 
@@ -92,16 +98,13 @@ void updateUi(Context* ctx) {
     }
 }
 
-// Shows the outcome. The result (Ok/Error) is reported to the caller by appMain, via ctx->calibrationApplied,
+// Sets the outcome that the window shows. The result (Ok/Error) is reported to the caller by appMain, via ctx->calibrationApplied,
 // once the user taps to dismiss.
 // Takes the LVGL lock, as it runs on the app task.
-void showOutcome(Context* ctx, const char* title, const char* hint) {
+void setOutcome(Context* ctx, const char* title, const char* hint) {
     lvgl_lock();
-    if (ctx->titleLabel != nullptr && ctx->hintLabel != nullptr && ctx->target != nullptr) {
-        lv_label_set_text(ctx->titleLabel, title);
-        lv_label_set_text(ctx->hintLabel, hint);
-        lv_obj_set_hidden(ctx->target, true);
-    }
+    ctx->outcomeTitle = title;
+    ctx->outcomeHint = hint;
     ctx->finished = true;
     lvgl_unlock();
 }
@@ -131,7 +134,7 @@ void finishCalibration(Context* ctx) {
     int32_t xMin, xMax, yMin, yMax;
     if (!computeRange(targetX, sampleX, 4, nativeWidth - 1, xMin, xMax) ||
         !computeRange(targetY, sampleY, 4, nativeHeight - 1, yMin, yMax)) {
-        showOutcome(ctx, tr("Calibration Failed"), tr("Range invalid. Tap to close."));
+        setOutcome(ctx, tr("Calibration Failed"), tr("Range invalid. Tap to close."));
         return;
     }
 
@@ -143,12 +146,12 @@ void finishCalibration(Context* ctx) {
     settings.yMax = yMax;
 
     if (!settings::touch::isValid(settings)) {
-        showOutcome(ctx, tr("Calibration Failed"), tr("Range invalid. Tap to close."));
+        setOutcome(ctx, tr("Calibration Failed"), tr("Range invalid. Tap to close."));
         return;
     }
 
     if (!settings::touch::save(settings)) {
-        showOutcome(ctx, tr("Calibration Failed"), tr("Unable to save settings. Tap to close."));
+        setOutcome(ctx, tr("Calibration Failed"), tr("Unable to save settings. Tap to close."));
         return;
     }
 
@@ -167,7 +170,7 @@ void finishCalibration(Context* ctx) {
     ctx->calibrationApplied = true;
 
     LOG_I(TAG, "Saved calibration x=[%d, %d] y=[%d, %d]", xMin, xMax, yMin, yMax);
-    showOutcome(ctx, tr("Calibration Complete"), tr("Touch anywhere to continue."));
+    setOutcome(ctx, tr("Calibration Complete"), tr("Touch anywhere to continue."));
 }
 
 void onPress(lv_event_t* event) {
@@ -204,9 +207,13 @@ void onPress(lv_event_t* event) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void onWindowDeleted(lv_event_t*) {
+    system_bars_set_statusbar_visible(true);
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     system_bars_set_statusbar_visible(false);
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, nullptr);
 
     lv_obj_set_style_bg_color(parent, lv_color_black(), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, LV_STATE_DEFAULT);
@@ -247,15 +254,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateUi(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    system_bars_set_statusbar_visible(true);
-    ctx->root = nullptr;
-    ctx->target = nullptr;
-    ctx->titleLabel = nullptr;
-    ctx->hintLabel = nullptr;
-}
-
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -277,9 +275,9 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
@@ -299,9 +297,19 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateUi(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.finishBit);
     task_event_group_destruct(&event_group);

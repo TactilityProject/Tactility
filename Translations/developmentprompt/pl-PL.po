@@ -3,8 +3,11 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: pl-PL\n"
 
-msgid "Accept"
-msgstr "Akceptuj"
+msgid "Accept once"
+msgstr "Zaakceptuj raz"
+
+msgid "Always accept"
+msgstr "Zawsze akceptuj"
 
 msgid "Fingerprint"
 msgstr "Odcisk"

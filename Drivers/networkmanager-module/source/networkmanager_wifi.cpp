@@ -4,6 +4,7 @@
 // NetworkManager owns the connections: connecting from Tactility creates or reuses a NetworkManager connection.
 // A worker thread polls the state of NetworkManager and turns changes into WifiEvents.
 
+#include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
@@ -17,7 +18,10 @@
 
 #include <dbus/dbus.h>
 
+#include <poll.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <arpa/inet.h>
 #include <atomic>
 #include <cstdio>
@@ -131,9 +135,6 @@ struct NmWifiCtx {
     char new_connection_path[PATH_LENGTH] = {};
     /** The saved connections of the SSID from before the attempt, which new credentials replace */
     SavedConnections replaced_connections {};
-
-    Mutex subscriptions_mutex {};
-    WifiEventSubscription* subscriptions = nullptr;
 
     Thread* thread = nullptr;
     std::atomic<bool> running { false };
@@ -681,19 +682,8 @@ bool add_and_activate_connection(NmWifiCtx* ctx, const char* ssid, const char* p
 
 // region Events
 
-void fire_event(NmWifiCtx* ctx, WifiEvent event) {
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr; sub = sub->internal.next) {
-        mutex_lock(&sub->internal.ring_mutex);
-        if (sub->internal.count < WIFI_EVENT_QUEUE_CAPACITY) {
-            uint8_t tail = (sub->internal.head + sub->internal.count) % WIFI_EVENT_QUEUE_CAPACITY;
-            sub->internal.queue[tail] = event;
-            sub->internal.count++;
-        }
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_signal(sub->internal.event_group, sub->bit);
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
+void fire_event(NmWifiCtx* ctx, const WifiEvent& event) {
+    wifi_event_emit(ctx->device, &event);
 }
 
 void fire_simple_event(NmWifiCtx* ctx, WifiEventType type) {
@@ -1115,53 +1105,6 @@ error_t api_station_get_rssi(Device* device, int32_t* rssi) {
     return connected ? ERROR_NONE : ERROR_INVALID_STATE;
 }
 
-error_t api_event_subscribe(Device* device, WifiEventSubscription* sub, TaskEventGroup* event_group) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr || event_group == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    uint32_t bit;
-    error_t claim_result = task_event_group_claim_bit(event_group, &bit);
-    if (claim_result != ERROR_NONE) {
-        return claim_result;
-    }
-
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription* existing = ctx->subscriptions; existing != nullptr; existing = existing->internal.next) {
-        if (existing == sub) {
-            mutex_unlock(&ctx->subscriptions_mutex);
-            task_event_group_release_bit(event_group, bit);
-            return ERROR_INVALID_STATE;
-        }
-    }
-    sub->internal.event_group = event_group;
-    sub->bit = bit;
-    sub->internal.next = ctx->subscriptions;
-    ctx->subscriptions = sub;
-    mutex_unlock(&ctx->subscriptions_mutex);
-    return ERROR_NONE;
-}
-
-error_t api_event_unsubscribe(Device* device, WifiEventSubscription* sub) {
-    auto* ctx = GET_CTX(device);
-    if (ctx == nullptr || sub == nullptr) return ERROR_INVALID_ARGUMENT;
-
-    error_t result = ERROR_NOT_FOUND;
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription** link = &ctx->subscriptions; *link != nullptr; link = &(*link)->internal.next) {
-        if (*link == sub) {
-            *link = sub->internal.next;
-            result = ERROR_NONE;
-            break;
-        }
-    }
-    mutex_unlock(&ctx->subscriptions_mutex);
-
-    if (result == ERROR_NONE) {
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-    }
-    return result;
-}
-
 error_t api_access_point_start(Device*, const WifiAccessPointConfig*) {
     return ERROR_NOT_SUPPORTED;
 }
@@ -1188,8 +1131,6 @@ const WifiApi networkmanager_wifi_api = {
     .station_connect = api_station_connect,
     .station_disconnect = api_station_disconnect,
     .station_get_rssi = api_station_get_rssi,
-    .event_subscribe = api_event_subscribe,
-    .event_unsubscribe = api_event_unsubscribe,
     .get_firmware_ops = nullptr,
     .access_point_start = api_access_point_start,
     .access_point_stop = api_access_point_stop,
@@ -1222,7 +1163,6 @@ void destroy_ctx(NmWifiCtx* ctx) {
     if (ctx->connection != nullptr) {
         close_system_bus(ctx->connection);
     }
-    mutex_destruct(&ctx->subscriptions_mutex);
     mutex_destruct(&ctx->mutex);
     tt::deleteObject(ctx);
 }
@@ -1235,7 +1175,6 @@ error_t start_device(Device* device) {
     if (ctx == nullptr) return ERROR_OUT_OF_MEMORY;
     ctx->device = device;
     mutex_construct(&ctx->mutex);
-    mutex_construct(&ctx->subscriptions_mutex);
 
     ctx->connection = open_system_bus();
     if (ctx->connection == nullptr || !find_wifi_device(ctx->connection, ctx->device_path, ctx->interface_name)) {
@@ -1278,22 +1217,160 @@ error_t stop_device(Device* device) {
     // Taken after the join, as the worker takes it too
     const PosixDbusLock dbus_lock;
 
-    // Release the subscribers that never unsubscribed
-    mutex_lock(&ctx->subscriptions_mutex);
-    for (WifiEventSubscription* sub = ctx->subscriptions; sub != nullptr;) {
-        WifiEventSubscription* next = sub->internal.next;
-        mutex_lock(&sub->internal.ring_mutex);
-        sub->internal.closed = true;
-        mutex_unlock(&sub->internal.ring_mutex);
-        task_event_group_release_bit(sub->internal.event_group, sub->bit);
-        sub = next;
-    }
-    ctx->subscriptions = nullptr;
-    mutex_unlock(&ctx->subscriptions_mutex);
-
     device_set_driver_data(device, nullptr);
     destroy_ctx(ctx);
     return ERROR_NONE;
+}
+
+// endregion
+
+
+// region Presence signals
+
+constexpr auto* PRESENCE_TASK_NAME = "nm_presence";
+constexpr int PRESENCE_RECONNECT_MS = 5000;
+constexpr const char* PRESENCE_MATCH_RULES[] = {
+    "type='signal',sender='org.freedesktop.NetworkManager',path='/org/freedesktop/NetworkManager',interface='org.freedesktop.NetworkManager',member='DeviceAdded'",
+    "type='signal',sender='org.freedesktop.NetworkManager',path='/org/freedesktop/NetworkManager',interface='org.freedesktop.NetworkManager',member='DeviceRemoved'",
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
+};
+
+/** A network device was added or removed, or NetworkManager started or stopped */
+bool changes_presence(DBusMessage* message) {
+    return dbus_message_is_signal(message, DBUS_INTERFACE_DBUS, "NameOwnerChanged") ||
+        dbus_message_is_signal(message, NM_INTERFACE, "DeviceAdded") ||
+        dbus_message_is_signal(message, NM_INTERFACE, "DeviceRemoved");
+}
+
+// endregion
+
+// region Presence watch
+
+/** Watches the signals that change the presence of the device, so it's probed on a change instead of polled */
+struct PresenceWatch {
+    Mutex mutex {};
+    Device* device = nullptr;
+    bool started = false;
+
+    PresenceWatch() { mutex_construct(&mutex); }
+};
+
+PresenceWatch& presence() {
+    static PresenceWatch* instance = tt::newObject<PresenceWatch>();
+    check(instance != nullptr);
+    return *instance;
+}
+
+void notify_presence() {
+    auto& state = presence();
+    mutex_lock(&state.mutex);
+    if (state.device != nullptr) {
+        device_hotplug_notify(state.device);
+    }
+    mutex_unlock(&state.mutex);
+}
+
+DBusHandlerResult on_presence_signal(DBusConnection*, DBusMessage* message, void*) {
+    if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_SIGNAL && changes_presence(message)) {
+        notify_presence();
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+/** @return the connection with the signal matches, or nullptr when there is no system bus or the filter can't be added */
+DBusConnection* open_presence_connection() {
+    const PosixDbusLock dbus_lock;
+    dbus_threads_init_default();
+    DBusConnection* connection = open_system_bus();
+    if (connection == nullptr) {
+        return nullptr;
+    }
+    for (const char* rule : PRESENCE_MATCH_RULES) {
+        dbus_bus_add_match(connection, rule, nullptr);
+    }
+    if (!dbus_connection_add_filter(connection, on_presence_signal, nullptr, nullptr)) {
+        close_system_bus(connection);
+        return nullptr;
+    }
+    return connection;
+}
+
+void close_presence_connection(DBusConnection* connection) {
+    const PosixDbusLock dbus_lock;
+    dbus_connection_remove_filter(connection, on_presence_signal, nullptr);
+    close_system_bus(connection);
+}
+
+int32_t presence_main(void*) {
+    while (true) {
+        DBusConnection* connection = open_presence_connection();
+        if (connection == nullptr) {
+            delay_millis(PRESENCE_RECONNECT_MS);
+            continue;
+        }
+        int fd = -1;
+        {
+            const PosixDbusLock dbus_lock;
+            if (!dbus_connection_get_unix_fd(connection, &fd)) {
+                fd = -1;
+            }
+        }
+        // Signals that were sent before the matches were added are missed
+        notify_presence();
+        while (fd >= 0) {
+            {
+                const PosixDbusLock dbus_lock;
+                dbus_connection_read_write(connection, 0);
+                while (dbus_connection_dispatch(connection) == DBUS_DISPATCH_DATA_REMAINS) {
+                }
+            }
+            pollfd poll_fd = { .fd = fd, .events = POLLIN, .revents = 0 };
+            if (poll(&poll_fd, 1, -1) < 0 && errno != EINTR) {
+                break;
+            }
+            if ((poll_fd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                LOG_W(TAG, "The connection for presence changes was lost");
+                break;
+            }
+        }
+        close_presence_connection(connection);
+        delay_millis(PRESENCE_RECONNECT_MS);
+    }
+}
+
+/** One device per driver is watched, others are polled */
+error_t watch(Device* device, bool enable) {
+    auto& state = presence();
+    error_t error = ERROR_NONE;
+    mutex_lock(&state.mutex);
+    if (!enable) {
+        if (state.device == device) {
+            state.device = nullptr;
+        }
+    } else if (state.device != nullptr) {
+        error = ERROR_RESOURCE_BUSY;
+    } else if (!state.started) {
+        // Connects on its own task, as connecting blocks. It runs until the system stops.
+        auto* thread = thread_alloc_full(PRESENCE_TASK_NAME, 8192, presence_main, nullptr, -1);
+        if (thread == nullptr) {
+            error = ERROR_OUT_OF_MEMORY;
+        } else {
+            // A task that blocks in a system call keeps the CPU of the simulator, so it gets the priority of the idle
+            // task, which then takes turns with it
+            thread_set_priority(thread, THREAD_PRIORITY_NONE);
+            if (thread_start(thread) != ERROR_NONE) {
+                thread_free(thread);
+                error = ERROR_RESOURCE;
+            } else {
+                state.started = true;
+            }
+        }
+    }
+    if (enable && error == ERROR_NONE) {
+        state.device = device;
+    }
+    mutex_unlock(&state.mutex);
+    return error;
 }
 
 // endregion
@@ -1310,6 +1387,7 @@ Driver networkmanager_wifi_driver = {
     .probe = probe,
     .api = (const void*)&networkmanager_wifi_api,
     .device_type = &WIFI_TYPE,
+    .watch = watch,
     .internal = nullptr
 };
 

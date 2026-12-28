@@ -3,12 +3,16 @@
 #include <app/dir.h>
 #include <app/io.h>
 
+#include <tactility/filesystem/file_system.h>
+#include <tactility/filesystem/path.h>
 #include <tactility/memory.h>
 #include <tactility/paths.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
+#include <sys/stat.h>
 #include <memory>
 
 namespace {
@@ -33,79 +37,11 @@ const char* currentDirectory(DirectoryBuffer& buffer) {
     return buffer.get();
 }
 
-/**
- * Collapses `.` and `..` segments in an absolute path, in place.
- *
- * Scanned manually rather than with strtok: strtok keeps static state across calls and is not
- * reentrant, which is the wrong shape for something more than one coreutil app might call.
- */
-void normalizePath(char* path) {
-    struct Segment {
-        const char* start;
-        size_t length;
-    };
-    Segment segments[32];
-    int depth = 0;
-
-    const char* p = path;
-    while (*p != '\0') {
-        while (*p == '/') {
-            p++;
-        }
-        if (*p == '\0') {
-            break;
-        }
-
-        const char* start = p;
-        while (*p != '\0' && *p != '/') {
-            p++;
-        }
-        const size_t length = static_cast<size_t>(p - start);
-
-        if (length == 1 && start[0] == '.') {
-            continue;
-        }
-        if (length == 2 && start[0] == '.' && start[1] == '.') {
-            if (depth > 0) {
-                depth--;
-            }
-            continue;
-        }
-        if (depth < static_cast<int>(sizeof(segments) / sizeof(segments[0]))) {
-            segments[depth++] = Segment { start, length };
-        }
-    }
-
-    // Rebuild into a scratch buffer first: the segments still point into `path`.
-    char rebuilt[FILE_MAX_PATH_STRING_LENGTH];
-    size_t offset = 0;
-    for (int i = 0; i < depth && offset + 1 < sizeof(rebuilt); i++) {
-        rebuilt[offset++] = '/';
-        size_t copy = segments[i].length;
-        if (offset + copy >= sizeof(rebuilt)) {
-            copy = sizeof(rebuilt) - offset - 1;
-        }
-        memcpy(&rebuilt[offset], segments[i].start, copy);
-        offset += copy;
-    }
-    if (offset == 0) {
-        rebuilt[offset++] = '/';
-    }
-    rebuilt[offset] = '\0';
-
-    memcpy(path, rebuilt, offset + 1);
-}
-
 // Module-local equivalent of ShellFs::resolvePath(): resolves against this app instance's own
 // cwd (currentDirectory(), above) - inherited from whichever instance started it.
 bool resolvePath(const char* path, char* out, size_t outSize) {
     DirectoryBuffer currentBuffer;
     const char* current = currentDirectory(currentBuffer);
-
-    if (path == nullptr || path[0] == '\0') {
-        snprintf(out, outSize, "%s", current);
-        return true;
-    }
 
     int written;
     if (path[0] == '/') {
@@ -120,7 +56,7 @@ bool resolvePath(const char* path, char* out, size_t outSize) {
         return false;
     }
 
-    normalizePath(out);
+    path_normalize(out);
 
     // Trailing slashes confuse stat() on some filesystems; drop all but a lone root.
     size_t length = strlen(out);
@@ -136,7 +72,36 @@ bool isRoot(const char* resolved) {
     return resolved != nullptr && strcmp(resolved, "/") == 0;
 }
 
+bool isProtectedDirectory(const char* resolved) {
+#ifndef ESP_PLATFORM
+    // Removing a link leaves the directory that it refers to
+    struct stat info;
+    if (lstat(resolved, &info) == 0 && S_ISLNK(info.st_mode)) {
+        return false;
+    }
+#endif
+    DirectoryBuffer currentBuffer;
+    if (isRoot(resolved) || path_is_inside(currentDirectory(currentBuffer), resolved)) {
+        return true;
+    }
+    struct Search {
+        const char* directory;
+        bool found;
+    } search { resolved, false };
+    file_system_for_each_mounted(&search, [](FileSystem* fs, void* context) {
+        auto* search = static_cast<Search*>(context);
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        search->found = file_system_get_path(fs, path, sizeof(path)) == ERROR_NONE && path_is_inside(path, search->directory);
+        return !search->found;
+    });
+    return search.found;
+}
+
 bool resolvePathArg(const char* command, const char* path, char* out, size_t outSize) {
+    if (path[0] == '\0') {
+        printf("%s: '': empty path\n", command);
+        return false;
+    }
     if (!resolvePath(path, out, outSize)) {
         printf("%s: %s: path too long\n", command, path);
         return false;
@@ -167,13 +132,15 @@ const char* color(const char* sequence) {
     return stdoutIsTerminal() ? sequence : "";
 }
 
-bool buildTarget(const char* sourcePath, const char* targetArg, char* out, size_t outSize) {
+bool buildTarget(const char* command, const char* sourcePath, const char* targetArg, char* out, size_t outSize) {
     char resolvedTarget[FILE_MAX_PATH_STRING_LENGTH];
-    if (!resolvePath(targetArg, resolvedTarget, sizeof(resolvedTarget))) {
+    if (!resolvePathArg(command, targetArg, resolvedTarget, sizeof(resolvedTarget))) {
         return false;
     }
 
-    if (!directory_exists(resolvedTarget)) {
+    // The target can be the source directory itself with another case, which renames it
+    const bool isSource = strcasecmp(sourcePath, resolvedTarget) == 0 && path_is_inside(resolvedTarget, sourcePath);
+    if (isSource || !directory_exists(resolvedTarget)) {
         snprintf(out, outSize, "%s", resolvedTarget);
         return true;
     }
@@ -182,7 +149,11 @@ bool buildTarget(const char* sourcePath, const char* targetArg, char* out, size_
     base = (base != nullptr) ? base + 1 : sourcePath;
 
     const int written = snprintf(out, outSize, "%s/%s", resolvedTarget, base);
-    return written > 0 && static_cast<size_t>(written) < outSize;
+    if (written < 0 || static_cast<size_t>(written) >= outSize) {
+        printf("%s: %s: path too long\n", command, targetArg);
+        return false;
+    }
+    return true;
 }
 
 int parseLineCount(int argc, char** argv, int* outCount) {
@@ -210,6 +181,7 @@ bool streamFile(const char* resolvedPath, void* context, bool (*callback)(const 
         }
     }
 
+    const bool failed = ferror(file) != 0;
     fclose(file);
-    return true;
+    return !failed;
 }

@@ -5,6 +5,8 @@
 #include <app/manager.h>
 #include <app/start.h>
 
+#include <lvgl_window_manager/window_manager.h>
+
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
 
@@ -33,6 +35,9 @@ const char* installReceivedPackage(DevelopmentRequestContext& /*context*/, const
         return nullptr;
     }
     LOG_W(TAG, "Failed to install %s: %d", path, error);
+    if (error == ERROR_RESOURCE_BUSY) {
+        return "the installed app is still in use";
+    }
     return error == ERROR_INVALID_ARGUMENT ? "invalid package" : "failed to install";
 }
 
@@ -66,9 +71,10 @@ bool handleUninstall(DevelopmentRequestContext& context, const DevelopmentFrame&
         LOG_I(TAG, "Uninstall %s: not installed", id);
         return development_requests_send_ok(context);
     }
-    if (app_uninstall(id) != ERROR_NONE) {
+    const error_t error = app_uninstall(id);
+    if (error != ERROR_NONE) {
         LOG_W(TAG, "Failed to uninstall %s", id);
-        return development_requests_send_fail(context, "failed to uninstall");
+        return development_requests_send_fail(context, error == ERROR_RESOURCE_BUSY ? "the app is still in use" : "failed to uninstall");
     }
     LOG_I(TAG, "Uninstalled %s", id);
     return development_requests_send_ok(context);
@@ -84,11 +90,11 @@ bool handleRun(DevelopmentRequestContext& context, const DevelopmentFrame& frame
         return development_requests_send_fail(context, "not found");
     }
 
-    // Restarts the app when it's already in the foreground. It might close between both calls.
+    // Restarts the app when it's already in the foreground
     AppId topmostId;
     AppInstanceId instanceId;
-    if (app_manager_get_topmost_app_id(topmostId, sizeof(topmostId)) == ERROR_NONE &&
-        app_manager_get_topmost_instance_id(&instanceId) == ERROR_NONE &&
+    if (window_manager_get_topmost_app(&instanceId) == ERROR_NONE &&
+        app_manager_get_app_id(instanceId, topmostId, sizeof(topmostId)) == ERROR_NONE &&
         strcmp(topmostId, id) == 0) {
         app_manager_stop(instanceId);
     }

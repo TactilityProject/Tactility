@@ -22,7 +22,7 @@ inline static void mutex_construct(struct Mutex* mutex) {
 }
 
 inline static void mutex_destruct(struct Mutex* mutex) {
-    vPortAssertIfInISR();
+    check(xPortInIsrContext() != pdTRUE);
     vSemaphoreDelete(mutex->handle);
     mutex->handle = NULL;
 }

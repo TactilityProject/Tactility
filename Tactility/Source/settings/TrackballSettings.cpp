@@ -1,4 +1,5 @@
 #include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/settings/TrackballSettings.h>
 
 #include "tactility/paths.h"
@@ -34,7 +35,7 @@ constexpr uint8_t MAX_POINTER_SENSITIVITY = 10;
 
 bool load(TrackballSettings& settings) {
     auto settings_path = getSettingsFilePath();
-    if (!file_exists(settings_path.c_str())) {
+    if (!properties_file_exists(settings_path.c_str())) {
         return false;
     }
 

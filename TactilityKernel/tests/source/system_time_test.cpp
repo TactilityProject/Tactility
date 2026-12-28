@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/system_time.h>
 
@@ -15,7 +16,7 @@ static error_t fail_set_time(int64_t /*unix_time_ms*/) {
     return ERROR_RESOURCE;
 }
 
-static void count_time_changed(SystemEvent* /*event*/, void* /*context*/) {
+static void count_time_changed(const void*, const void*, size_t, void*) {
     time_changed_count++;
 }
 
@@ -26,7 +27,8 @@ TEST_CASE("system_time_set is not supported without a function") {
 }
 
 TEST_CASE("system_time_set calls the function and emits the time changed event") {
-    CHECK_EQ(system_event_callback_add(KERNEL_EVENT_TIME_CHANGED, count_time_changed, nullptr), ERROR_NONE);
+    EventSubscription* subscription = nullptr;
+    CHECK_EQ(event_subscribe_callback(system_event_channel(KERNEL_EVENT_TIME_CHANGED), nullptr, count_time_changed, nullptr, &subscription), ERROR_NONE);
     time_changed_count = 0;
 
     system_time_set_function(fail_set_time);
@@ -39,6 +41,6 @@ TEST_CASE("system_time_set calls the function and emits the time changed event")
     CHECK_EQ(time_changed_count, 1);
     CHECK(system_time_is_synced());
 
-    system_event_callback_remove(KERNEL_EVENT_TIME_CHANGED, count_time_changed);
+    event_unsubscribe(subscription);
     system_time_set_function(nullptr);
 }

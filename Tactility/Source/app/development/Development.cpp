@@ -2,7 +2,6 @@
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/Tactility.h>
 #include <Tactility/app/development/Fingerprint.h>
-#include <Tactility/Timer.h>
 #include <Tactility/lvgl/Style.h>
 
 #include <development/server.h>
@@ -40,7 +39,7 @@ extern const ::AppManifest manifest;
 
 namespace {
 
-constexpr TickType_t TRUSTED_CLIENTS_REFRESH_INTERVAL = pdMS_TO_TICKS(1000);
+constexpr TickType_t REFRESH_INTERVAL = pdMS_TO_TICKS(1000);
 
 struct TrustedClient {
     std::string fingerprint;
@@ -63,18 +62,12 @@ struct Context {
     uint32_t removeBit = 0;
     ::Mutex removalMutex {};
     std::vector<std::string> pendingRemovals;
-    // Guarded by the LVGL lock, so createWidgets() can rebuild the list from it
+    // Only the app task writes this, together with the rows that refer to it
     std::vector<TrustedClient> trustedClients;
-    std::unique_ptr<Timer> timer;
 };
 
 
 void updateViewState(Context* ctx);
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
 
 void onEnableSwitchChanged(lv_event_t* event) {
     auto* widget = static_cast<lv_obj_t*>(lv_event_get_target(event));
@@ -164,17 +157,26 @@ std::vector<TrustedClient> loadTrustedClients() {
     return clients;
 }
 
+void createWidgets(lv_obj_t* parent, Context* ctx);
+
 /** Shows the trusted clients when they changed */
 void refreshTrustedClients(Context* ctx, WindowId window) {
     std::vector<TrustedClient> clients = loadTrustedClients();
-    lvgl_lock();
-    if (clients != ctx->trustedClients) {
-        ctx->trustedClients = std::move(clients);
-        if (window_manager_get_state(window) == WINDOW_STATE_GRANTED) {
+    if (clients == ctx->trustedClients) {
+        return;
+    }
+    // Without a window no row uses the clients
+    WindowContent content {};
+    const bool shown = window_manager_begin(window, &content);
+    ctx->trustedClients = std::move(clients);
+    if (shown) {
+        if (content.is_new) {
+            createWidgets(content.root, ctx);
+        } else {
             rebuildTrustedClients(ctx);
         }
+        window_manager_end(window);
     }
-    lvgl_unlock();
 }
 
 void removePendingTrustedClients(Context* ctx) {
@@ -190,15 +192,11 @@ void removePendingTrustedClients(Context* ctx) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, tr("Development"));
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Development"));
 
     ctx->enableSwitch = lvgl_toolbar_add_switch_action(toolbar);
     lv_obj_add_event_cb(ctx->enableSwitch, onEnableSwitchChanged, LV_EVENT_VALUE_CHANGED, ctx);
@@ -238,8 +236,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(ctx->trustedCard, LV_FLEX_FLOW_COLUMN);
     lvgl_grid_navigation_add(ctx->trustedCard);
     rebuildTrustedClients(ctx);
-
-    updateViewState(ctx);
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -258,28 +254,13 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.removeBit) == ERROR_NONE);
     ctx.eventGroup = &event_group;
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
-
-    ctx.timer = std::make_unique<Timer>(Timer::Type::Periodic, pdMS_TO_TICKS(1000), [&ctx, window] {
-        if (lvgl_is_running()) {
-            lvgl_lock();
-            // Widgets only exist while this window is topmost - skip otherwise. Another app
-            // (started non-modally, e.g. via app_start()) can bury this window without
-            // stopping this instance or notifying it; window_manager deletes a buried window's
-            // widgets, so touching ctx->statusLabel here would use-after-free it.
-            if (window_manager_get_state(window) == WINDOW_STATE_GRANTED) {
-                updateViewState(&ctx);
-            }
-            lvgl_unlock();
-        }
-    });
-    ctx.timer->start();
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         uint32_t flags = 0;
         // The timeout picks up clients that were trusted while this app is open
-        task_event_group_wait_any(&event_group, &flags, TRUSTED_CLIENTS_REFRESH_INTERVAL);
+        task_event_group_wait_any(&event_group, &flags, REFRESH_INTERVAL);
 
         if ((flags & ctx.enableBit) != 0) {
             const bool enable = ctx.enableRequested;
@@ -304,14 +285,18 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            updateViewState(&ctx);
+            window_manager_end(window);
+        }
     }
 
-    // Equivalent of the old model's onHide(): ensure the periodic update isn't already happening.
-    lvgl_lock();
-    ctx.timer->stop();
-    lvgl_unlock();
-
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx.enableBit);
     task_event_group_release_bit(&event_group, ctx.removeBit);

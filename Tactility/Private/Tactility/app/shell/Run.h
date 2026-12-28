@@ -47,4 +47,19 @@ int takeUnreadKey();
  */
 void releaseStoredInput();
 
+/** Makes signals end the script that runs on this thread, instead of the app. Call it on the shell's thread when the shell starts. */
+void installSignalHandlers();
+
+/**
+ * Ends the script that runs on this thread before its next step.
+ * @param[in] sig the signal that the script ends for. Ctrl+C is SIGINT.
+ */
+void interruptScript(int sig);
+
+/** Lets the next line of a session run after Ctrl+C. Other signals end the session. */
+void clearCtrlC();
+
+/** Whether this thread's shell got a signal that ends it, or its terminal was closed */
+bool isShellEnding();
+
 void endLineIfNeeded();

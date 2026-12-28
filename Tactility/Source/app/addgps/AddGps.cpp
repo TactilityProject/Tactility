@@ -44,6 +44,7 @@ struct Context {
     uint32_t selectUartBit = 0;
     uint32_t selectModelBit = 0;
     uint32_t selectBaudBit = 0;
+    uint32_t addBit = 0;
     /** Signaled after a selection dialog stores its result and originating kind. */
     uint32_t selectResultBit = 0;
     SelectionState selectionState;
@@ -84,17 +85,9 @@ std::vector<std::string> getBaudNames(Context* ctx) {
 
 /** Requires the LVGL lock */
 void updateViews(Context* ctx) {
-    if (ctx->modelValueLabel == nullptr) {
-        return;
-    }
     lv_label_set_text(ctx->uartValueLabel, ctx->uartName.empty() ? tr("None") : ctx->uartName.c_str());
     lv_label_set_text(ctx->modelValueLabel, getModelNames()[ctx->modelIndex].c_str());
     lv_label_set_text(ctx->baudValueLabel, std::to_string(ctx->baudRates[ctx->baudIndex]).c_str());
-}
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
 }
 
 void onSelectUartPressed(lv_event_t* event) {
@@ -114,7 +107,14 @@ void onSelectBaudPressed(lv_event_t* event) {
 
 void onAddGpsPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->addBit);
+}
 
+/**
+ * Saves the selected configuration, and shows an alert when it fails.
+ * @return true when it was added
+ */
+bool addGps(Context* ctx) {
     GpsConfiguration new_configuration = {
         .uart_name = { 0x00 },
         .baud_rate = ctx->baudRates[ctx->baudIndex],
@@ -125,7 +125,7 @@ void onAddGpsPressed(lv_event_t* event) {
     strncpy(new_configuration.uart_name, ctx->uartName.c_str(), sizeof(new_configuration.uart_name) - 1);
     if (new_configuration.uart_name[0] == 0x00) {
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("You must select a bus/uart."));
-        return;
+        return false;
     }
 
     LOG_I(TAG, "Saving: uart=%s, model=%d, baud=%u", new_configuration.uart_name, (int)new_configuration.model, (unsigned)new_configuration.baud_rate);
@@ -134,9 +134,8 @@ void onAddGpsPressed(lv_event_t* event) {
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("A GPS is already configured for this bus."));
     } else if (error != ERROR_NONE) {
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to add configuration"));
-    } else {
-        onBackPressed(event);
     }
+    return error == ERROR_NONE;
 }
 
 std::vector<std::string> getUartNames() {
@@ -191,15 +190,11 @@ lv_obj_t* createSelectRow(lv_obj_t* parent, const char* title, lv_event_cb_t onS
     return value_label;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, tr("Add GPS"));
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Add GPS"));
 
     auto* main_wrapper = lv_obj_create(parent);
     lv_obj_set_width(main_wrapper, LV_PCT(100));
@@ -228,13 +223,6 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     updateViews(ctx);
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->uartValueLabel = nullptr;
-    ctx->modelValueLabel = nullptr;
-    ctx->baudValueLabel = nullptr;
-}
-
 error_t startSelection(Context* ctx, const char* title, const std::vector<std::string>& items) {
     return dialog::selection(ctx->appInstanceId, title, items, [](int32_t selected, void* userData) {
         auto* ctx = static_cast<Context*>(userData);
@@ -261,24 +249,23 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.selectModelBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.selectBaudBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.selectResultBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.addBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, &ctx);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
     bool retrySelectionStart = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, retrySelectionStart ? pdMS_TO_TICKS(50) : portMAX_DELAY);
 
         // Consume a completed selection before adding or starting newer requests.
-        bool resultConsumed = false;
         if (flags & ctx.selectResultBit) {
             SelectionState::Result result {};
             if (ctx.selectionState.takeResult(result)) {
-                resultConsumed = true;
                 switch (result.kind) {
                     case SelectionState::Kind::Uart: {
                         auto selected = getSelectionResult(result.selected, ctx.uartNames.size());
@@ -299,15 +286,13 @@ int32_t appMain(int argc, char* argv[]) {
             }
         }
 
+        if ((flags & ctx.addBit) != 0 && addGps(&ctx)) {
+            shouldClose = true;
+        }
+
         if (flags & ctx.selectUartBit) ctx.selectionState.request(SelectionState::Kind::Uart);
         if (flags & ctx.selectModelBit) ctx.selectionState.request(SelectionState::Kind::Model);
         if (flags & ctx.selectBaudBit) ctx.selectionState.request(SelectionState::Kind::Baud);
-
-        if (resultConsumed) {
-            lvgl_lock();
-            updateViews(&ctx);
-            lvgl_unlock();
-        }
 
         SelectionState::Kind kind;
         while (ctx.selectionState.beginNext(kind)) {
@@ -358,9 +343,19 @@ int32_t appMain(int argc, char* argv[]) {
             }
             if (shouldClose) break;
         }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateViews(&ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

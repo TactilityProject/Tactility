@@ -67,6 +67,7 @@ struct AppManifest {
     /** Human-readable name. Must be NULL-terminated. */
     char name[APP_MANIFEST_NAME_LENGTH + 1];
     enum AppCategory category;
+    /** The path of an installed app stays valid after an update or uninstall. */
     struct AppLocation location;
     /** Bitmask of AppManifestFlags. Most apps should leave this 0. */
     uint8_t flags;

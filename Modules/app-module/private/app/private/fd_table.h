@@ -52,6 +52,14 @@ extern "C" {
 /** Initializes every fd to the null device (see app/private/null_device.h) and constructs `mutex`. */
 void app_fd_table_construct(struct AppFdTable* table);
 
+/**
+ * Empties the table and retains every file that was in it. The caller must call AppFileOps::close() and then
+ * AppFileOps::release() on each, which it can do without the locks that guard the table.
+ * @param[out] out_files has room for APP_MAX_FDS files
+ * @return the number of files
+ */
+int app_fd_table_take_all(struct AppFdTable* table, struct AppFile* out_files);
+
 /** Closes every still-open fd (via AppFileOps::close()) and destructs `mutex`. */
 void app_fd_table_teardown(struct AppFdTable* table);
 

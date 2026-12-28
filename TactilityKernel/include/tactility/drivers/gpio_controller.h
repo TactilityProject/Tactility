@@ -84,6 +84,7 @@ struct GpioControllerApi {
     error_t (*disable_interrupt)(struct GpioDescriptor* descriptor);
 };
 
+/** @return the pin, or NULL when it's in use, out of range or can't be configured, or when the controller hasn't started */
 struct GpioDescriptor* gpio_descriptor_acquire(
     struct Device* controller,
     gpio_pin_t pin_number,
@@ -197,6 +198,7 @@ error_t gpio_descriptor_disable_interrupt(struct GpioDescriptor* descriptor);
  * @brief Gets the number of pins supported by the controller.
  * @param[in] device the GPIO controller device
  * @param[out] count pointer to store the number of pins
+ * @retval ERROR_INVALID_STATE if the controller hasn't started
  * @return ERROR_NONE if successful
  */
 error_t gpio_controller_get_pin_count(struct Device* device, uint32_t* count);
@@ -206,6 +208,7 @@ error_t gpio_controller_get_pin_count(struct Device* device, uint32_t* count);
  * @param[in] device the GPIO controller device
  * @param[in] pin the pin number
  * @param[out] high pointer to store the pin level
+ * @retval ERROR_INVALID_STATE if the controller hasn't started
  * @retval ERROR_OUT_OF_RANGE if pin is not a valid pin number for this controller
  * @return ERROR_NONE if successful
  */
@@ -217,6 +220,7 @@ error_t gpio_controller_get_level(struct Device* device, gpio_pin_t pin, bool* h
  * @param[in] device the GPIO controller device
  * @param[in] pin the pin number
  * @param[out] flags the flags, or 0 when the pin has no owner
+ * @retval ERROR_INVALID_STATE if the controller hasn't started
  * @retval ERROR_OUT_OF_RANGE if pin is not a valid pin number for this controller
  * @return ERROR_NONE if successful
  */

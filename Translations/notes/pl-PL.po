@@ -23,3 +23,12 @@ msgstr "Zapisz jako"
 
 msgid "Open"
 msgstr "Otwórz"
+
+msgid "Unsaved changes"
+msgstr "Niezapisane zmiany"
+
+msgid "Do you want to save this note?"
+msgstr "Czy chcesz zapisać tę notatkę?"
+
+msgid "Discard"
+msgstr "Odrzuć"

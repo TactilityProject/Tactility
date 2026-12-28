@@ -4,7 +4,7 @@
 
 #include <lvgl/lvgl.h>
 
-#include <Tactility/Timer.h>
+#include <Tactility/WorkerTimer.h>
 #include <Tactility/service/ServiceContext.h>
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
@@ -19,7 +19,7 @@ namespace tt::service::keyboardidle {
 
 class KeyboardIdleService final : public Service {
 
-    std::unique_ptr<Timer> timer;
+    std::unique_ptr<WorkerTimer> timer;
     bool keyboardDimmed = false;
     settings::keyboard::KeyboardSettings cachedKeyboardSettings;
 
@@ -93,8 +93,7 @@ public:
         // Note: Settings changes require service restart to take effect
         // TODO: Add KeyboardSettingsChanged events for dynamic updates
         
-        timer = std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(250), [this]{ this->tick(); });
-        timer->setCallbackPriority(Thread::Priority::Lower);
+        timer = std::make_unique<WorkerTimer>(millis_to_ticks(250), [this]{ this->tick(); });
         timer->start();
         return true;
     }

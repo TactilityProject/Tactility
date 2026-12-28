@@ -77,6 +77,8 @@ struct LvglLogo {
     BootLogo logo;
     lv_image_dsc_t image {};
     WindowId window = 0;
+    /** Signaled when the window is shown or hidden, which needs no handling: the launcher covers it until it's removed */
+    TaskEventGroup eventGroup {};
 };
 
 LvglLogo& lvglLogo() {
@@ -85,8 +87,13 @@ LvglLogo& lvglLogo() {
     return *instance;
 }
 
+void onLogoDeleted(lv_event_t*) {
+    system_bars_set_statusbar_visible(true);
+}
+
 /** Like the boot screen: the logo at its own size, centered on a black background */
-void createLogoWidgets(lv_obj_t* parent, void*) {
+void createLogoWidgets(lv_obj_t* parent) {
+    lv_obj_add_event_cb(parent, onLogoDeleted, LV_EVENT_DELETE, nullptr);
     system_bars_set_statusbar_visible(false);
     lv_obj_set_style_bg_color(parent, lv_color_black(), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, LV_STATE_DEFAULT);
@@ -114,8 +121,21 @@ void createLogoWidgets(lv_obj_t* parent, void*) {
     lv_obj_set_scrollable(parent, false);
 }
 
-void destroyLogoWidgets(void*) {
-    system_bars_set_statusbar_visible(true);
+void openLogoWindow() {
+    auto& state = lvglLogo();
+    task_event_group_construct(&state.eventGroup);
+    if (window_manager_open(app_scheduler_current_app_id(), &state.eventGroup, &state.window, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to show the logo");
+        task_event_group_destruct(&state.eventGroup);
+        return;
+    }
+    WindowContent content {};
+    if (window_manager_begin(state.window, &content)) {
+        if (content.is_new) {
+            createLogoWidgets(content.root);
+        }
+        window_manager_end(state.window);
+    }
 }
 
 /**
@@ -204,10 +224,8 @@ BootLogo loadCustomLogo(const BootScreen& screen, std::string& fileName) {
         return {};
     }
     fileName = found->name;
-    // The read aborts when there isn't enough memory, so files that don't fit are skipped
     const auto file_size = static_cast<size_t>(file_stat.st_size);
-    const size_t largest_block = std::max(memory_heap_largest_block(), memory_external_largest_block());
-    if (file_size > MAX_CUSTOM_LOGO_SIZE || (largest_block != 0 && file_size > largest_block)) {
+    if (file_size > MAX_CUSTOM_LOGO_SIZE) {
         LOG_W(TAG, "Skipped %s, which is too large (%u bytes)", file_path.c_str(), static_cast<unsigned>(file_size));
         return {};
     }
@@ -388,13 +406,23 @@ void waitForInputAndReboot() {
     reboot();
 }
 
-void startNextApp() {
-    auto launcher_app_id = getLauncherAppId();
-    uint32_t launcher_instance_id = 0;
+bool startApp(const std::string& appId) {
+    uint32_t instance_id = 0;
     AppStartContext context;
-    if (app_start_context_from_id(launcher_app_id.c_str(), &context) == ERROR_NONE) {
-        app_start_with_context(&context, &launcher_instance_id);
+    error_t error = app_start_context_from_id(appId.c_str(), &context);
+    if (error == ERROR_NONE) {
+        error = app_start_with_context(&context, &instance_id);
     }
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start launcher %s: %s", appId.c_str(), error_to_string(error));
+    }
+    return error == ERROR_NONE;
+}
+
+/** Starts the configured launcher, or the default one when that fails */
+bool startNextApp() {
+    const auto launcher_app_id = getLauncherAppId();
+    return startApp(launcher_app_id) || (launcher_app_id != DEFAULT_LAUNCHER_ID && startApp(DEFAULT_LAUNCHER_ID));
 }
 
 /** Input within this time after the logo shows opens the boot menu. It counts towards the minimum splash duration. */
@@ -465,7 +493,10 @@ bool bootInit(TickType_t startTime) {
     // Surface the previous crash (including assert details captured by the panic handler) on the
     // serial console, since the panic output itself is usually lost with a USB CDC console.
     {
-        was_panic = esp_reset_reason() == ESP_RST_PANIC;
+        const auto reset_reason = esp_reset_reason();
+        const bool was_watchdog = reset_reason == ESP_RST_INT_WDT || reset_reason == ESP_RST_TASK_WDT;
+        // A watchdog can restart the device before the boot after a crash gets here
+        was_panic = reset_reason == ESP_RST_PANIC || (was_watchdog && isRtcCrashDataValid());
         if (was_panic && isRtcCrashDataValid()) {
             const CrashData& crash = getRtcCrashData();
             culprit = crash.culprit;
@@ -477,7 +508,7 @@ bool bootInit(TickType_t startTime) {
             // (e.g. a power-controller shutdown).
             resetRtcCrashData();
         }
-        if (was_panic) {
+        if (was_panic || was_watchdog) {
             boot_loop = getRtcEarlyCrashCount() >= 2;
         } else {
             resetRtcEarlyCrashCount();
@@ -627,7 +658,7 @@ bool bootInit(TickType_t startTime) {
     lvgl::start();
     // Keeps the logo on the screen while the launcher data loads
     prepareLvglLogo();
-    lvglLogo().window = window_manager_create_ext(app_scheduler_current_app_id(), createLogoWidgets, destroyLogoWidgets, nullptr);
+    openLogoWindow();
     lvgl_lock();
     lvgl_resume_rendering();
     if (!lvgl_ui_assets_load_spinner(reinterpret_cast<const char*>(asset_spinner_svg), asset_spinner_svg_SIZE)) {
@@ -643,7 +674,10 @@ bool bootInit(TickType_t startTime) {
     // The logo is shown at least this long, also while LVGL shows it
     waitForMinimalSplashDuration(startTime);
 
-    startNextApp();
+    if (!startNextApp()) {
+        // Without the event, a firmware update is rolled back on the next restart
+        return false;
+    }
 
     // This event will likely block as other systems are initialized
     // e.g. Wi-Fi reads AP configs from SD card
@@ -663,8 +697,9 @@ bool bootInit(TickType_t startTime) {
 void bootRemoveLogo() {
     auto& state = lvglLogo();
     if (state.window != 0) {
-        window_manager_remove(state.window);
+        window_manager_close(state.window);
         state.window = 0;
+        task_event_group_destruct(&state.eventGroup);
     }
     state.logo = {};
     state.image = {};

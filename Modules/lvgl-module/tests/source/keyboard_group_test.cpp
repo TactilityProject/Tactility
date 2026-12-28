@@ -5,8 +5,9 @@
 #include <lvgl/devices/keyboard_private.h>
 
 // The tests run on one thread, without the LVGL task
-extern "C" void lvgl_lock() {}
-extern "C" void lvgl_unlock() {}
+int lvgl_lock_depth = 0;
+extern "C" void lvgl_lock() { lvgl_lock_depth++; }
+extern "C" void lvgl_unlock() { lvgl_lock_depth--; }
 
 namespace {
 

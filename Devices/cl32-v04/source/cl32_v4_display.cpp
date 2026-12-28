@@ -6,7 +6,7 @@
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/drivers/esp32_spi.h>
 #include <tactility/drivers/spi_controller.h>
 #include <tactility/log.h>
@@ -158,34 +158,15 @@ static bool create_display(Device* spi1, bool is_ssd16xx) {
         .internal = nullptr,
     };
 
-    error_t error = device_construct(&display_device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to construct display: %s", error_to_string(error));
-        return false;
-    }
-
-    device_set_parent(&display_device, spi1);
-
     Driver* driver = driver_find_compatible(compatible);
     if (driver == nullptr) {
         LOG_E(TAG, "No driver registered for %s", compatible);
-        device_destruct(&display_device);
-        return false;
-    }
-    device_set_driver(&display_device, driver);
-
-    error = device_add(&display_device);
-    if (error != ERROR_NONE) {
-        LOG_E(TAG, "Failed to add display: %s", error_to_string(error));
-        device_destruct(&display_device);
         return false;
     }
 
-    error = device_start(&display_device);
+    const error_t error = device_construct_add_start_child(&display_device, spi1, driver, nullptr);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start display: %s", error_to_string(error));
-        device_remove(&display_device);
-        device_destruct(&display_device);
         return false;
     }
 
@@ -194,9 +175,8 @@ static bool create_display(Device* spi1, bool is_ssd16xx) {
 }
 
 // Fires for every device's start/stop in the system.
-static void on_spi1_started(Device* device, DeviceEvent event, void* context) {
-    (void)context;
-
+static void on_spi1_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (did_probe || event != DEVICE_EVENT_STARTED || strcmp(device->name, "spi1") != 0) {
         return;
     }
@@ -207,20 +187,29 @@ static void on_spi1_started(Device* device, DeviceEvent event, void* context) {
     create_display(device, is_ssd16xx);
 }
 
-void cl32_v4_display_detect_start() {
-    device_listener_add(on_spi1_started, nullptr);
+static EventSubscription* device_subscription = nullptr;
+
+error_t cl32_v4_display_detect_start() {
+    return event_subscribe_callback(device_event_channel(), nullptr, on_spi1_started, nullptr, &device_subscription);
 }
 
 void cl32_v4_display_detect_stop() {
-    device_listener_remove(on_spi1_started, nullptr);
+    // The module stops again when a teardown failed
+    if (device_subscription != nullptr) {
+        event_unsubscribe(device_subscription);
+        device_subscription = nullptr;
+    }
 }
 
-void cl32_v4_display_teardown() {
+error_t cl32_v4_display_teardown() {
     if (display_created) {
-        device_stop(&display_device);
-        device_remove(&display_device);
-        device_destruct(&display_device);
+        const error_t error = device_stop_remove_destruct(&display_device);
+        if (error != ERROR_NONE) {
+            LOG_E(TAG, "Failed to destroy display: %s", error_to_string(error));
+            return error;
+        }
         display_created = false;
     }
     did_probe = false;
+    return ERROR_NONE;
 }

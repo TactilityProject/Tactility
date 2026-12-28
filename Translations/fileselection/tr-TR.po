@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "\"{}\" can't be selected."
+msgstr "\"{}\" seçilemez."
+
+msgid "\"{}\" doesn't exist."
+msgstr "\"{}\" mevcut değil."
+
+msgid "Can't select"
+msgstr "Seçilemiyor"
+
+msgid "Selection too long"
+msgstr "Seçim çok uzun"
+
+msgid "The paths are too long to return. Select fewer items."
+msgstr "Yollar döndürülemeyecek kadar uzun. Daha az öge seçin."
+
+msgid "Enter filename"
+msgstr "Dosya adı girin"
+
+msgid "Failed to open the folder"
+msgstr "Klasör açılamadı"

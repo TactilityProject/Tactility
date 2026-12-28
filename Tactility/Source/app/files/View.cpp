@@ -20,6 +20,7 @@
 #include <lvgl/widgets/icon_button.h>
 #include <lvgl/widgets/path_bar.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <generated_assets.h>
 
@@ -52,13 +53,9 @@
 namespace tt::app::files {
 
 constexpr auto* TAG = "Files";
+constexpr size_t WORKER_STACK_SIZE = 8192;
 
 // region Callbacks
-
-static void onBackPressedCallback(lv_event_t* event) {
-    auto* view = static_cast<files::View*>(lv_event_get_user_data(event));
-    view->onBackPressed();
-}
 
 static void onOverflowPressedCallback(lv_event_t* event) {
     auto* view = static_cast<View*>(lv_event_get_user_data(event));
@@ -165,6 +162,25 @@ static bool copyFileContents(const ::std::string& src, const ::std::string& dst)
     return success;
 }
 
+/**
+ * Keeps the destination of an overwrite until the new item is in place.
+ * An item that has the name of the backup already is left alone, as it can be the only complete copy after an interrupted overwrite.
+ * @param[out] backup the new path of the item
+ */
+static bool moveAside(const ::std::string& path, ::std::string& backup) {
+    constexpr int NAME_LIMIT = 100;
+    // Not the suffix of file_replace(), which would restore or delete the backup
+    constexpr auto* SUFFIX = ".tt_backup";
+    backup = path + SUFFIX;
+    for (int i = 1; path_exists(backup.c_str()); i++) {
+        if (i == NAME_LIMIT) {
+            return false;
+        }
+        backup = path + SUFFIX + ::std::to_string(i);
+    }
+    return rename(path.c_str(), backup.c_str()) == 0;
+}
+
 static bool copyRecursive(const ::std::string& src, const ::std::string& dst) {
     if (directory_exists(src.c_str())) {
         if (!file::findOrCreateDirectory(dst, 0755)) {
@@ -232,6 +248,12 @@ void startFileWork(void* context) {
 }
 
 } // namespace
+
+void View::releaseDialog() {
+    dialogOwner = DialogOwner::None;
+    // A paste can be waiting to show its dialog
+    task_event_group_signal(eventGroup, pasteBit);
+}
 
 void View::beginOperation() {
     pendingOperations++;
@@ -356,7 +378,7 @@ void View::viewFile(const ::std::string& path, const ::std::string& filename) {
         installAppPath = file_path;
         dialogOwner = DialogOwner::Install;
         if (dialog::alert(appInstanceId, tr("Install?"), message, { tr("Yes"), tr("No") }, onAlertClosed, this) != ERROR_NONE) {
-            dialogOwner = DialogOwner::None;
+            releaseDialog();
         }
     } else if (AppId handler {}; app_manager_find_file_handler(file_path.c_str(), &handler) == ERROR_NONE) {
         startFile(file_path);
@@ -400,6 +422,7 @@ View::View(const ::std::shared_ptr<State>& state, TaskEventGroup* eventGroup) :
     eventGroup(eventGroup) {
     check(task_event_group_claim_bit(eventGroup, &pasteBit) == ERROR_NONE);
     check(task_event_group_claim_bit(eventGroup, &dialogBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(eventGroup, &workerBit) == ERROR_NONE);
 }
 
 void View::loadIcons() {
@@ -428,6 +451,7 @@ View::~View() {
     }
     task_event_group_release_bit(eventGroup, pasteBit);
     task_event_group_release_bit(eventGroup, dialogBit);
+    task_event_group_release_bit(eventGroup, workerBit);
 }
 
 uint32_t View::classifyEntry(const char* directory, const dirent* entry, void*) {
@@ -663,7 +687,7 @@ void View::showMenu(const ::std::string& title, const ::std::vector<MenuAction>&
     menuActions = actions;
     dialogOwner = DialogOwner::Menu;
     if (dialog::selection(appInstanceId, title, labels, icons, onMenuClosed, this) != ERROR_NONE) {
-        dialogOwner = DialogOwner::None;
+        releaseDialog();
         if (!selectionMode) {
             clearSelection();
         }
@@ -773,10 +797,6 @@ void View::onDirEntryKeyPressed(const ::std::string& name, uint32_t key) {
     }
 }
 
-void View::onBackPressed() {
-    app_event_emit_close(appInstanceId);
-}
-
 void View::onOverflowPressed() {
     ::std::vector<MenuAction> actions = { MenuAction::NewFile, MenuAction::NewFolder };
     if (state->hasClipboard()) {
@@ -796,7 +816,7 @@ void View::onRenamePressed() {
     state->setPendingAction(State::ActionRename);
     dialogOwner = DialogOwner::Action;
     if (dialog::input(appInstanceId, tr("Rename"), "", entry_name, onInputClosed, this) != ERROR_NONE) {
-        dialogOwner = DialogOwner::None;
+        releaseDialog();
         state->setPendingAction(State::ActionNone);
     }
 }
@@ -820,7 +840,7 @@ void View::onDeletePressed() {
     }
     dialogOwner = DialogOwner::Action;
     if (dialog::alert(appInstanceId, tr("Are you sure?"), message, { tr("Yes"), tr("No") }, onAlertClosed, this) != ERROR_NONE) {
-        dialogOwner = DialogOwner::None;
+        releaseDialog();
         state->setPendingAction(State::ActionNone);
     }
 }
@@ -834,7 +854,7 @@ void View::onNewFilePressed() {
     state->setPendingAction(State::ActionCreateFile);
     dialogOwner = DialogOwner::Action;
     if (dialog::input(appInstanceId, tr("New File"), tr("Enter filename:"), "", onInputClosed, this) != ERROR_NONE) {
-        dialogOwner = DialogOwner::None;
+        releaseDialog();
         state->setPendingAction(State::ActionNone);
     }
 }
@@ -848,7 +868,7 @@ void View::onNewFolderPressed() {
     state->setPendingAction(State::ActionCreateFolder);
     dialogOwner = DialogOwner::Action;
     if (dialog::input(appInstanceId, tr("New Folder"), tr("Enter folder name:"), "", onInputClosed, this) != ERROR_NONE) {
-        dialogOwner = DialogOwner::None;
+        releaseDialog();
         state->setPendingAction(State::ActionNone);
     }
 }
@@ -867,6 +887,11 @@ void View::onNewFolderPressed() {
 
 void View::onEjectPressed() {
     ::std::string mount_path = state->getSelectedChildPath();
+    onNavigate();
+    jobs.push_back([this, mount_path] { eject(mount_path); });
+}
+
+void View::eject(const ::std::string& mount_path) {
     LOG_I(TAG, "Ejecting %s", mount_path.c_str());
 
     // One device per mounted drive. Ejecting happens outside the iteration, which holds the device ledger lock.
@@ -891,8 +916,7 @@ void View::onEjectPressed() {
         dialog::alert(appInstanceId, tr("Eject failed"), i18n::format(tr("Could not eject \"{}\"."), { file::getLastPathSegment(mount_path) }));
     }
 
-    onNavigate();
-    navigateTo(state->getCurrentPath(), false, false);
+    reload();
 }
 
 void View::onPathSegmentPressed(lv_obj_t*, const char* path, bool fromKeys, void* userData) {
@@ -912,14 +936,13 @@ void View::onPathBarRebuilt(lv_obj_t* bar, void* userData) {
 void View::init(uint32_t appInstanceId, lv_obj_t* parent) {
     this->appInstanceId = appInstanceId;
 
+    lv_obj_add_event_cb(parent, onWidgetsDeleted, LV_EVENT_DELETE, this);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
     const bool is_root = (state->getCurrentPath() == "/");
     // The path bar takes the place of the title
-    toolbar = lvgl_toolbar_create(parent, "");
-    // The global toolbar nav callback only knows how to stop old-model apps.
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressedCallback, this);
+    toolbar = window_manager_toolbar_create(parent, appInstanceId, "");
     busy_spinner = lvgl_toolbar_add_spinner_action(toolbar);
     lv_obj_set_hidden(busy_spinner, pendingOperations == 0);
     overflow_button = lvgl_toolbar_add_text_button_action(toolbar, LVGL_ICON_SHARED_MORE_VERT, onOverflowPressedCallback, this);
@@ -948,10 +971,13 @@ void View::init(uint32_t appInstanceId, lv_obj_t* parent) {
     files = lvgl_files_create(parent, &config);
     // The new widget reads the directory again. Without a pointer device, keys need a selection to start from.
     navigateTo(state->getCurrentPath(), !state->isLoaded(), !lvgl_indev_exists(LV_INDEV_TYPE_POINTER));
-
 }
 
-void View::destroyWidgets() {
+void View::onWidgetsDeleted(lv_event_t* event) {
+    static_cast<View*>(lv_event_get_user_data(event))->forgetWidgets();
+}
+
+void View::forgetWidgets() {
     // The checked tiles are gone, so nothing may stay selected
     state->clearSelectedEntries();
     selectionMode = false;
@@ -974,182 +1000,242 @@ void View::onNavigate() {
     clearSelection();
 }
 
-void View::onDialogResult() {
-    const DialogOwner owner = dialogOwner;
+void View::onMenuResult(bool isShown) {
+    if (dialogOwner != DialogOwner::Menu || !menuClosed) {
+        return;
+    }
+    menuClosed = false;
     const int32_t result = dialogResult;
-    const ::std::string installPath = installAppPath;
-    if (owner == DialogOwner::Menu) {
-        lvgl_lock();
-        // Reset under the lock, so a new menu can't replace the actions before this result is handled
-        dialogOwner = DialogOwner::None;
-        // The widgets are gone while another window covers this one
-        if (toolbar == nullptr) {
-            state->clearSelectedEntries();
-            selectionMode = false;
-        } else if (result >= 0 && static_cast<size_t>(result) < menuActions.size()) {
-            runMenuAction(menuActions[result]);
-        } else if (!selectionMode) {
-            // Dismissed: the entry that the menu was for isn't selected anymore
-            clearSelection();
-        }
-        lvgl_unlock();
-        return;
-    }
+    // Released before the action, which can show the next dialog
     dialogOwner = DialogOwner::None;
-    if (owner == DialogOwner::Install) {
-        if (result == 0) {
-            app_install(installPath.c_str());
-        }
+    if (!isShown) {
         return;
     }
-
-    ::std::string filepath = state->getSelectedChildPath();
-    LOG_I(TAG, "Result for %s", filepath.c_str());
-
-    // The entered text of a text dialog (rename/new file/new folder). Empty for Cancel.
-    // Other pending actions (delete/paste confirmations) only look at `result`, not `resultText`.
-    ::std::string resultText;
-    if (result == 0) {
-        resultText = dialogText;
-    }
-
-    // The answer of the overwrite confirmation counts even when the pending action was reset meanwhile
-    const auto action = owner == DialogOwner::Paste ? State::ActionPaste : state->getPendingAction();
-    switch (action) {
-        case State::ActionDelete: {
-            if (result == 0) {
-                OperationScope operation(*this);
-                for (const auto& path : state->getPendingDeletePaths()) {
-                    if (directory_exists(path.c_str())) {
-                        if (!file::deleteRecursively(path)) {
-                            LOG_W(TAG, "Failed to delete %s", path.c_str());
-                        }
-                    } else if (file_exists(path.c_str())) {
-                        if (remove(path.c_str()) != 0) {
-                            LOG_W(TAG, "Failed to delete %s", path.c_str());
-                        }
-                    }
-                }
-                state->setPendingDeletePaths({});
-
-                reload();
-            }
-            break;
-        }
-        case State::ActionRename: {
-            ::std::string new_name = resultText;
-            // The entry that was chosen when the dialog opened, not the selection of now
-            filepath = renameTargetPath;
-            if (!new_name.empty() && new_name != file::getLastPathSegment(filepath)) {
-                ::std::string rename_to = file::getChildPath(state->getCurrentPath(), new_name);
-                struct stat st;
-                if (stat(rename_to.c_str(), &st) == 0) {
-                    LOG_W(TAG, "Rename: destination already exists: \"%s\"", rename_to.c_str());
-                    state->setPendingAction(State::ActionNone);
-                    dialog::alert(appInstanceId, tr("Rename failed"), i18n::format(tr("\"{}\" already exists."), { new_name }));
-                    break;
-                }
-                if (rename(filepath.c_str(), rename_to.c_str()) == 0) {
-                    LOG_I(TAG, "Renamed \"%s\" to \"%s\"", filepath.c_str(), rename_to.c_str());
-                } else {
-                    LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", filepath.c_str(), rename_to.c_str());
-                }
-
-                reload();
-            }
-            break;
-        }
-        case State::ActionCreateFile: {
-            ::std::string filename = resultText;
-            if (!filename.empty()) {
-                ::std::string new_file_path = file::getChildPath(state->getCurrentPath(), filename);
-
-                // O_CREAT | O_EXCL makes creation+existence-check one atomic operation, unlike a separate stat() before fopen()
-                int fd = open(new_file_path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
-                if (fd >= 0) {
-                    FILE* new_file = fdopen(fd, "w");
-                    if (new_file) {
-                        fclose(new_file);
-                    } else {
-                        close(fd);
-                    }
-                    LOG_I(TAG, "Created file \"%s\"", new_file_path.c_str());
-                } else if (errno == EEXIST) {
-                    LOG_W(TAG, "File already exists: \"%s\"", new_file_path.c_str());
-                    break;
-                } else {
-                    LOG_E(TAG, "Failed to create file \"%s\"", new_file_path.c_str());
-                }
-
-                reload();
-            }
-            break;
-        }
-        case State::ActionCreateFolder: {
-            ::std::string foldername = resultText;
-            if (!foldername.empty()) {
-                ::std::string new_folder_path = file::getChildPath(state->getCurrentPath(), foldername);
-
-                struct stat st;
-                if (stat(new_folder_path.c_str(), &st) == 0) {
-                    LOG_W(TAG, "Folder already exists: \"%s\"", new_folder_path.c_str());
-                    break;
-                }
-
-                if (mkdir(new_folder_path.c_str(), 0755) == 0) {
-                    LOG_I(TAG, "Created folder \"%s\"", new_folder_path.c_str());
-                } else {
-                    LOG_E(TAG, "Failed to create folder \"%s\"", new_folder_path.c_str());
-                }
-
-                reload();
-            }
-            break;
-        }
-        case State::ActionPaste: {
-            // Only the answer of the confirmation that belongs to the pending paste counts
-            if (owner != DialogOwner::Paste) {
-                break;
-            }
-            pasteDialogShown = false;
-            const ::std::string paste_source = state->getPendingPasteSource();
-            const bool paste_is_cut = state->getPendingPasteIsCut();
-            const ::std::string dst = state->getPendingPasteDst();
-            const ::std::string entry_name = file::getLastPathSegment(dst);
-            state->setPendingPasteSource("", false);
-            state->setPendingAction(State::ActionNone);
-            if (result == 0 && !paste_source.empty()) {
-                // dst was last checked before the dialog was shown; a writer could
-                // have replaced it while the user was looking at the confirmation.
-                // Revalidate right before the destructive delete so we only ever
-                // remove the exact file the user agreed to overwrite.
-                struct stat current_stat {};
-                const bool dst_unchanged = (stat(dst.c_str(), &current_stat) == 0) &&
-                    state->pendingPasteDstMatches(current_stat);
-
-                if (!dst_unchanged) {
-                    LOG_W(TAG, "Overwrite: destination \"%s\" changed since confirmation, aborting", dst.c_str());
-                    addPasteFailure(i18n::format(tr("\"{}\" changed while the dialog was open."), { entry_name }));
-                } else if (file::deleteRecursively(dst)) {
-                    // Trade-off: dst is removed before the copy attempt. If doPaste
-                    // subsequently fails (e.g. source read error, out of space), the
-                    // original dst data is unrecoverable. Acceptable for an embedded
-                    // file manager; a safer approach would rename dst to a temp path
-                    // first and roll back on failure.
-                    doPaste(paste_source, paste_is_cut, dst);
-                } else {
-                    LOG_E(TAG, "Overwrite: failed to remove existing destination: \"%s\"", dst.c_str());
-                    addPasteFailure(i18n::format(tr("Could not remove \"{}\" before overwriting."), { entry_name }));
-                }
-            }
-            state->clearPendingPasteDstStat();
-            processPasteQueue();
-            break;
-        }
-        default:
-            break;
+    if (result >= 0 && static_cast<size_t>(result) < menuActions.size()) {
+        runMenuAction(menuActions[result]);
+    } else if (!selectionMode) {
+        // Dismissed: the entry that the menu was for isn't selected anymore
+        clearSelection();
     }
 }
+
+void View::onDialogResult() {
+    const DialogOwner owner = dialogOwner;
+    if (owner == DialogOwner::None) {
+        return;
+    }
+    if (owner == DialogOwner::Menu) {
+        menuClosed = true;
+        return;
+    }
+
+    const bool confirmed = dialogResult == 0;
+    if (owner == DialogOwner::Paste) {
+        jobs.push_back([this, confirmed] { onOverwriteAnswered(confirmed); });
+    } else if (confirmed && owner == DialogOwner::Install) {
+        jobs.push_back([path = installAppPath] { app_install(path.c_str()); });
+    } else if (confirmed) {
+        // The jobs get copies, as the next dialog can replace these while a job waits
+        const ::std::string folder = state->getCurrentPath();
+        switch (state->getPendingAction()) {
+            case State::ActionDelete:
+                jobs.push_back([this, paths = state->getPendingDeletePaths()] { deletePaths(paths); });
+                break;
+            case State::ActionRename:
+                if (!dialogText.empty() && dialogText != file::getLastPathSegment(renameTargetPath)) {
+                    jobs.push_back([this, path = renameTargetPath, folder, name = dialogText] { renameEntry(path, folder, name); });
+                }
+                break;
+            case State::ActionCreateFile:
+                if (!dialogText.empty()) {
+                    jobs.push_back([this, path = file::getChildPath(folder, dialogText)] { createFile(path); });
+                }
+                break;
+            case State::ActionCreateFolder:
+                if (!dialogText.empty()) {
+                    jobs.push_back([this, path = file::getChildPath(folder, dialogText)] { createFolder(path); });
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    dialogOwner = DialogOwner::None;
+}
+
+void View::onEvents(uint32_t flags) {
+    if (flags & workerBit) {
+        joinWorker();
+    }
+    if (flags & dialogBit) {
+        onDialogResult();
+    }
+    if (flags & pasteBit) {
+        if (auto request = state->takePasteRequest(); request.has_value()) {
+            jobs.push_back([this, request = *request] { startPaste(request); });
+        }
+    }
+}
+
+// region Worker
+
+void View::runJob() {
+    beginOperation();
+    job();
+    job = nullptr;
+    endOperation();
+}
+
+int32_t View::workerMain(void* context) {
+    auto* view = static_cast<View*>(context);
+    view->runJob();
+    task_event_group_signal(view->eventGroup, view->workerBit);
+    return 0;
+}
+
+bool View::startWorker() {
+    worker = thread_alloc();
+    if (worker == nullptr) {
+        return false;
+    }
+    thread_set_name(worker, "files");
+    thread_set_stack_size(worker, WORKER_STACK_SIZE);
+    thread_set_main_function(worker, workerMain, this);
+    if (thread_start(worker) != ERROR_NONE) {
+        thread_free(worker);
+        worker = nullptr;
+        return false;
+    }
+    return true;
+}
+
+void View::joinWorker() {
+    if (worker != nullptr) {
+        thread_join(worker, portMAX_DELAY, pdMS_TO_TICKS(10));
+        thread_free(worker);
+        worker = nullptr;
+    }
+}
+
+void View::startJobs() {
+    while (worker == nullptr) {
+        if (jobs.empty()) {
+            if (!pasteWaiting || (dialogOwner != DialogOwner::None && !closing)) {
+                return;
+            }
+            pasteWaiting = false;
+            jobs.push_back([this] { processPasteQueue(); });
+        }
+        job = ::std::move(jobs.front());
+        jobs.erase(jobs.begin());
+        if (!startWorker()) {
+            LOG_W(TAG, "Failed to start a task, the window has to wait");
+            runJob();
+        }
+    }
+}
+
+// endregion
+
+// region Jobs
+
+void View::deletePaths(const ::std::vector<::std::string>& paths) {
+    for (const auto& path : paths) {
+        if (directory_exists(path.c_str())) {
+            if (!file::deleteRecursively(path)) {
+                LOG_W(TAG, "Failed to delete %s", path.c_str());
+            }
+        } else if (file_exists(path.c_str())) {
+            if (remove(path.c_str()) != 0) {
+                LOG_W(TAG, "Failed to delete %s", path.c_str());
+            }
+        }
+    }
+    reload();
+}
+
+void View::renameEntry(const ::std::string& path, const ::std::string& folder, const ::std::string& name) {
+    const ::std::string rename_to = file::getChildPath(folder, name);
+    struct stat st;
+    if (stat(rename_to.c_str(), &st) == 0) {
+        LOG_W(TAG, "Rename: destination already exists: \"%s\"", rename_to.c_str());
+        dialog::alert(appInstanceId, tr("Rename failed"), i18n::format(tr("\"{}\" already exists."), { name }));
+        return;
+    }
+    if (rename(path.c_str(), rename_to.c_str()) == 0) {
+        LOG_I(TAG, "Renamed \"%s\" to \"%s\"", path.c_str(), rename_to.c_str());
+    } else {
+        LOG_E(TAG, "Failed to rename \"%s\" to \"%s\"", path.c_str(), rename_to.c_str());
+    }
+    reload();
+}
+
+void View::createFile(const ::std::string& path) {
+    // O_CREAT | O_EXCL makes creation+existence-check one atomic operation, unlike a separate stat() before fopen()
+    int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+    if (fd >= 0) {
+        close(fd);
+        LOG_I(TAG, "Created file \"%s\"", path.c_str());
+    } else if (errno == EEXIST) {
+        LOG_W(TAG, "File already exists: \"%s\"", path.c_str());
+        return;
+    } else {
+        LOG_E(TAG, "Failed to create file \"%s\"", path.c_str());
+    }
+    reload();
+}
+
+void View::createFolder(const ::std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0) {
+        LOG_W(TAG, "Folder already exists: \"%s\"", path.c_str());
+        return;
+    }
+    if (mkdir(path.c_str(), 0755) == 0) {
+        LOG_I(TAG, "Created folder \"%s\"", path.c_str());
+    } else {
+        LOG_E(TAG, "Failed to create folder \"%s\"", path.c_str());
+    }
+    reload();
+}
+
+void View::onOverwriteAnswered(bool overwrite) {
+    pasteDialogShown = false;
+    const ::std::string paste_source = state->getPendingPasteSource();
+    const bool paste_is_cut = state->getPendingPasteIsCut();
+    const ::std::string dst = state->getPendingPasteDst();
+    const ::std::string entry_name = file::getLastPathSegment(dst);
+    state->setPendingPasteSource("", false);
+    if (overwrite && !paste_source.empty()) {
+        // dst was last checked before the dialog was shown; a writer could
+        // have replaced it while the user was looking at the confirmation.
+        // Revalidate right before the destructive delete so we only ever
+        // remove the exact file the user agreed to overwrite.
+        struct stat current_stat {};
+        const bool dst_unchanged = (stat(dst.c_str(), &current_stat) == 0) &&
+            state->pendingPasteDstMatches(current_stat);
+
+        if (!dst_unchanged) {
+            LOG_W(TAG, "Overwrite: destination \"%s\" changed since confirmation, aborting", dst.c_str());
+            addPasteFailure(i18n::format(tr("\"{}\" changed while the dialog was open."), { entry_name }));
+        } else if (::std::string backup; moveAside(dst, backup)) {
+            if (doPaste(paste_source, paste_is_cut, dst)) {
+                if (!file::deleteRecursively(backup)) {
+                    LOG_W(TAG, "Overwrite: failed to delete %s", backup.c_str());
+                }
+            } else if (rename(backup.c_str(), dst.c_str()) != 0) {
+                LOG_E(TAG, "Overwrite: failed to restore %s from %s", dst.c_str(), backup.c_str());
+            }
+        } else {
+            LOG_E(TAG, "Overwrite: failed to move the existing destination aside: \"%s\"", dst.c_str());
+            addPasteFailure(i18n::format(tr("Could not remove \"{}\" before overwriting."), { entry_name }));
+        }
+    }
+    state->clearPendingPasteDstStat();
+    processPasteQueue();
+}
+
+// endregion
 
 void View::onCopyPressed() {
     const auto paths = getSelectedPaths();
@@ -1170,26 +1256,33 @@ void View::onPastePressed() {
     auto clipboard = state->getClipboard();
     if (!clipboard.has_value()) return;
 
-    // The app task does the file system work, as it can block for long on slow storage
     state->setPasteRequest({ clipboard->first, state->getCurrentPath(), clipboard->second });
     task_event_group_signal(eventGroup, pasteBit);
 }
 
-void View::onPasteRequested() {
-    auto request = state->takePasteRequest();
-    if (!request.has_value()) return;
-
-    // The pending destination, source and dialog belong to one paste: a second one waits for the answer
-    if (pasteDialogShown || !pasteQueue.empty() || dialogOwner != DialogOwner::None) {
-        LOG_W(TAG, "Paste: another paste or dialog is busy, skipping");
+void View::startPaste(const State::PasteRequest& request) {
+    // The pending destination, source and dialog belong to one paste
+    if (pasteDialogShown || pasteWaiting) {
+        LOG_W(TAG, "Paste: another paste is busy, skipping");
         return;
     }
 
-    pasteQueue = State::toExt(request->sources);
-    pasteFolder = State::toExt(request->destination_folder);
-    pasteIsCut = request->is_cut;
+    pasteQueue = State::toExt(request.sources);
+    pasteFolder = State::toExt(request.destination_folder);
+    pasteIsCut = request.is_cut;
     pasteFailures.clear();
     processPasteQueue();
+}
+
+bool View::claimDialogForPaste() {
+    // LVGL callbacks claim the dialog under this lock
+    lvgl_lock();
+    const bool claimed = dialogOwner == DialogOwner::None;
+    if (claimed) {
+        dialogOwner = DialogOwner::Paste;
+    }
+    lvgl_unlock();
+    return claimed;
 }
 
 void View::processPasteQueue() {
@@ -1206,29 +1299,44 @@ void View::processPasteQueue() {
         }
 
         // Copying a folder into itself would never end, as the copy is listed while it is being made
-        if (dst.starts_with(src + "/")) {
+        if (path_is_inside(dst.c_str(), src.c_str())) {
             LOG_W(TAG, "Paste: \"%s\" is inside \"%s\"", dst.c_str(), src.c_str());
             addPasteFailure(i18n::format(tr("\"{}\" can't be pasted into itself."), { entry_name }));
             continue;
         }
 
+        // Overwriting removes the destination first, and the source with it
+        if (path_is_inside(src.c_str(), dst.c_str())) {
+            LOG_W(TAG, "Paste: \"%s\" contains \"%s\"", dst.c_str(), src.c_str());
+            addPasteFailure(i18n::format(tr("\"{}\" can't be replaced by an item inside it."), { entry_name }));
+            continue;
+        }
+
         struct stat dst_stat {};
         if (stat(dst.c_str(), &dst_stat) == 0) {
+            if (closing) {
+                LOG_W(TAG, "Paste: \"%s\" exists, skipping as the app closes", dst.c_str());
+                continue;
+            }
+            if (!claimDialogForPaste()) {
+                // Only one dialog is shown at a time
+                pasteQueue.insert(pasteQueue.begin(), State::toExt(src));
+                pasteWaiting = true;
+                reload();
+                return;
+            }
             state->setPendingPasteDst(dst);
             state->setPendingPasteSource(src, pasteIsCut);
             state->setPendingPasteDstStat(dst_stat);
-            state->setPendingAction(State::ActionPaste);
-            dialogOwner = DialogOwner::Paste;
             if (dialog::alert(appInstanceId, tr("File exists"), i18n::format(tr("Overwrite \"{}\"?"), { entry_name }), { tr("Overwrite"), tr("Cancel") }, onAlertClosed, this) == ERROR_NONE) {
                 pasteDialogShown = true;
                 return;
             }
-            dialogOwner = DialogOwner::None;
+            releaseDialog();
             // The answer never comes, so the paste goes on with the other sources
             LOG_E(TAG, "Failed to start the overwrite confirmation for %s", dst.c_str());
             state->setPendingPasteSource("", false);
             state->clearPendingPasteDstStat();
-            state->setPendingAction(State::ActionNone);
             addPasteFailure(i18n::format(tr("\"{}\" could not be copied."), { entry_name }));
             continue;
         }
@@ -1238,20 +1346,22 @@ void View::processPasteQueue() {
 
     reload();
 
-    if (!pasteFailures.empty()) {
+    if (!pasteFailures.empty() && !closing) {
+        if (dialogOwner != DialogOwner::None) {
+            pasteWaiting = true;
+            return;
+        }
         ::std::string message;
         for (const auto& failure : pasteFailures) {
             if (!message.empty()) message += "\n";
             message.append(failure.data(), failure.size());
         }
         pasteFailures.clear();
-        state->setPendingAction(State::ActionNone); // prevent re-trigger on dialog dismiss
         dialog::alert(appInstanceId, tr("Paste failed"), message);
     }
 }
 
-void View::doPaste(const ::std::string& src, bool is_cut, const ::std::string& dst) {
-    OperationScope operation(*this);
+bool View::doPaste(const ::std::string& src, bool is_cut, const ::std::string& dst) {
     bool success = false;
     bool src_delete_failed = false;
     if (is_cut) {
@@ -1287,6 +1397,7 @@ void View::doPaste(const ::std::string& src, bool is_cut, const ::std::string& d
         LOG_E(TAG, "Failed to %s \"%s\" to \"%s\" (errno %d)", is_cut ? "move" : "copy", src.c_str(), dst.c_str(), errno);
         addPasteFailure(i18n::format(is_cut ? tr("\"{}\" could not be moved.") : tr("\"{}\" could not be copied."), { filename }));
     }
+    return success || src_delete_failed;
 }
 
 } // namespace tt::app::files

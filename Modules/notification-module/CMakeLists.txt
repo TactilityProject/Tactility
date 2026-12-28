@@ -9,4 +9,5 @@ tactility_add_module(notification-module
     PRIV_INCLUDE_DIRS private/
     INCLUDE_DIRS include/
     REQUIRES TactilityKernel service-module
+    PRIV_REQUIRES app-module
 )

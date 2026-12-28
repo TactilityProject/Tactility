@@ -9,6 +9,7 @@
 #include <app/paths.h>
 #include <tactility/check.h>
 #include <tactility/concurrent/mutex.h>
+#include <tactility/filesystem/file.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -44,7 +45,7 @@ public:
     void load() const {
         std::vector<std::string> loaded;
         const ::std::string path = filePath();
-        if (!path.empty()) {
+        if (!path.empty() && file_replace_recover(path.c_str()) == ERROR_NONE) {
             file::readLines(path, /* stripNewLine */ true, [&loaded](const char* line) {
                 if (line[0] != '\0') {
                     loaded.emplace_back(line);
@@ -102,22 +103,7 @@ public:
             content += id;
             content += '\n';
         }
-        // Written to a temp file and renamed into place, so a write that fails partway through
-        // can't truncate or corrupt the existing file.
-        const ::std::string tempPath = path + ".tmp";
-        if (!file::writeString(tempPath, content)) {
-            remove(tempPath.c_str());
-            return false;
-        }
-        // FatFs (ESP32's internal "/data" filesystem) rejects rename() onto an existing
-        // destination instead of replacing it, unlike POSIX - remove it first so this works the
-        // second and every later time, not just the first.
-        remove(path.c_str());
-        if (rename(tempPath.c_str(), path.c_str()) != 0) {
-            remove(tempPath.c_str());
-            return false;
-        }
-        return true;
+        return file::writeString(path, content);
     }
 
     static bool contains(const std::vector<std::string>& ids, const char* id) {

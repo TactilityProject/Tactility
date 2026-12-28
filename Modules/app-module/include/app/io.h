@@ -31,7 +31,7 @@ int app_io_close(int fd);
 /**
  * FD-table dispatch for AppFileOps::await(): blocks until @a fd is ready or @a timeout elapses.
  * @retval ERROR_NOT_FOUND @a fd isn't bound in the calling task's own app instance fd table
- * @retval ERROR_TIMEOUT @a timeout elapsed
+ * @retval ERROR_TIMEOUT @a timeout elapsed, or the app is ending
  * @retval ERROR_NONE the condition is true
  */
 error_t app_io_await(int fd, AppFileWait wait, TickType_t timeout);

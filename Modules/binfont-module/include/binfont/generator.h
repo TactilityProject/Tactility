@@ -31,6 +31,8 @@ typedef struct BinFontGeneratorConfig {
 
 /**
  * @brief Rasterizes a TrueType font into the lv_font_conv binary format.
+ * The file is checked first, so it can be damaged or from an untrusted source. Damaged glyphs are left out.
+ * Only fonts with TrueType outlines are supported, not OpenType fonts with CFF outlines.
  * @param[in] config the generator configuration
  * @param[out] out_data the generated font file contents, to be released with memory_free()
  * @param[out] out_size the size of out_data in bytes

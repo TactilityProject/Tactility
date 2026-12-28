@@ -12,6 +12,9 @@ extern "C" {
 
 extern const struct ServiceManifest bluetooth_service_manifest;
 
+/** The "bt" command line app */
+extern const struct AppManifest bt_command_manifest;
+
 /**
  * Create a directory and its missing parents.
  * @retval ERROR_RESOURCE a directory could not be created

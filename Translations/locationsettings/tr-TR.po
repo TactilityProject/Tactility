@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "\nSource: {}"
+msgstr "\nKaynak: {}"
+
+msgid "Approximate location is accurate to a few kilometers. Location based on the IP address is never precise."
+msgstr "Yaklaşık konum birkaç kilometre hassasiyetindedir. IP adresine dayalı konum hiçbir zaman kesin değildir."
+
+msgid "Do you want to delete {}?"
+msgstr "{} silinsin mi?"
+
+msgid "GPS devices"
+msgstr "GPS cihazları"
+
+msgid "Location"
+msgstr "Konum"
+
+msgid "Location services are off"
+msgstr "Konum servisleri kapalı"
+
+msgid "No devices"
+msgstr "Cihaz yok"
+
+msgid "Precision"
+msgstr "Hassasiyet"
+
+msgid "Subscribers"
+msgstr "Aboneler"
+
+msgid "Waiting for location..."
+msgstr "Konum bekleniyor..."
+
+msgid "{} (approximate)"
+msgstr "{} (yaklaşık)"

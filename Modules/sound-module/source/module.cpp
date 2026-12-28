@@ -3,22 +3,24 @@
 #include <tactility/audio_service.h>
 #include <sound/module.h>
 
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/error.h>
 #include <tactility/module.h>
 
 extern "C" {
 
-void sound_on_device_event(Device* device, DeviceEvent event, void* context);
+void sound_on_device_event(const void* source, const void* data, size_t size, void* context);
+
+static EventSubscription* device_subscription = nullptr;
 
 /** Devices that start after this are connected later, e.g. USB audio, and are switched to */
 static error_t start() {
-    device_listener_add(sound_on_device_event, nullptr);
-    return ERROR_NONE;
+    return event_subscribe_callback(device_event_channel(), nullptr, sound_on_device_event, nullptr, &device_subscription);
 }
 
 static error_t stop() {
-    device_listener_remove(sound_on_device_event, nullptr);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
     return ERROR_NONE;
 }
 

@@ -38,21 +38,20 @@ bool getPath(const char* directory, const char* file, char* outPath, size_t outS
 
 bool writeFile(const char* directory, const char* file, const uint8_t* data, size_t length) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    if (!getPath(directory, file, path, sizeof(path))) {
-        return false;
-    }
-    FILE* handle = fopen(path, "wb");
-    if (handle == nullptr) {
-        LOG_E(TAG, "Failed to open %s", path);
-        return false;
-    }
-    const bool written = fwrite(data, 1, length, handle) == length;
-    return fclose(handle) == 0 && written;
+    return getPath(directory, file, path, sizeof(path)) && file_write_binary(path, data, length) == ERROR_NONE;
 }
 
-bool readFile(const char* directory, const char* file, uint8_t* data, size_t* inOutLength) {
+/** @retval ERROR_NOT_FOUND the file doesn't exist or is too large to be valid */
+error_t readFile(const char* directory, const char* file, uint8_t* data, size_t* inOutLength) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
-    return getPath(directory, file, path, sizeof(path)) && file_read_binary(path, data, inOutLength) == ERROR_NONE;
+    if (!getPath(directory, file, path, sizeof(path))) {
+        return ERROR_RESOURCE;
+    }
+    error_t error = file_replace_recover(path);
+    if (error == ERROR_NONE) {
+        error = file_read_binary(path, data, inOutLength);
+    }
+    return error == ERROR_BUFFER_OVERFLOW ? ERROR_NOT_FOUND : error;
 }
 
 // File layout: IV, then the encrypted [u16 big-endian DER length][DER][zero padding]
@@ -70,16 +69,21 @@ bool writeKey(const char* directory, const uint8_t* der, size_t derLength) {
     return encrypted && writeFile(directory, KEY_FILE, file, IV_SIZE + encryptedLength);
 }
 
-bool readKey(const char* directory, uint8_t* outDer, size_t* outLength) {
+/** @retval ERROR_NOT_FOUND there is no valid key */
+error_t readKey(const char* directory, uint8_t* outDer, size_t* outLength) {
     uint8_t file[KEY_FILE_MAX];
     size_t fileLength = sizeof(file);
-    if (!readFile(directory, KEY_FILE, file, &fileLength) || fileLength <= IV_SIZE || (fileLength - IV_SIZE) % BLOCK_SIZE != 0) {
-        return false;
+    const error_t error = readFile(directory, KEY_FILE, file, &fileLength);
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    if (fileLength <= IV_SIZE || (fileLength - IV_SIZE) % BLOCK_SIZE != 0) {
+        return ERROR_NOT_FOUND;
     }
     uint8_t plain[KEY_DER_MAX + BLOCK_SIZE];
     const size_t encryptedLength = fileLength - IV_SIZE;
     if (crypt_decrypt(file, file + IV_SIZE, plain, encryptedLength) != 0) {
-        return false;
+        return ERROR_RESOURCE;
     }
     const size_t derLength = (static_cast<size_t>(plain[0]) << 8) | plain[1];
     const bool valid = derLength > 0 && derLength + 2 <= encryptedLength;
@@ -88,7 +92,7 @@ bool readKey(const char* directory, uint8_t* outDer, size_t* outLength) {
         *outLength = derLength;
     }
     mbedtls_platform_zeroize(plain, sizeof(plain));
-    return valid;
+    return valid ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
 bool generateKey(mbedtls_pk_context* pk) {
@@ -166,23 +170,29 @@ bool generate(const char* directory) {
     return success;
 }
 
-bool parse(const char* directory, DevelopmentCredentials* credentials) {
+/** @retval ERROR_NOT_FOUND there are no valid credentials. Any other error means that they can't be read, so they must not be replaced. */
+error_t parse(const char* directory, DevelopmentCredentials* credentials) {
     auto* buffer = static_cast<uint8_t*>(memory_alloc_with_policy(KEY_DER_MAX + CERTIFICATE_DER_MAX, &MEMORY_POLICY));
     if (buffer == nullptr) {
-        return false;
+        return ERROR_OUT_OF_MEMORY;
     }
     uint8_t* keyDer = buffer;
     uint8_t* certificateDer = buffer + KEY_DER_MAX;
     size_t keyLength = 0;
     size_t certificateLength = CERTIFICATE_DER_MAX;
-    const bool success = readKey(directory, keyDer, &keyLength) &&
-        readFile(directory, CERTIFICATE_FILE, certificateDer, &certificateLength) &&
-        mbedtls_pk_parse_key(&credentials->key, keyDer, keyLength, nullptr, 0) == 0 &&
-        mbedtls_x509_crt_parse_der(&credentials->certificate, certificateDer, certificateLength) == 0 &&
-        development_fingerprint(certificateDer, certificateLength, credentials->fingerprint) == ERROR_NONE;
+    error_t error = readKey(directory, keyDer, &keyLength);
+    if (error == ERROR_NONE) {
+        error = readFile(directory, CERTIFICATE_FILE, certificateDer, &certificateLength);
+    }
+    if (error == ERROR_NONE &&
+        (mbedtls_pk_parse_key(&credentials->key, keyDer, keyLength, nullptr, 0) != 0 ||
+        mbedtls_x509_crt_parse_der(&credentials->certificate, certificateDer, certificateLength) != 0 ||
+        development_fingerprint(certificateDer, certificateLength, credentials->fingerprint) != ERROR_NONE)) {
+        error = ERROR_NOT_FOUND;
+    }
     mbedtls_platform_zeroize(keyDer, KEY_DER_MAX);
     memory_free(buffer);
-    return success;
+    return error;
 }
 
 void reset(DevelopmentCredentials* credentials) {
@@ -203,17 +213,22 @@ error_t development_credentials_load(const char* directory, DevelopmentCredentia
         return ERROR_RESOURCE;
     }
 
-    if (parse(directory, credentials)) {
+    const error_t error = parse(directory, credentials);
+    if (error == ERROR_NONE) {
         return ERROR_NONE;
     }
     reset(credentials);
+    if (error != ERROR_NOT_FOUND) {
+        LOG_E(TAG, "Failed to read device certificate");
+        return error;
+    }
 
     const error_t directoryError = directory_make(directory, true);
     if (directoryError != ERROR_NONE && directoryError != ERROR_ALREADY_EXISTS) {
         LOG_E(TAG, "Failed to create %s", directory);
         return ERROR_RESOURCE;
     }
-    if (!generate(directory) || !parse(directory, credentials)) {
+    if (!generate(directory) || parse(directory, credentials) != ERROR_NONE) {
         LOG_E(TAG, "Failed to create device certificate");
         return ERROR_RESOURCE;
     }

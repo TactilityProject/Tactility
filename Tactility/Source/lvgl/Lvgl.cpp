@@ -23,7 +23,6 @@
 #endif
 
 #include <app/event.h>
-#include <app/manager.h>
 
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/ui_assets.h>
@@ -42,6 +41,7 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/drivers/imu.h>
+#include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/module.h>
 
@@ -58,14 +58,14 @@ namespace service {
 
 namespace lvgl {
 
-static void stopAppFromToolbar(lv_event_t*) {
-    // Default nav action for any toolbar that doesn't override it itself. Prefer the topmost
-    // new-model app if one is showing; fall back to the old system otherwise (this is what
-    // every not-yet-converted app's toolbar still relies on).
-    AppInstanceId topmost = 0;
-    check(app_manager_get_topmost_instance_id(&topmost) == ERROR_NONE);
+constexpr auto* TAG = "Lvgl";
 
-    app_event_emit_close(topmost);
+static void stopAppFromToolbar(lv_event_t*) {
+    // The action of toolbars from lvgl_toolbar_create(), which don't know their app
+    AppInstanceId topmost = 0;
+    if (window_manager_get_topmost_app(&topmost) == ERROR_NONE) {
+        app_event_emit_close(topmost);
+    }
 }
 
 // The on-screen keyboard widget itself, constructed when the root layout is created
@@ -78,15 +78,16 @@ static void onScreenCreated(lv_obj_t* root) {
     lvgl_software_keyboard_construct(&softwareKeyboard, root);
 }
 
+// Guarded by the LVGL lock. The callbacks below run while LVGL is locked, where files must not be read.
+static settings::launcher::LauncherSettings systemBarsSettings;
+
 static SystemBarsLayout resolveSystemBarsLayout(int32_t width, int32_t height) {
-    const auto settings = settings::launcher::loadOrGetDefault();
-    const auto layout = settings::launcher::resolveSystemBarsLayout(settings, settings::launcher::getSystemBarsCapabilities(), width, height);
+    const auto layout = settings::launcher::resolveSystemBarsLayout(systemBarsSettings, settings::launcher::getSystemBarsCapabilities(), width, height);
     return layout == settings::launcher::SystemBarsLayout::Side ? SYSTEM_BARS_LAYOUT_SIDE : SYSTEM_BARS_LAYOUT_SPLIT;
 }
 
 static SystemBarsAlignment resolveSystemBarsAlignment() {
-    const auto settings = settings::launcher::loadOrGetDefault();
-    return settings.alignment == settings::launcher::SystemBarsAlignment::Right ? SYSTEM_BARS_ALIGNMENT_RIGHT : SYSTEM_BARS_ALIGNMENT_LEFT;
+    return systemBarsSettings.alignment == settings::launcher::SystemBarsAlignment::Right ? SYSTEM_BARS_ALIGNMENT_RIGHT : SYSTEM_BARS_ALIGNMENT_LEFT;
 }
 
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
@@ -116,17 +117,26 @@ static void applySavedTouchCalibration() {
 
 #endif // CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
 
+/** Set while the UI is on a display. LVGL also runs without one, and starts the UI again when a display starts. */
+static bool uiStarted = false;
+
 static void onLvglStarted() {
+    lvgl_lock();
+    uiStarted = lv_display_get_default() != nullptr;
+    lvgl_unlock();
+    if (!uiStarted) {
+        LOG_W(TAG, "No display");
+        return;
+    }
+
     // lv_display_create() (inside lvgl_devices_attach(), which already ran by this point) always
     // resets rotation to LV_DISPLAY_ROTATION_0. The only other code that ever applies a saved
     // orientation is the display settings app's dropdown change handler, so without this, every
     // LVGL restart (not just first boot) silently drops back to unrotated. Must run before
     // window_manager_start() below builds the window tree against the display's current size.
+    const auto displaySettings = settings::display::loadOrGetDefault();
     lvgl_lock();
-    if (auto* display = lv_display_get_default(); display != nullptr) {
-        auto displaySettings = settings::display::loadOrGetDefault();
-        lv_display_set_rotation(display, settings::display::toLvglDisplayRotation(displaySettings.orientation));
-    }
+    lv_display_set_rotation(lv_display_get_default(), settings::display::toLvglDisplayRotation(displaySettings.orientation));
     // The theme uses LVGL's built-in default font, the generated text font replaces it for every widget that inherits it
     const lv_font_t* text_font = lvgl_get_text_font(FONT_SIZE_DEFAULT);
     lv_obj_set_style_text_font(lv_screen_active(), text_font, LV_STATE_DEFAULT);
@@ -145,6 +155,10 @@ static void onLvglStarted() {
     // The statusbar fits itself into the top of round and rounded displays
     lvgl_statusbar_set_menu_callback(systemMenuShow);
     lvgl_statusbar_set_time_format_24h(settings::isTimeFormat24Hour());
+    const auto launcherSettings = settings::launcher::loadOrGetDefault();
+    lvgl_lock();
+    systemBarsSettings = launcherSettings;
+    lvgl_unlock();
     const SystemBarsConfig systemBarsConfig = {
         .show_menu = systemMenuShow,
         .show_notifications = systemMenuShowNotifications,
@@ -177,6 +191,11 @@ static void onLvglStarted() {
 }
 
 static void onLvglStopped() {
+    if (!uiStarted) {
+        return;
+    }
+    uiStarted = false;
+
     if (device_exists_of_type(&IMU_TYPE)) {
         check(service::removeService(service::autorotate::manifest.id));
     }
@@ -222,6 +241,11 @@ void start() {
         configured = true;
     }
     check(module_ensure_started(&lvgl_module) == ERROR_NONE);
+}
+
+void applySystemBarsSettings(const settings::launcher::LauncherSettings& settings) {
+    systemBarsSettings = settings;
+    system_bars_refresh();
 }
 
 void stop() {

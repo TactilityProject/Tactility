@@ -120,7 +120,7 @@ struct Fixture {
         height = panel_height;
         lv_init();
         REQUIRE_EQ(driver_construct_add(&fakeDisplayDriver), ERROR_NONE);
-        REQUIRE_EQ(device_construct_add(&fakeDisplayDevice, "display_test,fake_mono"), ERROR_NONE);
+        REQUIRE_EQ(device_construct_add_start(&fakeDisplayDevice, "display_test,fake_mono"), ERROR_NONE);
         // 5 rows, so the buffer holds 8 rows and areas are split into chunks
         const LvglDisplayConfig config = {
             .buffer_height = 5,
@@ -146,6 +146,7 @@ struct Fixture {
 
     ~Fixture() {
         lvgl_display_remove(display);
+        device_stop(&fakeDisplayDevice);
         device_remove(&fakeDisplayDevice);
         device_destruct(&fakeDisplayDevice);
         driver_remove_destruct(&fakeDisplayDriver);

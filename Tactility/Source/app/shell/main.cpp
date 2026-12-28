@@ -5,6 +5,7 @@
 
 #include <app/io.h>
 #include <app/manifest.h>
+#include <app/signal.h>
 
 #include <tactility/filesystem/fs.h>
 
@@ -21,6 +22,9 @@
 #include <sdkconfig.h>
 #endif
 
+extern "C" {
+#include <Tactility/app/shell/shell/sh_port.h>
+}
 #include <Tactility/app/shell/shell/sh_stdio.h>
 
 // A task with its stack in PSRAM can't write to internal flash, unless flash operations keep the cache enabled
@@ -72,6 +76,8 @@ int main(int argc, char* argv[]) {
     // the next newline or flush. This app's stdout is a pipe, not a tty, so libc would otherwise
     // fully buffer it.
     setvbuf(stdout, nullptr, _IONBF, 0);
+
+    installSignalHandlers();
 
     sh_state interpreter;
     Shell::init(interpreter);
@@ -132,7 +138,7 @@ int main(int argc, char* argv[]) {
             Shell::execute(interpreter, line);
             // Print \n if output didn't end with it, to make the shell more readable.
             endLineIfNeeded();
-            if (interpreter.exiting != 0) {
+            if (interpreter.exiting != 0 || isShellEnding()) {
                 break;
             }
             editor->begin(PROMPT);
@@ -142,7 +148,9 @@ int main(int argc, char* argv[]) {
     editor->~LineEditor();
     memory_free(editorMemory);
 
-    const int exitCode = interpreter.exit_code;
+    // The read above can end for a signal that wasn't delivered yet
+    app_signal_deliver_pending();
+    const int exitCode = isShellEnding() ? sh_port_interrupt_status() : interpreter.exit_code;
     sh_state_free(&interpreter);
     releaseStoredInput();
     return exitCode;
@@ -158,6 +166,8 @@ extern const ::AppManifest manifest = {
 };
 
 static int32_t shMain(int argc, char* argv[]) {
+    installSignalHandlers();
+
     if (isCommandMode(argc, argv)) {
         return runCommandMode(argc, argv);
     }

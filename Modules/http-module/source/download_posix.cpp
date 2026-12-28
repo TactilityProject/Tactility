@@ -2,6 +2,7 @@
 #include <http/private/download.h>
 #include <http/private/http_parsing.h>
 #include <http/private/posix_connection.h>
+#include <http/private/temp_file.h>
 
 #include <psa/crypto.h>
 
@@ -13,75 +14,12 @@
 #include <new>
 #include <string>
 
-#include <sys/stat.h>
-
 namespace {
 
 constexpr size_t SMALL_BUFFER_SIZE = 512;
 // Fewer and larger file writes on devices with plenty of memory
 constexpr size_t LARGE_BUFFER_SIZE = 16384;
 constexpr size_t LARGE_BUFFER_MIN_MEMORY = 2 * 1024 * 1024;
-
-// RAII: a file that's removed unless commit() renamed it onto the target path
-class TempFile {
-    std::string tempPath;
-    FILE* file = nullptr;
-
-public:
-    explicit TempFile(const std::string& targetPath) : tempPath(targetPath + ".tmp") {
-        file = fopen(tempPath.c_str(), "wb");
-    }
-
-    ~TempFile() {
-        if (file != nullptr) {
-            fclose(file);
-            remove(tempPath.c_str());
-        }
-    }
-
-    bool isOpen() const { return file != nullptr; }
-
-    bool write(const char* data, size_t size) { return fwrite(data, 1, size, file) == size; }
-
-    /** Closes the file and replaces the target path with it */
-    bool commit(const std::string& targetPath) {
-        const bool closed = fclose(file) == 0;
-        file = nullptr;
-        if (!closed) {
-            remove(tempPath.c_str());
-            return false;
-        }
-        if (rename(tempPath.c_str(), targetPath.c_str()) == 0) {
-            return true;
-        }
-        // FAT doesn't replace an existing file on rename. The current file is moved aside, so a failure can put it back.
-        // The backup gets a path that isn't in use, so no other file is replaced.
-        std::string backupPath;
-        struct stat backupStat;
-        for (int i = 0; i < 100; i++) {
-            const std::string candidate = targetPath + ".old" + (i == 0 ? "" : std::to_string(i));
-            if (stat(candidate.c_str(), &backupStat) != 0) {
-                backupPath = candidate;
-                break;
-            }
-        }
-        if (backupPath.empty()) {
-            remove(tempPath.c_str());
-            return false;
-        }
-        if (rename(targetPath.c_str(), backupPath.c_str()) != 0) {
-            remove(tempPath.c_str());
-            return false;
-        }
-        if (rename(tempPath.c_str(), targetPath.c_str()) != 0) {
-            rename(backupPath.c_str(), targetPath.c_str());
-            remove(tempPath.c_str());
-            return false;
-        }
-        remove(backupPath.c_str());
-        return true;
-    }
-};
 
 }
 
@@ -169,9 +107,9 @@ HttpDownloadEvent http_download_run(const std::string& url, const HttpClientConf
         return http_download_make_cancelled_event(statusCode);
     }
 
-    // Downloaded to a sibling ".tmp" file first and only renamed onto targetPath on success, so a
+    // Downloaded to a sibling temporary file first and only renamed onto targetPath on success, so a
     // failed/cancelled download never leaves a partial file at targetPath.
-    TempFile file(targetPath);
+    HttpTempFile file(targetPath);
     if (!file.isOpen()) {
         return http_download_make_error_event("Failed to open target file", statusCode);
     }
@@ -235,7 +173,7 @@ HttpDownloadEvent http_download_run(const std::string& url, const HttpClientConf
     if (error != nullptr) {
         return http_download_make_error_event(error, statusCode);
     }
-    if (!file.commit(targetPath)) {
+    if (!file.commit()) {
         return http_download_make_error_event("Failed to finalize downloaded file", statusCode);
     }
     return http_download_make_success_event(statusCode);

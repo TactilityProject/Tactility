@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "A GPS is already configured for this bus."
+msgstr "Bu veri yolu için GPS zaten yapılandırılmış."
+
+msgid "Add"
+msgstr "Ekle"
+
+msgid "Add GPS"
+msgstr "GPS Ekle"
+
+msgid "Auto-detect"
+msgstr "Otomatik algıla"
+
+msgid "Baud"
+msgstr "Baud"
+
+msgid "Bus"
+msgstr "Veri yolu"
+
+msgid "Failed to add configuration"
+msgstr "Yapılandırma eklenemedi"
+
+msgid "Model"
+msgstr "Model"
+
+msgid "No bus/uart found."
+msgstr "Veri yolu/UART bulunamadı."
+
+msgid "You must select a bus/uart."
+msgstr "Bir veri yolu/UART seçmelisiniz."

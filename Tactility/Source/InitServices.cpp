@@ -4,6 +4,7 @@
 #include <sdkconfig.h>
 #endif
 
+#include <Tactility/BuildInfo.h>
 #include <Tactility/i18n/LanguagePack.h>
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
@@ -108,6 +109,7 @@ void registerAndStartServices() {
     check(module_ensure_started(&wifi_module) == ERROR_NONE);
     location_configure_certificate(reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
     app_hub_configure_certificate(reinterpret_cast<const char*>(asset_certificates_GTS_Root_R4_pem));
+    app_hub_configure_catalog(tt_build_catalog);
     check(module_ensure_started(&location_module) == ERROR_NONE);
     check(module_ensure_started(&app_hub_module) == ERROR_NONE);
     check(service_manager_add(&service::firmwareupdate::manifest, true) == ERROR_NONE);

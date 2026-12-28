@@ -32,3 +32,6 @@ msgstr "订阅者"
 
 msgid "Waiting for location..."
 msgstr "正在等待位置…"
+
+msgid "{} (approximate)"
+msgstr "{}（大致）"

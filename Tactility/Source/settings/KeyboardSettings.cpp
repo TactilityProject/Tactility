@@ -1,9 +1,11 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/properties_file.h>
 #include <Tactility/settings/KeyboardSettings.h>
 #include <Tactility/file/File.h>
 #include <Tactility/file/PropertiesFile.h>
 #include <Tactility/DeprecatedPaths.h>
 
+#include <charconv>
+#include <cstdint>
 #include <map>
 #include <string>
 
@@ -18,9 +20,22 @@ constexpr auto* KEY_BACKLIGHT_BRIGHTNESS = "backlightBrightness";
 constexpr auto* KEY_BACKLIGHT_TIMEOUT_ENABLED = "backlightTimeoutEnabled";
 constexpr auto* KEY_BACKLIGHT_TIMEOUT_MS = "backlightTimeoutMs";
 
+/** @return the default when the key is missing or isn't a number up to @a maximum */
+static uint32_t getNumber(const std::map<std::string, std::string>& map, const char* key, uint32_t maximum, uint32_t defaultValue) {
+    const auto entry = map.find(key);
+    if (entry == map.end()) {
+        return defaultValue;
+    }
+    const char* begin = entry->second.data();
+    const char* end = begin + entry->second.size();
+    uint32_t value = 0;
+    const auto [parsed, error] = std::from_chars(begin, end, value);
+    return (error == std::errc() && parsed == end && value <= maximum) ? value : defaultValue;
+}
+
 bool load(KeyboardSettings& settings) {
     auto settings_path = getSettingsFilePath();
-    if (!file_exists(settings_path.c_str())) {
+    if (!properties_file_exists(settings_path.c_str())) {
         return false;
     }
 
@@ -30,14 +45,12 @@ bool load(KeyboardSettings& settings) {
     }
 
     auto bl_enabled = map.find(KEY_BACKLIGHT_ENABLED);
-    auto bl_brightness = map.find(KEY_BACKLIGHT_BRIGHTNESS);
     auto bl_timeout_enabled = map.find(KEY_BACKLIGHT_TIMEOUT_ENABLED);
-    auto bl_timeout_ms = map.find(KEY_BACKLIGHT_TIMEOUT_MS);
 
     settings.backlightEnabled = (bl_enabled != map.end()) ? (bl_enabled->second == "1" || bl_enabled->second == "true" || bl_enabled->second == "True") : true;
-    settings.backlightBrightness = (bl_brightness != map.end()) ? static_cast<uint8_t>(std::stoi(bl_brightness->second)) : 127;
+    settings.backlightBrightness = static_cast<uint8_t>(getNumber(map, KEY_BACKLIGHT_BRIGHTNESS, UINT8_MAX, 127));
     settings.backlightTimeoutEnabled = (bl_timeout_enabled != map.end()) ? (bl_timeout_enabled->second == "1" || bl_timeout_enabled->second == "true" || bl_timeout_enabled->second == "True") : true;
-    settings.backlightTimeoutMs = (bl_timeout_ms != map.end()) ? static_cast<uint32_t>(std::stoul(bl_timeout_ms->second)) : 60000; // Default 60 seconds
+    settings.backlightTimeoutMs = getNumber(map, KEY_BACKLIGHT_TIMEOUT_MS, UINT32_MAX, 60000); // Default 60 seconds
 
     return true;
 }

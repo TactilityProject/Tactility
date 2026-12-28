@@ -2,6 +2,7 @@
 #include <tactility/drivers/ble_peer.h>
 
 #include <tactility/device.h>
+#include <tactility/device_internal.h>
 #include <tactility/driver.h>
 #include <tactility/log.h>
 
@@ -174,48 +175,32 @@ bool ble_peer_is_supported(const BleUuid* services, size_t count) {
     return false;
 }
 
-error_t ble_peer_add_start(Device* device, Device* parent) {
+error_t ble_peer_add_start(Device* device) {
     Driver* driver = find_driver(*get_config(device));
     if (driver == nullptr) {
         LOG_I(TAG, "No driver for %s", device->name);
         return ERROR_NOT_FOUND;
     }
 
-    error_t error = device_construct(device);
-    if (error != ERROR_NONE) {
-        return error;
-    }
-    device_set_parent(device, parent);
     device_set_driver(device, driver);
-    error = device_add(device);
-    if (error != ERROR_NONE) {
-        device_destruct(device);
-        return error;
+    error_t error = device_add(device);
+    if (error == ERROR_NONE) {
+        error = device_start(device);
+        if (error != ERROR_NONE) {
+            device_remove(device);
+        }
     }
-    error = device_start(device);
     if (error != ERROR_NONE) {
         LOG_E(TAG, "Failed to start %s with %s: %s", device->name, driver->name, error_to_string(error));
-        device_remove(device);
-        device_destruct(device);
         return error;
     }
     LOG_I(TAG, "%s bound to %s", device->name, driver->name);
     return ERROR_NONE;
 }
 
-error_t ble_peer_stop_remove(Device* device) {
-    error_t error = device_stop(device);
-    if (error == ERROR_NONE) {
-        error = device_remove(device);
-    }
-    if (error == ERROR_NONE) {
-        error = device_destruct(device);
-    }
-    return error;
-}
-
 void ble_peer_notify(Device* device, uint16_t handle, const uint8_t* data, size_t length) {
-    if (!device_is_ready(device)) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) {
         return;
     }
     const auto* api = static_cast<const BlePeerDriverApi*>(device_get_driver(device)->api);

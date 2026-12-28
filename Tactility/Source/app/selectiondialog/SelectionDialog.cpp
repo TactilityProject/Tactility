@@ -17,7 +17,6 @@
 #include <lvgl.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/list.h>
-#include <lvgl/widgets/toolbar.h>
 
 namespace tt::app::selectiondialog {
 
@@ -30,8 +29,7 @@ namespace {
 
 struct Context {
     uint32_t appInstanceId;
-    // Set once in appMain() from its own argc/argv parameters, read by createWidgets() - see
-    // AlertDialog.cpp's Context::argc/argv for why this is safe without a lock.
+    // The arguments of appMain()
     int argc = 0;
     char** argv = nullptr;
     // The eventual appMain() return value - see AlertDialog.cpp's Context::result for why this
@@ -70,8 +68,7 @@ void closeWithResult(Context* ctx, int32_t result) {
     app_event_emit_close(ctx->appInstanceId);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+void createWidgets(lv_obj_t* parent, Context* ctx) {
     // argv layout: [0]=title, [1..argc)=items.
     int argc = ctx->argc;
     char** argv = ctx->argv;
@@ -81,7 +78,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
     const char* title = (argv[0][0] != '\0') ? argv[0] : tr(DEFAULT_TITLE);
-    lvgl_toolbar_create(parent, title);
+    window_manager_toolbar_create(parent, ctx->appInstanceId, title);
 
     // Scrolls the card when the items don't fit
     auto* wrapper = lv_obj_create(parent);
@@ -116,6 +113,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
 int32_t appMain(int argc, char* argv[]) {
     LOG_W(TAG, "This app is deprecated and will be removed: use window_manager_selection_dialog()");
+    if (argc < 1) {
+        LOG_E(TAG, "The title is missing");
+        return -1;
+    }
     AppInstanceId appInstanceId = app_scheduler_current_app_id();
     Context ctx { appInstanceId };
     ctx.argc = argc;
@@ -127,12 +128,12 @@ int32_t appMain(int argc, char* argv[]) {
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
 
-    WindowId window = window_manager_create(appInstanceId, createWidgets, &ctx);
-
-    while (true) {
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    while (!shouldClose) {
         task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
 
-        bool shouldClose = false;
         AppEvent event {};
         while (app_event_poll(&sub, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
@@ -140,10 +141,17 @@ int32_t appMain(int argc, char* argv[]) {
                 break;
             }
         }
-        if (shouldClose) break;
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_destruct(&event_group);
 

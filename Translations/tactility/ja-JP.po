@@ -249,6 +249,9 @@ msgstr "これ以上リポジトリを追加できません。"
 msgid "Third party apps"
 msgstr "サードパーティのアプリ"
 
+msgid "The list of apps could not be updated."
+msgstr "アプリの一覧を更新できませんでした。"
+
 msgid "This repository is in the list already."
 msgstr "このリポジトリはすでにリストにあります。"
 

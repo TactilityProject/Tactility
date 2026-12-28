@@ -24,6 +24,7 @@ macro(tactility_project_post project_name)
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/include
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix
         ${TACTILITY_SDK_PATH}/Libraries/FreeRTOS-Kernel/portable/ThirdParty/GCC/Posix/utils
+        ${TACTILITY_SDK_PATH}/Libraries/tarlet/include
     )
     # Apps require the other modules themselves, see tactility_component_register()
     target_link_libraries(TactilitySDK INTERFACE app-module)
@@ -44,6 +45,9 @@ macro(tactility_project_post project_name)
         target_link_options(TactilitySDK INTERFACE -undefined dynamic_lookup)
     else ()
         target_link_options(TactilitySDK INTERFACE -Wl,-Bsymbolic)
+        # GCC makes the inline variables of C++ unique in the process, which would share them between apps
+        # and keep the app loaded after it ended
+        target_compile_options(TactilitySDK INTERFACE $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno-gnu-unique>)
     endif ()
 
     # ESP-IDF's project() auto-discovers the "main" component; plain CMake doesn't.

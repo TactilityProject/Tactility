@@ -80,6 +80,9 @@ struct UsbDeviceClaimConfig {
     const char* const* string_descriptor;
     size_t string_descriptor_count;
     struct UsbInterfaceContribution primary; // MSC or HID or MIDI's contribution
+    /** Called when a host configured the device or disconnected it, or NULL. Runs on the task of the USB stack: it must not block. */
+    void (*on_connection_changed)(void* context, bool connected);
+    void* connection_context;
 };
 
 /**

@@ -149,6 +149,17 @@ Website: https://github.com/multica-ai/andrej-karpathy-skills
 
 License: MIT according to [README.md](https://github.com/multica-ai/andrej-karpathy-skills/tree/main)
 
+### Seeed seeed_epaper
+
+The reTerminal Sticky display driver (`Devices/seeed-reterminal-sticky`) follows the register
+sequences, the temperature-compensated OTP waveform tables and the refresh policy of Seeed's
+official seeed_epaper component, adapted natively to the Tactility display API without copying
+its code.
+
+Website: https://github.com/Seeed-Projects/OSHW-reTerminal-Sticky
+
+License: [MIT License](https://github.com/Seeed-Projects/OSHW-reTerminal-Sticky/blob/main/LICENSE)
+
 ### Other Dependencies
 
 Some dependencies contain their own license. For example: the subprojects in `Libraries/`

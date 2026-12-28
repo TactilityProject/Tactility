@@ -5,13 +5,17 @@
 #include "window_manager_internal.h"
 
 #include <app/instance.h>
+#include <app/resources.h>
+#include <app/scheduler.h>
 
 #include <lvgl/devices/indev.h>
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
+#include <lvgl_private.h>
 
 #include <tactility/check.h>
+#include <tactility/code_range.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/freertos/semphr.h>
 
@@ -20,6 +24,9 @@
 #include <vector>
 
 constexpr auto* TAG = "window_manager";
+
+/** How long the display keeps its old contents while an app builds its window */
+constexpr uint32_t HOLD_DISPLAY_MS = 200;
 
 namespace {
 
@@ -41,11 +48,11 @@ struct WindowWaitSignal {
 };
 
 struct WindowRecord {
-    WindowId id;
-    uint32_t app_instance_id;
-    WindowCreateWidgetsFn create_widgets;
-    WindowDestroyWidgetsFn destroy_widgets;
-    void* user_data;
+    WindowId id = 0;
+    uint32_t app_instance_id = 0;
+    WindowCreateWidgetsFn create_widgets = nullptr;
+    WindowDestroyWidgetsFn destroy_widgets = nullptr;
+    void* user_data = nullptr;
 
     /** Set by window_manager_await_state_change() when a task is blocked waiting on this
      * window (see that function's @warning: at most one concurrent awaiter per window).
@@ -53,6 +60,11 @@ struct WindowRecord {
      * serving several app tasks can have more than one window with a live await() call
      * outstanding, even though only one is ever topmost/GRANTED at a time. */
     WindowWaitSignal* waiting_signal = nullptr;
+
+    /** The app builds the widgets itself, see window_manager_open() */
+    bool built_by_app = false;
+    /** Only for windows that are built by the app */
+    EventSubscription* events = nullptr;
 };
 
 struct WindowManagerState {
@@ -82,6 +94,8 @@ struct WindowManagerState {
     /** windows.back() is topmost; only it ever has a live widget (top_widget). */
     std::vector<WindowRecord> windows;
     lv_obj_t* top_widget = nullptr;
+    /** The window whose widgets were built or are being built, or 0. Its widgets are gone when it isn't the topmost one. */
+    WindowId built_id = 0;
 
     WindowManagerState() {
         mutex_construct(&mutex);
@@ -98,6 +112,8 @@ WindowManagerState& state() {
  * and hidden from LVGL event callbacks. */
 struct OverlayState {
     lv_obj_t* widget = nullptr;
+    /** The app that shows it, 0 for the system */
+    AppInstanceId app_instance_id = 0;
     lv_group_t* group = nullptr;
     /** The group that was active before the overlay, which is active again after it */
     lv_group_t* previous_group = nullptr;
@@ -107,13 +123,112 @@ struct OverlayState {
 
 OverlayState overlay;
 
+EventChannel event_channel = { .name = "window", .max_size = sizeof(WindowEvent), .internal = nullptr };
+
+const void* get_event_source(WindowId id) {
+    return reinterpret_cast<const void*>(static_cast<uintptr_t>(id));
+}
+
+/** Call without locks. Does nothing when the id is 0. */
+void emit_event(WindowId id, WindowEventType type) {
+    if (id != 0) {
+        const WindowEvent event { type, id };
+        event_emit(&event_channel, get_event_source(id), &event, sizeof(event));
+    }
+}
+
+/** The window between window_manager_begin() and window_manager_end(). Guarded by the LVGL lock, which is held all that time. */
+struct Access {
+    WindowId window = 0;
+    lv_group_t* previous_group = nullptr;
+    bool is_new = false;
+};
+
+Access current_access;
+
+// Call while holding the LVGL lock
+void end_access_locked() {
+    lv_group_set_default(current_access.previous_group);
+    current_access = {};
+}
+
+/**
+ * What the functions of an app allocate and free belongs to that app, also when the task of another app calls them.
+ * E.g. a window is built again on the task of the app that was on top of it.
+ */
+class AppResourceScope {
+public:
+    explicit AppResourceScope(AppInstanceId app_instance_id) : previous(app_resources_set_thread_app(app_instance_id)) {}
+    ~AppResourceScope() { app_resources_set_thread_app(previous); }
+    AppResourceScope(const AppResourceScope&) = delete;
+    AppResourceScope& operator=(const AppResourceScope&) = delete;
+
+private:
+    AppInstanceId previous;
+};
+
+/** The display that keeps its old contents. Guarded by the LVGL lock. */
+struct DisplayHold {
+    lv_display_t* display = nullptr;
+    lv_timer_t* timeout = nullptr;
+};
+
+DisplayHold display_hold;
+
+// Call while holding the LVGL lock
+void release_display_locked() {
+    if (display_hold.display == nullptr) {
+        return;
+    }
+    lv_timer_delete(display_hold.timeout);
+    lv_display_enable_invalidation(display_hold.display, true);
+    lv_timer_resume(lv_display_get_refr_timer(display_hold.display));
+    lv_obj_invalidate(lv_display_get_screen_active(display_hold.display));
+    display_hold = {};
+}
+
+// Call while holding the LVGL lock
+void hold_display_locked(lv_obj_t* content) {
+    if (display_hold.display != nullptr) {
+        lv_timer_reset(display_hold.timeout);
+        return;
+    }
+    lv_display_t* display = lv_obj_get_display(content);
+    lv_timer_t* refresh = lv_display_get_refr_timer(display);
+    if (refresh == nullptr) {
+        return;
+    }
+    lv_timer_t* timeout = lv_timer_create([](lv_timer_t*) { release_display_locked(); }, HOLD_DISPLAY_MS, nullptr);
+    if (timeout == nullptr) {
+        return;
+    }
+    display_hold = { display, timeout };
+    // The timer is paused for the areas that are invalid already. Invalidating an area would resume it.
+    lv_timer_pause(refresh);
+    lv_display_enable_invalidation(display, false);
+}
+
+void hold_display(lv_obj_t* content) {
+    lvgl_lock();
+    hold_display_locked(content);
+    lvgl_unlock();
+}
+
+/** Guarded by the LVGL lock: hidden overlays that still have their widgets, with their apps */
+std::vector<std::pair<lv_obj_t*, AppInstanceId>> hidden_overlays;
+
 void delete_overlay_widget(void* widget) {
+    const auto hidden = std::ranges::find_if(hidden_overlays, [widget](const auto& entry) { return entry.first == widget; });
+    // The app can have LV_EVENT_DELETE callbacks on its widgets
+    const AppResourceScope scope(hidden->second);
     lv_obj_delete(static_cast<lv_obj_t*>(widget));
 }
 
 // A pending deletion must not run for a widget that was deleted along with the root widget
 void on_overlay_widget_deleted(lv_event_t* event) {
-    lv_async_call_cancel(delete_overlay_widget, lv_event_get_current_target_obj(event));
+    lv_obj_t* widget = lv_event_get_current_target_obj(event);
+    lv_async_call_cancel(delete_overlay_widget, widget);
+    std::erase_if(hidden_overlays, [widget](const auto& hidden) { return hidden.first == widget; });
 }
 
 // Call while holding the LVGL lock
@@ -122,6 +237,7 @@ void hide_overlay_locked() {
         return;
     }
     if (overlay.destroy_widgets != nullptr) {
+        const AppResourceScope scope(overlay.app_instance_id);
         overlay.destroy_widgets(overlay.user_data);
     }
     // The keyboard goes back to a dialog that was shown before the overlay, and otherwise to the app
@@ -129,6 +245,7 @@ void hide_overlay_locked() {
     lv_group_delete(overlay.group);
     // Deleted asynchronously, as this may run inside an event of one of the overlay's widgets
     lv_obj_set_hidden(overlay.widget, true);
+    hidden_overlays.emplace_back(overlay.widget, overlay.app_instance_id);
     lv_async_call(delete_overlay_widget, overlay.widget);
     overlay = {};
 }
@@ -146,6 +263,8 @@ void on_overlay_key(lv_event_t* event) {
 }
 
 struct BuildRequest {
+    WindowId id;
+    AppInstanceId app_instance_id;
     lv_obj_t* content;
     WindowCreateWidgetsFn create_widgets;
     void* user_data;
@@ -165,37 +284,50 @@ void build_window_widget_locked(void* argument) {
     // theme's scrollbar styling as a thin line hugging this widget's edges.
     lv_obj_set_scrollable(widget, false);
     if (request->create_widgets != nullptr) {
+        auto& s = state();
+        mutex_lock(&s.mutex);
+        s.built_id = request->id;
+        mutex_unlock(&s.mutex);
         // Windows belong to the app layer, also while the overlay is the active layer
         lv_group_t* default_group = lv_group_get_default();
         lv_group_set_default(lvgl_keyboard_get_app_group());
-        request->create_widgets(widget, request->user_data);
+        {
+            const AppResourceScope scope(request->app_instance_id);
+            request->create_widgets(widget, request->user_data);
+        }
         lv_group_set_default(default_group);
         system_bars_window_built();
+        release_display_locked();
     }
     request->widget = widget;
 }
 
-lv_obj_t* build_window_widget(lv_obj_t* content, WindowCreateWidgetsFn create_widgets, void* user_data) {
+lv_obj_t* build_window_widget(WindowId id, AppInstanceId app_instance_id, lv_obj_t* content, WindowCreateWidgetsFn create_widgets, void* user_data) {
     if (content == nullptr) {
         return nullptr;
     }
-    BuildRequest request { content, create_widgets, user_data };
+    BuildRequest request { id, app_instance_id, content, create_widgets, user_data };
     lvgl_run_on_task(build_window_widget_locked, &request);
     return request.widget;
 }
 
 // destroy_widgets, if set, is called inside the same LVGL-locked section as the deletion - see
 // WindowDestroyWidgetsFn's warnings about what it may safely do from in here.
-void delete_widget(lv_obj_t* widget, WindowDestroyWidgetsFn destroy_widgets = nullptr, void* user_data = nullptr) {
+void delete_widget(lv_obj_t* widget, AppInstanceId app_instance_id, WindowDestroyWidgetsFn destroy_widgets, void* user_data) {
     if (widget == nullptr) {
         return;
     }
     lvgl_lock();
     if (destroy_widgets != nullptr) {
+        const AppResourceScope scope(app_instance_id);
         destroy_widgets(user_data);
     }
     system_bars_window_deleted();
-    lv_obj_delete(widget);
+    {
+        // The app can have LV_EVENT_DELETE callbacks on its widgets
+        const AppResourceScope scope(app_instance_id);
+        lv_obj_delete(widget);
+    }
     lvgl_unlock();
 }
 
@@ -229,6 +361,265 @@ void give_and_release(WindowWaitSignal* signal) {
         vSemaphoreDelete(signal->semaphore);
         delete signal;
     }
+}
+
+/** The functions of apps that are called under the locks of the window manager must not end their task */
+class ExitBlock {
+public:
+    ExitBlock() { app_scheduler_block_exit(); }
+    ~ExitBlock() { app_scheduler_allow_exit(); }
+    ExitBlock(const ExitBlock&) = delete;
+    ExitBlock& operator=(const ExitBlock&) = delete;
+};
+
+// region Apps that end
+
+// Only its address matters: it marks the LVGL timers of an app that ended, with the instance id as user data
+void ended_app_timer(lv_timer_t*) {
+}
+
+bool is_code_of(const CodeRange& code, lv_timer_cb_t callback) {
+    return code_range_contains(&code, reinterpret_cast<const void*>(callback));
+}
+
+void* get_timer_tag(AppInstanceId app_instance_id) {
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(app_instance_id));
+}
+
+/** Stops the LVGL timers, which are deleted after unloading, as static destructors of the app can still delete them. */
+size_t stop_timers(const AppInstanceInfo& info) {
+    size_t count = 0;
+    lvgl_lock();
+    for (lv_timer_t* timer = lv_timer_get_next(nullptr); timer != nullptr; timer = lv_timer_get_next(timer)) {
+        if (is_code_of(info.code, timer->timer_cb)) {
+            lv_timer_pause(timer);
+            lv_timer_set_cb(timer, ended_app_timer);
+            lv_timer_set_user_data(timer, get_timer_tag(info.id));
+            count++;
+        }
+    }
+    lvgl_unlock();
+    return count;
+}
+
+void delete_stopped_timers(AppInstanceId app_instance_id) {
+    lvgl_lock();
+    lv_timer_t* timer = lv_timer_get_next(nullptr);
+    while (timer != nullptr) {
+        lv_timer_t* next = lv_timer_get_next(timer);
+        if (timer->timer_cb == ended_app_timer && lv_timer_get_user_data(timer) == get_timer_tag(app_instance_id)) {
+            lv_timer_delete(timer);
+        }
+        timer = next;
+    }
+    lvgl_unlock();
+}
+
+/** The functions and user data of the app aren't used, as the user data can be on the part of the stack that the app returned from. */
+void hide_overlay_of(AppInstanceId app_instance_id) {
+    lvgl_lock();
+    if (overlay.widget != nullptr && overlay.app_instance_id == app_instance_id) {
+        overlay.destroy_widgets = nullptr;
+        hide_overlay_locked();
+    }
+    lvgl_unlock();
+}
+
+/** @return the lowest window of the app, or 0. Takes the functions out of all its windows, like hide_overlay_of(). */
+WindowId prepare_window_removal(AppInstanceId app_instance_id) {
+    auto& s = state();
+    WindowId lowest = 0;
+    mutex_lock(&s.mutex);
+    for (auto& window : s.windows) {
+        if (window.app_instance_id != app_instance_id) {
+            continue;
+        }
+        window.create_widgets = nullptr;
+        window.destroy_widgets = nullptr;
+        if (lowest == 0) {
+            lowest = window.id;
+        }
+    }
+    mutex_unlock(&s.mutex);
+    return lowest;
+}
+
+/** The event group of the subscriptions can be on the part of the stack that the app returned from */
+void unsubscribe_windows_of(AppInstanceId app_instance_id) {
+    auto& s = state();
+    while (true) {
+        EventSubscription* events = nullptr;
+        mutex_lock(&s.mutex);
+        for (auto& window : s.windows) {
+            if (window.app_instance_id == app_instance_id && window.events != nullptr) {
+                events = window.events;
+                window.events = nullptr;
+                break;
+            }
+        }
+        mutex_unlock(&s.mutex);
+        if (events == nullptr) {
+            return;
+        }
+        event_subscription_detach_group(events);
+        event_unsubscribe(events);
+    }
+}
+
+// The windows are also kept while LVGL is stopped, and built again when it starts
+void on_app_instance(const AppInstanceInfo* info, AppInstancePhase phase) {
+    switch (phase) {
+        case APP_INSTANCE_PHASE_STARTING:
+            break;
+        case APP_INSTANCE_PHASE_ENDING:
+            lvgl_lock();
+            // Nobody else can be between begin and end while this task holds the lock
+            if (current_access.window != 0) {
+                end_access_locked();
+            }
+            lvgl_unlock();
+            unsubscribe_windows_of(info->id);
+            // The app's own tasks could be waiting for it
+            if (lvgl_unlock_all()) {
+                LOG_W(TAG, "%s ended while it held the LVGL lock", info->app_id);
+            }
+            break;
+        case APP_INSTANCE_PHASE_ENDED: {
+            hide_overlay_of(info->id);
+            size_t windows = 0;
+            // From the bottom up, so none of them resurfaces when the one above it is removed
+            while (const WindowId window = prepare_window_removal(info->id)) {
+                window_manager_close(window);
+                windows++;
+            }
+            const size_t timers = info->code.end != 0 && lvgl_is_running() ? stop_timers(*info) : 0;
+            if (windows != 0 || timers != 0) {
+                LOG_W(TAG, "Removed %u windows and %u LVGL timers that %s left behind", static_cast<unsigned>(windows), static_cast<unsigned>(timers), info->app_id);
+            }
+            break;
+        }
+        case APP_INSTANCE_PHASE_UNLOADED:
+            if (lvgl_is_running()) {
+                delete_stopped_timers(info->id);
+            }
+            break;
+    }
+}
+
+// endregion
+
+/** Puts a window on top. @param[in] record without an id and events @param[in] event_group gets the events of the window, or NULL */
+error_t create_window(WindowRecord record, TaskEventGroup* event_group, WindowId* out_window, EventSubscription** out_events) {
+    auto& s = state();
+    const ExitBlock exit_block;
+
+    // See lifecycle_mutex's comment: blocks a concurrent window_manager_stop() (or another
+    // create()/remove()) from touching real_root_widget/content_root_widget/top_widget while
+    // this call still holds pointers to them.
+    mutex_lock(&s.lifecycle_mutex);
+    dialog_allow_for_app(record.app_instance_id);
+
+    mutex_lock(&s.mutex);
+    if (!s.started) {
+        mutex_unlock(&s.mutex);
+        mutex_unlock(&s.lifecycle_mutex);
+        return ERROR_INVALID_STATE;
+    }
+    record.id = s.next_id++;
+    mutex_unlock(&s.mutex);
+
+    const WindowId new_id = record.id;
+    if (event_group != nullptr) {
+        // Subscribed before the window is shown, so the first event isn't missed
+        const error_t error = event_subscribe_queue(&event_channel, get_event_source(new_id), event_group, 1, &record.events);
+        if (error != ERROR_NONE) {
+            mutex_unlock(&s.lifecycle_mutex);
+            return error;
+        }
+    }
+    EventSubscription* const events = record.events;
+
+    mutex_lock(&s.mutex);
+    lv_obj_t* content = s.content_root_widget;
+    lv_obj_t* old_top_widget = s.top_widget;
+    // The current topmost window, if any, is about to be superseded - claim its waiter here
+    // so it gets notified below, and grab its destroy_widgets so it can be told its widget is
+    // about to go away.
+    WindowWaitSignal* waiter = nullptr;
+    WindowDestroyWidgetsFn old_destroy_widgets = nullptr;
+    void* old_user_data = nullptr;
+    WindowId old_id = 0;
+    AppInstanceId old_app_instance_id = 0;
+    if (!s.windows.empty()) {
+        waiter = claim_waiter_locked(s.windows.back());
+        old_destroy_widgets = s.windows.back().destroy_widgets;
+        old_user_data = s.windows.back().user_data;
+        old_id = s.windows.back().id;
+        old_app_instance_id = s.windows.back().app_instance_id;
+    }
+    s.top_widget = nullptr;
+    s.built_id = 0;
+    s.windows.push_back(record);
+    mutex_unlock(&s.mutex);
+
+    give_and_release(waiter);
+
+    if (record.built_by_app) {
+        hold_display(content);
+    }
+    delete_widget(old_top_widget, old_app_instance_id, old_destroy_widgets, old_user_data);
+    lv_obj_t* new_widget = build_window_widget(new_id, record.app_instance_id, content, record.create_widgets, record.user_data);
+
+    mutex_lock(&s.mutex);
+    if (new_widget == nullptr) {
+        // The build is canceled when LVGL stopped before it ran. The window never became active.
+        auto failed = std::find_if(s.windows.begin(), s.windows.end(),
+            [new_id](const WindowRecord& window) { return window.id == new_id; });
+        if (failed != s.windows.end()) {
+            s.windows.erase(failed);
+        }
+        mutex_unlock(&s.mutex);
+        LOG_E(TAG, "Building the window failed");
+        mutex_unlock(&s.lifecycle_mutex);
+        if (events != nullptr) {
+            event_unsubscribe(events);
+        }
+        return ERROR_RESOURCE;
+    }
+    bool still_topmost = !s.windows.empty() && s.windows.back().id == new_id;
+    if (still_topmost) {
+        s.top_widget = new_widget;
+        new_widget = nullptr; // consumed
+    }
+    mutex_unlock(&s.mutex);
+
+    // Another window became topmost while we were building, e.g. a concurrent create() from
+    // another app thread - discard what we just made.
+    delete_widget(new_widget, record.app_instance_id, record.destroy_widgets, record.user_data);
+
+    mutex_unlock(&s.lifecycle_mutex);
+
+    *out_window = new_id;
+    if (out_events != nullptr) {
+        *out_events = events;
+    }
+    emit_event(old_id, WINDOW_EVENT_HIDDEN);
+    emit_event(new_id, WINDOW_EVENT_SHOWN);
+    return ERROR_NONE;
+}
+
+WindowId create_window_with_callbacks(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, WindowDestroyWidgetsFn destroy_widgets, void* user_data) {
+    if (app_instance_id == 0) {
+        return 0;
+    }
+
+    if (destroy_widgets != nullptr) {
+        check(create_widgets != nullptr);
+    }
+
+    WindowId id = 0;
+    create_window(WindowRecord { .app_instance_id = app_instance_id, .create_widgets = create_widgets, .destroy_widgets = destroy_widgets, .user_data = user_data }, nullptr, &id, nullptr);
+    return id;
 }
 
 } // namespace
@@ -270,6 +661,11 @@ void window_manager_configure(WindowManagerScreenInitFn screen_init) {
 
 error_t window_manager_start(void) {
     auto& s = state();
+    const ExitBlock exit_block;
+
+    if (app_scheduler_add_listener(on_app_instance) != ERROR_NONE) {
+        return ERROR_RESOURCE;
+    }
 
     // Held for the whole transition, including the LVGL work below done with `mutex`
     // released. Blocks a concurrent start() from also passing the `started` check and
@@ -321,6 +717,7 @@ error_t window_manager_start(void) {
     WindowDestroyWidgetsFn top_destroy_widgets = nullptr;
     void* top_user_data = nullptr;
     WindowId top_id = 0;
+    AppInstanceId top_app_instance_id = 0;
     bool has_top = false;
 
     mutex_lock(&s.mutex);
@@ -332,12 +729,13 @@ error_t window_manager_start(void) {
         top_destroy_widgets = s.windows.back().destroy_widgets;
         top_user_data = s.windows.back().user_data;
         top_id = s.windows.back().id;
+        top_app_instance_id = s.windows.back().app_instance_id;
         has_top = true;
     }
     mutex_unlock(&s.mutex);
 
     if (has_top) {
-        lv_obj_t* new_widget = build_window_widget(content_widget, top_create_widgets, top_user_data);
+        lv_obj_t* new_widget = build_window_widget(top_id, top_app_instance_id, content_widget, top_create_widgets, top_user_data);
 
         // The build is canceled when LVGL stopped before it ran. Then the module isn't started.
         if (new_widget == nullptr) {
@@ -361,15 +759,17 @@ error_t window_manager_start(void) {
 
         // The window stack changed while we were building, e.g. a concurrent remove() -
         // discard what we just made.
-        delete_widget(new_widget, top_destroy_widgets, top_user_data);
+        delete_widget(new_widget, top_app_instance_id, top_destroy_widgets, top_user_data);
     }
 
     mutex_unlock(&s.lifecycle_mutex);
+    emit_event(top_id, WINDOW_EVENT_SHOWN);
     return ERROR_NONE;
 }
 
 error_t window_manager_stop(void) {
     auto& s = state();
+    const ExitBlock exit_block;
 
     // See window_manager_start(): blocks until any in-flight start() has finished, or failed,
     // before this stop observes or tears down state.
@@ -381,7 +781,8 @@ error_t window_manager_stop(void) {
         mutex_unlock(&s.lifecycle_mutex);
         return ERROR_NONE;
     }
-    lv_obj_t* widget = s.real_root_widget;
+    lv_obj_t* root_widget = s.real_root_widget;
+    lv_obj_t* top_widget = s.top_widget;
     // Claim every window's waiter before tearing down. Normally only the topmost window has
     // one set, but every window's widget is torn down here, so every one is checked.
     std::vector<WindowWaitSignal*> waiters;
@@ -394,9 +795,12 @@ error_t window_manager_stop(void) {
     // to fire.
     WindowDestroyWidgetsFn top_destroy_widgets = !s.windows.empty() ? s.windows.back().destroy_widgets : nullptr;
     void* top_user_data = !s.windows.empty() ? s.windows.back().user_data : nullptr;
+    const WindowId top_id = !s.windows.empty() ? s.windows.back().id : 0;
+    const AppInstanceId top_app_instance_id = !s.windows.empty() ? s.windows.back().app_instance_id : 0;
     s.real_root_widget = nullptr;
     s.content_root_widget = nullptr;
     s.top_widget = nullptr;
+    s.built_id = 0;
     // Deliberately not s.windows.clear(): this tears down only the LVGL widget tree, not the
     // window records. On a real full shutdown every app has already removed its own window via
     // window_manager_remove(), so the list is empty anyway and this is a no-op. But a caller can
@@ -413,98 +817,40 @@ error_t window_manager_stop(void) {
     }
 
     lvgl_lock();
+    release_display_locked();
     hide_overlay_locked();
+    // The widgets of each app are deleted for that app, before the root widget
+    while (!hidden_overlays.empty()) {
+        delete_overlay_widget(hidden_overlays.back().first);
+    }
     system_bars_detach();
     lvgl_unlock();
 
-    // Deleting the real widget cascades to everything under it - chrome and top_widget alike.
-    delete_widget(widget, top_destroy_widgets, top_user_data);
+    delete_widget(top_widget, top_app_instance_id, top_destroy_widgets, top_user_data);
+    lvgl_lock();
+    system_bars_window_deleted();
+    if (root_widget != nullptr) {
+        lv_obj_delete(root_widget);
+    }
+    lvgl_unlock();
     dialog_reap_tasks();
 
     mutex_unlock(&s.lifecycle_mutex);
+    emit_event(top_id, WINDOW_EVENT_HIDDEN);
     return ERROR_NONE;
 }
 
 WindowId window_manager_create(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, void* user_data) {
-    return window_manager_create_ext(app_instance_id, create_widgets, nullptr, user_data);
+    return create_window_with_callbacks(app_instance_id, create_widgets, nullptr, user_data);
 }
 
 WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, WindowDestroyWidgetsFn destroy_widgets, void* user_data) {
-    if (app_instance_id == 0) {
-        return 0;
-    }
-
-    if (destroy_widgets != nullptr) {
-        check(create_widgets != nullptr);
-    }
-
-    auto& s = state();
-
-    // See lifecycle_mutex's comment: blocks a concurrent window_manager_stop() (or another
-    // create()/remove()) from touching real_root_widget/content_root_widget/top_widget while
-    // this call still holds pointers to them.
-    mutex_lock(&s.lifecycle_mutex);
-    dialog_allow_for_app(app_instance_id);
-
-    mutex_lock(&s.mutex);
-    if (!s.started) {
-        mutex_unlock(&s.mutex);
-        mutex_unlock(&s.lifecycle_mutex);
-        return 0;
-    }
-    lv_obj_t* content = s.content_root_widget;
-    lv_obj_t* old_top_widget = s.top_widget;
-    // The current topmost window, if any, is about to be superseded - claim its waiter here
-    // so it gets notified below, and grab its destroy_widgets so it can be told its widget is
-    // about to go away.
-    WindowWaitSignal* waiter = nullptr;
-    WindowDestroyWidgetsFn old_destroy_widgets = nullptr;
-    void* old_user_data = nullptr;
-    if (!s.windows.empty()) {
-        waiter = claim_waiter_locked(s.windows.back());
-        old_destroy_widgets = s.windows.back().destroy_widgets;
-        old_user_data = s.windows.back().user_data;
-    }
-    s.top_widget = nullptr;
-    WindowId new_id = s.next_id++;
-    s.windows.push_back(WindowRecord { new_id, app_instance_id, create_widgets, destroy_widgets, user_data });
-    mutex_unlock(&s.mutex);
-
-    give_and_release(waiter);
-
-    delete_widget(old_top_widget, old_destroy_widgets, old_user_data);
-    lv_obj_t* new_widget = build_window_widget(content, create_widgets, user_data);
-
-    mutex_lock(&s.mutex);
-    if (new_widget == nullptr) {
-        // The build is canceled when LVGL stopped before it ran. The window never became active.
-        auto failed = std::find_if(s.windows.begin(), s.windows.end(),
-            [new_id](const WindowRecord& window) { return window.id == new_id; });
-        if (failed != s.windows.end()) {
-            s.windows.erase(failed);
-        }
-        mutex_unlock(&s.mutex);
-        LOG_E(TAG, "Building the window failed");
-        mutex_unlock(&s.lifecycle_mutex);
-        return 0;
-    }
-    bool still_topmost = !s.windows.empty() && s.windows.back().id == new_id;
-    if (still_topmost) {
-        s.top_widget = new_widget;
-        new_widget = nullptr; // consumed
-    }
-    mutex_unlock(&s.mutex);
-
-    // Another window became topmost while we were building, e.g. a concurrent create() from
-    // another app thread - discard what we just made.
-    delete_widget(new_widget, destroy_widgets, user_data);
-
-    mutex_unlock(&s.lifecycle_mutex);
-    return new_id;
+    return create_window_with_callbacks(app_instance_id, create_widgets, destroy_widgets, user_data);
 }
 
-void window_manager_remove(WindowId id) {
+void window_manager_close(WindowId id) {
     auto& s = state();
+    const ExitBlock exit_block;
 
     // See lifecycle_mutex's comment: blocks a concurrent window_manager_stop() (or another
     // create()/remove()) from touching real_root_widget/content_root_widget/top_widget while
@@ -527,6 +873,7 @@ void window_manager_remove(WindowId id) {
     WindowWaitSignal* waiter = claim_waiter_locked(*iterator);
     WindowDestroyWidgetsFn removed_destroy_widgets = iterator->destroy_widgets;
     void* removed_user_data = iterator->user_data;
+    EventSubscription* removed_events = iterator->events;
     const AppInstanceId removed_app_instance_id = iterator->app_instance_id;
     s.windows.erase(iterator);
 
@@ -535,8 +882,15 @@ void window_manager_remove(WindowId id) {
     if (was_topmost) {
         old_widget = s.top_widget;
         s.top_widget = nullptr;
+        s.built_id = 0;
     }
+    const bool hold = was_topmost && s.started && !s.windows.empty() && s.windows.back().built_by_app;
+    lv_obj_t* hold_content = hold ? s.content_root_widget : nullptr;
     mutex_unlock(&s.mutex);
+
+    if (hold_content != nullptr) {
+        hold_display(hold_content);
+    }
 
     give_and_release(waiter);
 
@@ -544,7 +898,7 @@ void window_manager_remove(WindowId id) {
     // for a buried window, which has no widget deletion event to close its app's dialog.
     dialog_cancel_for_app(removed_app_instance_id);
     if (was_topmost) {
-        delete_widget(old_widget, removed_destroy_widgets, removed_user_data);
+        delete_widget(old_widget, removed_app_instance_id, removed_destroy_widgets, removed_user_data);
     }
 
     // A result callback already in progress cannot be canceled. Do not retain lifecycle_mutex
@@ -560,12 +914,14 @@ void window_manager_remove(WindowId id) {
     const bool rebuild_topmost = s.started && s.top_widget == nullptr && !s.windows.empty();
     lv_obj_t* content = s.started ? s.content_root_widget : nullptr;
     WindowId next_id = 0;
+    AppInstanceId next_app_instance_id = 0;
     WindowCreateWidgetsFn next_create_widgets = nullptr;
     WindowDestroyWidgetsFn next_destroy_widgets = nullptr;
     void* next_user_data = nullptr;
     if (rebuild_topmost) {
         const WindowRecord& next = s.windows.back();
         next_id = next.id;
+        next_app_instance_id = next.app_instance_id;
         next_create_widgets = next.create_widgets;
         next_destroy_widgets = next.destroy_widgets;
         next_user_data = next.user_data;
@@ -573,7 +929,7 @@ void window_manager_remove(WindowId id) {
     mutex_unlock(&s.mutex);
 
     if (rebuild_topmost) {
-        lv_obj_t* new_widget = build_window_widget(content, next_create_widgets, next_user_data);
+        lv_obj_t* new_widget = build_window_widget(next_id, next_app_instance_id, content, next_create_widgets, next_user_data);
         if (new_widget == nullptr) {
             // The build is canceled when LVGL stopped before it ran. The window has no widget then, and the next
             // window_manager_start() builds it again.
@@ -587,21 +943,88 @@ void window_manager_remove(WindowId id) {
             }
             mutex_unlock(&s.mutex);
 
-            delete_widget(new_widget, next_destroy_widgets, next_user_data);
+            delete_widget(new_widget, next_app_instance_id, next_destroy_widgets, next_user_data);
         }
     }
 
     dialog_finish_remove_for_app(removed_app_instance_id);
 
     mutex_unlock(&s.lifecycle_mutex);
+
+    if (removed_events != nullptr) {
+        event_unsubscribe(removed_events);
+    }
+    emit_event(was_topmost ? id : 0, WINDOW_EVENT_HIDDEN);
+    emit_event(next_id, WINDOW_EVENT_SHOWN);
+}
+
+EventChannel* window_event_channel(void) {
+    return &event_channel;
+}
+
+error_t window_manager_open(AppInstanceId app_instance_id, TaskEventGroup* event_group, WindowId* out_window, EventSubscription** out_events) {
+    if (app_instance_id == 0) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    return create_window(WindowRecord { .app_instance_id = app_instance_id, .built_by_app = true }, event_group, out_window, out_events);
+}
+
+bool window_manager_begin(WindowId id, WindowContent* out_content) {
+    auto& s = state();
+    lvgl_lock();
+    mutex_lock(&s.mutex);
+    lv_obj_t* root = !s.windows.empty() && s.windows.back().id == id ? s.top_widget : nullptr;
+    const bool is_new = root != nullptr && s.built_id != id;
+    if (is_new) {
+        s.built_id = id;
+    }
+    mutex_unlock(&s.mutex);
+
+    if (root == nullptr) {
+        lvgl_unlock();
+        return false;
+    }
+
+    check(current_access.window == 0);
+    current_access = { id, lv_group_get_default(), is_new };
+    // Windows belong to the app layer, also while the overlay is the active layer
+    lv_group_set_default(lvgl_keyboard_get_app_group());
+    *out_content = { root, is_new };
+    return true;
+}
+
+void window_manager_end(WindowId id) {
+    check(current_access.window == id);
+    const bool is_new = current_access.is_new;
+    end_access_locked();
+    if (is_new) {
+        system_bars_window_built();
+        release_display_locked();
+    }
+    lvgl_unlock();
+}
+
+void window_manager_remove(WindowId id) {
+    window_manager_close(id);
+}
+
+error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id) {
+    auto& s = state();
+    mutex_lock(&s.mutex);
+    const bool found = !s.windows.empty();
+    if (found) {
+        *out_app_instance_id = s.windows.back().app_instance_id;
+    }
+    mutex_unlock(&s.mutex);
+    return found ? ERROR_NONE : ERROR_NOT_FOUND;
 }
 
 WindowState window_manager_get_state(WindowId id) {
     auto& s = state();
     mutex_lock(&s.mutex);
-    bool is_top = !s.windows.empty() && s.windows.back().id == id;
+    const bool has_widgets = !s.windows.empty() && s.windows.back().id == id && s.built_id == id;
     mutex_unlock(&s.mutex);
-    return is_top ? WINDOW_STATE_GRANTED : WINDOW_STATE_REVOKED;
+    return has_widgets ? WINDOW_STATE_GRANTED : WINDOW_STATE_REVOKED;
 }
 
 WindowState window_manager_await_state_change(WindowId id, TickType_t timeout) {
@@ -696,7 +1119,7 @@ error_t window_manager_overlay_show(WindowCreateWidgetsFn create_widgets, Window
     lv_obj_add_event_cb(widget, on_overlay_backdrop_clicked, LV_EVENT_CLICKED, nullptr);
     lv_obj_add_event_cb(widget, on_overlay_widget_deleted, LV_EVENT_DELETE, nullptr);
 
-    overlay = OverlayState { widget, group, const_cast<lv_group_t*>(previous_group), destroy_widgets, user_data };
+    overlay = OverlayState { widget, app_scheduler_current_app_id(), group, const_cast<lv_group_t*>(previous_group), destroy_widgets, user_data };
 
     if (create_widgets != nullptr) {
         create_widgets(widget, user_data);

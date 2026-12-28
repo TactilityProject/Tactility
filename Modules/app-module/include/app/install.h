@@ -32,18 +32,26 @@ error_t app_get_install_path(const char* app_id, char* path, size_t path_size);
  * Binaries listed as "module.N.binary" in the manifest are kernel modules instead: their main() takes
  * no arguments and returns the `struct Module*` to start, and they stay loaded until the package is uninstalled.
  * If a module fails to load, the whole install is undone.
- * If a package with the same id is already installed (via a previous app_install() call), it is
- * uninstalled first: every one of its apps stopped if running, then its old install directory
- * removed, before the new one takes its place.
+ * If a package with the same id is already installed, its apps are stopped and the new version takes its place.
+ * The previous version is deleted once the new one is registered and its modules are loaded. It is restored when
+ * that fails, or at the next boot after a reset.
  * @param[in] source_path path to a tar file containing the package (must have
  * manifest.properties at its root)
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND @a source_path doesn't exist / can't be read
  * @retval ERROR_INVALID_ARGUMENT the tarball has no valid manifest.properties at its root
  * @retval ERROR_NOT_SUPPORTED the package has binaries, but none for this platform
- * @retval ERROR_RESOURCE_BUSY the package replaces an installed one that has a kernel module in use
+ * @retval ERROR_RESOURCE_BUSY the package replaces an installed one that has a kernel module in use or an app that doesn't stop
+ * @retval ERROR_ALREADY_EXISTS an app of the package has the id of a built-in app or of an app in another package. Nothing was changed.
  */
 error_t app_install(const char* source_path);
+
+/**
+ * Installs a package like app_install(), but only when its manifest has the id @a package_id.
+ * Use it for packages from a source that offers them by id, so one package can't replace another.
+ * @retval ERROR_INVALID_ARGUMENT the package has another id, or no valid manifest. Nothing was changed.
+ */
+error_t app_install_package(const char* source_path, const char* package_id);
 
 /** @return true while an app_install() call is running on any task */
 bool app_install_is_active(void);
@@ -57,7 +65,7 @@ uint32_t app_install_get_started_count(void);
  * @param[in] app_id the package id it was installed under (PackageManifest::id)
  * @retval ERROR_NONE on success
  * @retval ERROR_NOT_FOUND no such package was installed via app_install()
- * @retval ERROR_RESOURCE_BUSY a kernel module of the package is in use and can't be stopped. Nothing was changed.
+ * @retval ERROR_RESOURCE_BUSY an app of the package doesn't stop, or a kernel module of it is in use. The package stays installed.
  */
 error_t app_uninstall(const char* app_id);
 

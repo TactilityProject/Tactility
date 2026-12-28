@@ -39,6 +39,7 @@
 #include <tactility/module.h>
 
 #include <lvgl.h>
+#include <src/misc/cache/instance/lv_image_cache.h>
 
 // Deprecated LVGL functions stay exported for existing apps
 LV_DEPRECATIONS_IGNORE_BEGIN
@@ -831,6 +832,7 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     // lv_draw
     DEFINE_MODULE_SYMBOL(lv_draw_buf_create),
     DEFINE_MODULE_SYMBOL(lv_draw_buf_destroy),
+    DEFINE_MODULE_SYMBOL(lv_draw_buf_init),
     DEFINE_MODULE_SYMBOL(lv_draw_fill),
     DEFINE_MODULE_SYMBOL(lv_draw_fill_dsc_init),
     DEFINE_MODULE_SYMBOL(lv_draw_label),
@@ -846,6 +848,8 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lv_image_class),
     DEFINE_MODULE_SYMBOL(lv_image_create),
     DEFINE_MODULE_SYMBOL(lv_image_set_src),
+    // lv_image_cache
+    DEFINE_MODULE_SYMBOL(lv_image_cache_drop),
     // lv_imagebutton
     DEFINE_MODULE_SYMBOL(lv_imagebutton_class),
     DEFINE_MODULE_SYMBOL(lv_imagebutton_create),

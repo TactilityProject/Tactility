@@ -286,6 +286,13 @@ class TtTest(unittest.TestCase):
         finally:
             os.chdir(previous)
 
+    def test_device_with_a_snapshot_build_uses_the_develop_sdk(self):
+        tt = self.load_tt_module()
+        tt.read_device_host = lambda: "10.0.0.2"
+        for version, expected in (("4.5.6-snapshot", "4.5.6-dev"), ("4.5.6-beta.1", "4.5.6-beta.1"), ("4.5.6", "4.5.6")):
+            tt.query_device_info = lambda host: {"vendor": "V", "name": "N", "id": "i", "version": version}
+            self.assertEqual(tt.resolve_device_target(), expected)
+
     def load_tt_module(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("tt_module", TT_PATH)

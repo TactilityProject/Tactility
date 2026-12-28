@@ -38,6 +38,15 @@ struct Driver {
     /** Which type of devices this driver creates (can be NULL) */
     const struct DeviceType* device_type;
     /**
+     * Optional, for drivers with a probe: starts (@a watch true) or stops (@a watch false) reporting presence changes
+     * of @a device with device_hotplug_notify(), also while the device is stopped.
+     * Called by device_hotplug_register() and device_hotplug_unregister(). The kernel doesn't poll a watched device:
+     * it calls probe() at boot (device_hotplug_poll_once()) and after each notification.
+     * NULL, or an error when watching starts, means the device is polled.
+     * Must not block, and must not call device_hotplug_register() or device_hotplug_unregister().
+     */
+    error_t (*watch)(struct Device* device, bool watch);
+    /**
      * Internal state managed by the kernel.
      * Driver implementers should initialize this to NULL.
      * Do not access or modify directly; use driver_* functions.

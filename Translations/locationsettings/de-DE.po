@@ -32,3 +32,6 @@ msgstr "Abonnenten"
 
 msgid "Waiting for location..."
 msgstr "Warte auf Standort..."
+
+msgid "{} (approximate)"
+msgstr "{} (ungefähr)"

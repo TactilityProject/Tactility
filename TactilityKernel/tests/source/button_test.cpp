@@ -2,6 +2,9 @@
 
 #include <tactility/drivers/button.h>
 
+// The deprecated functions are tested too
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 namespace {
 
 ButtonEvent make_event(uint16_t code, ButtonValue value) {
@@ -64,7 +67,7 @@ TEST_CASE("button events only reach subscribers of the emitting device") {
     CHECK_EQ(button_unsubscribe(device_a, &sub), ERROR_NONE);
 }
 
-TEST_CASE("button queue drops events beyond its capacity and keeps the oldest") {
+TEST_CASE("button queue drops events beyond its capacity and keeps the newest") {
     auto* device = reinterpret_cast<Device*>(0x1000);
     ButtonEventSubscription sub;
     REQUIRE_EQ(button_subscribe(device, &sub), ERROR_NONE);
@@ -77,7 +80,7 @@ TEST_CASE("button queue drops events beyond its capacity and keeps the oldest") 
     ButtonEvent event;
     for (int i = 0; i < BUTTON_EVENT_QUEUE_CAPACITY; i++) {
         REQUIRE_EQ(button_poll(device, &sub, &event), ERROR_NONE);
-        CHECK_EQ(event.code, i + 1);
+        CHECK_EQ(event.code, i + 3);
     }
     CHECK_EQ(button_poll(device, &sub, &event), ERROR_TIMEOUT);
     CHECK_EQ(button_unsubscribe(device, &sub), ERROR_NONE);
@@ -160,4 +163,28 @@ TEST_CASE("button_callback_add fails when the registry is full") {
     for (int i = 0; i < BUTTON_CALLBACK_CAPACITY; i++) {
         CHECK_EQ(button_callback_remove(ignore), ERROR_NONE);
     }
+}
+
+TEST_CASE("button_event_channel delivers the events of a button to queues and callbacks") {
+    auto* device = reinterpret_cast<Device*>(0x1000);
+    EventSubscription* queue = nullptr;
+    // Only polled, so without an event group
+    REQUIRE_EQ(event_subscribe_queue(button_event_channel(), device, nullptr, BUTTON_EVENT_QUEUE_CAPACITY, &queue), ERROR_NONE);
+    CHECK_EQ(event_subscription_get_bit(queue), 0);
+    const void* source = nullptr;
+    EventSubscription* callback = nullptr;
+    const event_callback_t remember_source = [](const void* event_source, const void*, size_t, void* context) {
+        *static_cast<const void**>(context) = event_source;
+    };
+    REQUIRE_EQ(event_subscribe_callback(button_event_channel(), nullptr, remember_source, &source, &callback), ERROR_NONE);
+
+    button_emit_event(device, make_event(BUTTON_KEY_POWER, BUTTON_VALUE_PRESSED));
+    CHECK_EQ(source, device);
+    ButtonEvent event {};
+    REQUIRE_EQ(event_poll(queue, nullptr, &event, sizeof(event), nullptr), ERROR_NONE);
+    CHECK_EQ(event.code, BUTTON_KEY_POWER);
+    CHECK_EQ(event.value, BUTTON_VALUE_PRESSED);
+
+    event_unsubscribe(callback);
+    event_unsubscribe(queue);
 }

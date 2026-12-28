@@ -1,4 +1,5 @@
 #include <app/manifest.h>
+#include <app/signal.h>
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
@@ -141,6 +142,8 @@ static int32_t main(int, char*[]) {
         if (waitForInput()) {
             break;
         }
+        // On ESP32, the C library functions only deliver signals to loaded apps
+        app_signal_deliver_pending();
         drain(ring);
     }
 

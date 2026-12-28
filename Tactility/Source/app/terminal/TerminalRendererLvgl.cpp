@@ -29,7 +29,12 @@ bool TerminalRendererLvgl::begin(Device* displayDevice) {
     }
     lv_obj_update_layout(canvas);
     frameWidth = lv_obj_get_width(canvas);
-    frameHeight = lv_obj_get_height(canvas);
+    // The canvas gets the space of the on-screen keyboard below it when that is hidden, so the frame covers both
+    lv_area_t canvasArea;
+    lv_area_t parentArea;
+    lv_obj_get_coords(canvas, &canvasArea);
+    lv_obj_get_content_coords(lv_obj_get_parent(canvas), &parentArea);
+    frameHeight = parentArea.y2 - canvasArea.y1 + 1;
     lvgl_unlock();
 
     panelWidth = frameWidth;

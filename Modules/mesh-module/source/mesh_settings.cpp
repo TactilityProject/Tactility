@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <mesh/mesh_settings.h>
+#include <mesh/random.h>
 
 #include <service/paths.h>
 
+#include <tactility/MutexGuard.hpp>
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
@@ -13,12 +16,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#ifdef ESP_PLATFORM
-#include <esp_random.h>
-#else
-#include <random>
-#endif
 
 constexpr auto* TAG = "mesh_settings";
 constexpr auto* SETTINGS_FILE_NAME = "settings.properties";
@@ -41,30 +38,16 @@ constexpr auto* KEY_TELEMETRY_SHARING = "telemetrySharing";
 constexpr auto* LEGACY_DEFAULT_NODE_NAME = "Tactility";
 
 static uint32_t random_u32() {
-#ifdef ESP_PLATFORM
-    return esp_random();
-#else
-    std::random_device device;
-    return device();
-#endif
+    uint32_t value;
+    mesh_random(&value, sizeof(value));
+    return value;
 }
 
 /**
  * Saving opens the file, sets keys and rewrites the whole file from what was read when it was opened.
  * Holding this from open to close keeps concurrent saves from reverting each other's keys.
  */
-struct FileMutex {
-    Mutex handle {};
-    FileMutex() { mutex_construct(&handle); }
-    ~FileMutex() { mutex_destruct(&handle); }
-};
-
-static FileMutex fileMutex;
-
-struct FileLock {
-    FileLock() { mutex_lock(&fileMutex.handle); }
-    ~FileLock() { mutex_unlock(&fileMutex.handle); }
-};
+static tt::OwnedMutex fileMutex;
 
 static void read_settings_file(MeshSettings* settings) {
     char path[FILE_MAX_PATH_STRING_LENGTH];
@@ -136,15 +119,32 @@ struct MutedVisit {
     void* context;
 };
 
+static void set_muted(PropertiesFile* file, const char* token, bool muted) {
+    char key[128];
+    snprintf(key, sizeof(key), "%s%s", KEY_MUTED_PREFIX, token);
+    properties_file_set(file, key, muted ? "1" : "0");
+}
+
 error_t mesh_settings_save_muted(const char* token, bool muted) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;
     }
-    char key[128];
-    snprintf(key, sizeof(key), "%s%s", KEY_MUTED_PREFIX, token);
-    properties_file_set(file, key, muted ? "1" : "0");
+    set_muted(file, token, muted);
+    return properties_file_close(file);
+}
+
+error_t mesh_settings_move_muted(const char* old_token, const char* new_token) {
+    tt::MutexGuard fileLock(fileMutex);
+    PropertiesFile* file = open_for_write();
+    if (file == nullptr) {
+        return ERROR_RESOURCE;
+    }
+    if (new_token != nullptr) {
+        set_muted(file, new_token, true);
+    }
+    set_muted(file, old_token, false);
     return properties_file_close(file);
 }
 
@@ -153,7 +153,7 @@ void mesh_settings_load_muted(void (*visitor)(const char* token, void* context),
     if (service_paths_get_user_data_path(MESH_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
         return;
     }
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = properties_file_open(path);
     if (file == nullptr) {
         return;
@@ -172,7 +172,7 @@ void mesh_settings_load_muted(void (*visitor)(const char* token, void* context),
 constexpr auto* KEY_SHARING_PREFIX = "sharing.";
 
 error_t mesh_settings_save_sharing(const char* token, uint32_t permissions) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;
@@ -199,8 +199,8 @@ error_t mesh_settings_load_sharing(void (*visitor)(const char* token, uint32_t p
     if (service_paths_get_user_data_path(MESH_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
         return ERROR_RESOURCE;
     }
-    FileLock fileLock;
-    if (!file_exists(path)) {
+    tt::MutexGuard fileLock(fileMutex);
+    if (!properties_file_exists(path)) {
         return ERROR_NONE;
     }
     PropertiesFile* file = properties_file_open(path);
@@ -230,7 +230,7 @@ struct UnreadVisit {
 };
 
 error_t mesh_settings_save_unread(const char* const* tokens, const uint32_t* counts, size_t length) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;
@@ -250,7 +250,7 @@ void mesh_settings_load_unread(void (*visitor)(const char* token, uint32_t count
     if (service_paths_get_user_data_path(MESH_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
         return;
     }
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = properties_file_open(path);
     if (file == nullptr) {
         return;
@@ -267,7 +267,7 @@ void mesh_settings_load_unread(void (*visitor)(const char* token, uint32_t count
 }
 
 error_t mesh_settings_save(const MeshSettings* settings) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;
@@ -281,7 +281,7 @@ error_t mesh_settings_save(const MeshSettings* settings) {
 }
 
 error_t mesh_settings_save_telemetry_sharing(bool enabled) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;
@@ -300,7 +300,7 @@ static void qualified_name(const char* backend, const char* key, char* name, siz
 }
 
 error_t mesh_settings_migrate_legacy(const char* owner) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     char path[FILE_MAX_PATH_STRING_LENGTH];
     if (service_paths_get_user_data_path(MESH_SERVICE_ID, SETTINGS_FILE_NAME, path, sizeof(path)) != ERROR_NONE) {
         return ERROR_RESOURCE;
@@ -367,7 +367,7 @@ error_t mesh_settings_load_backend(const char* backend, MeshBackendSettings* set
 }
 
 error_t mesh_settings_save_backend(const char* backend, const MeshBackendSettings* settings) {
-    FileLock fileLock;
+    tt::MutexGuard fileLock(fileMutex);
     PropertiesFile* file = open_for_write();
     if (file == nullptr) {
         return ERROR_RESOURCE;

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from build_version import read_build_version
+from build_version import read_sdk_version
 
 def get_idf_target():
     try:
@@ -21,7 +21,7 @@ def get_idf_target():
     return None
 
 def get_version():
-    return read_build_version()
+    return read_sdk_version()
 
 def run_release_script(script_name, sdk_path):
     # Cleanup sdk_path

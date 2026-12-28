@@ -51,6 +51,70 @@ TEST_CASE("TimerType::Periodic calls the callback periodically") {
     CHECK_GE(counter.load(), ticks_to_run / 2);
 }
 
+TEST_CASE("destroying a timer waits for its callback") {
+    Semaphore started(1, 0);
+    Semaphore gate(1, 0);
+    Semaphore deleting(1, 0);
+    Semaphore deleted(1, 0);
+    auto* timer = new Timer(Timer::Type::Once, 1, [&started, &gate] {
+        started.release();
+        gate.acquire(portMAX_DELAY);
+    });
+    CHECK_EQ(timer->start(), true);
+    REQUIRE(started.acquire(pdMS_TO_TICKS(2000)));
+    Thread worker("deleter", 8192, [timer, &deleting, &deleted] {
+        deleting.release();
+        delete timer;
+        deleted.release();
+        return 0;
+    });
+    worker.start();
+    REQUIRE(deleting.acquire(pdMS_TO_TICKS(2000)));
+    CHECK_FALSE(deleted.acquire(pdMS_TO_TICKS(20)));
+    gate.release();
+    CHECK(deleted.acquire(pdMS_TO_TICKS(2000)));
+    worker.join();
+}
+
+TEST_CASE("the callback of a timer can stop and destroy another timer") {
+    Semaphore finished(1, 0);
+    std::atomic<int> calls{0};
+    auto* other = new Timer(Timer::Type::Periodic, 1, [&calls] { calls++; });
+    Timer timer(Timer::Type::Once, 5, [&other, &finished] {
+        // Still in the queue when the timer is destroyed, and expired when the timer task handles it
+        other->start();
+        kernel::delayTicks(5);
+        delete other;
+        finished.release();
+    });
+    CHECK_EQ(timer.start(), true);
+    REQUIRE(finished.acquire(pdMS_TO_TICKS(2000)));
+    const int calls_before = calls;
+    kernel::delayTicks(10);
+    CHECK_EQ(calls.load(), calls_before);
+}
+
+TEST_CASE("a timer that is destroyed while the queue of the timer task is full is deleted later") {
+    Semaphore finished(1, 0);
+    std::atomic<int> calls{0};
+    auto* other = new Timer(Timer::Type::Periodic, 1, [&calls] { calls++; });
+    CHECK_EQ(other->start(), true);
+    Timer timer(Timer::Type::Once, 5, [&other, &finished] {
+        while (other->setPendingCallback([](void*, uint32_t) {}, nullptr, 0, 0)) {
+        }
+        delete other;
+        finished.release();
+    });
+    CHECK_EQ(timer.start(), true);
+    REQUIRE(finished.acquire(pdMS_TO_TICKS(2000)));
+    const int calls_before = calls;
+    kernel::delayTicks(10);
+    // Deletes it
+    Timer next(Timer::Type::Once, 1, [] {});
+    waitForTimerServiceIdle(next);
+    CHECK_EQ(calls.load(), calls_before);
+}
+
 TEST_CASE("restarting TimerType::Once timers calls the callback again") {
     std::atomic<int> counter{0};
     auto* timer = new Timer(Timer::Type::Once, 1, [&counter] { counter++; });

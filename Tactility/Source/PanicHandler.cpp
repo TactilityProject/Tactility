@@ -10,6 +10,7 @@
 
 #include <esp_attr.h>
 #include <esp_memory_utils.h>
+#include <esp_private/cache_utils.h>
 #include <esp_private/panic_internal.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -19,6 +20,7 @@
 #include <esp_cpu.h>
 #include <esp_cpu_utils.h>
 #include <esp_debug_helpers.h>
+#include <freertos/freertos_debug.h>
 #include <xtensa/corebits.h>
 #include <xtensa/xtruntime.h>
 #elif defined(CONFIG_IDF_TARGET_ARCH_RISCV)
@@ -102,6 +104,29 @@ static bool findCulprit(uint32_t pc) {
     return true;
 }
 
+#if defined(CONFIG_IDF_TARGET_ARCH_XTENSA)
+/**
+ * Finds the outermost frame of an app task that is in an app binary, for a stack that can't be walked, e.g. after an overflow.
+ * Other tasks can have old return addresses of an app on their stack.
+ */
+static void recordCulpritFromStack(int core) {
+    TaskHandle_t task = xTaskGetCurrentTaskHandleForCore(core);
+    TaskSnapshot_t snapshot;
+    // The stack can be in external RAM, which needs the cache
+    if (strncmp(crashData.taskName, "app_", 4) != 0 || !spi_flash_cache_enabled() || vTaskGetSnapshot(task, &snapshot) != pdTRUE) {
+        return;
+    }
+    const auto start = reinterpret_cast<uintptr_t>(pxTaskGetStackStart(task));
+    for (uintptr_t address = reinterpret_cast<uintptr_t>(snapshot.pxEndOfStack) & ~3U; address >= start; address -= 4) {
+        const uint32_t value = *reinterpret_cast<const uint32_t*>(address);
+        // The top bits of a return address hold the window increment of the call, which is 2 for call8
+        if ((value >> 30) == 2 && findCulprit(esp_cpu_process_stack_pc(value))) {
+            return;
+        }
+    }
+}
+#endif
+
 /** Finds the innermost frame of the crashed code that is in an app or kernel module binary */
 static void recordCulprit(const panic_info_t* panicInfo) {
     crashData.culprit[0] = '\0';
@@ -161,19 +186,25 @@ void __wrap_esp_panic_handler(void* info) {
     switch (panic_info->exception) {
         // Watchdag timer issues are not consider real crashes: they trigger relatively often
         // and could cause a previous real crash to be overwritten by a watchdog timer warning during reboot.
-        case PANIC_EXCEPTION_IWDT: crashData.cause = CrashCause::WatchdogInterrupt; return;
-        case PANIC_EXCEPTION_TWDT: crashData.cause = CrashCause::WatchdogTask; return;
+        case PANIC_EXCEPTION_IWDT:
+        case PANIC_EXCEPTION_TWDT:
+            // A crash that the Boot app didn't show yet is kept
+            if (!isRtcCrashDataValid()) {
+                crashData.cause = panic_info->exception == PANIC_EXCEPTION_IWDT ? CrashCause::WatchdogInterrupt : CrashCause::WatchdogTask;
+            }
+            recordEarlyCrash();
+            // Prints the callstack and restarts
+            __real_esp_panic_handler(info);
+            return;
         case PANIC_EXCEPTION_DEBUG:
+            crashData.cause = CrashCause::Debug;
 #if defined(CONFIG_IDF_TARGET_ARCH_XTENSA) && CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK
             if (isStackWatchpoint()) {
                 crashData.cause = CrashCause::Fault;
                 reason = "Stack overflow";
-                break;
             }
 #endif
-            // We also don't care about debugger errors:
-            crashData.cause = CrashCause::Debug;
-            return;
+            break;
         // We only care about 'real' crashes:
         case PANIC_EXCEPTION_ABORT: crashData.cause = CrashCause::Abort; break;
         case PANIC_EXCEPTION_FAULT:
@@ -323,6 +354,11 @@ void __wrap_esp_panic_handler(void* info) {
 
     recordTaskName(panic_info->core);
     recordCulprit(panic_info);
+#if defined(CONFIG_IDF_TARGET_ARCH_XTENSA)
+    if (crashData.culprit[0] == '\0') {
+        recordCulpritFromStack(panic_info->core);
+    }
+#endif
     recordEarlyCrash();
 
     __real_esp_panic_handler(info);
@@ -347,10 +383,11 @@ static bool isTerminatedPrintableString(const char* text, size_t size) {
 
 bool isRtcCrashDataValid() {
     const auto cause = static_cast<uint8_t>(crashData.cause);
-    // Only aborts and faults are real crashes. The wrapper records watchdog and debug
-    // exceptions without a reason or callstack, so those records aren't reportable crashes.
+    // The wrapper records watchdog exceptions without a reason or callstack,
+    // so those records aren't reportable crashes.
     if (cause != static_cast<uint8_t>(CrashCause::Abort) &&
-        cause != static_cast<uint8_t>(CrashCause::Fault)) {
+        cause != static_cast<uint8_t>(CrashCause::Fault) &&
+        cause != static_cast<uint8_t>(CrashCause::Debug)) {
         return false;
     }
     if (crashData.callstackLength > CRASH_DATA_CALLSTACK_LIMIT) {

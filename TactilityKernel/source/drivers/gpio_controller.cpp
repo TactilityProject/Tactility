@@ -57,6 +57,10 @@ GpioDescriptor* gpio_descriptor_acquire(
     check(owner != GPIO_OWNER_NONE);
 
     auto* data = static_cast<struct GpioControllerData*>(device_get_driver_data(controller));
+    if (data == nullptr) {
+        LOG_E(TAG, "%s: not started", controller->name);
+        return nullptr;
+    }
 
     mutex_lock(&data->mutex);
     if (pin_number >= data->pin_count) {
@@ -118,6 +122,7 @@ error_t gpio_descriptor_release(GpioDescriptor* descriptor) {
 
 error_t gpio_controller_get_pin_count(Device* device, uint32_t* count) {
     auto* data = static_cast<struct GpioControllerData*>(device_get_driver_data(device));
+    if (data == nullptr) return ERROR_INVALID_STATE;
     mutex_lock(&data->mutex);
     *count = data->pin_count;
     mutex_unlock(&data->mutex);
@@ -126,6 +131,7 @@ error_t gpio_controller_get_pin_count(Device* device, uint32_t* count) {
 
 error_t gpio_controller_get_level(Device* device, gpio_pin_t pin, bool* high) {
     auto* data = static_cast<struct GpioControllerData*>(device_get_driver_data(device));
+    if (data == nullptr) return ERROR_INVALID_STATE;
 
     mutex_lock(&data->mutex);
     if (pin >= data->pin_count) {
@@ -141,6 +147,7 @@ error_t gpio_controller_get_level(Device* device, gpio_pin_t pin, bool* high) {
 
 error_t gpio_controller_get_flags(Device* device, gpio_pin_t pin, gpio_flags_t* flags) {
     auto* data = static_cast<struct GpioControllerData*>(device_get_driver_data(device));
+    if (data == nullptr) return ERROR_INVALID_STATE;
 
     mutex_lock(&data->mutex);
     if (pin >= data->pin_count) {

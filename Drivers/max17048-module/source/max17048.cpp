@@ -82,8 +82,6 @@ static error_t set_allowed_to_charge(Device*, bool) { return ERROR_NOT_SUPPORTED
 static bool supports_quick_charge(Device*) { return false; }
 static bool is_quick_charge_enabled(Device*) { return false; }
 static error_t set_quick_charge_enabled(Device*, bool) { return ERROR_NOT_SUPPORTED; }
-static bool supports_power_off(Device*) { return false; }
-static error_t power_off(Device*) { return ERROR_NOT_SUPPORTED; }
 
 static constexpr PowerSupplyApi MAX17048_POWER_SUPPLY_API = {
     .supports_property = supports_property,
@@ -94,8 +92,6 @@ static constexpr PowerSupplyApi MAX17048_POWER_SUPPLY_API = {
     .supports_quick_charge = supports_quick_charge,
     .is_quick_charge_enabled = is_quick_charge_enabled,
     .set_quick_charge_enabled = set_quick_charge_enabled,
-    .supports_power_off = supports_power_off,
-    .power_off = power_off,
 };
 
 // Registered so that driver_bind() has a valid internal, but never matched against a devicetree node:
@@ -119,54 +115,6 @@ struct Max17048Internal {
     Device* power_supply_device = nullptr;
 };
 
-static error_t create_power_supply_child(Device* parent, Device*& out_child) {
-    auto* child = tt::newObject<Device>();
-    if (child == nullptr) {
-        return ERROR_OUT_OF_MEMORY;
-    }
-    *child = Device { .address = 0, .name = "max17048-power-supply", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-
-    error_t error = device_construct(child);
-    if (error != ERROR_NONE) {
-        tt::deleteObject(child);
-        return error;
-    }
-
-    device_set_parent(child, parent);
-    device_set_driver(child, &max17048_power_supply_driver);
-
-    error = device_add(child);
-    if (error != ERROR_NONE) {
-        device_destruct(child);
-        tt::deleteObject(child);
-        return error;
-    }
-
-    error = device_start(child);
-    if (error != ERROR_NONE) {
-        device_remove(child);
-        device_destruct(child);
-        tt::deleteObject(child);
-        return error;
-    }
-
-    out_child = child;
-    return ERROR_NONE;
-}
-
-static void destroy_power_supply_child(Device* child) {
-    if (device_stop(child) != ERROR_NONE || device_remove(child) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to stop the power supply device");
-        return;
-    }
-    // A client can still hold a reference, in which case the device can't be destructed and must stay allocated
-    if (device_destruct(child) != ERROR_NONE) {
-        LOG_E(TAG, "The power supply device is still in use, so it stays allocated");
-        return;
-    }
-    tt::deleteObject(child);
-}
-
 static error_t start(Device* device) {
     auto* parent = device_get_parent(device);
     check(device_get_type(parent) == &I2C_CONTROLLER_TYPE);
@@ -176,7 +124,7 @@ static error_t start(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
 
-    error_t error = create_power_supply_child(device, internal->power_supply_device);
+    error_t error = device_create_child(device, "max17048-power-supply", &max17048_power_supply_driver, &internal->power_supply_device);
     if (error != ERROR_NONE) {
         tt::deleteObject(internal);
         return error;
@@ -188,7 +136,10 @@ static error_t start(Device* device) {
 
 static error_t stop(Device* device) {
     auto* internal = static_cast<Max17048Internal*>(device_get_driver_data(device));
-    destroy_power_supply_child(internal->power_supply_device);
+    const error_t error = device_destroy_child(&internal->power_supply_device);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     device_set_driver_data(device, nullptr);
     tt::deleteObject(internal);
     return ERROR_NONE;

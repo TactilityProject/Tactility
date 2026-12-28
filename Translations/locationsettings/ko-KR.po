@@ -32,3 +32,6 @@ msgstr "구독자"
 
 msgid "Waiting for location..."
 msgstr "위치를 기다리는 중..."
+
+msgid "{} (approximate)"
+msgstr "{} (대략)"

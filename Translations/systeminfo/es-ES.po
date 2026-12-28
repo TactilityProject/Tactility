@@ -131,3 +131,9 @@ msgstr "Compilación local"
 
 msgid "Branch {}"
 msgstr "Rama {}"
+
+msgid "Failed devices"
+msgstr "Dispositivos con errores"
+
+msgid "Waiting for another device"
+msgstr "Esperando a otro dispositivo"

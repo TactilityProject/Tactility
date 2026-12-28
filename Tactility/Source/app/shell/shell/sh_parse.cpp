@@ -612,6 +612,12 @@ node* sh_parse(sh_toklist* tl, const char** errmsg)
     return n;
 }
 
+node* sh_share_node(node* n)
+{
+    n->shared++;
+    return n;
+}
+
 void sh_free_node(node* root)
 {
     // A worklist keeps freeing deeply nested trees off the native stack.
@@ -620,6 +626,10 @@ void sh_free_node(node* root)
     while (!pending.empty()) {
         node* n = pending.back();
         pending.pop_back();
+        if (n->shared > 0) {
+            n->shared--;
+            continue;
+        }
         auto later = [&pending](node* c) { if (c) pending.push_back(c); };
 
         for (int i = 0; i < n->nchild; i++) later(n->children[i]);

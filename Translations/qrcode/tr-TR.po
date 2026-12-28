@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "The data doesn't fit in a QR code"
+msgstr "Veriler bir QR koda sığmıyor"
+
+msgid "QR Code"
+msgstr "QR Kod"
+
+msgid "The QR code doesn't fit on this display"
+msgstr "QR kod bu ekrana sığmıyor"

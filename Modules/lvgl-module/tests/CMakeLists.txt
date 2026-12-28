@@ -12,6 +12,7 @@ add_executable(LvglModuleTests EXCLUDE_FROM_ALL
     ${PROJECT_SOURCE_DIR}/../source/widgets/badge.cpp
     ${PROJECT_SOURCE_DIR}/../source/widgets/statusline.cpp
     ${PROJECT_SOURCE_DIR}/../source/grid_navigation.cpp
+    ${PROJECT_SOURCE_DIR}/../source/devices/devices.cpp
     ${PROJECT_SOURCE_DIR}/../source/devices/pointer.cpp
     ${PROJECT_SOURCE_DIR}/../source/devices/display.cpp
     ${PROJECT_SOURCE_DIR}/../source/devices/keyboard.cpp

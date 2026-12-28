@@ -1,0 +1,148 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Amber"
+msgstr "Kehribar"
+
+msgid "Animations"
+msgstr "Animasyonlar"
+
+msgid "Appearance"
+msgstr "Görünüm"
+
+msgid "Auto"
+msgstr "Otomatik"
+
+msgid "Blue"
+msgstr "Mavi"
+
+msgid "Blue grey"
+msgstr "Mavi gri"
+
+msgid "Brown"
+msgstr "Kahverengi"
+
+msgid "Cyan"
+msgstr "Camgöbeği"
+
+msgid "Dark"
+msgstr "Koyu"
+
+msgid "Deep orange"
+msgstr "Koyu turuncu"
+
+msgid "Deep purple"
+msgstr "Koyu mor"
+
+msgid "Default"
+msgstr "Varsayılan"
+
+msgid "Error color"
+msgstr "Hata rengi"
+
+msgid "Fonts"
+msgstr "Yazı tipleri"
+
+msgid "Green"
+msgstr "Yeşil"
+
+msgid "Grey"
+msgstr "Gri"
+
+msgid "High"
+msgstr "Yüksek"
+
+msgid "Indigo"
+msgstr "Çivit mavisi"
+
+msgid "Landscape"
+msgstr "Yatay"
+
+msgid "Layout"
+msgstr "Düzen"
+
+msgid "Light"
+msgstr "Açık"
+
+msgid "Light blue"
+msgstr "Açık mavi"
+
+msgid "Light green"
+msgstr "Açık yeşil"
+
+msgid "Lime"
+msgstr "Limon yeşili"
+
+msgid "Low"
+msgstr "Düşük"
+
+msgid "Medium"
+msgstr "Orta"
+
+msgid "Mono"
+msgstr "Tek renk"
+
+msgid "Orange"
+msgstr "Turuncu"
+
+msgid "Pink"
+msgstr "Pembe"
+
+msgid "Portrait"
+msgstr "Dikey"
+
+msgid "Primary color"
+msgstr "Birincil renk"
+
+msgid "Purple"
+msgstr "Mor"
+
+msgid "Red"
+msgstr "Kırmızı"
+
+msgid "Regular"
+msgstr "Normal"
+
+msgid "Secondary color"
+msgstr "İkincil renk"
+
+msgid "Side"
+msgstr "Yan"
+
+msgid "Size (%)"
+msgstr "Boyut (%)"
+
+msgid "Spacing (%)"
+msgstr "Aralık (%)"
+
+msgid "Split"
+msgstr "Bölünmüş"
+
+msgid "Style"
+msgstr "Stil"
+
+msgid "Surface color"
+msgstr "Yüzey rengi"
+
+msgid "Surface tint"
+msgstr "Yüzey tonu"
+
+msgid "System Bars"
+msgstr "Sistem çubukları"
+
+msgid "Teal"
+msgstr "Deniz mavisi"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Theme Colors"
+msgstr "Tema renkleri"
+
+msgid "Yellow"
+msgstr "Sarı"
+
+msgid "Manage fonts"
+msgstr "Yazı tiplerini yönet"

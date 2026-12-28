@@ -6,6 +6,7 @@
 #include <tactility/device.h>
 #include <tactility/error.h>
 #include <tactility/filesystem/file_system.h>
+#include <tactility/freertos/task.h>
 #include <tactility/system_event.h>
 #include <vector>
 
@@ -27,7 +28,7 @@ struct FileSystemsLedger {
     ~FileSystemsLedger() { recursive_mutex_destruct(&mutex); }
 
     void lock() { recursive_mutex_lock(&mutex); }
-    bool is_locked() { return recursive_mutex_is_locked(&mutex); }
+    bool is_locked_by_current_task() { return xSemaphoreGetMutexHolder(mutex.handle) == xTaskGetCurrentTaskHandle(); }
     void unlock() { recursive_mutex_unlock(&mutex); }
 };
 
@@ -40,7 +41,7 @@ extern "C" {
 
 FileSystem* file_system_add(const char* name, const FileSystemApi* fs_api, void* data) {
     auto& ledger = get_ledger();
-    check(!ledger.is_locked()); // ensure file_system_for_each() doesn't add a filesystem while iterating
+    check(!ledger.is_locked_by_current_task()); // ensure file_system_for_each() doesn't add a filesystem while iterating
     ledger.lock();
 
     auto* fs = new(std::nothrow) struct FileSystem();
@@ -72,7 +73,7 @@ FileSystem* file_system_find_by_name(const char* name) {
 void file_system_remove(FileSystem* fs) {
     check(!file_system_is_mounted(fs));
     auto& ledger = get_ledger();
-    check(!ledger.is_locked()); // ensure file_system_for_each() doesn't remove a filesystem while iterating
+    check(!ledger.is_locked_by_current_task()); // ensure file_system_for_each() doesn't remove a filesystem while iterating
     ledger.lock();
     
     auto it = std::ranges::find(ledger.file_systems, fs);

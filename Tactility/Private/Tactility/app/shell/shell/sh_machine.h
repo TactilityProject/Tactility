@@ -58,7 +58,7 @@ struct FieldBuilder {
     void emitForced(Fields& out);
 };
 
-/** Control-flow flags that command substitution and pipeline stages keep local. */
+/** Control-flow flags that subshells and pipeline stages keep local. */
 struct FlowFlags {
     int exiting, exitCode, brk, cont, returning, returnCode;
 
@@ -70,6 +70,30 @@ struct FlowFlags {
         st.brk = brk; st.cont = cont;
         st.returning = returning; st.return_code = returnCode;
     }
+};
+
+/** The state of the shell around a subshell. Everything but `$?` is restored by end() or the destructor. */
+struct SubshellScope {
+    sh_state* state = nullptr;   // set between begin() and end()
+    sh_var* savedVars = nullptr;
+    sh_func* savedFunctions = nullptr;
+    sh_var* savedEnvironment = nullptr;   // sh_state::subshell_env of the subshell around this one
+    int savedInSubshell = 0;
+    bool hasLocalFrame = false;
+    char** savedPositional = nullptr;
+    int savedPositionalCount = 0;
+    char* savedArg0 = nullptr;
+    std::string savedCwd;
+    char* savedLogicalCwd = nullptr;   // sh_state::cwd, which `cd` replaces
+    FlowFlags savedFlow {};
+    int savedErrexit = 0;
+    int savedNounset = 0;
+
+    SubshellScope() = default;
+    SubshellScope(SubshellScope&&) = default;
+    ~SubshellScope() { end(); }
+    void begin(sh_state& st);
+    void end();
 };
 
 /** Redirections applied around a command. Restores the streams and removes here-doc files when destroyed. */
@@ -204,26 +228,16 @@ struct ExecGroup {
     node* n;
     int exempt;
     bool started = false;
-    sh_state* state = nullptr;   // set once a subshell snapshot has been taken
-    sh_var* savedVars = nullptr;
-    sh_var* savedEnvironment = nullptr;   // sh_state::subshell_env of the subshell around this one
-    int savedInSubshell = 0;
-    char** savedPositional = nullptr;
-    int savedPositionalCount = 0;
-    char* savedArg0 = nullptr;
-    std::string savedCwd;
-    char* savedLogicalCwd = nullptr;   // sh_state::cwd, which `cd` replaces
-    FlowFlags savedFlow {};
-    int savedErrexit = 0;
-    int savedNounset = 0;
+    SubshellScope subshell;
 
     ExecGroup(node* n, int exempt) : n(n), exempt(exempt) {}
-    ExecGroup(ExecGroup&&) = default;
-    ~ExecGroup();
     Step step(Machine& m);
 };
 
-/** A pipeline, emulated with temp files between stages. */
+/**
+ * A pipeline, emulated with temp files between stages.
+ * The last stage runs in the calling shell, so `command | read x` sets the variable. The others run in a subshell.
+ */
 struct ExecPipe {
     node* n;
     int exempt;
@@ -235,6 +249,7 @@ struct ExecPipe {
     std::unique_ptr<sh_redir_saved> stageIo;
     bool stageRedirected = false;
     FlowFlags savedFlow {};
+    SubshellScope subshell;
     bool started = false;
 
     ExecPipe(node* n, int exempt) : n(n), exempt(exempt) {}
@@ -280,9 +295,16 @@ private:
     void restoreBindings();
 };
 
-/** A shell function call with its own positional parameters and `local` scope. */
+struct NodeRelease {
+    void operator()(node* n) const { sh_free_node(n); }
+};
+
+/**
+ * A shell function call with its own positional parameters and `local` scope.
+ * It shares the ownership of the body, because the function can be replaced or unset while it runs.
+ */
 struct CallFunction {
-    sh_func* function;
+    std::unique_ptr<node, NodeRelease> body;
     Fields argv;
     int exempt;
     char** savedPositional = nullptr;
@@ -290,7 +312,7 @@ struct CallFunction {
     int previousReturning = 0;
     sh_state* state = nullptr;   // set once the call has been entered
 
-    CallFunction(sh_func* function, Fields argv, int exempt) : function(function), argv(std::move(argv)), exempt(exempt) {}
+    CallFunction(node* body, Fields argv, int exempt) : body(sh_share_node(body)), argv(std::move(argv)), exempt(exempt) {}
     CallFunction(CallFunction&&) = default;
     ~CallFunction();
     Step step(Machine& m);
@@ -318,14 +340,14 @@ private:
     void writeHeredoc(const std::string& body);
 };
 
-/** `$(...)`: runs a command with stdout captured to a temp file, then reads the output back. */
+/** `$(...)`: runs a command in a subshell with stdout captured to a temp file, then reads the output back. */
 struct CommandSubst {
     std::string command;
     std::string tempFile;
     std::unique_ptr<sh_redir_saved> io;
     bool redirected = false;
     bool started = false;
-    FlowFlags savedFlow {};
+    SubshellScope subshell;
 
     explicit CommandSubst(std::string command) : command(std::move(command)) {}
     CommandSubst(CommandSubst&&) = default;
@@ -459,6 +481,12 @@ public:
     }
 
 private:
+    /**
+     * Ends the run: popping runs every frame's cleanup, which restores streams, temp files, scopes and loop depth.
+     * @param[in] flow the flags from before the run, because an `exit` in a substitution or pipeline can have set them
+     */
+    int abort(int status, const FlowFlags& flow);
+
     FrameStack frames;
     std::optional<Frame> pending;
 };

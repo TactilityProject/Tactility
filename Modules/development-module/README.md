@@ -24,7 +24,7 @@ The C API is in `<development/server.h>`.
 5. In `sync` mode, the client sends requests with the same frames. Paths are absolute and UTF-8 encoded.
    - `0x10` stat `[path]`: answered with `0x11` `[type u8][size u64]`, where the type is 0 for missing, 1 for a file and 2 for a directory
    - `0x12` push `[path]`, then `0x01` data frames, then `0x14` done: answered with `0x15` ok, or `0x16` fail `[message]`.
-     Parent directories are created. A failed or interrupted push removes the file.
+     Parent directories are created. An existing file is only replaced when the push is complete, so a failed or interrupted push keeps it. This needs space for both files.
    - `0x13` pull `[path]`: answered with `0x01` data frames and `0x14` done, or with `0x16` fail `[message]`
 6. In `app` mode, the client manages apps with the same frames:
    - `0x20` install `[file name]`, then `0x01` data frames with the `.app` package, then `0x14` done: answered with `0x15` ok, or `0x16` fail `[message]`

@@ -58,6 +58,7 @@ struct DeliveryDetail {
 
 struct Context {
     uint32_t appInstanceId;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t menuBit = 0;
     uint32_t loadOlderBit = 0;
@@ -83,6 +84,8 @@ struct Context {
     /** The mesh network can share the channel with other apps, as a URI */
     MeshAddress peer {};
     uint8_t channel = 0;
+    /** The mesh network of the conversation. The peer and channel mean something else in another one. */
+    ::std::string backend;
     ::std::string title;
     /** Oldest first */
     tt::std::deque<MeshMessage> messages;
@@ -177,9 +180,13 @@ lv_color_t getSenderColor(lv_obj_t* obj, const MeshMessage& message) {
     return darkTheme ? lv_color_darken(color, LV_OPA_40) : lv_color_lighten(color, LV_OPA_50);
 }
 
-bool belongsToConversation(const Context* ctx, const MeshMessage& message) {
+::std::string getActiveBackend() {
     char backend[MESH_BACKEND_ID_MAX_LENGTH + 1];
-    if (mesh_get_backend(backend, sizeof(backend)) != ERROR_NONE || strncmp(message.backend, backend, MESH_BACKEND_ID_MAX_LENGTH) != 0) {
+    return mesh_get_backend(backend, sizeof(backend)) == ERROR_NONE ? backend : "";
+}
+
+bool belongsToConversation(const Context* ctx, const MeshMessage& message) {
+    if (ctx->backend != message.backend) {
         return false;
     }
     if (ctx->isContact) {
@@ -359,12 +366,24 @@ void showMessages(Context* ctx) {
 
 /** Requires the LVGL lock */
 void updateStatus(Context* ctx) {
-    if (ctx->statusLabel == nullptr) {
-        return;
-    }
     const bool on = mesh_get_state() == MESH_STATE_ON;
     lv_label_set_text(ctx->statusLabel, i18n::format(tr("Mesh: {}"), { mesh_state_to_string(mesh_get_state()) }).c_str());
     lv_obj_set_hidden(ctx->statusLabel, on);
+}
+
+/** @return true when another network was selected since this conversation was opened */
+bool isBackendReplaced(const Context* ctx) {
+    // Empty while mesh is off and the user never selected a network
+    const auto backend = getActiveBackend();
+    return !backend.empty() && !ctx->backend.empty() && backend != ctx->backend;
+}
+
+error_t sendText(const Context* ctx, const char* text) {
+    // The channel can exist on the other network too
+    if (isBackendReplaced(ctx)) {
+        return ERROR_NOT_FOUND;
+    }
+    return mesh_send_text(getPeer(ctx), ctx->channel, text, nullptr);
 }
 
 void onSendPressed(lv_event_t* event) {
@@ -373,7 +392,7 @@ void onSendPressed(lv_event_t* event) {
     if (text[0] == '\0') {
         return;
     }
-    const error_t error = mesh_send_text(getPeer(ctx), ctx->channel, text, nullptr);
+    const error_t error = sendText(ctx, text);
     if (error == ERROR_NONE) {
         lv_textarea_set_text(ctx->input, "");
     } else {
@@ -416,11 +435,6 @@ void onEmojiPressed(lv_event_t* event) {
 void onMenuPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     task_event_group_signal(ctx->eventGroup, ctx->menuBit);
-}
-
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
 }
 
 /** Adds a toolbar action that shows a shared icon, which the text font doesn't have */
@@ -570,14 +584,22 @@ void onHistoryDefocused(lv_event_t* event) {
     }
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** The emoji dialog and the events of the list while it's deleted check these */
+void onWindowDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->selected = nullptr;
+    ctx->statusLabel = nullptr;
+    ctx->list = nullptr;
+    ctx->loadOlderButton = nullptr;
+    ctx->input = nullptr;
+}
 
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_add_event_cb(parent, onWindowDeleted, LV_EVENT_DELETE, ctx);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    auto* toolbar = lvgl_toolbar_create(parent, ctx->title.c_str());
-    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onBackPressed, ctx);
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, ctx->title.c_str());
     addIconAction(toolbar, LVGL_ICON_SHARED_MORE_VERT, onMenuPressed, ctx);
 
     ctx->statusLabel = lv_label_create(parent);
@@ -637,13 +659,28 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_label_set_text(lv_label_create(sendButton), tr("Send"));
 }
 
-void destroyWidgets(void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->selected = nullptr;
-    ctx->statusLabel = nullptr;
-    ctx->list = nullptr;
-    ctx->loadOlderButton = nullptr;
-    ctx->input = nullptr;
+/**
+ * Starts an update of the widgets, or builds them when they don't exist yet, which shows the current state.
+ * @return true when the caller has to update the widgets and call window_manager_end()
+ */
+bool beginUpdate(Context* ctx) {
+    WindowContent content {};
+    if (!window_manager_begin(ctx->window, &content)) {
+        return false;
+    }
+    if (content.is_new) {
+        createWidgets(content.root, ctx);
+        window_manager_end(ctx->window);
+        return false;
+    }
+    return true;
+}
+
+/** Builds the widgets when the window is shown and has none yet */
+void buildWindow(Context* ctx) {
+    if (beginUpdate(ctx)) {
+        window_manager_end(ctx->window);
+    }
 }
 
 /**
@@ -696,7 +733,8 @@ void loadOlderMessages(Context* ctx) {
     for (const auto& message : page) {
         ctx->messages.push_front(message);
     }
-    if (ctx->list != nullptr) {
+    lvgl_unlock();
+    if (beginUpdate(ctx)) {
         // The message that was the oldest one stays where it is on the screen
         auto* anchor = lv_obj_get_child(ctx->list, ctx->loadOlderButton != nullptr ? 1 : 0);
         lv_obj_update_layout(ctx->list);
@@ -715,8 +753,8 @@ void loadOlderMessages(Context* ctx) {
             lv_obj_update_layout(ctx->list);
             lv_obj_scroll_to_y(ctx->list, scrollY + lv_obj_get_y(anchor) - anchorY, LV_ANIM_OFF);
         }
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void onMessage(Context* ctx, uint32_t seq) {
@@ -743,7 +781,8 @@ void onMessage(Context* ctx, uint32_t seq) {
         ctx->messages.pop_front();
         ctx->hasOlder = true;
     }
-    if (ctx->list != nullptr) {
+    lvgl_unlock();
+    if (beginUpdate(ctx)) {
         if (trimmed) {
             lv_obj_delete(lv_obj_get_child(ctx->list, ctx->loadOlderButton != nullptr ? 1 : 0));
             if (ctx->loadOlderButton == nullptr) {
@@ -752,8 +791,8 @@ void onMessage(Context* ctx, uint32_t seq) {
         }
         createMessageItem(ctx, message);
         scrollToNewest(ctx);
+        window_manager_end(ctx->window);
     }
-    lvgl_unlock();
 }
 
 void onDelivery(Context* ctx, uint32_t seq, MeshDeliveryState delivery, uint8_t retryAttempt, uint8_t retryMax, uint8_t repeats) {
@@ -768,7 +807,8 @@ void onDelivery(Context* ctx, uint32_t seq, MeshDeliveryState delivery, uint8_t 
         } else {
             ctx->details.erase(seq);
         }
-        if (ctx->list != nullptr) {
+        lvgl_unlock();
+        if (beginUpdate(ctx)) {
             const uint32_t count = lv_obj_get_child_count(ctx->list);
             for (uint32_t i = 0; i < count; i++) {
                 auto* item = lv_obj_get_child(ctx->list, (int32_t)i);
@@ -783,8 +823,8 @@ void onDelivery(Context* ctx, uint32_t seq, MeshDeliveryState delivery, uint8_t 
                     break;
                 }
             }
+            window_manager_end(ctx->window);
         }
-        lvgl_unlock();
         return;
     }
 }
@@ -886,10 +926,11 @@ void onDeleteHistoryResult(Context* ctx, int32_t result) {
     ctx->details.clear();
     ctx->hasOlder = false;
     ctx->messageLimit = PAGE_SIZE;
-    if (ctx->list != nullptr) {
-        showMessages(ctx);
-    }
     lvgl_unlock();
+    if (beginUpdate(ctx)) {
+        showMessages(ctx);
+        window_manager_end(ctx->window);
+    }
 }
 
 /** The order of these matches the options of the selection dialog, see startMenu() */
@@ -907,7 +948,7 @@ void shareLocation(Context* ctx) {
         name[0] = '\0';
     }
     const ::std::string pin = formatChatLocationPin(location.latitude, location.longitude, name);
-    const error_t error = mesh_send_text(getPeer(ctx), ctx->channel, pin.substr(0, MESH_TEXT_MAX_LENGTH).c_str(), nullptr);
+    const error_t error = sendText(ctx, pin.substr(0, MESH_TEXT_MAX_LENGTH).c_str());
     if (error != ERROR_NONE) {
         dialog::alert(ctx->appInstanceId, tr("Couldn't send"), error == ERROR_INVALID_STATE ? tr("Turn mesh on to send messages") : error_to_string(error));
     }
@@ -1048,22 +1089,24 @@ int32_t appMain(int argc, char* argv[]) {
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
     MeshEventSubscription meshEvents {};
     check(mesh_event_subscribe(&meshEvents, &eventGroup) == ERROR_NONE);
+    // After subscribing, so an event reports every later change
+    ctx.backend = getActiveBackend();
 
     // The window shows up first, and the history follows
-    WindowId window = window_manager_create_ext(ctx.appInstanceId, createWidgets, destroyWidgets, &ctx);
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(ctx.appInstanceId, &eventGroup, &ctx.window, nullptr) != ERROR_NONE;
+    buildWindow(&ctx);
     loadMessages(&ctx);
     mesh_mark_read(getPeer(&ctx), ctx.channel);
-    lvgl_lock();
-    if (ctx.list != nullptr) {
-        // The window may have been rebuilt from the messages meanwhile
+    if (beginUpdate(&ctx)) {
         showMessages(&ctx);
+        window_manager_end(ctx.window);
     }
-    lvgl_unlock();
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        buildWindow(&ctx);
 
         if (flags & ctx.menuBit) {
             startMenu(&ctx);
@@ -1098,6 +1141,13 @@ int32_t appMain(int argc, char* argv[]) {
         }
 
         MeshEvent meshEvent {};
+        if (ctx.backend.empty()) {
+            // Before the messages, which are filtered by it
+            const auto backend = getActiveBackend();
+            lvgl_lock();
+            ctx.backend = backend;
+            lvgl_unlock();
+        }
         while (mesh_event_poll(&meshEvents, &meshEvent) == ERROR_NONE) {
             switch (meshEvent.type) {
                 case MESH_EVENT_MESSAGE:
@@ -1107,13 +1157,19 @@ int32_t appMain(int argc, char* argv[]) {
                     onDelivery(&ctx, meshEvent.seq, meshEvent.delivery, meshEvent.retry_attempt, meshEvent.retry_max, meshEvent.repeat_count);
                     break;
                 case MESH_EVENT_STATE:
-                    lvgl_lock();
-                    updateStatus(&ctx);
-                    lvgl_unlock();
+                    if (beginUpdate(&ctx)) {
+                        updateStatus(&ctx);
+                        window_manager_end(ctx.window);
+                    }
                     break;
                 default:
                     break;
             }
+        }
+        // Not only after a state event, as a full queue drops events
+        if (isBackendReplaced(&ctx)) {
+            LOG_I(TAG, "Closing, as the mesh network changed");
+            shouldClose = true;
         }
 
         AppEvent event {};
@@ -1125,7 +1181,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx.window);
     check(mesh_event_unsubscribe(&meshEvents) == ERROR_NONE);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
     task_event_group_destruct(&eventGroup);

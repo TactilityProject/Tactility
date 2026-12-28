@@ -34,14 +34,6 @@ bool paths_is_root_mounted() {
     return stat(get_root_path(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-error_t paths_get_data_root_path(char* out_path, size_t out_path_size) {
-    return paths_get_root_path(out_path, out_path_size);
-}
-
-bool paths_is_data_root_mounted() {
-    return paths_is_root_mounted();
-}
-
 error_t paths_get_data_path(char* out_path, size_t out_path_size) {
     char root[FILE_MAX_PATH_STRING_LENGTH];
     error_t error = paths_get_root_path(root, sizeof(root));

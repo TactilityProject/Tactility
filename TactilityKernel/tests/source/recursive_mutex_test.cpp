@@ -66,8 +66,9 @@ TEST_CASE("recursive_mutex_lock in another task should block when a lock is acti
         [](void* input) {
             RecursiveMutex* mutex_ptr = static_cast<RecursiveMutex*>(input);
             recursive_mutex_lock(mutex_ptr);
-            task_lock_counter++;
             recursive_mutex_unlock(mutex_ptr);
+            // The mutex can be destructed from here on
+            task_lock_counter++;
             vTaskDelete(nullptr);
         },
         "mutex_test",
@@ -81,7 +82,10 @@ TEST_CASE("recursive_mutex_lock in another task should block when a lock is acti
     CHECK_EQ(task_lock_counter, 0);
 
     recursive_mutex_unlock(&mutex);
-    vTaskDelay(2); // 1 is sufficient most of the time, but not always
+    // The task has a low priority, so it can take a while on a busy computer
+    for (int i = 0; i < 2000 && task_lock_counter == 0; i++) {
+        vTaskDelay(1);
+    }
     CHECK_EQ(task_lock_counter, 1);
     recursive_mutex_destruct(&mutex);
 }

@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "24-hour format"
+msgstr "24 saat biçimi"
+
+msgid "Date format"
+msgstr "Tarih biçimi"
+
+msgid "Satellite sync at boot"
+msgstr "Açılışta uydu senkronizasyonu"
+
+msgid "Requires location services"
+msgstr "Konum servisleri gerektirir"
+
+msgid "Sets the clock once after boot"
+msgstr "Açılıştan sonra saati bir kez ayarlar"
+
+msgid "Time & Date"
+msgstr "Saat ve Tarih"
+
+msgid "Timezone"
+msgstr "Saat dilimi"
+
+msgid "not set"
+msgstr "ayarlanmadı"

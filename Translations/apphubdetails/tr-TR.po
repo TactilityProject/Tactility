@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "Başka bir işlem sürüyor. Tamamlandığında tekrar deneyin."
+
+msgid "Busy"
+msgstr "Meşgul"
+
+msgid "Failed to install app"
+msgstr "Uygulama yüklenemedi"
+
+msgid "Failed to uninstall app"
+msgstr "Uygulama kaldırılamadı"
+
+msgid "Failed to update app"
+msgstr "Uygulama güncellenemedi"
+
+msgid "This app has no description yet."
+msgstr "Bu uygulamanın henüz açıklaması yok."
+
+msgid "Update available!"
+msgstr "Güncelleme var!"
+
+msgid "Version {}"
+msgstr "Sürüm {}"

@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "Alternating"
+msgstr "Dönüşümlü"
+
+msgid "Black"
+msgstr "Siyah"
+
+msgid "Blue"
+msgstr "Mavi"
+
+msgid "Choose color"
+msgstr "Renk seç"
+
+msgid "Choose mode"
+msgstr "Mod seç"
+
+msgid "Choose second color"
+msgstr "İkinci rengi seç"
+
+msgid "Color"
+msgstr "Renk"
+
+msgid "Custom color"
+msgstr "Özel renk"
+
+msgid "Custom second color"
+msgstr "Özel ikinci renk"
+
+msgid "Cyan"
+msgstr "Camgöbeği"
+
+msgid "Gradient"
+msgstr "Gradyan"
+
+msgid "Green"
+msgstr "Yeşil"
+
+msgid "LED Strip"
+msgstr "LED Şerit"
+
+msgid "Magenta"
+msgstr "Macenta"
+
+msgid "Orange"
+msgstr "Turuncu"
+
+msgid "Output"
+msgstr "Çıkış"
+
+msgid "Pink"
+msgstr "Pembe"
+
+msgid "Purple"
+msgstr "Mor"
+
+msgid "Red"
+msgstr "Kırmızı"
+
+msgid "Red / Green / Blue"
+msgstr "Kırmızı / Yeşil / Mavi"
+
+msgid "Second color"
+msgstr "İkinci renk"
+
+msgid "Solid"
+msgstr "Tek renk"
+
+msgid "Teal"
+msgstr "Turkuaz"
+
+msgid "White"
+msgstr "Beyaz"
+
+msgid "Yellow"
+msgstr "Sarı"

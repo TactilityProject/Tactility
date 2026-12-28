@@ -7,7 +7,7 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/delay.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/log.h>
 #include <tactility/time.h>
 
@@ -43,6 +43,7 @@ struct GpsProvider {
     LocationHost* host = nullptr;
     Thread* thread = nullptr;
     std::atomic<bool> running = false;
+    EventSubscription* deviceSubscription = nullptr;
     // Guarded by mutex
     Device* device = nullptr;
     // The device that this provider started, which it stops when it's done. Guarded by mutex.
@@ -59,11 +60,9 @@ struct GlobalRecursiveMutex {
     ~GlobalRecursiveMutex() { recursive_mutex_destruct(&handle); }
 };
 
-// Guards instance and the provider state that the device listener uses.
-// Recursive, because stopping startedDevice notifies the device listener on the same thread.
+// Guards the provider state that the device event callback uses.
+// Recursive, because stopping startedDevice calls the callback on the same thread.
 GlobalRecursiveMutex mutex;
-// The running provider, for the device listener. A listener call can still be in progress after it's removed.
-GpsProvider* instance = nullptr;
 
 double toDegrees(const minmea_float& value) {
     const double raw = static_cast<double>(value.value) / value.scale;
@@ -125,20 +124,27 @@ void onSentence(GpsProvider& provider, const GpsEvent& event) {
     }
 }
 
+/** Releases a referenced device */
+void release(Device*& device) {
+    if (device != nullptr) {
+        device_put(device);
+        device = nullptr;
+    }
+}
+
 // Unsubscribes before the driver stops, as the subscription can't be removed afterwards
-void onDeviceEvent(Device* device, DeviceEvent event, void*) {
-    if (event != DEVICE_EVENT_STOPPING) {
+void onDeviceEvent(const void*, const void* data, size_t, void* context) {
+    auto& provider = *static_cast<GpsProvider*>(context);
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
+    if (event != DEVICE_EVENT_STOPPING && event != DEVICE_EVENT_STOPPED) {
         return;
     }
     recursive_mutex_lock(&mutex.handle);
-    if (instance != nullptr) {
-        if (device == instance->device) {
-            gps_event_unsubscribe(device, &instance->subscription);
-            instance->device = nullptr;
-        }
-        if (device == instance->startedDevice) {
-            instance->startedDevice = nullptr;
-        }
+    if (event == DEVICE_EVENT_STOPPING && device == provider.device) {
+        gps_event_unsubscribe(device, &provider.subscription);
+        release(provider.device);
+    } else if (event == DEVICE_EVENT_STOPPED && device == provider.startedDevice) {
+        release(provider.startedDevice);
     }
     recursive_mutex_unlock(&mutex.handle);
 }
@@ -156,7 +162,9 @@ void startFirstDevice(GpsProvider& provider) {
     }
     if (!device_is_ready(device)) {
         if (device_start(device) == ERROR_NONE) {
+            release(provider.startedDevice);
             provider.startedDevice = device;
+            return;
         } else {
             LOG_W(TAG, "Failed to start %s", device->name);
             provider.nextStartAttemptMs = now + START_RETRY_INTERVAL_MS;
@@ -181,7 +189,6 @@ bool subscribe(GpsProvider& provider) {
         return false;
     }
     LOG_I(TAG, "Using %s", device->name);
-    device_put(device);
     provider.device = device;
     provider.epoch = {};
     return true;
@@ -203,7 +210,7 @@ void receive(GpsProvider& provider) {
         case GPS_EVENT_MESSAGE_GSA:
             break;
         case GPS_EVENT_UNSUBSCRIBED:
-            provider.device = nullptr;
+            release(provider.device);
             break;
     }
 }
@@ -229,7 +236,7 @@ int32_t threadMain(void* context) {
     recursive_mutex_lock(&mutex.handle);
     if (provider.device != nullptr) {
         gps_event_unsubscribe(provider.device, &provider.subscription);
-        provider.device = nullptr;
+        release(provider.device);
     }
     if (provider.startedDevice != nullptr) {
         Device* device = provider.startedDevice;
@@ -237,6 +244,7 @@ int32_t threadMain(void* context) {
         if (device_stop(device) != ERROR_NONE) {
             LOG_W(TAG, "Failed to stop %s", device->name);
         }
+        device_put(device);
     }
     recursive_mutex_unlock(&mutex.handle);
     return 0;
@@ -257,16 +265,14 @@ void* create(LocationHost* host) {
     // Settings are loaded before providers start, so the thread doesn't access flash
     thread_set_stack_external(provider->thread, true);
 
-    recursive_mutex_lock(&mutex.handle);
-    instance = provider;
-    recursive_mutex_unlock(&mutex.handle);
-    device_listener_add(onDeviceEvent, nullptr);
+    if (event_subscribe_callback(device_event_channel(), nullptr, onDeviceEvent, provider, &provider->deviceSubscription) != ERROR_NONE) {
+        thread_free(provider->thread);
+        tt::deleteObject(provider);
+        return nullptr;
+    }
 
     if (thread_start(provider->thread) != ERROR_NONE) {
-        device_listener_remove(onDeviceEvent, nullptr);
-        recursive_mutex_lock(&mutex.handle);
-        instance = nullptr;
-        recursive_mutex_unlock(&mutex.handle);
+        event_unsubscribe(provider->deviceSubscription);
         thread_free(provider->thread);
         tt::deleteObject(provider);
         return nullptr;
@@ -283,10 +289,7 @@ bool waitStopped(void* context, TickType_t timeout) {
     if (thread_join(provider->thread, timeout, millis_to_ticks(10)) != ERROR_NONE) {
         return false;
     }
-    device_listener_remove(onDeviceEvent, nullptr);
-    recursive_mutex_lock(&mutex.handle);
-    instance = nullptr;
-    recursive_mutex_unlock(&mutex.handle);
+    event_unsubscribe(provider->deviceSubscription);
     thread_free(provider->thread);
     tt::deleteObject(provider);
     return true;

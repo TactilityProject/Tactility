@@ -7,11 +7,12 @@
 #include <tactility/concurrent/task_event_group.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
 
-struct SystemEvent;
+struct EventSubscription;
 
 namespace tt::service::gpstime {
 
@@ -32,13 +33,13 @@ class GpsTimeSyncService final : public Service {
     TaskEventGroup eventGroup {};
     LocationSubscription subscription {};
     bool eventGroupConstructed = false;
-    bool eventSubscribed = false;
+    EventSubscription* locationTimeSubscription = nullptr;
     std::atomic<bool> subscribed = false;
     std::atomic<bool> done = false;
     std::unique_ptr<Timer> timer;
 
     void onTimer();
-    static void onLocationTimeTrampoline(struct SystemEvent* event, void* context);
+    static void onLocationTimeTrampoline(const void* source, const void* data, size_t size, void* context);
 
 public:
 

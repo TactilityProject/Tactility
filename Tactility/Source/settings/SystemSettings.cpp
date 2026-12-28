@@ -1,4 +1,4 @@
-#include <tactility/filesystem/fs.h>
+#include <tactility/filesystem/file.h>
 #include <Tactility/Mutex.h>
 #include <Tactility/file/File.h>
 #include <Tactility/file/PropertiesFile.h>
@@ -36,9 +36,10 @@ static CachedSettings& cache() {
     return *instance;
 }
 
-static bool hasSystemSettingsFile() {
+/** @retval ERROR_NOT_FOUND there is no file. Any other error means that it can't be read. */
+static error_t findSystemSettingsFile() {
     auto file_path = tt::string::format(FILE_PATH_FORMAT, getDataPath().c_str());
-    return file_exists(file_path.c_str());
+    return file_replace_recover(file_path.c_str());
 }
 
 static bool loadSystemSettingsFromFile(SystemSettings& properties) {
@@ -79,16 +80,18 @@ static bool loadSystemSettingsFromFile(SystemSettings& properties) {
 
 static bool loadLocked(SystemSettings& properties) {
     auto& cached = cache();
-    if (!cached.loaded && hasSystemSettingsFile()) {
-        if (loadSystemSettingsFromFile(cached.settings)) {
-            cached.loaded = true;
-        } else {
+    bool success = true;
+    if (!cached.loaded) {
+        const error_t error = findSystemSettingsFile();
+        cached.loaded = error == ERROR_NONE && loadSystemSettingsFromFile(cached.settings);
+        success = cached.loaded || error == ERROR_NOT_FOUND;
+        if (!success) {
             LOG_E(TAG, "Failed to load");
         }
     }
 
     properties = cached.settings;
-    return true;
+    return success;
 }
 
 static bool saveLocked(const SystemSettings& properties) {

@@ -1,7 +1,7 @@
 #include <memory.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include "lvgl.h"
+#include <stdio.h>
 
 typedef struct tagBITMAPFILEHEADER {
     uint16_t bfType;
@@ -38,15 +38,11 @@ bool lve_screenshot_save_bmp_file(const uint8_t* image, uint32_t w, uint32_t h, 
 
     uint32_t dwSize;
 
-    uint32_t bw;
-    lv_fs_file_t f;
-
     memset(&tBmpFileHead, 0, sizeof(BITMAPFILEHEADER));
     memset(&tBmpInfoHead, 0, sizeof(BITMAPINFOHEADER));
 
-    lv_fs_res_t res = lv_fs_open(&f, filename, LV_FS_MODE_WR);
-    if (res != LV_FS_RES_OK) {
-        LV_LOG_USER("Can't create output file %s", filename);
+    FILE* file = fopen(filename, "wb");
+    if (file == NULL) {
         return false;
     }
 
@@ -66,31 +62,13 @@ bool lve_screenshot_save_bmp_file(const uint8_t* image, uint32_t w, uint32_t h, 
     tBmpInfoHead.biClrUsed = 0;
     tBmpInfoHead.biClrImportant = 0;
 
-    res = lv_fs_write(&f, &tBmpFileHead, sizeof(tBmpFileHead), &bw);
-    if (bw != sizeof(tBmpFileHead)) {
-        LV_LOG_USER("Can't write BMP File Head to %s", filename);
-        return false;
-    }
-
-    res = lv_fs_write(&f, &tBmpInfoHead, sizeof(tBmpInfoHead), &bw);
-    if (bw != sizeof(tBmpInfoHead)) {
-        LV_LOG_USER("Can't write BMP File Info Head to %s", filename);
-        return false;
-    }
+    bool success = fwrite(&tBmpFileHead, sizeof(tBmpFileHead), 1, file) == 1 &&
+        fwrite(&tBmpInfoHead, sizeof(tBmpInfoHead), 1, file) == 1;
 
     dwSize = w * bpp / 8;
-    const uint8_t* pPos = image + (h - 1) * dwSize;
-
-    while (pPos >= image) {
-        res = lv_fs_write(&f, pPos, dwSize, &bw);
-        if (bw != dwSize) {
-            LV_LOG_USER("Can't write date to BMP File %s", filename);
-            return false;
-        }
-        pPos -= dwSize;
+    for (uint32_t row = h; success && row > 0; row--) {
+        success = fwrite(image + (row - 1) * dwSize, dwSize, 1, file) == 1;
     }
 
-    lv_fs_close(&f);
-
-    return true;
+    return fclose(file) == 0 && success;
 }

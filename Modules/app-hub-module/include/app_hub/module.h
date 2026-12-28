@@ -16,6 +16,12 @@ extern struct Module app_hub_module;
  */
 void app_hub_configure_certificate(const char* certificate_pem);
 
+/**
+ * @brief Sets the app catalog that the firmware reads. The version of the firmware picks the folder in it.
+ * @param[in] channel "develop" (the default), "beta" or "stable". It must stay valid forever.
+ */
+void app_hub_configure_catalog(const char* channel);
+
 #ifdef __cplusplus
 }
 #endif

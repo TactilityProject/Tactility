@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: tr-TR\n"
+
+msgid "I2C interface not available"
+msgstr "I2C arayüzü kullanılamıyor"
+
+msgid "No devices found"
+msgstr "Cihaz bulunamadı"
+
+msgid "{} device found"
+msgstr "{} cihaz bulundu"
+
+msgid "{} devices found"
+msgstr "{} cihaz bulundu"

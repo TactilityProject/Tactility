@@ -12,6 +12,7 @@
 #include <service/manifest.h>
 #include <service/paths.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
 #include <tactility/paths.h>
@@ -19,6 +20,7 @@
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/preferences.h>
+#include <tactility/event.h>
 #include <tactility/system_event.h>
 #include <tactility/system_time.h>
 
@@ -108,19 +110,13 @@ struct State {
 
 constexpr MemoryPolicy STATE_MEMORY_POLICY = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = alignof(State) };
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
-GlobalMutex globalMutex;
+tt::OwnedMutex globalMutex;
 
 void lock() { mutex_lock(&globalMutex.handle); }
 void unlock() { mutex_unlock(&globalMutex.handle); }
 
 /** Serializes the reads and writes of the settings file, which is rewritten as a whole. Never taken together with the global lock. */
-GlobalMutex settingsMutex;
+tt::OwnedMutex settingsMutex;
 
 /** Exists while the service does, guarded by the global lock */
 State* state = nullptr;
@@ -821,7 +817,9 @@ error_t ensureWorkerRunning() {
     return ERROR_NONE;
 }
 
-void onNetworkConnected(SystemEvent* /*event*/, void* /*context*/) {
+EventSubscription* networkConnectedSubscription = nullptr;
+
+void onNetworkConnected(const void*, const void*, size_t, void*) {
     requestCheck(false);
 }
 
@@ -870,11 +868,14 @@ error_t onStart(::ServiceInstance* /*instance*/, void* data) {
     state->channelRenamed = channelRenamed;
     state->renamedChannel = renamedChannel;
     unlock();
-    return system_event_callback_add(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected, nullptr);
+    return event_subscribe_callback(system_event_channel(KERNEL_EVENT_NETWORK_CONNECTED), nullptr, onNetworkConnected, nullptr, &networkConnectedSubscription);
 }
 
 void onStop(::ServiceInstance* /*instance*/, void* /*data*/) {
-    system_event_callback_remove(KERNEL_EVENT_NETWORK_CONNECTED, onNetworkConnected);
+    if (networkConnectedSubscription != nullptr) {
+        event_unsubscribe(networkConnectedSubscription);
+        networkConnectedSubscription = nullptr;
+    }
     lock();
     state->stopping = true;
     if (state->client != nullptr) {

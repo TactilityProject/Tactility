@@ -23,8 +23,8 @@ error_t ble_battery_add_start(struct Device* peer, struct BleBattery** out_batte
 bool ble_battery_on_notify(struct BleBattery* battery, uint16_t handle, const uint8_t* data, size_t length);
 
 /**
- * @brief Removes the power supply device and frees the battery.
- * @retval ERROR_RESOURCE_BUSY when a reference to the power supply device is held. The battery stays valid and a later call finishes the removal.
- * @retval ERROR_NONE when the operation was successful
+ * @brief Removes the power supply device. The battery is freed when the last reference to that device is released.
+ * @retval ERROR_NONE when the operation was successful. Don't use the battery anymore.
+ * @return otherwise the error of device_stop_remove(). The battery stays valid and a later call finishes the removal.
  */
 error_t ble_battery_stop_remove(struct BleBattery* battery);

@@ -20,7 +20,6 @@
 #include <app/start.h>
 
 #include <tactility/device.h>
-#include <tactility/drivers/camera.h>
 #include <tactility/drivers/display.h>
 #include <tactility/drivers/grove.h>
 #include <tactility/drivers/led_strip.h>
@@ -46,6 +45,7 @@ namespace app {
     namespace alertdialog { extern const ::AppManifest manifest; }
     namespace apphub { extern const ::AppManifest manifest; }
     namespace appearancesettings { extern const ::AppManifest manifest; }
+    namespace automatron { extern const ::AppManifest manifest; }
     namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
     namespace appdetails { extern const ::AppManifest manifest; }
@@ -100,7 +100,6 @@ namespace app {
     namespace wifimanage { extern const ::AppManifest manifest; }
 
 #ifdef ESP_PLATFORM
-    namespace camera { extern const ::AppManifest manifest; }
 #if CONFIG_TT_TDECK_WORKAROUND == 1
     namespace keyboardsettings { extern const ::AppManifest manifest; } // T-Deck only for now
 #endif
@@ -194,9 +193,6 @@ static void registerInternalApps() {
     app_manager_add(&app::development::manifest);
     app_manager_add(&app::developmentprompt::manifest);
 #ifdef ESP_PLATFORM
-    if (device_exists_of_type(&CAMERA_TYPE)) {
-        app_manager_add(&app::camera::manifest);
-    }
 #if defined(CONFIG_TT_TDECK_WORKAROUND)
         app_manager_add(&app::keyboardsettings::manifest);
 #endif
@@ -228,6 +224,10 @@ static void registerInternalApps() {
 
 #if TT_FEATURE_SCREENSHOT_ENABLED
     app_manager_add(&app::screenshot::manifest);
+#endif
+
+#if TT_FEATURE_AUTOMATRON_ENABLED
+    app_manager_add(&app::automatron::manifest);
 #endif
 
     if (device_exists_of_type(&GROVE_TYPE)) {

@@ -1,7 +1,7 @@
 #include <lvgl/widgets/statusbar.h>
 
 #include <Tactility/Mutex.h>
-#include <Tactility/Timer.h>
+#include <Tactility/WorkerTimer.h>
 #include <Tactility/service/ServiceContext.h>
 #include <Tactility/service/ServicePaths.h>
 #include <Tactility/service/ServiceRegistration.h>
@@ -14,7 +14,8 @@
 #include <tactility/drivers/bluetooth_serial.h>
 #include <tactility/drivers/power_supply.h>
 #include <tactility/drivers/hid.h>
-#include <tactility/drivers/usb_host_midi.h>
+#include <tactility/drivers/midi.h>
+#include <tactility/drivers/usb_host_device.h>
 #include <tactility/drivers/usb_host_msc.h>
 #include <tactility/drivers/wifi.h>
 #include <tactility/filesystem/file_system.h>
@@ -108,7 +109,8 @@ static const char* getPowerStatusIcon() {
     // TODO: Support multiple power devices?
     Device* power = nullptr;
     device_for_each_of_type(&POWER_SUPPLY_TYPE, &power, [](Device* device, void* context) {
-        if (device_is_ready(device) && power_supply_powers_system(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_CAPACITY)) {
+        if (device_is_ready(device) && power_supply_powers_system(device) && power_supply_supports_property(device, POWER_SUPPLY_PROP_CAPACITY) &&
+            device_get(device) == ERROR_NONE) {
             *static_cast<Device**>(context) = device;
             return false;
         }
@@ -120,7 +122,9 @@ static const char* getPowerStatusIcon() {
     }
 
     PowerSupplyPropertyValue charge_level;
-    if (power_supply_get_property(power, POWER_SUPPLY_PROP_CAPACITY, &charge_level) != ERROR_NONE) {
+    const error_t error = power_supply_get_property(power, POWER_SUPPLY_PROP_CAPACITY, &charge_level);
+    device_put(power);
+    if (error != ERROR_NONE) {
         return nullptr;
     }
 
@@ -146,7 +150,7 @@ static const char* getPowerStatusIcon() {
 class StatusbarService final : public Service {
 
     Mutex mutex;
-    std::unique_ptr<Timer> updateTimer;
+    std::unique_ptr<WorkerTimer> updateTimer;
     int8_t gps_icon_id;
     const char* gps_last_icon = nullptr;
     bool notification_last_state = false;
@@ -310,18 +314,22 @@ class StatusbarService final : public Service {
         return connected;
     }
 
-    static bool isHidOrMidiConnected() {
-        Device* midi_dev = nullptr;
-        device_get_first_active_by_type(&USB_HOST_MIDI_TYPE, &midi_dev);
-
-        // These devices only exist while connected
-        bool connected = midi_dev != nullptr || isUsbHidConnected();
-
-        if (midi_dev) {
-            device_put(midi_dev);
-        }
-
+    static bool isUsbMidiConnected() {
+        bool connected = false;
+        device_for_each_of_type(&MIDI_TYPE, &connected, [](Device* device, void* context) -> bool {
+            Device* parent = device_get_parent(device);
+            if (device_is_ready(device) && parent != nullptr && device_get_type(parent) == &USB_HOST_INTERFACE_TYPE) {
+                *static_cast<bool*>(context) = true;
+                return false;
+            }
+            return true;
+        });
         return connected;
+    }
+
+    static bool isHidOrMidiConnected() {
+        // These devices only exist while connected
+        return isUsbMidiConnected() || isUsbHidConnected();
     }
 
     void updateUsbIcon() {
@@ -441,11 +449,9 @@ public:
         // LVGL only counts as running after its start callback returned, which is what starts this service
         service->updateIcons();
 
-        updateTimer = std::make_unique<Timer>(Timer::Type::Periodic, pdMS_TO_TICKS(1000), [service] {
+        updateTimer = std::make_unique<WorkerTimer>(pdMS_TO_TICKS(1000), [service] {
             service->update();
         });
-
-        updateTimer->setCallbackPriority(Thread::Priority::Lower);
 
         // We want to try and scan more often in case of startup or scan lock failure
         updateTimer->start();

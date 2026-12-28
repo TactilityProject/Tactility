@@ -84,6 +84,9 @@ struct UsbDeviceControllerCtx {
 #endif
     tinyusb_config_t composite_tusb_cfg;
 
+    void (*on_connection_changed)(void* context, bool connected) = nullptr;
+    void* connection_context = nullptr;
+
     struct Device* cdc_child = nullptr; // resolved once in start_device(); nullptr if no usbdevicecdc0 node
 };
 
@@ -127,6 +130,13 @@ static struct Device* find_cdc_child_lazy(struct Device* device, struct UsbDevic
         device_for_each_child(device, &ctx->cdc_child, find_cdc_child);
     }
     return ctx->cdc_child;
+}
+
+static void on_tinyusb_event(tinyusb_event_t* event, void* arg) {
+    auto* ctx = static_cast<UsbDeviceControllerCtx*>(arg);
+    if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED) {
+        ctx->on_connection_changed(ctx->connection_context, event->id == TINYUSB_EVENT_ATTACHED);
+    }
 }
 
 // ---- Controller API ----
@@ -317,6 +327,13 @@ static error_t claim(struct Device* device, enum UsbDeviceClass usb_class, const
 #endif
     ctx->composite_tusb_cfg.phy.self_powered = false;
     ctx->composite_tusb_cfg.phy.vbus_monitor_io = 0;
+
+    if (config->on_connection_changed != nullptr) {
+        ctx->on_connection_changed = config->on_connection_changed;
+        ctx->connection_context = config->connection_context;
+        ctx->composite_tusb_cfg.event_cb = on_tinyusb_event;
+        ctx->composite_tusb_cfg.event_arg = ctx;
+    }
 
     route_phy_for_device_mode();
     ctx->phy_routed = true;

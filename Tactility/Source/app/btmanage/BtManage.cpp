@@ -113,18 +113,18 @@ static void onForgetPeer(const BtAddr addr) {
     bluetooth_service_unpair(addr);
 }
 
+/** Updates the widgets, or builds them when the window has none yet */
 void requestViewUpdate(Context* ctx) {
-    // Lock order must match appMain()'s setup/teardown: both run under the LVGL lock
-    // and then take `ctx->mutex` internally. Taking `mutex` before lvgl_lock() here would
-    // invert that order and deadlock against a concurrent teardown (GUI task holding the
-    // LVGL lock, waiting on `mutex`; this task holding `mutex`, waiting on the LVGL lock) -
-    // exactly what happens when BT events fire rapidly (e.g. during scanning) while the app
-    // is closing.
-    lvgl_lock();
-    ctx->lock();
-    ctx->view.update();
-    ctx->unlock();
-    lvgl_unlock();
+    WindowContent content {};
+    if (window_manager_begin(ctx->window, &content)) {
+        ctx->lock();
+        if (content.is_new) {
+            ctx->view.init(ctx, content.root);
+        }
+        ctx->view.update();
+        ctx->unlock();
+        window_manager_end(ctx->window);
+    }
 }
 
 void onBtEvent(Context* ctx, const BtEvent& event) {
@@ -139,9 +139,6 @@ void onBtEvent(Context* ctx, const BtEvent& event) {
             ctx->state.setScanning(false);
             ctx->state.updateScanResults();
             ctx->state.updatePairedPeers();
-            break;
-        case BT_EVENT_PEER_FOUND:
-            ctx->state.updateScanResults();
             break;
         case BT_EVENT_PAIR_RESULT:
             ctx->state.updatePairedPeers();
@@ -172,19 +169,6 @@ void onBtEvent(Context* ctx, const BtEvent& event) {
 void onBackPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     app_event_emit_close(ctx->appInstanceId);
-}
-
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
-    ctx->lock();
-    ctx->view.init(ctx, parent);
-    ctx->view.update();
-    ctx->unlock();
-}
-
-// Runs with the LVGL lock held and must not take other locks
-void destroyWidgets(void* userData) {
-    static_cast<Context*>(userData)->view.destroyWidgets();
 }
 
 int32_t appMain(int argc, char* argv[]) {
@@ -222,14 +206,20 @@ int32_t appMain(int argc, char* argv[]) {
     // dev is started for the process lifetime once ble0 is enabled in the devicetree -
     // subscribe once here rather than resubscribing on every radio toggle.
     if (dev != nullptr) {
-        if (bluetooth_event_subscribe(dev, &ctx->btEventSub, &event_group) == ERROR_NONE) {
+        if (event_subscribe_queue(bluetooth_event_channel(), dev, &event_group, BT_EVENT_QUEUE_CAPACITY, &ctx->btSubscription) == ERROR_NONE) {
             ctx->btDevice = dev;
         } else {
             LOG_W(TAG, "Failed to subscribe to BT events");
         }
+        if (event_subscribe_queue(bluetooth_peer_found_event_channel(), dev, &event_group, 1, &ctx->btPeerSubscription) != ERROR_NONE) {
+            LOG_W(TAG, "Failed to subscribe to found BT peers");
+        }
     }
 
-    WindowId window = window_manager_create_ext(appInstanceId, createWidgets, destroyWidgets, ctx);
+    EventSubscription* windowEvents = nullptr;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &ctx->window, &windowEvents) != ERROR_NONE;
+    const uint32_t windowBit = shouldClose ? 0 : event_subscription_get_bit(windowEvents);
 
     auto radio_state = getRadioState(dev);
     bool can_scan = radio_state == BT_RADIO_STATE_ON;
@@ -241,9 +231,13 @@ int32_t appMain(int argc, char* argv[]) {
         bluetooth_scan_start(dev);
     }
 
-    bool shouldClose = false;
     while (!shouldClose) {
-        task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+        uint32_t flags = 0;
+        task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);
+
+        if ((flags & windowBit) != 0) {
+            requestViewUpdate(ctx);
+        }
 
         const int radio_request = ctx->radioRequest.exchange(-1);
         if (radio_request != -1) {
@@ -264,22 +258,30 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (ctx->btDevice != nullptr) {
             BtEvent bt_event {};
-            while (bluetooth_event_poll(&ctx->btEventSub, &bt_event) == ERROR_NONE) {
+            while (event_poll(ctx->btSubscription, nullptr, &bt_event, sizeof(bt_event), nullptr) == ERROR_NONE) {
                 onBtEvent(ctx, bt_event);
             }
+        }
+        BtPeerRecord bt_peer;
+        if (ctx->btPeerSubscription != nullptr && event_poll(ctx->btPeerSubscription, nullptr, &bt_peer, sizeof(bt_peer), nullptr) == ERROR_NONE) {
+            ctx->state.updateScanResults();
+            requestViewUpdate(ctx);
         }
     }
 
     if (ctx->btDevice) {
-        bluetooth_event_unsubscribe(ctx->btDevice, &ctx->btEventSub);
+        event_unsubscribe(ctx->btSubscription);
         ctx->btDevice = nullptr;
+    }
+    if (ctx->btPeerSubscription != nullptr) {
+        event_unsubscribe(ctx->btPeerSubscription);
     }
 
     if (dev != nullptr) {
         device_put(dev);
     }
 
-    window_manager_remove(window);
+    window_manager_close(ctx->window);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
     task_event_group_release_bit(&event_group, ctx->requestBit);
     task_event_group_destruct(&event_group);

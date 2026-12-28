@@ -591,3 +591,69 @@ TEST_CASE("http_client_read goes on after a timeout") {
     CHECK_GT(timeouts, 2);
     http_client_free(client);
 }
+
+namespace {
+
+/** A port that accepts no connection: Linux ignores new ones once the backlog is full */
+class SilentPort {
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    std::vector<int> fillers;
+
+public:
+    std::string url;
+
+    SilentPort() {
+        sockaddr_in address {};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE_EQ(bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+        socklen_t length = sizeof(address);
+        REQUIRE_EQ(getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length), 0);
+        REQUIRE_EQ(listen(listener, 0), 0);
+        for (int i = 0; i < 4; i++) {
+            fillers.push_back(socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0));
+            connect(fillers.back(), reinterpret_cast<sockaddr*>(&address), sizeof(address));
+        }
+        url = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/";
+    }
+
+    ~SilentPort() {
+        for (const int filler : fillers) {
+            close(filler);
+        }
+        close(listener);
+    }
+};
+
+}
+
+TEST_CASE("http_client_cancel ends a connection attempt") {
+    SilentPort port;
+    HttpClient* client = http_client_alloc();
+    http_client_set_timeout(client, 5000);
+    std::thread canceller([client] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        http_client_cancel(client);
+    });
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_EQ(http_client_open(client, port.url.c_str()), ERROR_RESOURCE);
+    const auto waited = std::chrono::steady_clock::now() - start;
+    canceller.join();
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_CANCELLED);
+    CHECK(waited >= std::chrono::milliseconds(250));
+    CHECK(waited < std::chrono::milliseconds(2000));
+    http_client_free(client);
+}
+
+TEST_CASE("the timeout ends a connection attempt") {
+    SilentPort port;
+    HttpClient* client = http_client_alloc();
+    http_client_set_timeout(client, 500);
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_EQ(http_client_open(client, port.url.c_str()), ERROR_RESOURCE);
+    const auto waited = std::chrono::steady_clock::now() - start;
+    CHECK_EQ(http_client_get_failure(client), HTTP_CLIENT_FAILURE_CONNECT);
+    CHECK(waited >= std::chrono::milliseconds(450));
+    CHECK(waited < std::chrono::milliseconds(2000));
+    http_client_free(client);
+}

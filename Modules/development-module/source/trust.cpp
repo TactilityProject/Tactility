@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <development/trust.h>
 
+#include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
@@ -18,14 +19,8 @@ constexpr auto* TRUST_FILE_TEMPORARY = "trusted_clients.txt.tmp";
 // File format: one "<fingerprint> <client name>" line per client
 constexpr size_t LINE_MAX_LENGTH = DEVELOPMENT_SERVER_FINGERPRINT_LENGTH + 1 + DEVELOPMENT_SERVER_CLIENT_NAME_LENGTH;
 
-struct GlobalMutex {
-    Mutex handle {};
-    GlobalMutex() { mutex_construct(&handle); }
-    ~GlobalMutex() { mutex_destruct(&handle); }
-};
-
 // Sessions and the UI read and change the file concurrently
-GlobalMutex fileMutex;
+tt::OwnedMutex fileMutex;
 
 bool getPath(const char* directory, const char* file, char* outPath, size_t outSize) {
     const int written = snprintf(outPath, outSize, "%s/%s", directory, file);
@@ -54,6 +49,9 @@ bool forEachUnlocked(const char* directory, DevelopmentTrustedClientVisitor visi
     if (!getPath(directory, TRUST_FILE, path, sizeof(path))) {
         return false;
     }
+    if (file_replace_recover(path) != ERROR_NONE) {
+        return false;
+    }
     FILE* file = fopen(path, "r");
     if (file == nullptr) {
         return false;
@@ -65,8 +63,9 @@ bool forEachUnlocked(const char* directory, DevelopmentTrustedClientVisitor visi
             break;
         }
     }
+    const bool complete = ferror(file) == 0;
     fclose(file);
-    return true;
+    return complete;
 }
 
 bool containsUnlocked(const char* directory, const char* fingerprint) {
@@ -131,7 +130,7 @@ error_t removeUnlocked(const char* directory, const char* fingerprint) {
         bool found;
         bool failed;
     } rewrite { fingerprint, temporary, false, false };
-    forEachUnlocked(directory, [](const char* storedFingerprint, const char* name, void* context) {
+    const bool complete = forEachUnlocked(directory, [](const char* storedFingerprint, const char* name, void* context) {
         auto* rewrite = static_cast<Rewrite*>(context);
         if (strcmp(storedFingerprint, rewrite->fingerprint) == 0) {
             rewrite->found = true;
@@ -143,18 +142,19 @@ error_t removeUnlocked(const char* directory, const char* fingerprint) {
     if (fclose(temporary) != 0) {
         rewrite.failed = true;
     }
+    // An incomplete read would drop the clients that weren't read
+    if (rewrite.found && !complete) {
+        rewrite.failed = true;
+    }
     if (rewrite.failed || !rewrite.found) {
         remove(temporaryPath);
         return rewrite.failed ? ERROR_RESOURCE : ERROR_NOT_FOUND;
     }
-    if (rename(temporaryPath, path) != 0) {
-        // Some filesystems don't replace an existing file
-        if (remove(path) != 0 || rename(temporaryPath, path) != 0) {
-            remove(temporaryPath);
-            return ERROR_RESOURCE;
-        }
+    const error_t error = file_replace(temporaryPath, path);
+    if (error != ERROR_NONE) {
+        remove(temporaryPath);
     }
-    return ERROR_NONE;
+    return error;
 }
 
 } // namespace

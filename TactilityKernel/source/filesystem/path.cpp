@@ -75,6 +75,39 @@ uint64_t path_tree_size_at(const char* path) {
 
 extern "C" {
 
+void path_normalize(char* path) {
+    // Every segment written is preceded by a '/' that was read, so writing never overtakes reading
+    size_t length = 0;
+    const char* segment = path;
+    while (*segment != '\0') {
+        while (*segment == '/') {
+            segment++;
+        }
+        const char* end = segment;
+        while (*end != '\0' && *end != '/') {
+            end++;
+        }
+        const size_t segment_length = end - segment;
+        if (segment_length == 2 && segment[0] == '.' && segment[1] == '.') {
+            while (length > 0 && path[length - 1] != '/') {
+                length--;
+            }
+            if (length > 0) {
+                length--; // the '/' before the removed segment
+            }
+        } else if (segment_length > 0 && !(segment_length == 1 && segment[0] == '.')) {
+            path[length++] = '/';
+            memmove(path + length, segment, segment_length);
+            length += segment_length;
+        }
+        segment = end;
+    }
+    if (length == 0) {
+        path[length++] = '/';
+    }
+    path[length] = '\0';
+}
+
 bool path_exists(const char* path) {
     struct stat info;
     return stat(path, &info) == 0;

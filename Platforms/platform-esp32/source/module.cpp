@@ -33,7 +33,7 @@ extern "C" long long __fixsfdi(float value);
 #include <tactility/firmware/esp32_system_firmware.h>
 #include <tactility/log.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/module.h>
 #include <tactility/system_time.h>
@@ -172,32 +172,25 @@ static error_t setSystemTime(int64_t unixTimeMs) {
 static Device power_device {};
 
 /** Adds the power controller that restarts the chip, which every device has */
-static void on_root_started(Device* device, DeviceEvent event, void* /*context*/) {
+static void on_root_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED || strcmp(device->name, "/") != 0 || device_is_constructed(&power_device)) {
         return;
     }
     power_device = { .address = 0, .name = "power-esp32", .config = nullptr, .parent = nullptr, .flags = 0, .internal = nullptr };
-    if (device_construct(&power_device) != ERROR_NONE) {
-        LOG_E("platform-esp32", "Failed to construct the power controller");
-        return;
-    }
-    device_set_parent(&power_device, device);
-    device_set_driver(&power_device, driver_find_compatible("espressif,esp32-power"));
-    if (device_add(&power_device) != ERROR_NONE) {
-        LOG_E("platform-esp32", "Failed to add the power controller");
-        device_destruct(&power_device);
-        return;
-    }
-    if (device_start(&power_device) != ERROR_NONE) {
+    if (device_construct_add_start_child(&power_device, device, driver_find_compatible("espressif,esp32-power"), nullptr) != ERROR_NONE) {
         LOG_E("platform-esp32", "Failed to start the power controller");
-        device_remove(&power_device);
-        device_destruct(&power_device);
     }
 }
 
+static EventSubscription* device_subscription = nullptr;
+
 static error_t platform_esp32_start() {
     ESP_ERROR_CHECK(initNvsFlashSafely());
-    device_listener_add(on_root_started, nullptr);
+    const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_root_started, nullptr, &device_subscription);
+    if (error != ERROR_NONE) {
+        return error;
+    }
     system_time_set_function(setSystemTime);
     // Partition tables without OTA app partitions have no updatable system firmware
     const error_t firmware_error = esp32_system_firmware_register();
@@ -452,9 +445,10 @@ extern Driver esp32_wifi_pinned_driver;
 extern Driver esp32_bluetooth_driver;
 extern Driver esp32_ble_serial_driver;
 extern Driver esp32_ble_midi_driver;
+extern Driver esp32_ble_midi_port_driver;
 extern Driver esp32_ble_hid_device_driver;
 #endif
-#if SOC_USB_OTG_SUPPORTED
+#if CONFIG_TT_USB_HOST
 extern Driver esp32_usbhost_driver;
 extern Driver esp32_usbhost_msc_driver;
 #if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32S31
@@ -472,6 +466,7 @@ extern Driver esp32_usb_msc_device_driver;
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_MIDI_COUNT
 extern Driver esp32_usb_midi_device_driver;
+extern Driver esp32_usb_midi_port_driver;
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_CDC_ENABLED
 extern Driver esp32_usb_cdc_device_driver;
@@ -504,9 +499,10 @@ static Driver* const platform_esp32_drivers[] = {
     &esp32_bluetooth_driver,
     &esp32_ble_serial_driver,
     &esp32_ble_midi_driver,
+    &esp32_ble_midi_port_driver,
     &esp32_ble_hid_device_driver,
 #endif
-#if SOC_USB_OTG_SUPPORTED
+#if CONFIG_TT_USB_HOST
     &esp32_usbhost_driver,
     &esp32_usbhost_msc_driver,
 #if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32S31
@@ -524,6 +520,7 @@ static Driver* const platform_esp32_drivers[] = {
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_MIDI_COUNT
     &esp32_usb_midi_device_driver,
+    &esp32_usb_midi_port_driver,
 #endif
 #if SOC_USB_OTG_SUPPORTED && CONFIG_TINYUSB_CDC_ENABLED
     &esp32_usb_cdc_device_driver,

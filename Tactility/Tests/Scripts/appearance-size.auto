@@ -1,0 +1,24 @@
+# Changing the size of the UI in Appearance restarts LVGL, and the apps come back with the new size.
+# Restores the size. Needs a size below 150%, as it is raised by one step first.
+start tactility.appearance
+wait app tactility.appearance
+wait settle
+check missing '*[text="Appearance"] > icon_button:nth(1)'
+
+# The second slider is the size, and the Apply button is only shown with changes
+click 'card button[text="\uF067"]:nth(1):any'
+click '*[text="Appearance"] > icon_button:nth(1)'
+wait gone '*[text="Appearance"] > icon_button:nth(1)' 20000
+wait app tactility.appearance 20000
+wait settle
+
+click 'card button[text="\uF068"]:nth(1):any'
+click '*[text="Appearance"] > icon_button:nth(1)'
+wait gone '*[text="Appearance"] > icon_button:nth(1)' 20000
+wait app tactility.appearance 20000
+wait settle
+
+stop tactility.appearance
+wait app tactility.launcher
+wait settle
+check exists screen tile_grid

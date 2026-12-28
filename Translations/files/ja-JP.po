@@ -9,6 +9,9 @@ msgstr "「{}」はすでに存在します。"
 msgid "\"{}\" can't be pasted into itself."
 msgstr "「{}」をそれ自身の中に貼り付けることはできません。"
 
+msgid "\"{}\" can't be replaced by an item inside it."
+msgstr "「{}」をその中にある項目で置き換えることはできません。"
+
 msgid "\"{}\" changed while the dialog was open."
 msgstr "ダイアログを開いている間に「{}」が変更されました。"
 

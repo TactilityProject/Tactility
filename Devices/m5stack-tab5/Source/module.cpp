@@ -2,7 +2,7 @@
 
 #include <tactility/check.h>
 #include <tactility/device.h>
-#include <tactility/device_listener.h>
+#include <tactility/device_event.h>
 #include <tactility/driver.h>
 #include <tactility/drivers/gpio.h>
 #include <tactility/drivers/gpio_controller.h>
@@ -41,9 +41,8 @@ static void tab5_init_expander0(Device* io_expander0) {
 
 // Fires for every device's start/stop in the system. Initializes io_expander0's pins once it has started, and
 // connects the speaker amplifier to the codec once that has started.
-static void on_device_started(Device* device, DeviceEvent event, void* context) {
-    (void)context;
-
+static void on_device_started(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
     if (event != DEVICE_EVENT_STARTED) {
         return;
     }
@@ -57,12 +56,21 @@ static void on_device_started(Device* device, DeviceEvent event, void* context) 
     }
 }
 
+static EventSubscription* device_subscription = nullptr;
+
 extern "C" {
 
 static error_t start() {
-    tab5_detect_start();
+    error_t error = tab5_detect_start();
+    if (error != ERROR_NONE) {
+        return error;
+    }
+    error = event_subscribe_callback(device_event_channel(), nullptr, on_device_started, nullptr, &device_subscription);
+    if (error != ERROR_NONE) {
+        tab5_detect_stop();
+        return error;
+    }
     tab5_camera_init();
-    device_listener_add(on_device_started, nullptr);
     tab5_headphone_detect_start();
     tab5_keyboard_lvgl_rotation_start();
     return ERROR_NONE;
@@ -71,7 +79,8 @@ static error_t start() {
 static error_t stop() {
     tab5_keyboard_lvgl_rotation_stop();
     tab5_headphone_detect_stop();
-    device_listener_remove(on_device_started, nullptr);
+    event_unsubscribe(device_subscription);
+    device_subscription = nullptr;
     tab5_detect_stop();
     return ERROR_NONE;
 }
