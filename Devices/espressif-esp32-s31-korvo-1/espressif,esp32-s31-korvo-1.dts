@@ -13,13 +13,13 @@
 #include <bindings/esp32_led_strip.h>
 #include <bindings/es8389.h>
 #include <bindings/gt911.h>
+#include <bindings/ov3660.h>
 #include <bindings/rgb_display.h>
 
 /*
  * Espressif ESP32-S31-Korvo-1 V1.1.
  *
- * Not yet described: the camera, and the
- * resistor-divider ADC buttons on GPIO42.
+ * Not yet described: the resistor-divider ADC buttons on GPIO42.
  */
 / {
 	compatible = "root";
@@ -58,6 +58,25 @@
 			reg = <0x5D>;
 			x-max = <800>;
 			y-max = <480>;
+		};
+
+		/* The board is also sold with an SC101IOT, which isn't supported here */
+		camera0 {
+			compatible = "ovti,ov3660";
+			reg = <0x3C>;
+			rotation-offset = <180>;
+			pin-d0 = <&gpio0 46 GPIO_FLAG_NONE>;
+			pin-d1 = <&gpio0 47 GPIO_FLAG_NONE>;
+			pin-d2 = <&gpio0 48 GPIO_FLAG_NONE>;
+			pin-d3 = <&gpio0 49 GPIO_FLAG_NONE>;
+			pin-d4 = <&gpio0 50 GPIO_FLAG_NONE>;
+			pin-d5 = <&gpio0 51 GPIO_FLAG_NONE>;
+			pin-d6 = <&gpio0 52 GPIO_FLAG_NONE>;
+			pin-d7 = <&gpio0 53 GPIO_FLAG_NONE>;
+			pin-vsync = <&gpio0 56 GPIO_FLAG_NONE>;
+			pin-de = <&gpio0 57 GPIO_FLAG_NONE>;
+			pin-pclk = <&gpio0 54 GPIO_FLAG_NONE>;
+			pin-xclk = <&gpio0 55 GPIO_FLAG_NONE>;
 		};
 	};
 
