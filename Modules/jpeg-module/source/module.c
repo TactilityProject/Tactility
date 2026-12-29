@@ -18,8 +18,8 @@ static error_t stop(void) {
 }
 
 #if JPEG_HW_DECODER_SUPPORTED
-#include <jpeg_decode_enhanced.h>
-#include <jpeg_ppa_pipeline.h>
+#include <enhanced/jpeg_decode_enhanced.h>
+#include <enhanced/jpeg_ppa_pipeline.h>
 #endif
 
 static const struct ModuleSymbol SYMBOLS[] = {

@@ -40,7 +40,7 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include "jpeg_decode_enhanced.h"
+#include <enhanced/jpeg_decode_enhanced.h>
 
 #include "esp_idf_version.h"
 #if !defined(JPEG_DECODE_ENHANCED_SKIP_IDF_VERSION_CHECK)

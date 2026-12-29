@@ -59,7 +59,7 @@ error_t jpeg_sw_decode(const struct JpegReader* reader, const struct JpegDecodeC
 #if SOC_JPEG_CODEC_SUPPORTED
 #define JPEG_HW_DECODER_SUPPORTED 1
 
-#include <jpeg_decode_enhanced.h>
+#include <enhanced/jpeg_decode_enhanced.h>
 
 void jpeg_hw_init(void);
 

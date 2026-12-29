@@ -27,8 +27,8 @@
  */
 
 #include <string.h>
-#include "jpeg_ppa_pipeline.h"
-#include "ppa_srm_fast.h"
+#include <enhanced/jpeg_ppa_pipeline.h>
+#include <enhanced/ppa_srm_fast.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_heap_caps.h"

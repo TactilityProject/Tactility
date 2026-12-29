@@ -11,7 +11,7 @@
  */
 
 #include <string.h>
-#include "ppa_srm_fast.h"
+#include <enhanced/ppa_srm_fast.h>
 
 #include "esp_idf_version.h"
 #if !defined(JPEG_DECODE_ENHANCED_SKIP_IDF_VERSION_CHECK)
