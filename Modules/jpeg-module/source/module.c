@@ -17,8 +17,10 @@ static error_t stop(void) {
     return ERROR_NONE;
 }
 
+#if JPEG_HW_DECODER_SUPPORTED
 #include <jpeg_decode_enhanced.h>
 #include <jpeg_ppa_pipeline.h>
+#endif
 
 static const struct ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(jpeg_get_info),
