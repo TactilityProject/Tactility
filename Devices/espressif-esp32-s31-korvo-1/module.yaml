@@ -4,6 +4,7 @@ dependencies:
   - Drivers/es838x-module
   - Drivers/audio-stream-module
   - Drivers/gt911-module
+  - Drivers/ov3660-module
   - Drivers/rgb-display-module
 dts: espressif,esp32-s31-korvo-1.dts
 dts-only: true

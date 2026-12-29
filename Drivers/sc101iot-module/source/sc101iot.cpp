@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <drivers/sc101iot.h>
 
-#include "dvp_fixes.h"
+#include <dvp_fixes.h>
 
 #include <tactility/device.h>
 #include <tactility/driver.h>

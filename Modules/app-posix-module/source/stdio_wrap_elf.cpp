@@ -9,6 +9,21 @@
 
 #include <app/resources.h>
 
+#include <cstdint>
+
+extern "C" {
+
+// Defined by the linker: the start of the executable, and the end of its code
+extern const char __executable_start[] __attribute__((visibility("hidden")));
+extern const char etext[] __attribute__((visibility("hidden")));
+
+}
+
+static bool is_executable_caller(const void* caller) {
+    const auto address = reinterpret_cast<uintptr_t>(caller);
+    return address >= reinterpret_cast<uintptr_t>(__executable_start) && address < reinterpret_cast<uintptr_t>(etext);
+}
+
 extern "C" {
 
 ssize_t read(int fd, void* buffer, size_t size) {
@@ -70,8 +85,14 @@ int raise(int sig) {
     return __wrap_raise(sig);
 }
 
+// System libraries get the process id. libpulse, for example, compares it to detect a fork, and refuses
+// to work when it changes.
 pid_t getpid() {
-    return __wrap_getpid();
+    const void* caller = __builtin_return_address(0);
+    if (app_posix_is_app_caller(caller) || is_executable_caller(caller)) {
+        return __wrap_getpid();
+    }
+    return __real_getpid();
 }
 
 pid_t getppid() {

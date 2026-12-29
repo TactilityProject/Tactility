@@ -20,6 +20,7 @@
 #include <tactility/paths.h>
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -657,6 +658,14 @@ int32_t kill_app_main(int, char*[]) {
     return 0;
 }
 
+int (*g_library_getpid)() = nullptr;
+std::atomic<int> g_library_pid { 0 };
+
+int32_t library_pid_app_main(int, char*[]) {
+    g_library_pid.store(g_library_getpid(), std::memory_order_release);
+    return 0;
+}
+
 std::atomic<int> g_event_signal { 0 };
 std::atomic<bool> g_event_closed { false };
 
@@ -838,6 +847,59 @@ TEST_CASE("kill() and getpid() address app instances") {
     CHECK(g_kill_self_handled_before_return.load(std::memory_order_acquire));
 
     app_manager_remove("test.libc.kill");
+}
+
+#ifndef __APPLE__
+
+TEST_CASE("getpid() returns the process id to libraries that an app calls") {
+    ensure_memory_loader_registered();
+    void* library = dlopen(PID_FIXTURE_APP_PATH, RTLD_NOW | RTLD_LOCAL);
+    REQUIRE_NE(library, nullptr);
+    g_library_getpid = reinterpret_cast<int (*)()>(dlsym(library, "pid_fixture_getpid"));
+    REQUIRE_NE(g_library_getpid, nullptr);
+    g_library_pid.store(0, std::memory_order_relaxed);
+
+    AppManifest manifest { "test.libc.library_pid", "Pid", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(library_pid_app_main) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+    AppInstanceId instance_id = 0;
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.libc.library_pid", &context), ERROR_NONE);
+    REQUIRE_EQ(app_start_with_context(&context, &instance_id), ERROR_NONE);
+    REQUIRE(wait_for_state(instance_id, APP_INSTANCE_STATE_STOPPED, 2000));
+
+    // The test isn't an app, so it gets the process id
+    CHECK_EQ(g_library_pid.load(std::memory_order_acquire), static_cast<int>(getpid()));
+
+    app_manager_remove("test.libc.library_pid");
+    dlclose(library);
+}
+
+#endif
+
+TEST_CASE("getpid() returns the instance id to an app binary") {
+    if (service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID) == nullptr) {
+        service_manager_add(&loader_service_manifest, /*auto_start=*/true);
+    }
+    char result_path[] = "/tmp/tactility-pid-XXXXXX";
+    const int fd = mkstemp(result_path);
+    REQUIRE_NE(fd, -1);
+    close(fd);
+
+    const char* argv[] = { PID_FIXTURE_APP_PATH, result_path };
+    AppLocation location { APP_LOCATION_PATH, const_cast<char*>(PID_FIXTURE_APP_PATH) };
+    AppStartContext context = app_start_context_for_location(location);
+    app_start_context_set_arguments_ext(&context, 2, argv);
+    AppInstanceId instance_id = 0;
+    REQUIRE_EQ(app_start_with_context(&context, &instance_id), ERROR_NONE);
+    REQUIRE(wait_for_state(instance_id, APP_INSTANCE_STATE_STOPPED, 2000));
+
+    int pid = -1;
+    FILE* result = fopen(result_path, "r");
+    REQUIRE_NE(result, nullptr);
+    CHECK_EQ(fscanf(result, "%d", &pid), 1);
+    fclose(result);
+    unlink(result_path);
+    CHECK_EQ(pid, static_cast<int>(instance_id));
 }
 
 TEST_CASE("app_signal_send() rejects an out-of-range signal and an unknown app") {
