@@ -141,10 +141,21 @@ static error_t init_video(Device* device) {
     return ERROR_NONE;
 }
 
+// The sensor doesn't output VSYNC after it was set up for the first time since power-on, until it is set up again
+static bool repeat_sensor_setup(int fd) {
+    esp_cam_sensor_format_t format = {};
+    return ioctl(fd, VIDIOC_G_SENSOR_FMT, &format) == 0 && ioctl(fd, VIDIOC_S_SENSOR_FMT, &format) == 0;
+}
+
 static bool start_video(Ov3660Stream* stream) {
     stream->fd = open(ESP_VIDEO_DVP_DEVICE_NAME, O_RDONLY);
     if (stream->fd < 0) {
         LOG_E(TAG, "Failed to open %s", ESP_VIDEO_DVP_DEVICE_NAME);
+        return false;
+    }
+
+    if (!repeat_sensor_setup(stream->fd)) {
+        LOG_E(TAG, "Failed to set up the sensor");
         return false;
     }
 
