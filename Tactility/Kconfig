@@ -169,4 +169,6 @@ menu "Tactility App"
         help
             Configures SPIMEM2 to prioritize AXI read requests (req0) over write requests (req1) at startup,
             preventing write bursts from starving real-time PSRAM readers such as RGB LCD DMA.
+            Slows down PPA and can cause incomplete DVP camera frames, so only enable it for boards
+            with display underruns.
 endmenu
