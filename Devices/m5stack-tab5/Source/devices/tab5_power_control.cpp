@@ -242,6 +242,9 @@ static error_t start(Device* device) {
 
     error_t error = device_create_child(device, "tab5-power-controller", &tab5_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
+        if (internal->usb_a_5v_pin != nullptr) {
+            gpio_descriptor_release(internal->usb_a_5v_pin);
+        }
         device_set_driver_data(device, nullptr);
         free(internal);
         return error;

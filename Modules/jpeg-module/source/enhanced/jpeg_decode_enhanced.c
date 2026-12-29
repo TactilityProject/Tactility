@@ -151,6 +151,8 @@ static esp_err_t s_parse_jpeg(jpeg_decoder_handle_t engine, const uint8_t *in_bu
     jpeg_ll_set_picture_width(hal->dev, 0);
 
     const uint8_t *buf_end = in_buf + inbuf_len;
+    bool sof = false;
+    bool sos = false;
     while (header_info->buffer_left) {
         // Detect underflow / runaway: the IDF marker handlers advance
         // buffer_offset by a length field read from the stream, then
@@ -186,6 +188,7 @@ static esp_err_t s_parse_jpeg(jpeg_decoder_handle_t engine, const uint8_t *in_bu
             break;
         case JPEG_M_SOF0:
             err = jpeg_parse_sof_marker(header_info);
+            if (err == ESP_OK) sof = true;
             break;
         case JPEG_M_SOF1: case JPEG_M_SOF2: case JPEG_M_SOF3: case JPEG_M_SOF5:
         case JPEG_M_SOF6: case JPEG_M_SOF7: case JPEG_M_SOF9: case JPEG_M_SOF10:
@@ -208,7 +211,14 @@ static esp_err_t s_parse_jpeg(jpeg_decoder_handle_t engine, const uint8_t *in_bu
         // A marker the parser rejects leaves its tables half filled, and
         // programming those into the codec faults.
         if (err != ESP_OK) return ESP_ERR_INVALID_STATE;
-        if (marker == JPEG_M_SOS) break;
+        if (marker == JPEG_M_SOS) {
+            sos = true;
+            break;
+        }
+    }
+    if (!sof || !sos) {
+        ESP_LOGW(TAG, "truncated JPEG header (missing SOF0 or SOS)");
+        return ESP_ERR_INVALID_STATE;
     }
 
     header_info->buffer_left = engine->total_size - header_info->header_size;
@@ -223,6 +233,11 @@ static esp_err_t s_apply_header_to_hw(jpeg_decoder_handle_t engine)
 {
     jpeg_dec_header_info_t *header_info = engine->header_info;
     jpeg_hal_context_t *hal = &engine->codec_base->hal;
+
+    if (header_info->nf != 1 && header_info->nf != 3) {
+        ESP_LOGE(TAG, "unsupported component count %d", (int)header_info->nf);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
 
     for (int i = 0; i < header_info->qt_tbl_num; i++) {
         dqt_func[i](hal->dev, header_info->qt_tbl[i]);
@@ -240,7 +255,7 @@ static esp_err_t s_apply_header_to_hw(jpeg_decoder_handle_t engine)
         case 0x22: engine->sample_method = JPEG_DOWN_SAMPLING_YUV420; break;
         default: return ESP_ERR_INVALID_STATE;
         }
-    } else if (header_info->nf == 1) {
+    } else {
         engine->sample_method = JPEG_DOWN_SAMPLING_GRAY;
     }
 
@@ -312,14 +327,30 @@ static void s_fill_tx_descriptor(jpeg_enh_strip_decoder_handle_t h)
     esp_cache_msync(h->txlink, h->desc_byte_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
 }
 
-static void s_compute_dma_blocks(jpeg_enh_strip_decoder_handle_t h)
+static esp_err_t s_compute_dma_blocks(jpeg_enh_strip_decoder_handle_t h)
 {
     jpeg_dec_header_info_t *hi = h->engine->header_info;
     h->engine->bit_per_pixel = color_hal_pixel_format_fourcc_get_bit_depth(h->engine->output_format);
 
+    const bool gray_in = h->engine->sample_method == JPEG_DOWN_SAMPLING_GRAY;
+    const bool gray_out = h->engine->output_format == JPEG_DECODE_OUT_FORMAT_GRAY;
+    if (gray_in != gray_out) {
+        ESP_LOGE(TAG, "unsupported grayscale conversion");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
     jpeg_dec_format_hb_t hb_idx = s_best_hb_idx(h->engine->output_format, h->engine->no_color_conversion);
+    if (hb_idx >= JPEG_DEC_BEST_HB_MAX) {
+        ESP_LOGE(TAG, "unsupported output pixel format");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     h->dma_hb = dec_hb_tbl[s_sample_idx(h->engine->sample_method)][hb_idx];
+    if (h->dma_hb == 0) {
+        ESP_LOGE(TAG, "unsupported sampling/format combination");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     h->dma_vb = hi->mcuy;
+    return ESP_OK;
 }
 
 // suc_eof=0 on every descriptor: the JPEG-DMA bridge drives SUC_EOF off the
@@ -608,7 +639,8 @@ static esp_err_t s_prepare_frame(jpeg_enh_strip_decoder_handle_t h,
         return ESP_ERR_INVALID_SIZE;
     }
 
-    s_compute_dma_blocks(h);
+    err = s_compute_dma_blocks(h);
+    if (err != ESP_OK) return err;
 
     h->frame.pic_w = hi->process_h;
     h->frame.pic_h = hi->process_v;
@@ -676,8 +708,12 @@ static esp_err_t s_run_frame(jpeg_enh_strip_decoder_handle_t h)
     portEXIT_CRITICAL(&h->spin);
 
     if (err != ESP_OK) {
-        bool need_yield;
-        dma2d_force_end(h->engine->trans_desc, &need_yield);
+        // The transaction may still be queued (never picked up), so try to dequeue it first.
+        bool need_yield = false;
+        if (dma2d_dequeue(h->engine->dma2d_group_handle, h->engine->trans_desc) != ESP_OK &&
+            dma2d_force_end(h->engine->trans_desc, &need_yield) != ESP_OK) {
+            ESP_LOGE(TAG, "transaction is neither pending nor in flight");
+        }
         return err;
     }
 

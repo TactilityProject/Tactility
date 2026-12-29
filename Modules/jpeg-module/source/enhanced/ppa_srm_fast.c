@@ -297,7 +297,10 @@ esp_err_t ppa_srm_fast_begin_frame(ppa_srm_fast_handle_t h, const ppa_srm_oper_c
     h->locked = true;
 
     if (h->out_sync_len) {
-        esp_cache_msync(tmpl->out.buffer, h->out_sync_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        // Write back cached CPU drawing (e.g. cleared letterbox bars) before PPA overwrites
+        // its part of the buffer, and invalidate so the CPU doesn't later write back stale lines.
+        esp_cache_msync(tmpl->out.buffer, h->out_sync_len,
+                        ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
     }
     return ESP_OK;
 }
@@ -394,7 +397,10 @@ IRAM_ATTR esp_err_t ppa_srm_fast_submit(ppa_srm_fast_handle_t h, void *in_buf, u
 esp_err_t ppa_srm_fast_abort(ppa_srm_fast_handle_t h)
 {
     if (!h) return ESP_ERR_INVALID_ARG;
-    bool need_yield;
+    if (dma2d_dequeue(h->platform->dma2d_pool_handle, h->trans_placeholder) == ESP_OK) {
+        return ESP_OK;
+    }
+    bool need_yield = false;
     esp_err_t err = dma2d_force_end(h->trans_placeholder, &need_yield);
     if (err != ESP_OK) ESP_LOGE(TAG, "cannot cancel a queued SRM submission: %s", esp_err_to_name(err));
     return err;
@@ -412,7 +418,8 @@ void ppa_srm_fast_end_frame(ppa_srm_fast_handle_t h)
 {
     if (!h || !h->locked) return;
     if (h->out_sync_len) {
-        esp_cache_msync(h->op.out.buffer, h->out_sync_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        esp_cache_msync(h->op.out.buffer, h->out_sync_len,
+                        ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
     }
 #if CONFIG_PM_ENABLE
     if (h->engine->pm_lock) esp_pm_lock_release(h->engine->pm_lock);

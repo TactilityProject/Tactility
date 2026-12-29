@@ -115,6 +115,9 @@ jpeg_enh_strip_decoder_handle_t jpeg_ppa_pipeline_get_decoder(jpeg_ppa_pipeline_
  *        Blocks until every strip has been pushed through PPA.
  *
  * Pixels of the output picture outside the rendered rect are left untouched.
+ * Nothing may draw in `out->buffer` (CPU or DMA) while process() runs; CPU
+ * writes made before the call are written back to memory by PPA begin, and the
+ * PPA output is invalidated into cache when the frame ends.
  * The PPA SRM engine is held for the whole frame: other PPA SRM clients
  * (ppa_do_scale_rotate_mirror) wait until this returns.
  *
