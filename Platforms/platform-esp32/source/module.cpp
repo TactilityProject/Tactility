@@ -329,9 +329,13 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(usb_new_phy),
     DEFINE_MODULE_SYMBOL(usb_del_phy),
     DEFINE_MODULE_SYMBOL(usb_dwc_info),
-#if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S31)
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
     DEFINE_MODULE_SYMBOL(USB_DWC_HS),
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+    DEFINE_MODULE_SYMBOL(USB_OTGHS),
+#endif
+
 #endif
     // esp_timer.h
     DEFINE_MODULE_SYMBOL(esp_timer_create),
