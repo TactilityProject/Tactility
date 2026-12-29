@@ -61,6 +61,7 @@ constexpr int CALL_TIMEOUT_MS = 5000;
 constexpr int PAIR_TIMEOUT_MS = 60000;
 // The state is read again after signals, and at least this often
 constexpr int REFRESH_INTERVAL_MS = 5000;
+constexpr uint32_t ACTIVITY_POLL_INTERVAL_MS = 20;
 constexpr auto* SIGNAL_MATCH_RULE = "type='signal',sender='org.bluez'";
 constexpr uint32_t SCAN_DURATION_MS = 10000;
 constexpr size_t PATH_LENGTH = 128;
@@ -956,8 +957,14 @@ void wait_for_activity(BluezCtx* ctx, int* dbus_fd, int timeout_ms) {
         { .fd = *dbus_fd, .events = POLLIN, .revents = 0 },
     };
     const nfds_t count = *dbus_fd >= 0 ? 2 : 1;
-    if (poll(fds, count, timeout_ms) <= 0) {
-        return;
+    // A task that blocks in a system call keeps lower priority tasks from running, so this polls and sleeps
+    const TickType_t start = get_ticks();
+    const TickType_t timeout = millis_to_ticks(timeout_ms);
+    while (poll(fds, count, 0) <= 0) {
+        if (get_ticks() - start >= timeout) {
+            return;
+        }
+        delay_millis(ACTIVITY_POLL_INTERVAL_MS);
     }
     if ((fds[0].revents & POLLIN) != 0) {
         uint64_t value;
