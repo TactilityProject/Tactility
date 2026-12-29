@@ -29,7 +29,7 @@
 // libgcc provides this float-to-int64 helper, but the toolchain headers don't declare it.
 extern "C" long long __fixsfdi(float value);
 #endif
-#if defined(CONFIG_IDF_TARGET_ESP32S31) && defined(CONFIG_TT_ESP32S31_PSRAM_READ_PRIORITY)
+#if defined(CONFIG_TT_ESP32S31_PSRAM_READ_PRIORITY) || defined(CONFIG_TT_ESP32S31_PSRAM_READ_WEIGHT)
 #include <soc/spi_mem_s_struct.h>
 #endif
 
@@ -196,9 +196,21 @@ static void configure_psram_read_priority() {
 }
 #endif
 
+#if defined(CONFIG_TT_ESP32S31_PSRAM_READ_WEIGHT)
+// With a read weight of 8 or more, camera frames are incomplete while PPA is used
+static void configure_psram_read_weight() {
+    SPIMEM2.mem_cache_fctrl.mem_arb_req0_wei = 4;
+    SPIMEM2.mem_cache_fctrl.mem_arb_req1_wei = 1;
+    SPIMEM2.mem_cache_fctrl.mem_arb_wei_en = 1;
+}
+#endif
+
 static error_t platform_esp32_start() {
 #if defined(CONFIG_IDF_TARGET_ESP32S31) && defined(CONFIG_TT_ESP32S31_PSRAM_READ_PRIORITY)
     configure_psram_read_priority();
+#endif
+#if defined(CONFIG_TT_ESP32S31_PSRAM_READ_WEIGHT)
+    configure_psram_read_weight();
 #endif
     ESP_ERROR_CHECK(initNvsFlashSafely());
     const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_root_started, nullptr, &device_subscription);

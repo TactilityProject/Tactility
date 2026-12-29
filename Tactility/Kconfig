@@ -171,4 +171,14 @@ menu "Tactility App"
             preventing write bursts from starving real-time PSRAM readers such as RGB LCD DMA.
             Slows down PPA and can cause incomplete DVP camera frames, so only enable it for boards
             with display underruns.
+
+    config TT_ESP32S31_PSRAM_READ_WEIGHT
+        bool "Give PSRAM AXI reads more weight than writes on ESP32-S31"
+        depends on IDF_TARGET_ESP32S31 && !TT_ESP32S31_PSRAM_READ_PRIORITY
+        default n
+        help
+            Configures SPIMEM2 to serve AXI read requests and write requests with a weight of 4 to 1 at startup.
+            Prevents underruns of RGB displays while DVP camera frames stay complete, but slows down PPA.
+            It isn't enough for displays with a high pixel clock (e.g. 1024x600 at 51.2 MHz), which need
+            TT_ESP32S31_PSRAM_READ_PRIORITY.
 endmenu
