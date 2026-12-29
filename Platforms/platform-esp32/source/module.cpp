@@ -29,6 +29,9 @@
 // libgcc provides this float-to-int64 helper, but the toolchain headers don't declare it.
 extern "C" long long __fixsfdi(float value);
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32S31) && defined(CONFIG_TT_ESP32S31_PSRAM_READ_PRIORITY)
+#include <soc/spi_mem_s_struct.h>
+#endif
 
 #include <tactility/firmware/esp32_system_firmware.h>
 #include <tactility/log.h>
@@ -185,7 +188,18 @@ static void on_root_started(const void*, const void* data, size_t, void*) {
 
 static EventSubscription* device_subscription = nullptr;
 
+#if defined(CONFIG_IDF_TARGET_ESP32S31) && defined(CONFIG_TT_ESP32S31_PSRAM_READ_PRIORITY)
+// ESP-IDF's psram_ctrlr_ll_set_axi_req_priority() writes these fields, but is gated by CHIP_SUPPORT_MIN_REV >= 300.
+static void configure_psram_read_priority() {
+    SPIMEM2.mem_cache_fctrl.mem_arb_req0_pri = 1;
+    SPIMEM2.mem_cache_fctrl.mem_arb_req1_pri = 0;
+}
+#endif
+
 static error_t platform_esp32_start() {
+#if defined(CONFIG_IDF_TARGET_ESP32S31) && defined(CONFIG_TT_ESP32S31_PSRAM_READ_PRIORITY)
+    configure_psram_read_priority();
+#endif
     ESP_ERROR_CHECK(initNvsFlashSafely());
     const error_t error = event_subscribe_callback(device_event_channel(), nullptr, on_root_started, nullptr, &device_subscription);
     if (error != ERROR_NONE) {
