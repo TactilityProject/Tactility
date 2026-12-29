@@ -60,8 +60,9 @@ static bool is_sideways(CameraRotation rotation) {
     return rotation == CAMERA_ROTATION_90 || rotation == CAMERA_ROTATION_270;
 }
 
+/** @return the counterclockwise rotation for PPA. The requested rotation is clockwise, the offset is counterclockwise */
 static CameraRotation get_mounted_rotation(const Ov3660Stream* stream) {
-    return static_cast<CameraRotation>((stream->rotation + GET_CONFIG(stream->device)->rotation_offset) % 360);
+    return static_cast<CameraRotation>((GET_CONFIG(stream->device)->rotation_offset + 360 - stream->rotation) % 360);
 }
 
 static ppa_srm_rotation_angle_t to_ppa_rotation(CameraRotation rotation) {
@@ -293,6 +294,11 @@ static error_t dequeue_buffer(int fd, uint32_t timeout_ms, v4l2_buffer* buffer) 
 }
 
 static error_t dequeue_frame(Ov3660Stream* stream, uint32_t timeout_ms) {
+    if (stream->dequeued_buffer >= 0) {
+        LOG_E(TAG, "The previous frame wasn't released");
+        return ERROR_INVALID_STATE;
+    }
+
     const TickType_t start_time = xTaskGetTickCount();
     const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
     while (true) {
