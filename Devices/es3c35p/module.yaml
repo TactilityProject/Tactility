@@ -1,0 +1,8 @@
+dependencies:
+  - Platforms/platform-esp32
+  - Drivers/st77922-module
+  - Drivers/es8311-module
+  - Drivers/audio-stream-module
+  - Drivers/esp32-led-strip-module
+dts: es3c35p.dts
+dts-only: true
