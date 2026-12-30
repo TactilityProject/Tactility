@@ -22,6 +22,16 @@ void lvgl_keyboard_on_stop_lvgl();
  */
 uint32_t lvgl_keyboard_translate_key(lv_indev_t* indev, const struct KeyboardKeyData* key_data);
 
+/**
+ * @brief Fills an LVGL indev data report from a raw keyboard event.
+ * Shared by keyboard and touchbar keypad indevs so focus-navigation keys and
+ * LVGL key translation behave identically.
+ * @param[in] indev the indev reporting the key
+ * @param[in] key_data the raw keyboard event data
+ * @param[out] data the LVGL indev data to populate
+ */
+void lvgl_keyboard_apply_key(lv_indev_t* indev, const struct KeyboardKeyData* key_data, lv_indev_data_t* data);
+
 #ifdef __cplusplus
 }
 #endif
