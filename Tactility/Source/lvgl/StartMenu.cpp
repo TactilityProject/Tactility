@@ -53,7 +53,7 @@ struct Category {
 constexpr Category CATEGORIES[] = {
     { tr_noop("Favourites"), APP_MENU_CATEGORY_OTHER, true },
     { tr_noop("Games"), APP_MENU_CATEGORY_GAMES, false },
-    { tr_noop("Internet"), APP_MENU_CATEGORY_INTERNET, false },
+    { tr_noop("Network"), APP_MENU_CATEGORY_NETWORK, false },
     { tr_noop("Media"), APP_MENU_CATEGORY_MEDIA, false },
     { tr_noop("Productivity"), APP_MENU_CATEGORY_PRODUCTIVITY, false },
     { tr_noop("Tools"), APP_MENU_CATEGORY_TOOLS, false },
@@ -258,6 +258,8 @@ static void createCategories(lv_obj_t* parent, lv_obj_t* search, bool wide) {
         lv_obj_set_scroll_dir(menu->categories, LV_DIR_HOR);
     }
     lv_obj_set_scrollbar_mode(menu->categories, LV_SCROLLBAR_MODE_OFF);
+    // The chips have a margin for their focus ring
+    lv_obj_set_style_pad_gap(menu->categories, 0, LV_STATE_DEFAULT);
     menu->category = std::size(CATEGORIES) - 1;
     for (size_t i = 0; i < std::size(CATEGORIES); i++) {
         if (std::ranges::none_of(menu->entries, [i](const Entry& entry) { return isInCategory(entry, CATEGORIES[i]); })) {
@@ -265,6 +267,7 @@ static void createCategories(lv_obj_t* parent, lv_obj_t* search, bool wide) {
         }
         menu->category = std::min(menu->category, i);
         lv_obj_t* chip = lvgl_chip_create(menu->categories);
+        lv_obj_set_style_border_width(chip, 0, LV_STATE_DEFAULT);
         if (wide) {
             lv_obj_set_width(chip, LV_PCT(100));
         }

@@ -92,6 +92,7 @@ extern const ::AppManifest manifest = {
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
     .flags = 0,
     .stack = {},
+    .menu_category = APP_MENU_CATEGORY_TOOLS
 };
 
 } // namespace

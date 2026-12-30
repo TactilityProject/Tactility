@@ -106,7 +106,7 @@ struct WindowRecord {
 
     /** The app has a toolbar or another header to move its window with */
     bool has_header = false;
-    /** Fills the whole area in stacked mode. Windows with a header don't when they're first shown. */
+    /** Fills the whole area in stacked mode. Windows with a header follow open_maximized when they're first shown. */
     bool maximized = true;
     /** A system app that isn't in the launcher, such as the launcher itself. Without a header it stays below the other windows, and fills the area. */
     bool background = false;
@@ -129,6 +129,7 @@ struct WindowManagerState {
 
     bool started = false;
     WindowMode mode = WINDOW_MODE_SINGLE;
+    bool open_maximized = false;
     WindowManagerScreenInitFn screen_init = nullptr;
 
     /** The raw, full-size container window_manager_start() creates; owns (and deletion
@@ -1016,7 +1017,7 @@ void window_manager_use_header_locked(const lv_obj_t* obj) {
     lv_obj_t* title_bar = nullptr;
     if (window != nullptr && !window->has_header) {
         window->has_header = true;
-        window->maximized = false;
+        window->maximized = s.open_maximized;
         widget = window->widget;
         title_bar = std::exchange(window->title_bar, nullptr);
     }
@@ -1353,6 +1354,13 @@ WindowMode window_manager_get_mode(void) {
     const WindowMode mode = s.mode;
     mutex_unlock(&s.mutex);
     return mode;
+}
+
+void window_manager_set_open_maximized(bool maximized) {
+    auto& s = state();
+    mutex_lock(&s.mutex);
+    s.open_maximized = maximized;
+    mutex_unlock(&s.mutex);
 }
 
 WindowId window_manager_create(AppInstanceId app_instance_id, WindowCreateWidgetsFn create_widgets, void* user_data) {

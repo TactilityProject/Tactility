@@ -204,6 +204,7 @@ static void onLvglStarted() {
         .on_screen_created = onScreenCreated,
     };
     system_bars_configure(&systemBarsConfig);
+    window_manager_set_open_maximized(launcherSettings.openMaximized);
     window_manager_set_mode(launcherSettings.stackedWindows ? WINDOW_MODE_STACKED : WINDOW_MODE_SINGLE);
     check(module_ensure_started(&lvgl_window_manager_module) == ERROR_NONE);
 

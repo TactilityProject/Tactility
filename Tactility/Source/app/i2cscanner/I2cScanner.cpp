@@ -384,7 +384,8 @@ extern const ::AppManifest manifest = {
     .category = APP_CATEGORY_SYSTEM,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
     .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
-    .stack = {}
+    .stack = {},
+    .menu_category = APP_MENU_CATEGORY_ELECTRONICS
 };
 
 uint32_t start() {

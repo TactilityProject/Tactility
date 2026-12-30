@@ -25,7 +25,8 @@ enum WindowMode {
     /**
      * All windows that aren't minimized are shown, from bottom to top. The user moves a window by its toolbar, resizes
      * it by its edges and maximizes it with a button. Windows with a toolbar of window_manager_toolbar_create() or a
-     * header of window_manager_set_header() start smaller than the area. The other ones get a title bar and start maximized.
+     * header of window_manager_set_header() start smaller than the area, unless window_manager_set_open_maximized() is
+     * set. The other ones get a title bar and start maximized.
      * Pressing a window puts it on top, which gives it the focus.
      */
     WINDOW_MODE_STACKED,
@@ -88,6 +89,12 @@ error_t window_manager_stop(void);
 error_t window_manager_set_mode(enum WindowMode mode);
 
 enum WindowMode window_manager_get_mode(void);
+
+/**
+ * Sets whether all windows start maximized in WINDOW_MODE_STACKED, which is false at first.
+ * Windows that are open already keep their size.
+ */
+void window_manager_set_open_maximized(bool maximized);
 
 /**
  * Called to populate a window's widgets: once by window_manager_create() when the window is

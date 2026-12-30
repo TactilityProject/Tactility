@@ -366,6 +366,7 @@ extern const ::AppManifest manifest = {
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(main) },
     .flags = 0,
     .stack = { .depth = 5120, .desired_memory_capability = MEMORY_CAPABILITY_EXTERNAL },
+    .menu_category = APP_MENU_CATEGORY_TOOLS
 };
 
 }

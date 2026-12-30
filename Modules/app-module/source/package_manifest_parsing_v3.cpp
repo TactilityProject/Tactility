@@ -44,7 +44,7 @@ struct MenuCategoryName {
 constexpr MenuCategoryName MENU_CATEGORY_NAMES[] = {
     { "other", APP_MENU_CATEGORY_OTHER },
     { "games", APP_MENU_CATEGORY_GAMES },
-    { "internet", APP_MENU_CATEGORY_INTERNET },
+    { "network", APP_MENU_CATEGORY_NETWORK },
     { "media", APP_MENU_CATEGORY_MEDIA },
     { "productivity", APP_MENU_CATEGORY_PRODUCTIVITY },
     { "tools", APP_MENU_CATEGORY_TOOLS },

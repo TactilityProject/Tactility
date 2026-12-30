@@ -1012,6 +1012,7 @@ extern const ::AppManifest manifest = {
         .depth = 10240,
         .desired_memory_capability = 0,
     },
+    .menu_category = APP_MENU_CATEGORY_SYSTEM
 };
 
 } // namespace tt::app::apphub

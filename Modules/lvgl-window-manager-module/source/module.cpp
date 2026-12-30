@@ -25,6 +25,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(window_manager_start_app),
     DEFINE_MODULE_SYMBOL(window_manager_set_mode),
     DEFINE_MODULE_SYMBOL(window_manager_get_mode),
+    DEFINE_MODULE_SYMBOL(window_manager_set_open_maximized),
     DEFINE_MODULE_SYMBOL(window_manager_get_windows),
     DEFINE_MODULE_SYMBOL(window_manager_get_topmost_app),
     DEFINE_MODULE_SYMBOL(window_manager_toolbar_create),

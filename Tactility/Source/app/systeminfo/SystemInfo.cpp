@@ -1284,6 +1284,7 @@ extern const ::AppManifest manifest = {
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(appMain) },
     .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {},
+    .menu_category = APP_MENU_CATEGORY_SYSTEM
 };
 
 } // namespace

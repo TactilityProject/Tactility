@@ -21,7 +21,6 @@
 #include <tactility/check.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/log.h>
-#include <tactility/memory.h>
 
 #include <lvgl.h>
 #include <lvgl/fonts.h>
@@ -34,7 +33,6 @@
 #include <lvgl/widgets/sliderbox.h>
 #include <lvgl/widgets/toolbar.h>
 
-#include <algorithm>
 #include <atomic>
 #include <string>
 
@@ -43,7 +41,6 @@ namespace tt::app::appearancesettings {
 constexpr auto* TAG = "AppearanceSettings";
 
 /** The shortest side of a display that can show several windows, in pixels */
-constexpr int32_t MIN_STACKED_DISPLAY_SIZE = 480;
 
 extern const ::AppManifest manifest;
 
@@ -75,6 +72,8 @@ struct Context {
     /** Accessed with the LVGL lock held */
     settings::appearance::AppearanceSettings pendingSettings;
     settings::launcher::LauncherSettings savedSystemBars {};
+    /** The device's configuration lets the user choose how windows are shown */
+    bool windowsChoosable = false;
     /** What the chips show. Accessed with the LVGL lock held. */
     settings::launcher::LauncherSettings pendingSystemBars {};
     std::atomic<bool> applying = false;
@@ -110,6 +109,9 @@ struct Context {
     // Windows and system bars, which are applied right away instead of with the Apply button. NULL when the display has no choice.
     lv_obj_t* fullScreenChip = nullptr;
     lv_obj_t* floatingChip = nullptr;
+    lv_obj_t* openWindowsRow = nullptr;
+    lv_obj_t* openMaximizedChip = nullptr;
+    lv_obj_t* openFloatingChip = nullptr;
     lv_obj_t* backgroundRow = nullptr;
     lv_obj_t* backgroundChips[settings::launcher::BACKGROUND_COUNT] = {};
     lv_obj_t* systemBarsAutoChip = nullptr;
@@ -431,6 +433,9 @@ void updateSystemBarsWidgets(Context* ctx) {
     if (ctx->fullScreenChip != nullptr) {
         setChecked(ctx->fullScreenChip, !settings.stackedWindows);
         setChecked(ctx->floatingChip, settings.stackedWindows);
+        setHidden(ctx->openWindowsRow, !settings.stackedWindows);
+        setChecked(ctx->openMaximizedChip, settings.openMaximized);
+        setChecked(ctx->openFloatingChip, !settings.openMaximized);
     }
     if (ctx->backgroundRow != nullptr) {
         // The mono theme has no background
@@ -466,6 +471,8 @@ void onSystemBarsChipPressed(lv_event_t* event) {
     auto& settings = ctx->pendingSystemBars;
     if (chip == ctx->fullScreenChip || chip == ctx->floatingChip) {
         settings.stackedWindows = chip == ctx->floatingChip;
+    } else if (chip == ctx->openMaximizedChip || chip == ctx->openFloatingChip) {
+        settings.openMaximized = chip == ctx->openMaximizedChip;
     } else if (chip == ctx->alignLeftChip || chip == ctx->alignRightChip) {
         settings.alignment = chip == ctx->alignRightChip ? settings::launcher::SystemBarsAlignment::Right : settings::launcher::SystemBarsAlignment::Left;
     } else if (chip == ctx->systemBarsAutoChip || chip == ctx->systemBarsCustomChip) {
@@ -486,28 +493,24 @@ void onBackgroundChipPressed(lv_event_t* event) {
     task_event_group_signal(ctx->eventGroup, ctx->systemBarsBit);
 }
 
-/** Several windows need a large display, and the memory for their widgets */
-bool canStackWindows(lv_display_t* display) {
-#ifdef ESP_PLATFORM
-    if (memory_external_total() == 0) {
-        return false;
-    }
-#endif
-    return std::min(lv_display_get_horizontal_resolution(display), lv_display_get_vertical_resolution(display)) >= MIN_STACKED_DISPLAY_SIZE;
-}
-
 void createWindowsCard(lv_obj_t* parent, Context* ctx) {
     ctx->fullScreenChip = nullptr;
     ctx->floatingChip = nullptr;
+    ctx->openWindowsRow = nullptr;
+    ctx->openMaximizedChip = nullptr;
+    ctx->openFloatingChip = nullptr;
     ctx->backgroundRow = nullptr;
     // Without it, a mode from the settings file couldn't be changed back
-    if (!canStackWindows(lv_obj_get_display(parent)) && !ctx->pendingSystemBars.stackedWindows) {
+    if (!ctx->windowsChoosable && !ctx->pendingSystemBars.stackedWindows) {
         return;
     }
     auto* card = createSection(parent, tr("Windows"));
     auto* row = createLabeledRow(card, tr("Show apps"));
     ctx->fullScreenChip = createChip(row, tr("Full screen"), onSystemBarsChipPressed, ctx);
     ctx->floatingChip = createChip(row, tr("Floating"), onSystemBarsChipPressed, ctx);
+    ctx->openWindowsRow = createLabeledRow(card, tr("Open apps"));
+    ctx->openMaximizedChip = createChip(ctx->openWindowsRow, tr("Maximized"), onSystemBarsChipPressed, ctx);
+    ctx->openFloatingChip = createChip(ctx->openWindowsRow, tr("In a window"), onSystemBarsChipPressed, ctx);
 
     if (!ctx->isMonoDisplay) {
         ctx->backgroundRow = createLabeledRow(card, tr("Background"));
@@ -664,6 +667,7 @@ void applySystemBars(Context* ctx) {
         lvgl::applySystemBarsSettings(settings);
         lvgl_unlock();
     }
+    window_manager_set_open_maximized(settings.openMaximized);
     window_manager_set_mode(settings.stackedWindows ? WINDOW_MODE_STACKED : WINDOW_MODE_SINGLE);
 }
 
@@ -750,6 +754,7 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.pendingSettings = ctx.savedSettings;
     ctx.savedSystemBars = settings::launcher::loadOrGetDefault();
     ctx.pendingSystemBars = ctx.savedSystemBars;
+    ctx.windowsChoosable = settings::launcher::getWindowDefaults().choosable;
     AppManifest fontSettingsManifest {};
     ctx.hasFontSettings = app_manager_find_manifest("tactility.fontsettings", &fontSettingsManifest) == ERROR_NONE;
 
