@@ -428,8 +428,20 @@ const char* const ALT_A[] = { "\u00E0", "\u00E1", "\u00E2", "\u00E4", nullptr };
 const char* const ALT_C[] = { "\u00E7", nullptr }; // c-cedilla
 const char* const ALT_N[] = { "\u00F1", nullptr }; // n-tilde
 
+// Uppercase variants, shown when Shift is on: the same digit first (for the top-row letters), then
+// the accented capitals. Only the letters that have accented variants get an uppercase list; the
+// rest fall back to their lower-case entry (see lookup_alternates).
+const char* const ALT_E_UPPER[] = { "3", "\u00C8", "\u00C9", "\u00CA", "\u00CB", nullptr }; // 3 then E-grave E-acute E-circumflex E-diaeresis
+const char* const ALT_Y_UPPER[] = { "6", "\u00DD", nullptr }; // 6 then Y-acute
+const char* const ALT_U_UPPER[] = { "7", "\u00D9", "\u00DA", "\u00DB", "\u00DC", nullptr }; // 7 then U-grave U-acute U-circumflex U-diaeresis
+const char* const ALT_I_UPPER[] = { "8", "\u00CC", "\u00CD", "\u00CE", "\u00CF", nullptr }; // 8 then I-grave I-acute I-circumflex I-diaeresis
+const char* const ALT_O_UPPER[] = { "9", "\u00D2", "\u00D3", "\u00D4", "\u00D6", nullptr }; // 9 then O-grave O-acute O-circumflex O-diaeresis
+const char* const ALT_A_UPPER[] = { "\u00C0", "\u00C1", "\u00C2", "\u00C4", nullptr }; // A-grave A-acute A-circumflex A-diaeresis
+const char* const ALT_C_UPPER[] = { "\u00C7", nullptr }; // C-cedilla
+const char* const ALT_N_UPPER[] = { "\u00D1", nullptr }; // N-tilde
+
 struct KeyAlternates {
-    char key;                        // Lower-case key character; letters are matched case-insensitively
+    char key;                        // Key character; matched exactly first, then case-insensitively (see lookup_alternates)
     const char* const* alternates;   // NULL-terminated list shown in the pop-over
 };
 
@@ -442,24 +454,33 @@ const KeyAlternates KEY_ALTERNATES[] = {
     { 'y', ALT_Y }, { 'u', ALT_U }, { 'i', ALT_I }, { 'o', ALT_O }, { 'p', ALT_P },
     // Accented letters outside the top row.
     { 'a', ALT_A }, { 'c', ALT_C }, { 'n', ALT_N },
+    // Uppercase variants (Shift held): exact-matched before the case-insensitive fallback.
+    { 'E', ALT_E_UPPER }, { 'Y', ALT_Y_UPPER }, { 'U', ALT_U_UPPER }, { 'I', ALT_I_UPPER },
+    { 'O', ALT_O_UPPER }, { 'A', ALT_A_UPPER }, { 'C', ALT_C_UPPER }, { 'N', ALT_N_UPPER },
 };
 
-// Returns the alternate characters for a single-character key's text, or nullptr when the key has
-// none (only those keys get a pop-over).
-const char* const* lookup_alternates(const char* key_text) {
-    if (key_text == nullptr || key_text[0] == '\0' || key_text[1] != '\0') {
-        return nullptr;
-    }
-    char c = key_text[0];
-    if (c >= 'A' && c <= 'Z') {
-        c = static_cast<char>(c - 'A' + 'a');
-    }
+const char* const* find_alternates(char key) {
     for (const auto& entry : KEY_ALTERNATES) {
-        if (entry.key == c) {
+        if (entry.key == key) {
             return entry.alternates;
         }
     }
     return nullptr;
+}
+
+// Returns the alternate characters for a single-character key's text, or nullptr when the key has
+// none (only those keys get a pop-over). An exact match wins, so a capital E gets its accented
+// capitals; a key with no uppercase entry (e.g. Q) falls back to its lower-case one.
+const char* const* lookup_alternates(const char* key_text) {
+    if (key_text == nullptr || key_text[0] == '\0' || key_text[1] != '\0') {
+        return nullptr;
+    }
+    const char c = key_text[0];
+    const char* const* alternates = find_alternates(c);
+    if (alternates == nullptr && c >= 'A' && c <= 'Z') {
+        alternates = find_alternates(static_cast<char>(c - 'A' + 'a'));
+    }
+    return alternates;
 }
 
 // State for one keyboard the pop-over was installed on. Kept in a small linked list so the pop-over
@@ -468,14 +489,11 @@ const char* const* lookup_alternates(const char* key_text) {
 struct PopoverState {
     lv_obj_t* keyboard;
     lv_obj_t* popup;                 // button-matrix listing the alternates; sibling of the keyboard
-    bool suppress_next;              // the next value-changed is a long-press release: don't type the key's own character
+    bool long_pressed;               // the current press became a long-press: ignore its auto-repeats
     bool popup_open;
-    uint32_t popover_button;         // the key whose pop-over is showing; tells its auto-repeat from a press on another key
     uint32_t pending_button;         // key whose typing is deferred to the release (it has alternates); LV_BUTTONMATRIX_BUTTON_NONE when none
     uint32_t popover_count;          // number of alternates listed in the pop-over (for slide hit-testing)
     lv_indev_t* slide_indev;         // the pointer holding a key open in slide mode; releasing it completes the slide
-    lvgl_keyboard_popover_type_cb type_cb;
-    void* user_data;
     PopoverState* next;
 };
 
@@ -487,7 +505,6 @@ void popover_hide(PopoverState* state) {
     state->slide_indev = nullptr; // the pop-over is going away: any in-progress slide is over
     if (state->popup_open && state->popup != nullptr) {
         lv_obj_set_hidden(state->popup, true);
-        lv_obj_set_press_lock(state->keyboard, false); // release the slide-mode press lock
         state->popup_open = false;
     }
 }
@@ -505,6 +522,7 @@ void popover_show(PopoverState* state, const char* key_text, lv_event_t* event) 
 
     lv_obj_t* popup = state->popup;
     lv_buttonmatrix_set_map(popup, alternates);
+    lv_buttonmatrix_set_button_ctrl_all(popup, LV_BUTTONMATRIX_CTRL_NO_REPEAT);
 
     // Size the pop-over to fit the alternates in a single row, capped to the keyboard's width.
     uint32_t count = 0;
@@ -543,14 +561,8 @@ void popover_show(PopoverState* state, const char* key_text, lv_event_t* event) 
     lv_obj_set_hidden(popup, false);
     lv_obj_move_foreground(popup);
     state->popup_open = true;
-    state->suppress_next = true; // the release of this long-press must not type the key's own character
     if (mobile_popover_slide) {
         state->slide_indev = indev; // remember the holding pointer: releasing it completes the slide
-        // Keep the press on the keyboard while the finger slides onto the pop-over: LVGL otherwise
-        // moves the press to the object under the finger mid-gesture (the keyboard gets a press-lost
-        // and the release goes to the pop-over), so it would never reach the slide handler. Tap mode
-        // never press-locks, so its behaviour is unchanged.
-        lv_obj_set_press_lock(state->keyboard, true);
     }
 }
 
@@ -566,79 +578,46 @@ void popover_popup_value_changed(lv_event_t* event) {
     if (text == nullptr || text[0] == '\0') {
         return;
     }
-    if (state->type_cb != nullptr) {
-        state->type_cb(text, state->user_data);
-    } else {
-        // Default: insert into the keyboard's textarea, like a normal key press.
-        lv_obj_t* textarea = lv_keyboard_get_textarea(state->keyboard);
-        if (textarea != nullptr) {
-            lv_textarea_add_text(textarea, text);
-        }
+    // Insert into the keyboard's textarea, like a normal key press.
+    lv_obj_t* textarea = lv_keyboard_get_textarea(state->keyboard);
+    if (textarea != nullptr) {
+        lv_textarea_add_text(textarea, text);
     }
 }
 
+// Runs before the button-matrix handles the press (LV_EVENT_PREPROCESS), so every press starts clean.
 void popover_key_pressed(lv_event_t* event) {
     PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
-    popover_hide(state); // a new press dismisses any pop-over left showing, so the next key types
-    // A new press ends the previous interaction: if the pointer slid off the key after a long-press
-    // (no value-changed fires on release), the stale suppress flag must not swallow the next key.
-    state->suppress_next = false;
+    popover_hide(state);
+    state->long_pressed = false;
+    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
 }
 
 void popover_key_long_pressed(lv_event_t* event) {
     PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
-    popover_hide(state); // dismiss any pop-over left over from a previous long-press
-    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE; // this is a hold: the deferred key must not type on the release
-    if (!mobile_popover_enabled) {
-        return; // setting disabled: a press-and-hold behaves like a normal press
-    }
-    lv_obj_t* keyboard = static_cast<lv_obj_t*>(lv_event_get_current_target_obj(event));
-    uint32_t button = lv_buttonmatrix_get_selected_button(keyboard);
+    uint32_t button = state->pending_button;
     if (button == LV_BUTTONMATRIX_BUTTON_NONE) {
-        return;
+        return; // the key has no alternates
     }
-    state->popover_button = button; // remember which key owns the pop-over, to tell its repeats from other presses
-    popover_show(state, lv_buttonmatrix_get_button_text(keyboard, button), event);
+    state->long_pressed = true;
+    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE; // a hold doesn't type the key itself
+    if (lv_buttonmatrix_get_selected_button(state->keyboard) == button) {
+        popover_show(state, lv_buttonmatrix_get_button_text(state->keyboard, button), event);
+    }
 }
 
-// Replaces lv_keyboard_def_event_cb (removed on install) so the keyboard keeps its normal behaviour,
-// while a key with alternates has its typing deferred to the release (so holding it for the pop-over
-// never types it) and any other press first dismisses a lingering pop-over.
+// Keys with alternates are typed on release. All other keys keep the default behaviour.
 void popover_key_value_changed(lv_event_t* event) {
     PopoverState* state = static_cast<PopoverState*>(lv_event_get_user_data(event));
-    if (state->suppress_next) {
-        state->suppress_next = false;
-        return; // the release of a long-press: the pop-over is showing an alternate instead
+    if (state->long_pressed) {
+        return; // auto-repeat of the held key
     }
-    if (state->popup_open) {
-        if (mobile_popover_slide && state->slide_indev != nullptr) {
-            return; // slide mode: the holding finger is still down; only its release completes the selection
-        }
-        // Holding a key sends LV_EVENT_LONG_PRESSED_REPEAT every ~100ms and the button-matrix re-types
-        // it on each, so swallow the value-changes belonging to the key that owns the pop-over (its
-        // repeats and its release). A value-change for any *other* key falls through instead: it
-        // dismisses the pop-over and types that key in the same tap, so switching keys never costs a
-        // second press. The selected button is tracked by the button-matrix itself, so this is correct
-        // even if the press handler above hasn't run yet.
-        uint32_t btn = lv_buttonmatrix_get_selected_button(state->keyboard);
-        if (btn == state->popover_button) {
-            return;
-        }
+    uint32_t button = lv_buttonmatrix_get_selected_button(state->keyboard);
+    if (mobile_popover_enabled && button != LV_BUTTONMATRIX_BUTTON_NONE &&
+        lookup_alternates(lv_buttonmatrix_get_button_text(state->keyboard, button)) != nullptr) {
+        state->pending_button = button;
+        return;
     }
-    if (!state->popup_open && mobile_popover_enabled) {
-        // The button-matrix fires value-changed on press, but this press may turn into a long-press
-        // that reveals the pop-over. Hold the typing until the release instead: a quick tap types in
-        // popover_key_released, a hold clears the pending key (see popover_key_long_pressed), so the
-        // held key is never sent to the text.
-        uint32_t btn = lv_buttonmatrix_get_selected_button(state->keyboard);
-        if (btn != LV_BUTTONMATRIX_BUTTON_NONE &&
-            lookup_alternates(lv_buttonmatrix_get_button_text(state->keyboard, btn)) != nullptr) {
-            state->pending_button = btn;
-            return;
-        }
-    }
-    state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
-    popover_hide(state);
     lv_keyboard_def_event_cb(event);
 }
 
@@ -683,15 +662,11 @@ void popover_key_released(lv_event_t* event) {
         if (target != LV_BUTTONMATRIX_BUTTON_NONE) {
             const char* text = lv_buttonmatrix_get_button_text(state->popup, target);
             if (text != nullptr && text[0] != '\0') {
-                if (state->type_cb != nullptr) {
-                    state->type_cb(text, state->user_data);
-                } else {
-                    lv_obj_t* textarea = lv_keyboard_get_textarea(state->keyboard);
-                    if (textarea != nullptr) {
-                        lv_textarea_add_text(textarea, text);
-                        if (!lv_obj_is_hidden(state->keyboard)) {
-                            lvgl_software_keyboard_follow_cursor(&last_software_keyboard, textarea);
-                        }
+                lv_obj_t* textarea = lv_keyboard_get_textarea(state->keyboard);
+                if (textarea != nullptr) {
+                    lv_textarea_add_text(textarea, text);
+                    if (!lv_obj_is_hidden(state->keyboard)) {
+                        lvgl_software_keyboard_follow_cursor(&last_software_keyboard, textarea);
                     }
                 }
             }
@@ -765,15 +740,13 @@ void lvgl_keyboard_set_mobile_popover_slide(bool slide) {
     mobile_popover_slide = slide;
 }
 
-void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popover_type_cb type_cb, void* user_data) {
+static void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard) {
     if (keyboard == nullptr) {
         return;
     }
 
     PopoverState* state = new PopoverState{};
     state->keyboard = keyboard;
-    state->type_cb = type_cb;
-    state->user_data = user_data;
     state->pending_button = LV_BUTTONMATRIX_BUTTON_NONE;
     state->slide_indev = nullptr;
 
@@ -797,7 +770,7 @@ void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popo
     // Registered before the keyboard's own handlers so those still run after the default handling.
     lv_obj_remove_event_cb(keyboard, lv_keyboard_def_event_cb);
     lv_obj_add_event_cb(keyboard, popover_key_value_changed, LV_EVENT_VALUE_CHANGED, state);
-    lv_obj_add_event_cb(keyboard, popover_key_pressed, LV_EVENT_PRESSED, state);
+    lv_obj_add_event_cb(keyboard, popover_key_pressed, static_cast<lv_event_code_t>(LV_EVENT_PRESSED | LV_EVENT_PREPROCESS), state);
     lv_obj_add_event_cb(keyboard, popover_key_long_pressed, LV_EVENT_LONG_PRESSED, state);
     lv_obj_add_event_cb(keyboard, popover_key_released, LV_EVENT_RELEASED, state);
     lv_obj_add_event_cb(keyboard, popover_keyboard_deleted, LV_EVENT_DELETE, state);
@@ -817,7 +790,7 @@ static void keyboard_key_pressed(lv_event_t* event) {
 
 void lvgl_software_keyboard_construct(LvglSoftwareKeyboard* keyboard, lv_obj_t* parent) {
     keyboard->object = lv_keyboard_create(parent);
-    lvgl_keyboard_install_mobile_popover(keyboard->object, nullptr, nullptr);
+    lvgl_keyboard_install_mobile_popover(keyboard->object);
     lv_obj_add_event_cb(keyboard->object, keyboard_key_pressed, LV_EVENT_VALUE_CHANGED, nullptr);
     lv_obj_set_hidden(keyboard->object, true);
     last_software_keyboard = *keyboard;
@@ -933,12 +906,21 @@ void lvgl_software_keyboard_hide(LvglSoftwareKeyboard* keyboard) {
     lvgl_software_keyboard_unpan();
 }
 
+static bool has_pointer() {
+    for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr; indev = lv_indev_get_next(indev)) {
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool lvgl_software_keyboard_is_enabled() {
-    // The "Mobile keyboard" addon, when enabled, makes the on-screen keyboard available even when a
-    // hardware keyboard is present — that's the point of a mobile-style keyboard, and it's the only
-    // way to reach the long-press pop-over on a device that also has a physical keyboard. Otherwise
-    // the on-screen keyboard is used only when no hardware keyboard exists (default behaviour).
-    return mobile_popover_enabled || !lvgl_hardware_keyboard_is_available();
+    // The on-screen keyboard is used when no hardware keyboard exists. With the "Mobile keyboard"
+    // addon enabled it is also offered alongside a hardware keyboard — but only on a device that
+    // actually has a pointer, so a board with a physical keyboard and no touch input doesn't get an
+    // untappable keyboard covering part of the display.
+    return !lvgl_hardware_keyboard_is_available() || (mobile_popover_enabled && has_pointer());
 }
 
 LvglSoftwareKeyboard* lvgl_software_keyboard_get_last() {

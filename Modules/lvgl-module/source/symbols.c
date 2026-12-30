@@ -101,7 +101,6 @@ const struct ModuleSymbol lvgl_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(lvgl_software_keyboard_activate),
     DEFINE_MODULE_SYMBOL(lvgl_software_keyboard_deactivate),
     DEFINE_MODULE_SYMBOL(lvgl_keyboard_set_mobile_popover_enabled),
-    DEFINE_MODULE_SYMBOL(lvgl_keyboard_install_mobile_popover),
     // lvgl_pointer
     DEFINE_MODULE_SYMBOL(lvgl_pointer_set_calibration),
     DEFINE_MODULE_SYMBOL(lvgl_pointer_get_calibration),

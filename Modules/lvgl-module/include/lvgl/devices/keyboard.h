@@ -164,13 +164,6 @@ void lvgl_software_keyboard_activate(struct LvglSoftwareKeyboard* keyboard);
 void lvgl_software_keyboard_deactivate(struct LvglSoftwareKeyboard* keyboard);
 
 /**
- * @brief Callback that receives the text of an alternate character selected from the mobile
- * keyboard's long-press pop-over, e.g. "@" when long-pressing "2". Return without typing to
- * discard it.
- */
-typedef void (*lvgl_keyboard_popover_type_cb)(const char* text, void* user_data);
-
-/**
  * @brief Enables or disables the mobile keyboard's long-press pop-over for every keyboard it was
  * installed on. While disabled, pressing and holding a key behaves like a normal press (the key's
  * own character is typed once on release). This is the "Mobile keyboard" setting; see
@@ -188,26 +181,6 @@ void lvgl_keyboard_set_mobile_popover_enabled(bool enabled);
  * @warning Caller must hold the LVGL lock.
  */
 void lvgl_keyboard_set_mobile_popover_slide(bool slide);
-
-/**
- * @brief Adds the mobile keyboard's long-press pop-over to a keyboard created with
- * lv_keyboard_create(): pressing and holding a key that has alternate characters (digits->symbols,
- * letters->accents, see the table in keyboard.cpp) shows them in a small pop-over above the key,
- * and tapping one types it instead of the key's own character.
- *
- * The keyboard's default value-changed handler (lv_keyboard_def_event_cb) is replaced by one that
- * preserves its behaviour, so the keyboard keeps working as before; the pop-over only changes what
- * a press-and-hold does. Install it right after creating the keyboard and before adding the
- * keyboard's own value-changed handlers, so those still run after the default handling.
- *
- * @warning Caller must hold the LVGL lock. The pop-over is only shown while
- * lvgl_keyboard_set_mobile_popover_enabled(true) is in effect.
- * @param[in] keyboard the on-screen keyboard to extend
- * @param[in] type_cb called with the selected alternate's text, or NULL to insert it into the
- * keyboard's textarea (lv_keyboard_set_textarea) instead, following the cursor like a normal key
- * @param[in] user_data passed to type_cb
- */
-void lvgl_keyboard_install_mobile_popover(lv_obj_t* keyboard, lvgl_keyboard_popover_type_cb type_cb, void* user_data);
 
 #ifdef __cplusplus
 }

@@ -215,12 +215,16 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
         lv_obj_add_state(ctx->timeoutDropdown, LV_STATE_DISABLED);
     }
 
-    // The keyboard backlight controls only apply when the board has a keyboard backlight device
-    // (e.g. the T-Deck). Hide them otherwise, so only the mobile keyboard option is shown.
+    // The keyboard backlight controls only apply when the board has a keyboard backlight device that
+    // actually started (e.g. the T-Deck). Boards that merely declare one disabled (T-Lora Pager,
+    // T-Deck Pro, T-Deck Max) hide them, so only the mobile keyboard option is shown.
     Device* backlight_probe = nullptr;
+    bool has_backlight = false;
     if (device_get_by_name("keyboard_backlight", &backlight_probe) == ERROR_NONE) {
-        device_put(backlight_probe); // the device exists: keep the backlight controls visible
-    } else {
+        has_backlight = device_is_ready(backlight_probe);
+        device_put(backlight_probe);
+    }
+    if (!has_backlight) {
         lv_obj_set_hidden(bl_wrapper, true);
         lv_obj_set_hidden(br_wrapper, true);
         lv_obj_set_hidden(to_enable_wrapper, true);

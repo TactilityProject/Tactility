@@ -258,7 +258,7 @@ void runInWindow(Device* display, const char* scriptPath) {
         return;
     }
     lvgl_lock();
-    ctx.keyboardVisible = lvgl_software_keyboard_is_enabled();
+    ctx.keyboardVisible = !lvgl_hardware_keyboard_is_available();
     lvgl_unlock();
     task_event_group_construct(&ctx.eventGroup);
     EventSubscription* windowEvents = nullptr;
