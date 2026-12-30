@@ -101,7 +101,8 @@ static void add_drag_callbacks(lv_obj_t* obj) {
 
 /** The buttons can take the whole toolbar, e.g. with a path bar, so the window also moves by them */
 static void add_button_drag_callbacks(lv_obj_t* child) {
-    if (lv_obj_has_class(child, &lv_button_class)) {
+    // There is no child when a widget gets another parent
+    if (child != nullptr && lv_obj_has_class(child, &lv_button_class)) {
         add_drag_callbacks(child);
         lv_obj_add_event_cb(child, on_button_released, LV_EVENT_RELEASED, nullptr);
     }
@@ -162,7 +163,11 @@ static void add_header_drag_callbacks(lv_obj_t* obj) {
 }
 
 static void on_header_child_created(lv_event_t* event) {
-    add_header_drag_callbacks(static_cast<lv_obj_t*>(lv_event_get_param(event)));
+    auto* child = static_cast<lv_obj_t*>(lv_event_get_param(event));
+    // The event bubbles to all parents, and has no child when a widget gets another parent
+    if (child != nullptr && lv_obj_get_parent(child) == lv_event_get_current_target_obj(event)) {
+        add_header_drag_callbacks(child);
+    }
 }
 
 /** Adds a button with the color of the close button */

@@ -792,20 +792,12 @@ void system_bars_set_group(lv_group_t* group) {
     if (state == nullptr || lv_obj_get_group(state->pageBar) == group) {
         return;
     }
-    // When a bar has the focus of the old group, the next widget of the old window must not get it
-    lv_group_t* const oldGroup = lv_obj_get_group(state->pageBar);
-    if (oldGroup != nullptr) {
-        lv_group_focus_freeze(oldGroup, true);
-    }
     // The keys visit the statusbar before the window
     addToFrontOfGroup(group, lvgl_statusbar_get_icon_container(state->statusbar));
     if (lv_obj_t* windows = lvgl_statusbar_get_window_container(state->statusbar); windows != nullptr) {
         addToFrontOfGroup(group, windows);
     }
     lv_group_add_obj(group, state->pageBar);
-    if (oldGroup != nullptr) {
-        lv_group_focus_freeze(oldGroup, false);
-    }
     placePageBarInGroup();
 }
 

@@ -27,6 +27,7 @@
 #include <lvgl_window_manager/system_bars.h>
 #include <lvgl_window_manager/window_manager.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 
@@ -77,14 +78,18 @@ struct WindowContext {
 };
 
 bool WindowRenderer::hasFocus() const {
-    // Other windows can be on top of this one while it is shown
+    // Other windows, or an overlay such as the start menu, can be on top of this one while it is shown
     AppInstanceId topmost = 0;
-    return isShown() && window_manager_get_topmost_app(&topmost) == ERROR_NONE && topmost == context->appInstanceId;
+    return isShown() && window_manager_get_active_layer() == WINDOW_LAYER_APP && window_manager_get_topmost_app(&topmost) == ERROR_NONE && topmost == context->appInstanceId;
 }
 
-// Only stacked windows are resized often enough to spend memory on wider history lines
+// The window can get as wide as the longest side of the display, e.g. when it rotates
 int WindowRenderer::maxColumns() const {
-    return window_manager_get_mode() == WINDOW_MODE_STACKED ? VTERM_COLS : columns();
+    lvgl_lock();
+    lv_display_t* display = lv_display_get_default();
+    const int longestSide = display != nullptr ? std::max(lv_display_get_horizontal_resolution(display), lv_display_get_vertical_resolution(display)) : 0;
+    lvgl_unlock();
+    return std::clamp(longestSide / cellWidth, columns(), VTERM_COLS);
 }
 
 // The toolbar's default action closes the topmost app instance, which is the shell app rather than this one.

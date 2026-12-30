@@ -1420,7 +1420,9 @@ void vterm_resize(vterm_session_t *session, int rows, int cols) {
         if (vt->cursor_x >= cols) {
             vt->cursor_x = cols - 1;
         }
-        vt->pending_wrap = 0;
+        if (cols != session->size_override_cols) {
+            vt->pending_wrap = 0;
+        }
         vt->scroll_top = 0;
         vt->scroll_bottom = 0;
     }

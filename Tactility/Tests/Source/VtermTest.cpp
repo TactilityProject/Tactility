@@ -319,6 +319,7 @@ TEST_CASE("vterm: bold doesn't change a 256 colour foreground") {
 }
 
 TEST_CASE("vterm: the palette has the xterm cube and greys") {
+    Session session;
     CHECK_EQ(vterm_palette_colour(vterm, 196), 0xF800);
     CHECK_EQ(vterm_palette_colour(vterm, 231), 0xFFFF);
     CHECK_EQ(vterm_palette_colour(vterm, 232), 0x0841);
@@ -426,4 +427,13 @@ TEST_CASE("vterm: sessions are independent") {
     vterm_write(second, 0, "b", 1);
     CHECK_EQ(vterm_get_direct_buffer(second)[0].ch, 'b');
     vterm_destroy(second);
+}
+
+TEST_CASE("vterm: a full row still wraps after only the height changed") {
+    Session session;
+    write("0123456789");
+    vterm_resize(vterm, 4, 10);
+    write("a");
+    CHECK_EQ(row(0, 10), "0123456789");
+    CHECK_EQ(cell(1, 0), 'a');
 }

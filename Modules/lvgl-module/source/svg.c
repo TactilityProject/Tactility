@@ -19,6 +19,17 @@
 // The rows that lvgl_svg_rasterize_cover_rgb565() draws at a time
 #define SVG_STRIP_HEIGHT 128u
 
+/** Parses the text and frees it. @return NULL when there is no memory. The image has no size when the text is invalid. */
+static NSVGimage* parse(char* text) {
+    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
+    free(text);
+    if (image != NULL && image->failed) {
+        nsvgDelete(image);
+        return NULL;
+    }
+    return image;
+}
+
 lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t size) {
     if (size == 0 || size > SVG_MAX_WIDTH) return NULL;
 
@@ -27,8 +38,7 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
     if (text == NULL) return NULL;
     memcpy(text, data, length);
     text[length] = '\0';
-    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
-    free(text);
+    NSVGimage* image = parse(text);
     if (image == NULL) return NULL;
 
     const float longest_side = image->width > image->height ? image->width : image->height;
@@ -88,8 +98,7 @@ uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn 
     if (text == NULL) return NULL;
     memcpy(text, data, length);
     text[length] = '\0';
-    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
-    free(text);
+    NSVGimage* image = parse(text);
     if (image == NULL) return NULL;
     if (image->width <= 0.0f || image->height <= 0.0f) {
         nsvgDelete(image);
@@ -158,9 +167,8 @@ error_t lvgl_svg_rasterize_cover_rgb565(const char* data, size_t length, lv_colo
     if (text == NULL) return ERROR_OUT_OF_MEMORY;
     memcpy(text, data, length);
     text[length] = '\0';
-    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
-    free(text);
-    if (image == NULL) return ERROR_INVALID_ARGUMENT;
+    NSVGimage* image = parse(text);
+    if (image == NULL) return ERROR_OUT_OF_MEMORY;
     if (image->width <= 0.0f || image->height <= 0.0f) {
         nsvgDelete(image);
         return ERROR_INVALID_ARGUMENT;
@@ -248,9 +256,8 @@ error_t lvgl_svg_rasterize_file_fit(const char* path, uint32_t max_width, uint32
     char* text = read_file(path, &length, &error);
     if (text == NULL) return error;
     // nanosvg modifies the text it parses
-    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
-    free(text);
-    if (image == NULL) return ERROR_INVALID_ARGUMENT;
+    NSVGimage* image = parse(text);
+    if (image == NULL) return ERROR_OUT_OF_MEMORY;
     if (image->width <= 0.0f || image->height <= 0.0f) {
         nsvgDelete(image);
         return ERROR_INVALID_ARGUMENT;

@@ -388,13 +388,14 @@ void focus_top_window_locked() {
     lv_group_t* const new_group = get_group(live);
     focused_window = live;
     if (old_group != new_group) {
-        // Groups keep their focused widget, which must not look focused or show the on-screen keyboard while its window isn't
+        lvgl_keyboard_set_app_group(new_group);
+        system_bars_set_group(lvgl_keyboard_get_app_group());
+        // Groups keep their focused widget, which must not look focused or show the on-screen keyboard while its window isn't.
+        // This comes after moving the bars, as LVGL gives their focus to another widget of the old group.
         lv_obj_t* old_widget = old_group != nullptr ? lv_group_get_focused(old_group) : nullptr;
         if (old_widget != nullptr) {
             lv_obj_send_event(old_widget, LV_EVENT_DEFOCUSED, nullptr);
         }
-        lvgl_keyboard_set_app_group(new_group);
-        system_bars_set_group(lvgl_keyboard_get_app_group());
         lv_obj_t* new_widget = new_group != nullptr ? lv_group_get_focused(new_group) : nullptr;
         // The on-screen keyboard would cover a window that is only raised, so it waits until the textarea is pressed
         if (new_widget != nullptr && !(lv_obj_check_type(new_widget, &lv_textarea_class) && lvgl_software_keyboard_is_enabled())) {
@@ -944,10 +945,15 @@ error_t create_window(WindowRecord record, TaskEventGroup* event_group, WindowId
         mutex_lock(&s.mutex);
         std::erase_if(s.windows, [new_id](const WindowRecord& window) { return window.id == new_id; });
         mutex_unlock(&s.mutex);
+        // The window without widgets took the focus from the one below it
+        lvgl_lock();
+        focus_top_window_locked();
+        lvgl_unlock();
         mutex_unlock(&s.lifecycle_mutex);
         if (events != nullptr) {
             event_unsubscribe(events);
         }
+        emit_events(transition);
         return ERROR_RESOURCE;
     }
 
