@@ -1,5 +1,3 @@
-#ifdef ESP_PLATFORM
-
 #define L10N_APP "keyboard"
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/Tactility.h>
@@ -19,6 +17,8 @@
 #include <tactility/file_ops.h>
 
 #include <lvgl.h>
+#include <lvgl/devices/indev.h>
+#include <lvgl/devices/keyboard.h>
 
 #include <new>
 
@@ -58,6 +58,8 @@ struct Context {
     lv_obj_t* sliderBrightness = nullptr;
     lv_obj_t* switchTimeoutEnable = nullptr;
     lv_obj_t* timeoutDropdown = nullptr;
+    lv_obj_t* switchMobileKeyboard = nullptr;
+    lv_obj_t* modeDropdown = nullptr;
 };
 
 
@@ -105,6 +107,31 @@ void onTimeoutChanged(lv_event_t* event) {
         ctx->kbSettings.backlightTimeoutMs = TIMEOUT_VALUES_MS[idx];
         ctx->updated = true;
     }
+}
+
+void onMobileKeyboardSwitch(lv_event_t* e) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(e));
+    bool enabled = lv_obj_has_state(ctx->switchMobileKeyboard, LV_STATE_CHECKED);
+    ctx->kbSettings.mobileKeyboardEnabled = enabled;
+    ctx->updated = true;
+    // Apply immediately so the change is visible without a restart (it is also persisted and
+    // re-applied at start, see Lvgl.cpp).
+    lvgl_keyboard_set_mobile_popover_enabled(enabled);
+    if (ctx->modeDropdown) {
+        if (enabled) {
+            lv_obj_clear_state(ctx->modeDropdown, LV_STATE_DISABLED);
+        } else {
+            lv_obj_add_state(ctx->modeDropdown, LV_STATE_DISABLED);
+        }
+    }
+}
+
+void onMobileKeyboardModeChanged(lv_event_t* e) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(e));
+    uint32_t idx = lv_dropdown_get_selected(ctx->modeDropdown);
+    ctx->kbSettings.mobileKeyboardSlide = (idx == 1);
+    ctx->updated = true;
+    lvgl_keyboard_set_mobile_popover_slide(ctx->kbSettings.mobileKeyboardSlide);
 }
 
 void createWidgets(lv_obj_t* parent, Context* ctx) {
@@ -187,6 +214,68 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_dropdown_set_selected(ctx->timeoutDropdown, timeoutMsToIndex(ctx->kbSettings.backlightTimeoutMs));
     if (!ctx->kbSettings.backlightTimeoutEnabled) {
         lv_obj_add_state(ctx->timeoutDropdown, LV_STATE_DISABLED);
+    }
+
+    // The keyboard backlight controls only apply when the board has a keyboard backlight device that
+    // actually started (e.g. the T-Deck). Boards that merely declare one disabled (T-Lora Pager,
+    // T-Deck Pro, T-Deck Max) hide them, so only the mobile keyboard option is shown.
+    Device* backlight_probe = nullptr;
+    bool has_backlight = false;
+    if (device_get_by_name("keyboard_backlight", &backlight_probe) == ERROR_NONE) {
+        has_backlight = device_is_ready(backlight_probe);
+        device_put(backlight_probe);
+    }
+    if (!has_backlight) {
+        lv_obj_set_hidden(bl_wrapper, true);
+        lv_obj_set_hidden(br_wrapper, true);
+        lv_obj_set_hidden(to_enable_wrapper, true);
+        lv_obj_set_hidden(timeout_select_wrapper, true);
+    }
+
+    // Mobile keyboard: long-press a key to reveal alternate characters (symbols/accents), like a
+    // phone keyboard, instead of switching layouts.
+    auto* mobile_wrapper = lv_obj_create(main_wrapper);
+    lv_obj_set_size(mobile_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(mobile_wrapper, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(mobile_wrapper, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(mobile_wrapper, false);
+    lv_obj_set_style_pad_all(mobile_wrapper, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(mobile_wrapper, 0, LV_STATE_DEFAULT);
+
+    auto* mobile_label = lv_label_create(mobile_wrapper);
+    lv_label_set_text(mobile_label, tr("Mobile keyboard"));
+    lv_obj_set_flex_grow(mobile_label, 1);
+    ctx->switchMobileKeyboard = lv_switch_create(mobile_wrapper);
+    if (ctx->kbSettings.mobileKeyboardEnabled) lv_obj_add_state(ctx->switchMobileKeyboard, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(ctx->switchMobileKeyboard, onMobileKeyboardSwitch, LV_EVENT_VALUE_CHANGED, ctx);
+
+    // How the pop-over picks an alternate once it is open: tap a key after lifting the finger, or
+    // slide onto the key and release over it. Only meaningful while the mobile keyboard is on.
+    auto* mode_wrapper = lv_obj_create(main_wrapper);
+    lv_obj_set_size(mode_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(mode_wrapper, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(mode_wrapper, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(mode_wrapper, false);
+    lv_obj_set_style_pad_all(mode_wrapper, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(mode_wrapper, 0, LV_STATE_DEFAULT);
+
+    auto* mode_label = lv_label_create(mode_wrapper);
+    lv_label_set_text(mode_label, tr("Hold behavior"));
+    lv_obj_set_flex_grow(mode_label, 1);
+    ctx->modeDropdown = lv_dropdown_create(mode_wrapper);
+    const std::string mode_options = std::string(tr("Tap")) + "\n" + tr("Slide");
+    lv_dropdown_set_options(ctx->modeDropdown, mode_options.c_str());
+    lv_obj_align(ctx->modeDropdown, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_dropdown_set_selected(ctx->modeDropdown, ctx->kbSettings.mobileKeyboardSlide ? 1 : 0);
+    lv_obj_add_event_cb(ctx->modeDropdown, onMobileKeyboardModeChanged, LV_EVENT_VALUE_CHANGED, ctx);
+    if (!ctx->kbSettings.mobileKeyboardEnabled) {
+        lv_obj_add_state(ctx->modeDropdown, LV_STATE_DISABLED);
+    }
+
+    // The pop-over needs a pointer to be usable; without one these settings have no effect.
+    if (!lvgl_indev_exists(LV_INDEV_TYPE_POINTER)) {
+        lv_obj_set_hidden(mobile_wrapper, true);
+        lv_obj_set_hidden(mode_wrapper, true);
     }
 }
 
@@ -273,5 +362,3 @@ extern const ::AppManifest manifest = {
 };
 
 }
-
-#endif

@@ -15,6 +15,7 @@
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
 #include <Tactility/settings/DisplaySettings.h>
+#include <Tactility/settings/KeyboardSettings.h>
 #include <Tactility/settings/LauncherSettings.h>
 #include <Tactility/settings/Time.h>
 
@@ -119,6 +120,21 @@ static void applySavedTouchCalibration() {
 
 /** Set while the UI is on a display. LVGL also runs without one, and starts the UI again when a display starts. */
 static bool uiStarted = false;
+#ifdef ESP_PLATFORM
+// Whether the board has a keyboard backlight device that actually started. The keyboardidle service
+// applies the backlight settings, so it is only added when there is a ready backlight to control;
+// boards that merely declare one disabled (T-Lora Pager, T-Deck Pro, T-Deck Max) skip it.
+static bool hasKeyboardBacklight() {
+    Device* backlight = nullptr;
+    if (device_get_by_name("keyboard_backlight", &backlight) != ERROR_NONE) {
+        return false;
+    }
+    const bool ready = device_is_ready(backlight);
+    device_put(backlight);
+    return ready;
+}
+static bool keyboardIdleServiceAdded = false;
+#endif // ESP_PLATFORM
 
 static void onLvglStarted() {
     lvgl_lock();
@@ -177,8 +193,11 @@ static void onLvglStarted() {
     if (device_exists_of_type(&IMU_TYPE)) {
         addService(service::autorotate::manifest);
     }
-#if defined(CONFIG_TT_TDECK_WORKAROUND)
-    addService(service::keyboardidle::manifest);
+#ifdef ESP_PLATFORM
+    if (hasKeyboardBacklight()) {
+        addService(service::keyboardidle::manifest);
+        keyboardIdleServiceAdded = true;
+    }
 #endif
 
     lvgl::initTrackball();
@@ -186,6 +205,14 @@ static void onLvglStarted() {
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
     applySavedTouchCalibration();
 #endif
+
+    // Apply the "Mobile keyboard" long-press pop-over setting to the shared software keyboard.
+    // Read live at press time, so this only needs to run once at start (like the backlight settings).
+    const auto keyboardSettings = settings::keyboard::loadOrGetDefault();
+    lvgl_lock();
+    lvgl_keyboard_set_mobile_popover_enabled(keyboardSettings.mobileKeyboardEnabled);
+    lvgl_keyboard_set_mobile_popover_slide(keyboardSettings.mobileKeyboardSlide);
+    lvgl_unlock();
 
     memory_log_stats();
 }
@@ -199,8 +226,11 @@ static void onLvglStopped() {
     if (device_exists_of_type(&IMU_TYPE)) {
         check(service::removeService(service::autorotate::manifest.id));
     }
-#if defined(CONFIG_TT_TDECK_WORKAROUND)
-    check(service::removeService(service::keyboardidle::manifest.id));
+#ifdef ESP_PLATFORM
+    if (keyboardIdleServiceAdded) {
+        check(service::removeService(service::keyboardidle::manifest.id));
+        keyboardIdleServiceAdded = false;
+    }
 #endif
     check(service::removeService(service::memorychecker::manifest.id));
     check(service::removeService(service::statusbar::manifest.id));

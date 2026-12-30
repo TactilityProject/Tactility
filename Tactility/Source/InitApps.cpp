@@ -24,6 +24,7 @@
 #include <tactility/drivers/grove.h>
 #include <tactility/drivers/led_strip.h>
 #include <tactility/drivers/power_supply.h>
+#include <tactility/drivers/touch.h>
 #include <tactility/drivers/trackball.h>
 #include <tactility/drivers/uart_controller.h>
 #include <tactility/drivers/vibration.h>
@@ -99,11 +100,7 @@ namespace app {
     namespace wificonnect { extern const ::AppManifest manifest; }
     namespace wifimanage { extern const ::AppManifest manifest; }
 
-#ifdef ESP_PLATFORM
-#if CONFIG_TT_TDECK_WORKAROUND == 1
-    namespace keyboardsettings { extern const ::AppManifest manifest; } // T-Deck only for now
-#endif
-#endif
+    namespace keyboardsettings { extern const ::AppManifest manifest; }
 
     namespace trackballsettings { extern const ::AppManifest manifest; } // T-Deck only for now
 
@@ -192,11 +189,18 @@ static void registerInternalApps() {
 
     app_manager_add(&app::development::manifest);
     app_manager_add(&app::developmentprompt::manifest);
-#ifdef ESP_PLATFORM
-#if defined(CONFIG_TT_TDECK_WORKAROUND)
+    // Keyboard settings: the "Mobile keyboard" option (long-press for alternate characters) needs
+    // a pointer to be usable, and the backlight controls need a keyboard backlight device that
+    // actually started. A board with neither would get an empty Keyboard app, so don't register it.
+    Device* backlight_probe = nullptr;
+    bool has_keyboard_backlight = false;
+    if (device_get_by_name("keyboard_backlight", &backlight_probe) == ERROR_NONE) {
+        has_keyboard_backlight = device_is_ready(backlight_probe);
+        device_put(backlight_probe);
+    }
+    if (device_exists_of_type(&TOUCH_TYPE) || has_keyboard_backlight) {
         app_manager_add(&app::keyboardsettings::manifest);
-#endif
-#endif
+    }
 
     if (device_exists_of_type(&TRACKBALL_TYPE)) {
         app_manager_add(&app::trackballsettings::manifest);
