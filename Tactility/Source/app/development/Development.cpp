@@ -313,7 +313,7 @@ extern const ::AppManifest manifest = {
     .name = "Development",
     .category = APP_CATEGORY_SETTINGS,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {}
 };
 

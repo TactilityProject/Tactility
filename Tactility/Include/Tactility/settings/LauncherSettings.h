@@ -41,6 +41,18 @@ struct SystemBarsCapabilities {
     SystemBarsCapability landscape;
 };
 
+/** The drawing on the desktop, behind the windows. It has the primary colour of the theme. */
+enum class Background {
+    None,
+    Swell,
+    Dunes,
+    Ripples,
+    TideLines,
+    Current
+};
+
+constexpr uint8_t BACKGROUND_COUNT = 6;
+
 struct LauncherSettings {
     SystemBarsMode systemBarsMode;
     /** Used for portrait (including square) screens in SystemBarsMode::Custom */
@@ -48,6 +60,10 @@ struct LauncherSettings {
     /** Used for landscape screens in SystemBarsMode::Custom */
     SystemBarsLayout landscapeLayout;
     SystemBarsAlignment alignment;
+    /** Shows all windows that aren't minimized, instead of only the topmost one */
+    bool stackedWindows = false;
+    /** Shown with stackedWindows */
+    Background background = Background::Swell;
 
     bool operator==(const LauncherSettings&) const = default;
 };

@@ -383,7 +383,7 @@ extern const ::AppManifest manifest = {
     .name = "I2C Scanner",
     .category = APP_CATEGORY_SYSTEM,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {}
 };
 

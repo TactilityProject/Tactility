@@ -166,6 +166,8 @@ shared_symbol_code_point_names = [
     "list_alt", # Settings apps: opens a selection dialog
     "hourglass", # App Hub: an operation for the app is pending
     "mail",
+    "crop_square", # Toolbar: maximizes the window
+    "filter_none", # Toolbar: restores the size of the window
     "mood", # Mesh Chat: emoji picker
     "notifications",
     "notifications_unread", # System bars: a notification arrived that was not looked at yet

@@ -21,6 +21,9 @@
 
 constexpr auto* TAG = "lvgl_toolbar";
 
+/** After the close button and the title */
+constexpr int32_t FIRST_WINDOW_BUTTON_INDEX = 2;
+
 static uint32_t getToolbarHeight(uint8_t size) {
     return lvgl_theme_lerp(lvgl_get_text_font_height(FONT_SIZE_DEFAULT) * 1.6f, lvgl_get_text_font_height(FONT_SIZE_LARGE) * 2.2f, size);
 }
@@ -47,6 +50,8 @@ typedef struct {
     lv_obj_t* close_button_image;
     uint8_t action_count;
     lv_event_cb_t nav_action_callback;
+    uint8_t window_button_count;
+    uint8_t page_button_count;
 } Toolbar;
 
 /** The large font when the title fits in it, else the regular font, in which it is cut off with an ellipsis when it doesn't fit */
@@ -219,6 +224,40 @@ void lvgl_toolbar_set_nav_action(lv_obj_t* obj, const char* icon, lv_event_cb_t 
     lv_label_set_text(toolbar->close_button_image, icon);
 }
 
+static lv_obj_t* create_system_button(lv_obj_t* obj, const char* icon) {
+    lv_obj_t* button = create_action_button(obj, lvgl_theme_get_size());
+    lv_obj_t* image = lv_label_create(button);
+    lv_obj_set_style_text_font(image, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
+    lv_label_set_text(image, icon);
+    lv_obj_center(image);
+    return button;
+}
+
+lv_obj_t* lvgl_toolbar_add_page_button(lv_obj_t* obj, const char* icon) {
+    auto* toolbar = reinterpret_cast<Toolbar*>(obj);
+    lv_obj_t* button = create_system_button(obj, icon);
+    lv_obj_move_to_index(button, FIRST_WINDOW_BUTTON_INDEX + toolbar->window_button_count + toolbar->page_button_count);
+    toolbar->page_button_count++;
+    return button;
+}
+
+lv_obj_t* lvgl_toolbar_add_window_button(lv_obj_t* obj, const char* icon, lv_event_cb_t callback, void* user_data) {
+    auto* toolbar = reinterpret_cast<Toolbar*>(obj);
+    lv_obj_t* button = create_system_button(obj, icon);
+    // Before the actions. The close button and the title stay the first two children, as apps use them by their index.
+    lv_obj_move_to_index(button, FIRST_WINDOW_BUTTON_INDEX + toolbar->window_button_count);
+    // Shown next to the close button, whose margin keeps the room free that the layout doesn't give to the button
+    lv_obj_set_ignore_layout(button, true);
+    const int32_t button_size = getActionButtonSize(lvgl_theme_get_size());
+    const int32_t step = button_size + lv_obj_get_style_pad_column(obj, LV_PART_MAIN);
+    toolbar->window_button_count++;
+    const int32_t room = toolbar->window_button_count * step;
+    lv_obj_align(button, LV_ALIGN_LEFT_MID, lv_obj_get_style_margin_left(toolbar->close_button, LV_PART_MAIN) + room, 0);
+    lv_obj_set_style_margin_right(toolbar->close_button, room, LV_STATE_DEFAULT);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_SHORT_CLICKED, user_data);
+    return button;
+}
+
 static lv_obj_t* toolbar_add_button_action(lv_obj_t* obj, const char* imageOrButton, bool isImage, lv_event_cb_t callback, void* user_data) {
     auto* toolbar = reinterpret_cast<Toolbar*>(obj);
     check(toolbar->action_count < TOOLBAR_ACTION_LIMIT, "max actions reached");
@@ -294,9 +333,9 @@ lv_obj_t* lvgl_toolbar_add_spinner_action(lv_obj_t* obj) {
 
 void lvgl_toolbar_clear_actions(lv_obj_t* obj) {
     auto* toolbar = reinterpret_cast<Toolbar*>(obj);
-    // The actions follow the close button and the title
-    while (lv_obj_get_child_count(obj) > 2) {
-        lv_obj_delete(lv_obj_get_child(obj, 2));
+    const int32_t first_action = FIRST_WINDOW_BUTTON_INDEX + toolbar->window_button_count + toolbar->page_button_count;
+    while (lv_obj_t* action = lv_obj_get_child(obj, first_action)) {
+        lv_obj_delete(action);
     }
     toolbar->action_count = 0;
 }

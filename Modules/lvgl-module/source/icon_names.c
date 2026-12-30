@@ -41,6 +41,8 @@ const char* const lvgl_icon_shared_names[] = {
     "list_alt",
     "hourglass",
     "mail",
+    "crop_square",
+    "filter_none",
     "mood",
     "notifications",
     "notifications_unread",

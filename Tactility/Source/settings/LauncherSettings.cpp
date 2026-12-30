@@ -23,8 +23,15 @@ constexpr auto* SETTINGS_KEY_LANDSCAPE_LAYOUT = "landscapeLayout";
 constexpr auto* SETTINGS_KEY_ALIGNMENT = "alignment";
 constexpr auto* ALIGNMENT_LEFT = "left";
 constexpr auto* ALIGNMENT_RIGHT = "right";
+constexpr auto* SETTINGS_KEY_WINDOWS = "windows";
+constexpr auto* WINDOWS_SINGLE = "single";
+constexpr auto* WINDOWS_STACKED = "stacked";
 constexpr auto* LAYOUT_SPLIT = "split";
 constexpr auto* LAYOUT_SIDE = "side";
+
+constexpr auto* SETTINGS_KEY_BACKGROUND = "background";
+// In the order of Background
+constexpr const char* BACKGROUND_NAMES[BACKGROUND_COUNT] = { "none", "swell", "dunes", "ripples", "tideLines", "current" };
 
 static const char* toString(SystemBarsLayout layout) {
     return layout == SystemBarsLayout::Side ? LAYOUT_SIDE : LAYOUT_SPLIT;
@@ -75,6 +82,15 @@ bool load(LauncherSettings& settings) {
     if (alignment != map.end() && alignment->second == ALIGNMENT_RIGHT) {
         settings.alignment = SystemBarsAlignment::Right;
     }
+    auto windows = map.find(SETTINGS_KEY_WINDOWS);
+    settings.stackedWindows = windows != map.end() && windows->second == WINDOWS_STACKED;
+    if (const auto background = map.find(SETTINGS_KEY_BACKGROUND); background != map.end()) {
+        for (uint8_t i = 0; i < BACKGROUND_COUNT; i++) {
+            if (background->second == BACKGROUND_NAMES[i]) {
+                settings.background = static_cast<Background>(i);
+            }
+        }
+    }
     return true;
 }
 
@@ -83,7 +99,9 @@ LauncherSettings getDefault() {
         .systemBarsMode = SystemBarsMode::Auto,
         .portraitLayout = SystemBarsLayout::Split,
         .landscapeLayout = SystemBarsLayout::Side,
-        .alignment = SystemBarsAlignment::Left
+        .alignment = SystemBarsAlignment::Left,
+        .stackedWindows = false,
+        .background = Background::Swell
     };
 }
 
@@ -101,6 +119,8 @@ bool save(const LauncherSettings& settings) {
     map[SETTINGS_KEY_PORTRAIT_LAYOUT] = toString(settings.portraitLayout);
     map[SETTINGS_KEY_LANDSCAPE_LAYOUT] = toString(settings.landscapeLayout);
     map[SETTINGS_KEY_ALIGNMENT] = settings.alignment == SystemBarsAlignment::Right ? ALIGNMENT_RIGHT : ALIGNMENT_LEFT;
+    map[SETTINGS_KEY_WINDOWS] = settings.stackedWindows ? WINDOWS_STACKED : WINDOWS_SINGLE;
+    map[SETTINGS_KEY_BACKGROUND] = BACKGROUND_NAMES[static_cast<uint8_t>(settings.background)];
 
     std::string settings_path;
     if (!getSettingsFilePath(settings_path)) {

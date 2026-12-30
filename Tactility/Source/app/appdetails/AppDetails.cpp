@@ -489,6 +489,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
 
     lvgl_grid_navigation_add(header);
     lvgl_grid_navigation_focus_without_touch(header, closeButton);
+    window_manager_set_header(header, closeButton);
 
     // A focus container is focusable, so the keys can scroll the details
     auto* content = lvgl_focus_container_create(parent);
@@ -647,14 +648,9 @@ int32_t appMain(int argc, char* argv[]) {
         if (!shown && (requested == Action::ClearData || requested == Action::Uninstall)) continue;
 
         switch (ctx->requestedAction.exchange(Action::None)) {
-            case Action::Open: {
-                AppStartContext startContext;
-                uint32_t instanceId = 0;
-                if (app_start_context_from_id(ctx->appId.c_str(), &startContext) == ERROR_NONE) {
-                    app_start_with_context(&startContext, &instanceId);
-                }
+            case Action::Open:
+                window_manager_start_app(ctx->appId.c_str());
                 break;
-            }
             case Action::ClearData: {
                 setBusy(ctx, true);
                 if (!clearData({ ctx->appId })) {

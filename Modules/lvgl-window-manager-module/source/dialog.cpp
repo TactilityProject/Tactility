@@ -78,8 +78,7 @@ struct Dialog {
     std::atomic<bool> workPending { false };
     /** The hidden backdrop of a closed content dialog, which the dialog task deletes. Guarded by the LVGL lock. */
     lv_obj_t* retired = nullptr;
-    /** What the page bar did before the dialog, and whether content was built. Guarded by the LVGL lock. */
-    SystemBarsPageState pageState {};
+    /** Guarded by the LVGL lock */
     bool contentBuilt = false;
 
     Thread* thread = nullptr;
@@ -175,8 +174,7 @@ void close_dialog_locked(Dialog* dialog, int32_t result, bool confirmed) {
     if (dialog->contentBuilt) {
         dialog->contentBuilt = false;
         dialog->content->detach();
-        // Does nothing when the window of the app was deleted since, as what it set is gone then
-        system_bars_page_state_restore(&dialog->pageState);
+        system_bars_show_dialog_page(false);
     }
 
     if (dialog->group != nullptr) {
@@ -371,7 +369,7 @@ void build_progress_locked(Dialog* dialog, lv_obj_t* card, lv_group_t* group) {
 
 /**
  * Builds the backdrop and the card over the widget of the app, and makes the dialog's own group the active one.
- * @return false when the app has no topmost window
+ * @return false when the window of the app isn't shown
  * @warning Caller must hold the LVGL lock
  */
 bool build_dialog_locked(Dialog* dialog) {
@@ -381,6 +379,7 @@ bool build_dialog_locked(Dialog* dialog) {
     if (app_widget == nullptr || container == nullptr || window_manager_get_active_layer() == WINDOW_LAYER_OVERLAY) {
         return false;
     }
+    window_manager_raise_locked(app_widget);
     lv_group_t* group = lv_group_create();
     if (group == nullptr) {
         return false;
@@ -427,7 +426,7 @@ bool build_dialog_locked(Dialog* dialog) {
             lv_obj_set_style_radius(content_card, 0, LV_STATE_DEFAULT);
         }
         lv_obj_set_scrollable(content_card, false);
-        system_bars_page_state_take(&dialog->pageState);
+        system_bars_show_dialog_page(true);
         dialog->contentBuilt = true;
         dialog->content->build(dialog, content_card, group);
         const uint32_t content_count = lv_group_get_obj_count(group);

@@ -184,6 +184,20 @@ void releaseRetiredSettingsIcons() {
     mutex_unlock(&state.mutex);
 }
 
+const lv_image_dsc_t* findSettingsIcon(const char* appId) {
+    auto& state = settingsIcons();
+    const lv_image_dsc_t* image = nullptr;
+    mutex_lock(&state.mutex);
+    for (size_t i = 0; i < SETTINGS_ICON_COUNT; i++) {
+        if (strcmp(appId, SETTINGS_ICONS[i].id) == 0) {
+            image = reinterpret_cast<const lv_image_dsc_t*>(state.images[i]);
+            break;
+        }
+    }
+    mutex_unlock(&state.mutex);
+    return image;
+}
+
 bool areSettingsIconsLoaded() {
     auto& state = settingsIcons();
     mutex_lock(&state.mutex);

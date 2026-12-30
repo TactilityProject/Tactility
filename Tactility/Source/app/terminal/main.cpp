@@ -56,6 +56,8 @@ class WindowRenderer final : public TerminalRendererLvgl {
 public:
     explicit WindowRenderer(WindowContext* context) : context(context) {}
     void prepare() override;
+    bool hasFocus() const override;
+    int maxColumns() const override;
 };
 
 struct WindowContext {
@@ -73,6 +75,17 @@ struct WindowContext {
     lv_obj_t* keyboard = nullptr;
     lv_keyboard_mode_t keyboardMode = LV_KEYBOARD_MODE_TEXT_LOWER;
 };
+
+bool WindowRenderer::hasFocus() const {
+    // Other windows can be on top of this one while it is shown
+    AppInstanceId topmost = 0;
+    return isShown() && window_manager_get_topmost_app(&topmost) == ERROR_NONE && topmost == context->appInstanceId;
+}
+
+// Only stacked windows are resized often enough to spend memory on wider history lines
+int WindowRenderer::maxColumns() const {
+    return window_manager_get_mode() == WINDOW_MODE_STACKED ? VTERM_COLS : columns();
+}
 
 // The toolbar's default action closes the topmost app instance, which is the shell app rather than this one.
 void onSettingsPressed(lv_event_t*) {
@@ -295,21 +308,23 @@ void runFullscreen(Device* display, const char* scriptPath) {
     }
 }
 
-/** The app instance that uses the state that runTerminal() and vterm share, or 0 */
-std::atomic<AppInstanceId> runningInstance = 0;
+/** The app instance that uses the display without LVGL, or 0 */
+std::atomic<AppInstanceId> fullscreenInstance = 0;
 
-bool claimTerminal() {
-    AppInstanceId running = runningInstance;
+bool claimDisplay() {
+    AppInstanceId running = fullscreenInstance;
     // An instance that ended with abort() didn't release it
     while (running == 0 || app_manager_get_state(running) == APP_INSTANCE_STATE_STOPPED) {
-        if (runningInstance.compare_exchange_strong(running, app_scheduler_current_app_id())) {
+        if (fullscreenInstance.compare_exchange_strong(running, app_scheduler_current_app_id())) {
             return true;
         }
     }
     return false;
 }
 
-int runTerminalApp(int argc, char* argv[]) {
+} // namespace
+
+int main(int argc, char* argv[]) {
     Device* display_device = nullptr;
     if (device_get_first_active_by_type(&DISPLAY_TYPE, &display_device) != ERROR_NONE) {
         LOG_E(TAG, "No display device found");
@@ -328,26 +343,19 @@ int runTerminalApp(int argc, char* argv[]) {
         !hasArgument(argc, argv, "--no-lvgl");
 
     const char* scriptPath = findScriptPath(argc, argv);
+    int result = 0;
     if (useLvgl) {
         runInWindow(display_device, scriptPath);
-    } else {
+    } else if (claimDisplay()) {
         runFullscreen(display_device, scriptPath);
+        fullscreenInstance = 0;
+    } else {
+        LOG_W(TAG, "Another terminal uses the display");
+        result = 1;
     }
 
     device_put(display_device);
 
-    return 0;
-}
-
-} // namespace
-
-int main(int argc, char* argv[]) {
-    if (!claimTerminal()) {
-        LOG_W(TAG, "Already running");
-        return 1;
-    }
-    const int result = runTerminalApp(argc, argv);
-    runningInstance = 0;
     return result;
 }
 

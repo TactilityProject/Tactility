@@ -27,16 +27,50 @@ bool TerminalRendererLvgl::begin(Device* displayDevice) {
         LOG_E(TAG, "No canvas attached");
         return false;
     }
+    int width = 0;
+    int height = 0;
+    getFrameSize(canvas, width, height);
+    lvgl_unlock();
+    return allocate(displayDevice, width, height);
+}
+
+void TerminalRendererLvgl::getFrameSize(lv_obj_t* canvas, int& width, int& height) const {
     lv_obj_update_layout(canvas);
-    frameWidth = lv_obj_get_width(canvas);
+    width = lv_obj_get_width(canvas);
     // The canvas gets the space of the on-screen keyboard below it when that is hidden, so the frame covers both
     lv_area_t canvasArea;
     lv_area_t parentArea;
     lv_obj_get_coords(canvas, &canvasArea);
     lv_obj_get_content_coords(lv_obj_get_parent(canvas), &parentArea);
-    frameHeight = parentArea.y2 - canvasArea.y1 + 1;
-    lvgl_unlock();
+    height = parentArea.y2 - canvasArea.y1 + 1;
+}
 
+bool TerminalRendererLvgl::updateSize(bool& resized) {
+    resized = false;
+    lvgl_lock();
+    lv_obj_t* canvas = canvas_;
+    int width = frameWidth;
+    int height = frameHeight;
+    if (canvas != nullptr) {
+        getFrameSize(canvas, width, height);
+    }
+    lvgl_unlock();
+    // A window can be too small for text for a moment, e.g. while the display rotates
+    if ((width == frameWidth && height == frameHeight) || width < cellWidth || height < cellHeight) {
+        return true;
+    }
+    Device* const displayDevice = display;
+    freeBuffers();
+    if (!allocate(displayDevice, width, height)) {
+        return false;
+    }
+    resized = true;
+    return true;
+}
+
+bool TerminalRendererLvgl::allocate(Device* displayDevice, int width, int height) {
+    frameWidth = width;
+    frameHeight = height;
     panelWidth = frameWidth;
     panelHeight = frameHeight;
 
@@ -76,10 +110,19 @@ void TerminalRendererLvgl::end() {
             canvas_ = nullptr;
         }
         lvgl_unlock();
-
-        pixel_buffer_free(canvasBuffer_);
-        canvasBuffer_ = nullptr;
     }
+    freeBuffers();
+}
+
+void TerminalRendererLvgl::freeBuffers() {
+    lvgl_lock();
+    if (canvas_ != nullptr) {
+        // It would still draw the freed buffer
+        lv_image_set_src(canvas_, nullptr);
+    }
+    pixel_buffer_free(canvasBuffer_);
+    canvasBuffer_ = nullptr;
+    lvgl_unlock();
     freeCommon();
 }
 
@@ -106,7 +149,7 @@ int TerminalRendererLvgl::getShift(lv_obj_t* canvas) const {
     int column = 0;
     int row = 0;
     int visible = 0;
-    vterm_get_cursor(vterm_get_active(), &column, &row, &visible);
+    vterm_get_cursor(session, vterm_get_active(session), &column, &row, &visible);
     const int cursorBottom = originY + (row + 1) * cellHeight;
     return std::clamp(cursorBottom - (frameHeight - hidden), 0, hidden);
 }

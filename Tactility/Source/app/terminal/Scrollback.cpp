@@ -5,27 +5,9 @@
 
 #include <cstring>
 
-extern "C" {
-#include <Tactility/app/terminal/vterm/vterm.h>
-}
-
 constexpr auto* TAG = "Scrollback";
 
-namespace {
-
-vterm_cell_t* buffer = nullptr;
-int bufferColumns = 0;
-int bufferLines = 0;
-
-// Ring buffer: `head` is where the next captured line goes, `count` how many are valid.
-int head = 0;
-int count = 0;
-
-// How far back the view is scrolled. 0 = live screen.
-int viewOffset = 0;
-
-/** Returns the stored line `age` lines back from the most recent, or null if out of range. */
-const vterm_cell_t* storedLine(int age) {
+const vterm_cell_t* Scrollback::storedLine(int age) const {
     if (age < 0 || age >= count) {
         return nullptr;
     }
@@ -37,11 +19,7 @@ const vterm_cell_t* storedLine(int age) {
     return &buffer[index * bufferColumns];
 }
 
-} // namespace
-
-namespace Scrollback {
-
-bool begin(int columns, int lineCount) {
+bool Scrollback::begin(int columns, int lineCount) {
     end();
 
     if (columns <= 0 || lineCount <= 0) {
@@ -64,7 +42,7 @@ bool begin(int columns, int lineCount) {
     return true;
 }
 
-void end() {
+void Scrollback::end() {
     if (buffer != nullptr) {
         memory_free(buffer);
         buffer = nullptr;
@@ -76,12 +54,12 @@ void end() {
     viewOffset = 0;
 }
 
-void captureTopLine() {
+void Scrollback::captureTopLine() {
     if (buffer == nullptr) {
         return;
     }
 
-    const vterm_cell_t* cells = vterm_get_direct_buffer();
+    const vterm_cell_t* cells = vterm_get_direct_buffer(session);
     if (cells == nullptr) {
         return;
     }
@@ -102,15 +80,15 @@ void captureTopLine() {
     }
 }
 
-int storedLines() {
+int Scrollback::storedLines() const {
     return count;
 }
 
-int offset() {
+int Scrollback::offset() const {
     return viewOffset;
 }
 
-bool scroll(int lines) {
+bool Scrollback::scroll(int lines) {
     const int previous = viewOffset;
 
     viewOffset += lines;
@@ -124,7 +102,7 @@ bool scroll(int lines) {
     return viewOffset != previous;
 }
 
-bool reset() {
+bool Scrollback::reset() {
     if (viewOffset == 0) {
         return false;
     }
@@ -132,7 +110,7 @@ bool reset() {
     return true;
 }
 
-bool rowForDisplay(int screenRow, int screenRows, void* out) {
+bool Scrollback::rowForDisplay(int screenRow, int screenRows, void* out) const {
     if (buffer == nullptr) {
         return false;
     }
@@ -150,18 +128,11 @@ bool rowForDisplay(int screenRow, int screenRows, void* out) {
     }
 
     (void)screenRows;
-    memcpy(out, line, static_cast<size_t>(bufferColumns) * sizeof(vterm_cell_t));
+    auto* cells = static_cast<vterm_cell_t*>(out);
+    memcpy(cells, line, static_cast<size_t>(bufferColumns) * sizeof(vterm_cell_t));
+    // The terminal can be wider than when the history was allocated
+    for (int column = bufferColumns; column < VTERM_COLS; column++) {
+        cells[column] = vterm_cell_t { ' ', VTERM_DEFAULT_ATTR };
+    }
     return true;
-}
-
-} // namespace Scrollback
-
-/**
- * C entry point for vterm's scroll hook.
- *
- * vterm takes a plain function pointer from C code, so the C++ member cannot be handed over
- * directly; this thin wrapper gives it the linkage it needs.
- */
-extern "C" void scrollback_capture_top_line() {
-    Scrollback::captureTopLine();
 }

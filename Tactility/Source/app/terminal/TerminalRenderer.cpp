@@ -28,8 +28,8 @@ constexpr uint32_t CURSOR_BLINK_INTERVAL_MS = 500;
 
 // Palette comes from vterm rather than being duplicated here, so a program that recolours the
 // terminal (e.g. plasma) actually affects what appears. Index is vterm's 256 colour index.
-inline uint16_t paletteColour(uint8_t index) {
-    return vterm_palette_colour(index);
+inline uint16_t paletteColour(vterm_session_t* session, uint8_t index) {
+    return vterm_palette_colour(session, index);
 }
 
 constexpr uint32_t FIRST_GLYPH = 0x20;
@@ -311,7 +311,7 @@ void TerminalRenderer::clearPanelOnce() {
 }
 
 bool TerminalRenderer::paintMargins() {
-    uint16_t colour = paletteColour(VTERM_ATTR_BG(VTERM_DEFAULT_ATTR));
+    uint16_t colour = paletteColour(session, VTERM_ATTR_BG(VTERM_DEFAULT_ATTR));
     if (monochrome && colour != 0x0000) {
         colour = 0xFFFF;
     }
@@ -389,8 +389,8 @@ void TerminalRenderer::finishFrame() {
 }
 
 void TerminalRenderer::paintCell(int row, int col, uint16_t ch, uint16_t attr) {
-    const uint16_t fg = paletteColour(VTERM_ATTR_FG(attr));
-    const uint16_t bg = paletteColour(VTERM_ATTR_BG(attr));
+    const uint16_t fg = paletteColour(session, VTERM_ATTR_FG(attr));
+    const uint16_t bg = paletteColour(session, VTERM_ATTR_BG(attr));
 
     const int pixelY = originY + row * cellHeight - currentRowYOffset;
     const int pixelX = originX + col * cellWidth;
@@ -433,7 +433,7 @@ void TerminalRenderer::paintCursor(int row, int col) {
     const int height = underline ? std::max(1, cellHeight / 8) : cellHeight;
     const int pixelX = originX + col * cellWidth;
     const int pixelY = originY + row * cellHeight - currentRowYOffset + cellHeight - height;
-    uint16_t colour = paletteColour(VTERM_ATTR_FG(cell.attr));
+    uint16_t colour = paletteColour(session, VTERM_ATTR_FG(cell.attr));
     if (monochrome && colour != 0x0000) {
         colour = 0xFFFF;
     }
@@ -451,7 +451,7 @@ void TerminalRenderer::render(bool force) {
         ~FrameGuard() { renderer.endFrame(); }
     } frameGuard(*this);
 
-    const vterm_cell_t* cells = vterm_get_direct_buffer();
+    const vterm_cell_t* cells = vterm_get_direct_buffer(session);
     if (cells == nullptr || frameBuffer == nullptr || shadow == nullptr) {
         return;
     }
@@ -464,7 +464,7 @@ void TerminalRenderer::render(bool force) {
     // vterm tracks whether the active VT's cells or cursor changed since the last call; when
     // neither that nor a forced repaint applies, rows the cursor doesn't touch skip the
     // comparison scan below entirely.
-    const bool textDirty = force || vterm_take_dirty();
+    const bool textDirty = force || vterm_take_dirty(session);
 
     // Where to undo the cursor, if drawn: its position last frame, captured before this frame's
     // blink/move below can change it. Its attributes were never written to the shadow, so
@@ -483,7 +483,7 @@ void TerminalRenderer::render(bool force) {
     int redrawCol = 0;
     int redrawRow = 0;
     int visible = 0;
-    vterm_get_cursor(vterm_get_active(), &redrawCol, &redrawRow, &visible);
+    vterm_get_cursor(session, vterm_get_active(session), &redrawCol, &redrawRow, &visible);
 
     // Typing should not make the cursor flicker off mid-keystroke, so restart the blink cycle
     // whenever it moves: the cursor is then solid for a full interval at its new position.
@@ -495,7 +495,8 @@ void TerminalRenderer::render(bool force) {
     }
 
     // No cursor while looking at history: it marks where typing goes, which is on the live screen.
-    if (Scrollback::offset() > 0) {
+    const int viewOffset = scrollback != nullptr ? scrollback->offset() : 0;
+    if (viewOffset > 0) {
         visible = 0;
     }
 
@@ -507,10 +508,9 @@ void TerminalRenderer::render(bool force) {
 
     // Scratch row used when a line comes from scrollback rather than from the live terminal.
     vterm_cell_t historyRow[VTERM_COLS];
-    const int viewOffset = Scrollback::offset();
 
     if (renderRowAbove && textDirty) {
-        if (!Scrollback::rowForDisplay(-1, rowCount, historyRow)) {
+        if (scrollback == nullptr || !scrollback->rowForDisplay(-1, rowCount, historyRow)) {
             for (int col = 0; col < cols; col++) {
                 historyRow[col] = vterm_cell_t { ' ', VTERM_DEFAULT_ATTR };
             }
@@ -530,7 +530,7 @@ void TerminalRenderer::render(bool force) {
 
         // While the view is scrolled back, the upper rows are served from history and the rest
         // show the top of the live screen, moved down by the scroll offset.
-        const bool fromHistory = Scrollback::rowForDisplay(row, rowCount, historyRow);
+        const bool fromHistory = scrollback != nullptr && scrollback->rowForDisplay(row, rowCount, historyRow);
         const vterm_cell_t* source = fromHistory ? historyRow : &cells[std::max(0, row - viewOffset) * VTERM_COLS];
 
         bool rowChanged = force || touchesCursor;

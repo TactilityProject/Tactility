@@ -36,6 +36,7 @@
 @widget icon_button_tonal: lvgl_icon_button_tonal_class;
 @widget sliderbox: lvgl_sliderbox_class;
 @widget card: lvgl_card_class;
+@widget window: lvgl_window_class;
 @widget tile_card: lvgl_tile_card_class;
 @widget focus_container: lvgl_focus_container_class;
 @widget chip: lvgl_chip_class;
@@ -639,6 +640,16 @@ container {
     padGap: @container-gap;
     lineColor: @divider-color;
     lineWidth: @divider-width;
+}
+
+// The border of a window that is stacked with others
+window {
+    borderColor: @container-border-color;
+    borderWidth: @density-border;
+}
+
+window_focused {
+    borderColor: @color-primary;
 }
 
 card {
@@ -1506,6 +1517,12 @@ apply(obj) {
     container: default;
     scrollbar: part.scrollbar;
     scrollbar_scrolled: part.scrollbar, state.scrolled;
+}
+
+apply(window) {
+    @include obj;
+    window: default;
+    window_focused: state.checked;
 }
 
 // Buttons

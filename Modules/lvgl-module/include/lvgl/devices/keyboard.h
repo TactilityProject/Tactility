@@ -65,14 +65,22 @@ void lvgl_keyboard_disable(lv_indev_t* indev);
  * widgets join it), and every keypad/encoder indev that is attached to a group is moved to it.
  * Indevs enabled later are attached to it too.
  * @warning Caller must hold the LVGL lock.
- * @param[in] group the group to activate, or NULL to activate the shared keyboard input group
+ * @param[in] group the group to activate, or NULL to activate the group of lvgl_keyboard_get_app_group()
  */
 void lvgl_keyboard_set_active_group(lv_group_t* group);
 
 /**
- * @return the shared keyboard input group, which is the default when no other group is active
+ * @return the group of the apps, which is active when no overlay or dialog has the keyboard: the shared keyboard input
+ * group, or the group of the window that has the focus when windows are stacked
  */
 lv_group_t* lvgl_keyboard_get_app_group(void);
+
+/**
+ * @brief Changes the group of the apps. It becomes the active group too, unless an overlay or dialog has the keyboard.
+ * @warning Caller must hold the LVGL lock.
+ * @param[in] group the group, which must stay valid until it's replaced, or NULL for the shared keyboard input group
+ */
+void lvgl_keyboard_set_app_group(lv_group_t* group);
 
 /**
  * @brief Adds the textarea to the shared keyboard navigation group (so any keypad indev -

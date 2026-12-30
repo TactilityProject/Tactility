@@ -16,6 +16,8 @@ enum SystemBarsLayout {
     SYSTEM_BARS_LAYOUT_SPLIT,
     /** A vertical strip on the left that holds the statusbar and the page bar */
     SYSTEM_BARS_LAYOUT_SIDE,
+    /** A bar below the apps that holds the statusbar and the page bar. Replaces the split layout when there is a start menu. */
+    SYSTEM_BARS_LAYOUT_BOTTOM,
 };
 
 /** The side of the screen that the system bars align to */
@@ -28,7 +30,7 @@ enum SystemBarsAlignment {
 
 struct SystemBarsConfig {
     /**
-     * Optional. Opens the system menu on a swipe down from the top edge, in the side layout.
+     * Optional. Opens the system menu on a swipe down from the top edge, except in the split layout.
      * @param[in] swipe_x where the swipe started, in display pixels
      */
     void (*show_menu)(int32_t swipe_x);
@@ -38,6 +40,19 @@ struct SystemBarsConfig {
      * @warning Called on the LVGL task with the LVGL lock held.
      */
     void (*show_notifications)(void);
+
+    /**
+     * Optional. Opens the start menu. In WINDOW_MODE_STACKED, the main action button always does this, and the main action
+     * of a window is only shown in its toolbar or header.
+     * @warning Called on the LVGL task with the LVGL lock held.
+     */
+    void (*show_start_menu)(void);
+
+    /** Optional. The icon of the main action button while it opens the start menu. It must outlive the system bars. */
+    const lv_image_dsc_t* start_menu_icon;
+
+    /** Paints the icon of the start menu in the color of the other icons */
+    bool start_menu_icon_recolor;
 
     /**
      * Optional. Chooses the layout for a display size. Without it the split layout is used.
@@ -65,6 +80,20 @@ struct SystemBarsConfig {
  * and a page bar. Call before window_manager_start().
  */
 void system_bars_configure(const struct SystemBarsConfig* config);
+
+/**
+ * The statusbar, e.g. to fill its container for the buttons of the open windows.
+ * @return NULL when the system bars don't exist
+ * @warning Caller must hold the LVGL lock. The statusbar is deleted by window_manager_stop().
+ */
+lv_obj_t* system_bars_get_statusbar(void);
+
+/**
+ * Shows an image behind the windows and the system bars, and makes the taskbar or the strip semi-transparent.
+ * @param[in] image an image with the size of the display, or NULL for no image. It must exist until it's replaced.
+ * @warning Caller must hold the LVGL lock. The image is gone after window_manager_stop().
+ */
+void system_bars_set_background(const lv_image_dsc_t* image);
 
 /**
  * Applies the layout and the display size again, e.g. after the user changed the layout.
@@ -142,7 +171,8 @@ void system_bars_set_notification_visible(bool visible);
 void system_bars_set_notification_unread(bool unread);
 
 /**
- * In the side layout, a swipe down that starts within about 5 mm of the top edge opens the system menu.
+ * When the statusbar isn't at the top, a swipe down that starts within about 5 mm of the top edge opens the system menu,
+ * or within half of that on a window that can be moved.
  * @warning Caller must hold the LVGL lock.
  * @return true when the press of the pointer that is being swiped started in that zone, so a swipe down must be left to the system menu
  */
@@ -153,6 +183,18 @@ bool system_bars_is_menu_swipe_zone_pressed(void);
  * @warning Caller must hold the LVGL lock.
  */
 void system_bars_set_page_buttons_visible(bool visible);
+
+/**
+ * Sets and shows the page buttons for a widget that has pages, such as a grid. The functions above change the window that
+ * has the focus, or the one between window_manager_begin() and window_manager_end(). This one changes the window that has
+ * the widget, so it can be called at any time, e.g. from the events of the widget.
+ * @param[in] obj the widget, which the callbacks get as their user data
+ * @param[in] on_previous called when the previous page button is pressed
+ * @param[in] on_next called when the next page button is pressed. When both are NULL, the buttons of this widget are
+ * removed, unless another widget has replaced them. Do that before the widget is deleted.
+ * @warning Caller must hold the LVGL lock. The callbacks run on the LVGL task with the LVGL lock held.
+ */
+void system_bars_set_widget_page_buttons(lv_obj_t* obj, SystemBarsCallback on_previous, SystemBarsCallback on_next, bool visible);
 
 #ifdef __cplusplus
 }

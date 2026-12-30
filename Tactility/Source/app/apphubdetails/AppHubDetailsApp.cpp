@@ -426,6 +426,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     // Focusable widgets are direct children of the header, so the close button and the actions are one grid navigation group
     lvgl_grid_navigation_add(ctx->header);
     lvgl_grid_navigation_focus_without_touch(ctx->header, closeButton);
+    window_manager_set_header(ctx->header, closeButton);
 
     // A focus container is focusable, so the keys can scroll the description, and it shows a focus ring
     auto* wrapper = lvgl_focus_container_create(parent);

@@ -9,7 +9,6 @@
 #include <localisation/localisation.h>
 #include <location/location.h>
 
-#include <app/start.h>
 
 #include <lvgl_window_manager/window_manager.h>
 
@@ -59,8 +58,6 @@ namespace {
 
 constexpr size_t THREAD_STACK_SIZE = 8192;
 constexpr size_t OPEN_APP_STACK_SIZE = 4096;
-/** The Mesh app gets this many steps of 50 ms to stop before it is started again */
-constexpr int OPEN_APP_STOP_WAIT_STEPS = 100;
 constexpr size_t MAX_BACKENDS = 4;
 constexpr size_t MAX_NODES = 128;
 /** More than any backend has */
@@ -2045,37 +2042,9 @@ static std::string formatCount(const char* text, uint32_t count) {
     return result;
 }
 
-/**
- * Shows the Mesh app. It runs on a task of its own, as stopping an app waits for it, and the app can be waiting for the
- * service thread, which must not be the one that waits. The task ends itself, so nothing refers to it.
- */
+/** Shows the Mesh app. It runs on a task of its own, which ends itself, so nothing refers to it. */
 static void openAppTask(void*) {
-    // An app that is the topmost one already is what the user wants to see
-    char topmost[APP_MANIFEST_ID_LENGTH + 1] = {};
-    AppInstanceId topmostInstance = 0;
-    const bool alreadyTopmost = window_manager_get_topmost_app(&topmostInstance) == ERROR_NONE &&
-        app_manager_get_app_id(topmostInstance, topmost, sizeof(topmost)) == ERROR_NONE &&
-        strcmp(topmost, MESH_APP_ID) == 0;
-    if (!alreadyTopmost) {
-        // One in the background can't be brought forward, so it is replaced by a new one that shows the chats
-        AppInstanceId running = 0;
-        if (app_manager_find_running_instance(MESH_APP_ID, &running) == ERROR_NONE) {
-            app_manager_stop(running);
-            // The new one starts when the old one is gone
-            for (int i = 0; i < OPEN_APP_STOP_WAIT_STEPS && app_manager_is_running(MESH_APP_ID); i++) {
-                delay_millis(50);
-            }
-        }
-        if (app_manager_is_running(MESH_APP_ID)) {
-            LOG_W(TAG, "The Mesh app didn't stop, so it isn't started again");
-        } else {
-            AppStartContext context;
-            AppInstanceId instance = 0;
-            if (app_start_context_from_id(MESH_APP_ID, &context) == ERROR_NONE) {
-                app_start_with_context(&context, &instance);
-            }
-        }
-    }
+    window_manager_start_app(MESH_APP_ID);
     vTaskDelete(nullptr);
 }
 

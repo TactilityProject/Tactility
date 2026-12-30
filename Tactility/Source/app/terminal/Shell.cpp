@@ -50,7 +50,7 @@ void signalInput(void* context) {
 
 } // namespace
 
-void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t renderTask, const char* scriptPath) {
+void runShell(vterm_session_t* session, int columns, int rows, std::atomic<uint32_t>* newSize, volatile bool* stopRequested, TaskHandle_t renderTask, const char* scriptPath) {
     auto* buffers = tt::newObject<StreamBuffers>();
     if (buffers == nullptr) {
         LOG_E(TAG, "Out of memory");
@@ -101,7 +101,7 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     InputSignal inputSignal { &eventGroup, 0 };
     const bool inputSignalled = task_event_group_claim_bit(&eventGroup, &inputSignal.bit) == ERROR_NONE;
     if (inputSignalled) {
-        vterm_set_input_callback(signalInput, &inputSignal);
+        vterm_set_input_callback(session, signalInput, &inputSignal);
     }
 
     bool shellStdinClosed = false;
@@ -112,8 +112,17 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     while (!shellDone) {
         task_event_group_wait_any(&eventGroup, nullptr, pdMS_TO_TICKS(SHELL_PUMP_INTERVAL_MS));
 
+        if (const uint32_t size = newSize->exchange(0); size != 0) {
+            const auto newColumns = static_cast<uint16_t>(size >> 16);
+            const auto newRows = static_cast<uint16_t>(size);
+            vterm_resize(session, newRows, newColumns);
+            app_stream_set_window_size(&stdinStream, newColumns, newRows);
+            app_stream_set_window_size(&stdoutStream, newColumns, newRows);
+            xTaskNotifyGive(renderTask);
+        }
+
         int c;
-        while ((c = vterm_getchar(vterm_get_active(), 0)) >= 0) {
+        while ((c = vterm_getchar(session, vterm_get_active(session), 0)) >= 0) {
             if (!shellStdinClosed) {
                 const char ch = static_cast<char>(c);
                 app_stream_write(&stdinStream, &ch, 1);
@@ -123,7 +132,7 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
         bool wroteOutput = false;
         size_t n;
         while ((n = app_stream_read(&stdoutStream, drain, sizeof(drain))) > 0) {
-            vterm_write_translated(reinterpret_cast<const char*>(drain), n);
+            vterm_write_translated(session, reinterpret_cast<const char*>(drain), n);
             wroteOutput = true;
         }
         if (wroteOutput) {
@@ -157,12 +166,12 @@ void runShell(int columns, int rows, volatile bool* stopRequested, TaskHandle_t 
     // The shell app may have written its last bytes and exited before the loop above's last read saw them.
     size_t n;
     while ((n = app_stream_read(&stdoutStream, drain, sizeof(drain))) > 0) {
-        vterm_write_translated(reinterpret_cast<const char*>(drain), n);
+        vterm_write_translated(session, reinterpret_cast<const char*>(drain), n);
     }
     xTaskNotifyGive(renderTask);
 
     if (inputSignalled) {
-        vterm_set_input_callback(nullptr, nullptr);
+        vterm_set_input_callback(session, nullptr, nullptr);
         task_event_group_release_bit(&eventGroup, inputSignal.bit);
     }
 

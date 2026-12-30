@@ -21,6 +21,8 @@ public:
     /** Releases all resources and deletes the attached canvas, since it would still show the freed buffer. */
     void end() override;
 
+    bool updateSize(bool& resized) override;
+
     bool isShown() const override { return canvas_ != nullptr; }
 
     /**
@@ -45,6 +47,14 @@ protected:
     void present(int yStart, int yEnd) override;
 
 private:
+    /** The size of the frame for the attached canvas. Call with the LVGL lock held. */
+    void getFrameSize(lv_obj_t* canvas, int& width, int& height) const;
+
+    /** Allocates the buffers for a frame of this size, and shows the frame on the canvas */
+    bool allocate(Device* displayDevice, int width, int height);
+
+    void freeBuffers();
+
     static void onCanvasEvent(lv_event_t* event);
 
     /** Moves the frame up when the canvas is shorter than the frame and the cursor is below its bottom */

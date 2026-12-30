@@ -107,7 +107,8 @@ lv_obj_t* createSegment(PathBar* self, const std::string& name, size_t index, bo
     lv_obj_set_user_data(segment, reinterpret_cast<void*>(index));
     if (current) {
         lv_obj_add_state(segment, LV_STATE_DISABLED);
-        lv_obj_set_click_focusable(segment, false);
+        // The toolbar gets the presses, e.g. to move the window
+        lv_obj_set_clickable(segment, false);
     } else {
         lv_obj_add_event_cb(segment, onSegmentPressed, LV_EVENT_SHORT_CLICKED, self);
     }
@@ -122,7 +123,8 @@ int32_t getOverflow(lv_obj_t* toolbar) {
     const uint32_t child_count = lv_obj_get_child_count(toolbar);
     for (uint32_t i = 0; i < child_count; i++) {
         lv_obj_t* child = lv_obj_get_child(toolbar, static_cast<int32_t>(i));
-        if (!lv_obj_is_hidden(child)) {
+        // The toolbar places the buttons of the window itself, in the margin of the close button
+        if (!lv_obj_is_hidden(child) && !lv_obj_is_ignore_layout(child)) {
             // The margin of a chip, for its focus ring, takes room too
             used += lv_obj_get_width(child) + lv_obj_get_style_margin_left(child, LV_PART_MAIN) + lv_obj_get_style_margin_right(child, LV_PART_MAIN);
             count++;

@@ -16,6 +16,8 @@
 #define SVG_MAX_SIZE 32767u
 // The stride of an LVGL image header has 16 bits, so an aligned ARGB8888 row must not be longer
 #define SVG_MAX_WIDTH ((UINT16_MAX - 64u) / 4u)
+// The rows that lvgl_svg_rasterize_cover_rgb565() draws at a time
+#define SVG_STRIP_HEIGHT 128u
 
 lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t size) {
     if (size == 0 || size > SVG_MAX_WIDTH) return NULL;
@@ -130,6 +132,75 @@ uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn 
     *out_width = width;
     *out_height = height;
     return rgba;
+}
+
+/** Replaces a grey, in the RGBA byte order of nanosvg, by the mix of two colours at its lightness. Keeps the alpha. */
+static unsigned int mix_grey(unsigned int color, lv_color_t black, lv_color_t white) {
+    const lv_color_t mixed = lv_color_mix(white, black, (uint8_t)(color & 0xFF));
+    return (color & 0xFF000000u) | ((unsigned int)mixed.blue << 16) | ((unsigned int)mixed.green << 8) | mixed.red;
+}
+
+static void mix_paint(NSVGpaint* paint, lv_color_t black, lv_color_t white) {
+    if (paint->type == NSVG_PAINT_COLOR) {
+        paint->color = mix_grey(paint->color, black, white);
+    } else if (paint->type == NSVG_PAINT_LINEAR_GRADIENT || paint->type == NSVG_PAINT_RADIAL_GRADIENT) {
+        for (int i = 0; i < paint->gradient->nstops; i++) {
+            paint->gradient->stops[i].color = mix_grey(paint->gradient->stops[i].color, black, white);
+        }
+    }
+}
+
+error_t lvgl_svg_rasterize_cover_rgb565(const char* data, size_t length, lv_color_t black, lv_color_t white, uint32_t width, uint32_t height, uint16_t* pixels) {
+    if (width == 0 || height == 0 || width > SVG_MAX_WIDTH || height > SVG_MAX_WIDTH) return ERROR_INVALID_ARGUMENT;
+
+    // nanosvg modifies the text it parses
+    char* text = malloc(length + 1);
+    if (text == NULL) return ERROR_OUT_OF_MEMORY;
+    memcpy(text, data, length);
+    text[length] = '\0';
+    NSVGimage* image = nsvgParse(text, "px", SVG_DPI);
+    free(text);
+    if (image == NULL) return ERROR_INVALID_ARGUMENT;
+    if (image->width <= 0.0f || image->height <= 0.0f) {
+        nsvgDelete(image);
+        return ERROR_INVALID_ARGUMENT;
+    }
+    for (NSVGshape* shape = image->shapes; shape != NULL; shape = shape->next) {
+        mix_paint(&shape->fill, black, white);
+        mix_paint(&shape->stroke, black, white);
+    }
+
+    // Drawn in strips, as RGBA pixels need twice the memory of the image
+    const uint32_t strip_height = height < SVG_STRIP_HEIGHT ? height : SVG_STRIP_HEIGHT;
+    NSVGrasterizer* rasterizer = nsvgCreateRasterizer();
+    uint8_t* rgba = malloc((size_t)width * strip_height * 4);
+    error_t error = rasterizer != NULL && rgba != NULL ? ERROR_NONE : ERROR_OUT_OF_MEMORY;
+
+    const float scale_x = (float)width / image->width;
+    const float scale_y = (float)height / image->height;
+    const float scale = scale_x > scale_y ? scale_x : scale_y;
+    const float offset_x = ((float)width - image->width * scale) / 2.0f;
+    const float offset_y = ((float)height - image->height * scale) / 2.0f;
+    for (uint32_t top = 0; top < height && error == ERROR_NONE; top += strip_height) {
+        const uint32_t rows = height - top < strip_height ? height - top : strip_height;
+        nsvgRasterize(rasterizer, image, offset_x, offset_y - (float)top, scale, rgba, (int)width, (int)rows, (int)width * 4);
+        // nanosvg returns without drawing when it can't allocate its scanline
+        if (rasterizer->scanline == NULL) {
+            error = ERROR_OUT_OF_MEMORY;
+            break;
+        }
+        const uint8_t* source = rgba;
+        uint16_t* target = pixels + (size_t)top * width;
+        for (size_t i = 0; i < (size_t)width * rows; i++, source += 4) {
+            const lv_color_t color = lv_color_make(source[0], source[1], source[2]);
+            target[i] = lv_color_to_u16(lv_color_mix(color, black, source[3]));
+        }
+    }
+
+    free(rgba);
+    if (rasterizer != NULL) nsvgDeleteRasterizer(rasterizer);
+    nsvgDelete(image);
+    return error;
 }
 
 /** Reads a whole file, terminated with a zero byte. Free the result with free(). */

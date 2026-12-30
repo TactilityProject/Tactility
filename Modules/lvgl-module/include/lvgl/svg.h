@@ -54,6 +54,21 @@ uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn 
  */
 lv_draw_buf_t* lvgl_svg_rasterize_file(const char* path, uint32_t size);
 
+/**
+ * Rasterizes SVG text that is drawn in shades of grey, with black, white and the shades between them replaced by a mix of two colours.
+ * The document keeps its aspect ratio: it is scaled until it covers the whole image, and what doesn't fit is cut off evenly on both sides.
+ * Doesn't use LVGL objects, so it can be called without the LVGL lock.
+ * @param[in] data the SVG document, which should cover its whole canvas as parts without shapes get the colour of black
+ * @param[in] length the number of bytes in @a data
+ * @param[in] black the colour that replaces black
+ * @param[in] white the colour that replaces white
+ * @param[in] width the width of the image in pixels, from 1 to 16367
+ * @param[in] height the height of the image in pixels, from 1 to 16367
+ * @param[out] pixels the RGB565 pixels of the image, without padding between the rows
+ * @return ERROR_NONE, ERROR_INVALID_ARGUMENT when the document can't be parsed or the size is out of range, or ERROR_OUT_OF_MEMORY
+ */
+error_t lvgl_svg_rasterize_cover_rgb565(const char* data, size_t length, lv_color_t black, lv_color_t white, uint32_t width, uint32_t height, uint16_t* pixels);
+
 struct LvglSvgFitResult {
     /** The draw buffer, to be freed with lv_draw_buf_destroy() */
     lv_draw_buf_t* buffer;

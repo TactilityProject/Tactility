@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <lvgl/devices/mouse.h>
+#include <lvgl/devices/pointer_private.h>
 #include <lvgl/devices/device_context.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/ui_assets.h>
@@ -223,6 +224,7 @@ error_t lvgl_mouse_add(struct Device* device, lv_display_t* display, lv_indev_t*
     }
 
     *out_indev = indev;
+    lvgl_pointer_notify_added(indev);
     return ERROR_NONE;
 }
 

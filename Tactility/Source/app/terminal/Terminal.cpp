@@ -56,37 +56,64 @@ constexpr int PALETTE_BACKGROUND = VTERM_BLACK;
 
 namespace {
 
-/** Set once the shell should wind down (touch-to-exit in ioTask(), or APP_EVENT_CLOSE in runShell()). Read by runTerminal()'s own
- * pump loop, which closes the shell app's stdin to unstick it (see that loop's own comment). */
-volatile bool stopRequested = false;
-
-/** Set once runShell() has returned. The I/O task keeps running until then, because runShell()
- * notifies it about output until the very end. */
-std::atomic<bool> shellFinished = false;
-
-/** Set by handleKey(), so the I/O task knows that keys were handled */
-bool keyHandled = false;
-
 /** Rounds towards negative infinity, so the remainder of a scroll distance is never negative */
 int floorDivide(int value, int divisor) {
     const int quotient = value / divisor;
     return (value % divisor != 0 && (value < 0) != (divisor < 0)) ? quotient - 1 : quotient;
 }
 
-/** Called by the I/O task when Ctrl+, is pressed, or nullptr when there are no settings */
-void (*settingsRequested)() = nullptr;
+/** The state of one terminal. Lives in runTerminal()'s frame, which outlives the I/O task: runTerminal() waits for it to end. */
+struct TerminalState {
+    vterm_session_t* session;
+    Scrollback scrollback;
 
-/** The palette of vterm before runTerminal() changed it */
-uint16_t originalPalette[16];
+    /** Set once the shell should wind down (touch-to-exit in ioTask(), or APP_EVENT_CLOSE in runShell()). Read by runShell()'s own
+     * pump loop, which closes the shell app's stdin to unstick it (see that loop's own comment). */
+    volatile bool stopRequested = false;
 
-void applySettings(TerminalRenderer& renderer, const tt::settings::terminal::TerminalSettings& settings) {
+    /** Set once runShell() has returned. The I/O task keeps running until then, because runShell()
+     * notifies it about output until the very end. */
+    std::atomic<bool> shellFinished = false;
+
+    /** The size of the grid after it changed, for runShell() */
+    std::atomic<uint32_t> newSize = 0;
+
+    /** Set by handleKey(), so the I/O task knows that keys were handled */
+    bool keyHandled = false;
+
+    /** Called by the I/O task when Ctrl+, is pressed, or nullptr when there are no settings */
+    void (*settingsRequested)() = nullptr;
+
+    /** The palette of vterm before the settings changed it */
+    uint16_t originalPalette[16];
+
+    KeyboardInput keyboards;
+    TouchInput touch;
+    bool touchToExit;
+    TerminalRenderer& renderer;
+    QueueHandle_t keys;
+    uint32_t settingsRevision = 0;
+    // Scrolled pixels that don't make a whole line, shown by moving the grid down by part of a row
+    int scrollPixelOffset = 0;
+
+    TerminalState(vterm_session_t* session, TerminalRenderer& renderer, bool touchToExit, QueueHandle_t keys) :
+        session(session), scrollback(session), touchToExit(touchToExit), renderer(renderer), keys(keys) {
+        memcpy(originalPalette, vterm_get_palette(session), sizeof(originalPalette));
+    }
+};
+
+void captureTopLine(void* context) {
+    static_cast<Scrollback*>(context)->captureTopLine();
+}
+
+void applySettings(TerminalState& state, const tt::settings::terminal::TerminalSettings& settings) {
     uint16_t palette[16];
-    memcpy(palette, originalPalette, sizeof(palette));
+    memcpy(palette, state.originalPalette, sizeof(palette));
     palette[PALETTE_FOREGROUND] = settings.foreground;
     palette[PALETTE_BACKGROUND] = settings.background;
-    vterm_set_palette(palette);
-    renderer.setCursorStyle(settings.cursorStyle);
-    renderer.setCursorBlink(settings.cursorBlink);
+    vterm_set_palette(state.session, palette);
+    state.renderer.setCursorStyle(settings.cursorStyle);
+    state.renderer.setCursorBlink(settings.cursorBlink);
 }
 
 /**
@@ -124,7 +151,7 @@ char translateKey(const KeyboardKeyData& data) {
  * Feeds keys without a character to the terminal as the escape sequences of xterm.
  * @return false if the key has no such sequence
  */
-bool feedKeySequence(uint32_t key) {
+bool feedKeySequence(vterm_session_t* session, uint32_t key) {
     const char* sequence = nullptr;
     char cursorKey = 0;
     switch (key) {
@@ -137,15 +164,15 @@ bool feedKeySequence(uint32_t key) {
         case CODEPOINT_DELETE: sequence = "\x1B[3~"; break;
         default: return false;
     }
-    const int vt = vterm_get_active();
+    const int vt = vterm_get_active(session);
     if (cursorKey != 0) {
-        vterm_send_input(vt, '\x1B');
-        vterm_send_input(vt, vterm_get_application_cursor_keys(vt) ? 'O' : '[');
-        vterm_send_input(vt, cursorKey);
+        vterm_send_input(session, vt, '\x1B');
+        vterm_send_input(session, vt, vterm_get_application_cursor_keys(session, vt) ? 'O' : '[');
+        vterm_send_input(session, vt, cursorKey);
         return true;
     }
     for (const char* c = sequence; *c != '\0'; c++) {
-        vterm_send_input(vt, *c);
+        vterm_send_input(session, vt, *c);
     }
     return true;
 }
@@ -154,29 +181,30 @@ bool feedKeySequence(uint32_t key) {
  * Handles one key from a keyboard.
  * @return true if the scrollback view moved
  */
-bool handleKey(unsigned int key, bool ctrl, bool alt) {
-    keyHandled = true;
+bool handleKey(unsigned int key, bool ctrl, bool alt, void* context) {
+    auto& state = *static_cast<TerminalState*>(context);
+    state.keyHandled = true;
 
-    if (ctrl && key == ',' && settingsRequested != nullptr) {
-        settingsRequested();
+    if (ctrl && key == ',' && state.settingsRequested != nullptr) {
+        state.settingsRequested();
         return false;
     }
 
     if (ctrl) {
         if (key == CODEPOINT_ARROW_UP) {
-            return Scrollback::scroll(SCROLL_STEP_LINES);
+            return state.scrollback.scroll(SCROLL_STEP_LINES);
         }
         if (key == CODEPOINT_ARROW_DOWN) {
-            return Scrollback::scroll(-SCROLL_STEP_LINES);
+            return state.scrollback.scroll(-SCROLL_STEP_LINES);
         }
     }
 
     // Any other key returns to the live screen: someone typing wants to see the prompt they are
     // typing at rather than whatever history was being reviewed.
-    const bool viewChanged = Scrollback::reset();
+    const bool viewChanged = state.scrollback.reset();
 
     // Keys without a character become escape sequences, everything else maps to a single byte
-    if (!ctrl && feedKeySequence(key)) {
+    if (!ctrl && feedKeySequence(state.session, key)) {
         return viewChanged;
     }
 
@@ -189,82 +217,79 @@ bool handleKey(unsigned int key, bool ctrl, bool alt) {
     if (c != 0) {
         // Alt sends ESC before the character
         if (alt) {
-            vterm_send_input(vterm_get_active(), '\x1B');
+            vterm_send_input(state.session, vterm_get_active(state.session), '\x1B');
         }
-        vterm_send_input(vterm_get_active(), c);
+        vterm_send_input(state.session, vterm_get_active(state.session), c);
     }
     return viewChanged;
 }
 
 /**
- * Parameters for the I/O task. Lives in runTerminal()'s frame, which outlives the task itself:
- * runTerminal() does not return until the I/O task has acknowledged the stop request.
- */
-struct IoTaskParams {
-    KeyboardInput* keyboards;
-    TouchInput* touch;
-    TerminalRenderer* renderer;
-    QueueHandle_t keys;
-    uint32_t settingsRevision;
-    // Scrolled pixels that don't make a whole line, shown by moving the grid down by part of a row
-    int scrollPixelOffset;
-};
-
-/**
  * Scrolls by the pixels that touch input asked for: whole lines through the scrollback, and the rest by moving the grid.
  * @return true if the scrollback view moved
  */
-bool scrollByPixels(IoTaskParams* params, int pixels) {
-    TerminalRenderer* renderer = params->renderer;
-    const int cellHeight = renderer->cellHeightPixels();
+bool scrollByPixels(TerminalState& state, int pixels) {
+    Scrollback& scrollback = state.scrollback;
+    const int cellHeight = state.renderer.cellHeightPixels();
     if (cellHeight <= 0) {
         return false;
     }
-    const int total = params->scrollPixelOffset + pixels;
+    const int total = state.scrollPixelOffset + pixels;
     const int lines = floorDivide(total, cellHeight);
-    const int before = Scrollback::offset();
+    const int before = scrollback.offset();
     if (lines != 0) {
-        Scrollback::scroll(lines);
+        scrollback.scroll(lines);
     }
-    const int moved = Scrollback::offset() - before;
+    const int moved = scrollback.offset() - before;
     // At either end of the history, the view stops on a whole line
     int offset = moved == lines ? total - lines * cellHeight : 0;
-    if (offset > 0 && Scrollback::offset() >= Scrollback::storedLines()) {
+    if (offset > 0 && scrollback.offset() >= scrollback.storedLines()) {
         offset = 0;
     }
-    params->scrollPixelOffset = offset;
-    renderer->setScrollPixelOffset(offset);
+    state.scrollPixelOffset = offset;
+    state.renderer.setScrollPixelOffset(offset);
     return moved != 0;
 }
 
 /** Keyboard/touch input and display rendering. */
 int32_t ioTask(void* arg) {
-    auto* params = static_cast<IoTaskParams*>(arg);
+    auto& state = *static_cast<TerminalState*>(arg);
 
-    while (!shellFinished) {
-        params->renderer->prepare();
+    while (!state.shellFinished) {
+        state.renderer.prepare();
 
+        const bool shown = state.renderer.isShown();
         // Keys belong to whichever window is on top, so they are left alone while that is not this one.
-        const bool shown = params->renderer->isShown();
-        params->keyboards->setExclusive(shown);
+        const bool focused = state.renderer.hasFocus();
+        state.keyboards.setExclusive(focused);
+
+        bool resized = false;
+        if (!state.renderer.updateSize(resized)) {
+            LOG_E(TAG, "Failed to resize");
+            state.stopRequested = true;
+            break;
+        }
+        if (resized) {
+            state.newSize = packTerminalSize(state.renderer.columns(), state.renderer.rows());
+        }
 
         // A scroll replaces every row at once, so the renderer is told to repaint rather than rely
         // on its per-cell comparison.
-        keyHandled = false;
-        bool viewMoved = shown && params->keyboards->pump(handleKey);
+        state.keyHandled = false;
+        bool viewMoved = focused && state.keyboards.pump(handleKey, &state);
         TerminalKey key;
-        while (params->keys != nullptr && xQueueReceive(params->keys, &key, 0) == pdTRUE) {
-            if (handleKey(key.key, key.ctrl, key.alt)) {
+        while (state.keys != nullptr && xQueueReceive(state.keys, &key, 0) == pdTRUE) {
+            if (handleKey(key.key, key.ctrl, key.alt, &state)) {
                 viewMoved = true;
             }
         }
         // Keys scroll by whole lines
-        if (keyHandled && params->scrollPixelOffset != 0) {
-            params->scrollPixelOffset = 0;
-            params->renderer->setScrollPixelOffset(0);
+        if (state.keyHandled && state.scrollPixelOffset != 0) {
+            state.scrollPixelOffset = 0;
+            state.renderer.setScrollPixelOffset(0);
         }
-        const int scrollPixels = params->renderer->takeScrollPixels();
-        if (scrollPixels != 0 && scrollByPixels(params, scrollPixels)) {
+        const int scrollPixels = state.renderer.takeScrollPixels();
+        if (scrollPixels != 0 && scrollByPixels(state, scrollPixels)) {
             viewMoved = true;
         }
 
@@ -272,26 +297,31 @@ int32_t ioTask(void* arg) {
         bool settingsChanged = false;
         if (shown) {
             const uint32_t revision = tt::settings::terminal::getRevision();
-            if (revision != params->settingsRevision) {
-                params->settingsRevision = revision;
-                applySettings(*params->renderer, tt::settings::terminal::get());
+            if (revision != state.settingsRevision) {
+                state.settingsRevision = revision;
+                applySettings(state, tt::settings::terminal::get());
                 settingsChanged = true;
             }
         }
 
-        params->renderer->render(viewMoved || settingsChanged);
+        state.renderer.render(viewMoved || settingsChanged || resized);
 
-        if (!stopRequested && params->touch != nullptr && params->touch->touched(!params->keyboards->empty())) {
+        if (!state.stopRequested && state.touchToExit && state.touch.touched(!state.keyboards.empty())) {
             LOG_I(TAG, "Touch detected - stopping");
-            stopRequested = true;
+            state.stopRequested = true;
         }
 
         // runShell() notifies this task when output arrives, so it is drawn without waiting out the interval
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RENDER_INTERVAL_MS));
     }
 
+    // Without a frame there is nothing to draw on, but runShell() still notifies this task
+    while (!state.shellFinished) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RENDER_INTERVAL_MS));
+    }
+
     // The shell's last output can arrive after the final pass above, so draw once more
-    params->renderer->render(false);
+    state.renderer.render(false);
     return 0;
 }
 
@@ -324,12 +354,6 @@ bool runOnFileOperationsTask(Work work) {
 } // namespace
 
 void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, const char* scriptPath, void (*onSettingsRequested)(), QueueHandle_t keys) {
-    stopRequested = false;
-    shellFinished = false;
-
-    KeyboardInput keyboards;
-    TouchInput touch;
-
     uint32_t settingsRevision = 0;
     tt::settings::terminal::TerminalSettings settings;
     std::unique_ptr<BinFont, decltype(&tt::lvgl::closeMonoFont)> font(nullptr, tt::lvgl::closeMonoFont);
@@ -349,43 +373,38 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
     }
     renderer.setFont(font.get());
 
-    if (vterm_init() != ERROR_NONE) {
-        LOG_E(TAG, "vterm_init failed");
+    const std::unique_ptr<vterm_session_t, decltype(&vterm_destroy)> session(vterm_create(), vterm_destroy);
+    if (session == nullptr) {
+        LOG_E(TAG, "Failed to create the vterm session");
         return;
     }
 
+    TerminalState state(session.get(), renderer, touchToExit, keys);
+    state.settingsRevision = settingsRevision;
+    state.settingsRequested = onSettingsRequested;
+    renderer.setSession(session.get(), &state.scrollback);
+
     if (!renderer.begin(display)) {
         LOG_E(TAG, "Renderer failed to start");
-        vterm_deinit();
         return;
     }
 
     // Tell vterm the real drawable size, which may be smaller than its compiled-in grid.
-    vterm_set_size_override(renderer.rows(), renderer.columns());
+    vterm_set_size_override(session.get(), renderer.rows(), renderer.columns());
 
     // History of lines that scroll off the top. vterm discards them, so the callback below catches
     // each one while it is still readable. Failure is not fatal; the terminal simply has no scrollback.
-    if (settings.scrollbackLines > 0 && Scrollback::begin(renderer.columns(), settings.scrollbackLines)) {
-        vterm_set_scroll_callback(scrollback_capture_top_line);
+    if (settings.scrollbackLines > 0 && state.scrollback.begin(renderer.maxColumns(), settings.scrollbackLines)) {
+        vterm_set_scroll_callback(session.get(), captureTopLine, &state.scrollback);
     }
 
-    memcpy(originalPalette, vterm_get_palette(), sizeof(originalPalette));
-    applySettings(renderer, settings);
-    settingsRequested = onSettingsRequested;
+    applySettings(state, settings);
     renderer.render(true);
 
     // Input, drawing and the touch-to-exit gesture run on their own task, so that all three keep
     // working while this one is blocked draining the shell app. See ioTask().
-    IoTaskParams ioParams {
-        .keyboards = &keyboards,
-        .touch = touchToExit ? &touch : nullptr,
-        .renderer = &renderer,
-        .keys = keys,
-        .settingsRevision = settingsRevision,
-        .scrollPixelOffset = 0,
-    };
     TaskHandle_t ioHandle = nullptr;
-    Thread* ioThread = thread_alloc_full("terminal-io", IO_TASK_STACK, ioTask, &ioParams, tskNO_AFFINITY);
+    Thread* ioThread = thread_alloc_full("terminal-io", IO_TASK_STACK, ioTask, &state, tskNO_AFFINITY);
     if (ioThread != nullptr) {
         thread_set_priority(ioThread, IO_TASK_PRIORITY);
         thread_set_stack_external(ioThread, true);
@@ -399,8 +418,8 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
 #ifdef ESP_PLATFORM
         esp_log_level_set("ELF", ESP_LOG_WARN);
 #endif
-        runShell(renderer.columns(), renderer.rows(), &stopRequested, ioHandle, scriptPath);
-        shellFinished = true;
+        runShell(session.get(), renderer.columns(), renderer.rows(), &state.newSize, &state.stopRequested, ioHandle, scriptPath);
+        state.shellFinished = true;
         xTaskNotifyGive(ioHandle);
 #ifdef ESP_PLATFORM
         esp_log_level_set("ELF", ESP_LOG_INFO);
@@ -414,14 +433,7 @@ void runTerminal(Device* display, TerminalRenderer& renderer, bool touchToExit, 
         thread_free(ioThread);
     }
 
-    vterm_set_scroll_callback(nullptr);
-    Scrollback::end();
-    vterm_set_palette(originalPalette);
-    settingsRequested = nullptr;
-
     renderer.end();
-
-    vterm_deinit();
 
     LOG_I(TAG, "Terminal stopped");
 }
