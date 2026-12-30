@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <app/manager.h>
 #include <mesh/backend.h>
 #include <mesh/mesh.h>
 #include <mesh/mesh_airtime.h>
@@ -58,6 +59,8 @@ namespace {
 
 constexpr size_t THREAD_STACK_SIZE = 8192;
 constexpr size_t OPEN_APP_STACK_SIZE = 4096;
+constexpr int OPEN_APP_ATTEMPTS = 50;
+constexpr uint32_t OPEN_APP_RETRY_MS = 100;
 constexpr size_t MAX_BACKENDS = 4;
 constexpr size_t MAX_NODES = 128;
 /** More than any backend has */
@@ -2042,9 +2045,26 @@ static std::string formatCount(const char* text, uint32_t count) {
     return result;
 }
 
+static bool isAppWindowOpen() {
+    AppInstanceId instance = 0;
+    if (app_manager_find_running_instance(MESH_APP_ID, &instance) != ERROR_NONE) {
+        return false;
+    }
+    std::vector<WindowInfo> windows(window_manager_get_windows(nullptr, 0));
+    windows.resize(std::min(windows.size(), window_manager_get_windows(windows.data(), windows.size())));
+    return std::ranges::find(windows, instance, &WindowInfo::app_instance_id) != windows.end();
+}
+
 /** Shows the Mesh app. It runs on a task of its own, which ends itself, so nothing refers to it. */
 static void openAppTask(void*) {
-    window_manager_start_app(MESH_APP_ID);
+    // An instance without a window is starting, or it is ending and then a new one is needed
+    for (int attempt = 0; attempt < OPEN_APP_ATTEMPTS; attempt++) {
+        const bool running = app_manager_is_running(MESH_APP_ID);
+        if (window_manager_start_app(MESH_APP_ID) != ERROR_NONE || !running || isAppWindowOpen()) {
+            break;
+        }
+        delay_millis(OPEN_APP_RETRY_MS);
+    }
     vTaskDelete(nullptr);
 }
 

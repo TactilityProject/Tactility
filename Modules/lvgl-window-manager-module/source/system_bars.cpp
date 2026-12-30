@@ -781,6 +781,13 @@ void system_bars_show_dialog_page(bool shown) {
     applyShownPage();
 }
 
+static void addToFrontOfGroup(lv_group_t* group, lv_obj_t* obj) {
+    lv_group_add_obj(group, obj);
+    for (uint32_t i = lv_group_get_obj_count(group) - 1; i > 0; i--) {
+        lv_group_swap_obj(obj, lv_group_get_obj_by_index(group, i - 1));
+    }
+}
+
 void system_bars_set_group(lv_group_t* group) {
     if (state == nullptr || lv_obj_get_group(state->pageBar) == group) {
         return;
@@ -790,12 +797,10 @@ void system_bars_set_group(lv_group_t* group) {
     if (oldGroup != nullptr) {
         lv_group_focus_freeze(oldGroup, true);
     }
+    // The keys visit the statusbar before the window
+    addToFrontOfGroup(group, lvgl_statusbar_get_icon_container(state->statusbar));
     if (lv_obj_t* windows = lvgl_statusbar_get_window_container(state->statusbar); windows != nullptr) {
-        lv_group_add_obj(group, windows);
-        // The keys visit the statusbar before the window
-        for (uint32_t i = lv_group_get_obj_count(group) - 1; i > 0; i--) {
-            lv_group_swap_obj(windows, lv_group_get_obj_by_index(group, i - 1));
-        }
+        addToFrontOfGroup(group, windows);
     }
     lv_group_add_obj(group, state->pageBar);
     if (oldGroup != nullptr) {

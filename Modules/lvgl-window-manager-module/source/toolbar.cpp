@@ -32,6 +32,8 @@ constexpr int32_t DRAG_THRESHOLD_DP = 6;
 /** Moves a window by its toolbar. Guarded by the LVGL lock. */
 struct Drag {
     lv_obj_t* window;
+    /** The input device that pressed the toolbar last. The window doesn't follow others. */
+    const lv_indev_t* indev;
     lv_point_t press;
     /** The position of the window when the toolbar was pressed */
     lv_point_t origin;
@@ -66,7 +68,7 @@ static void on_toolbar_pressed(lv_event_t* event) {
         lv_obj_t* obj = lv_event_get_current_target_obj(event);
         lv_obj_t* window = window_manager_find_movable_locked(obj);
         if (window != nullptr && !can_scroll(obj, window)) {
-            drag = { window, point, { lv_obj_get_style_x(window, LV_PART_MAIN), lv_obj_get_style_y(window, LV_PART_MAIN) }, false };
+            drag = { window, lv_event_get_indev(event), point, { lv_obj_get_style_x(window, LV_PART_MAIN), lv_obj_get_style_y(window, LV_PART_MAIN) }, false };
         }
     }
 }
@@ -74,7 +76,7 @@ static void on_toolbar_pressed(lv_event_t* event) {
 static void on_toolbar_pressing(lv_event_t* event) {
     lv_point_t point;
     // The window can be built again while the toolbar of the old one is pressed
-    if (drag.window == nullptr || !get_pointer(event, &point) || window_manager_find_movable_locked(lv_event_get_current_target_obj(event)) != drag.window) {
+    if (drag.window == nullptr || drag.indev != lv_event_get_indev(event) || !get_pointer(event, &point) || window_manager_find_movable_locked(lv_event_get_current_target_obj(event)) != drag.window) {
         return;
     }
     const int32_t dx = point.x - drag.press.x;
@@ -86,7 +88,7 @@ static void on_toolbar_pressing(lv_event_t* event) {
 }
 
 static void on_button_released(lv_event_t* event) {
-    if (drag.moving) {
+    if (drag.moving && drag.indev == lv_event_get_indev(event)) {
         // The button isn't clicked at the end of a drag
         lv_indev_reset(lv_event_get_indev(event), nullptr);
     }
@@ -147,13 +149,20 @@ lv_obj_t* window_manager_title_bar_create(lv_obj_t* parent, AppInstanceId app_in
     return toolbar;
 }
 
-/** Lets the window move by the containers and buttons in a header */
+static void on_header_child_created(lv_event_t* event);
+
+/** Lets the window move by the containers and buttons in a header, also those that are added later */
 static void add_header_drag_callbacks(lv_obj_t* obj) {
     add_drag_callbacks(obj);
     lv_obj_add_event_cb(obj, on_button_released, LV_EVENT_RELEASED, nullptr);
     for (uint32_t i = 0; i < lv_obj_get_child_count(obj); i++) {
         add_header_drag_callbacks(lv_obj_get_child(obj, static_cast<int32_t>(i)));
     }
+    lv_obj_add_event_cb(obj, on_header_child_created, LV_EVENT_CHILD_CREATED, nullptr);
+}
+
+static void on_header_child_created(lv_event_t* event) {
+    add_header_drag_callbacks(static_cast<lv_obj_t*>(lv_event_get_param(event)));
 }
 
 /** Adds a button with the color of the close button */

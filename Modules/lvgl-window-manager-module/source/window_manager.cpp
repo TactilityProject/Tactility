@@ -424,7 +424,13 @@ void place_widget_locked(lv_obj_t* widget) {
     const int32_t area_height = lv_obj_get_content_height(container);
 
     mutex_lock(&s.mutex);
-    WindowRecord& window = *find_window_of_locked(widget);
+    WindowRecord* const record = find_window_of_locked(widget);
+    if (record == nullptr) {
+        // The window was closed or hidden, and its widget is about to be deleted
+        mutex_unlock(&s.mutex);
+        return;
+    }
+    WindowRecord& window = *record;
     const bool stacked = s.mode == WINDOW_MODE_STACKED;
     const bool floating = !window.maximized;
     if (stacked && floating && window.geometry.width == 0) {
@@ -932,7 +938,8 @@ error_t create_window(WindowRecord record, TaskEventGroup* event_group, WindowId
     mutex_unlock(&s.mutex);
 
     const Transition transition = update_windows();
-    if (!transition.failed.empty()) {
+    // Older windows that failed again are kept, to build them later
+    if (std::ranges::find(transition.failed, new_id) != transition.failed.end()) {
         // The window never became active
         mutex_lock(&s.mutex);
         std::erase_if(s.windows, [new_id](const WindowRecord& window) { return window.id == new_id; });
@@ -1066,9 +1073,10 @@ lv_obj_t* window_manager_find_movable_locked(const lv_obj_t* obj) {
 static void set_position(const lv_obj_t* widget, int32_t x, int32_t y) {
     auto& s = state();
     mutex_lock(&s.mutex);
-    auto& geometry = find_window_of_locked(widget)->geometry;
-    geometry.x = x;
-    geometry.y = y;
+    if (WindowRecord* window = find_window_of_locked(widget); window != nullptr) {
+        window->geometry.x = x;
+        window->geometry.y = y;
+    }
     mutex_unlock(&s.mutex);
 }
 
@@ -1128,7 +1136,9 @@ void window_manager_move_locked(lv_obj_t* widget, int32_t x, int32_t y) {
 void window_manager_resize_locked(lv_obj_t* widget, const lv_area_t* area) {
     auto& s = state();
     mutex_lock(&s.mutex);
-    find_window_of_locked(widget)->geometry = { area->x1, area->y1, lv_area_get_width(area), lv_area_get_height(area) };
+    if (WindowRecord* window = find_window_of_locked(widget); window != nullptr) {
+        window->geometry = { area->x1, area->y1, lv_area_get_width(area), lv_area_get_height(area) };
+    }
     mutex_unlock(&s.mutex);
     place_widget_locked(widget);
 }
@@ -1150,6 +1160,56 @@ lv_obj_t* window_manager_get_content_widget_locked() {
     lv_obj_t* widget = s.started ? s.content_root_widget : nullptr;
     mutex_unlock(&s.mutex);
     return widget;
+}
+
+/**
+ * Deletes the widgets of all windows and the root widget. Call with only the lifecycle mutex held.
+ * @return what was deleted, to emit the events for
+ */
+static std::vector<TakenWidget> tear_down() {
+    auto& s = state();
+    mutex_lock(&s.mutex);
+    lv_obj_t* root_widget = s.real_root_widget;
+    std::vector<WindowWaitSignal*> waiters;
+    std::vector<TakenWidget> widgets;
+    take_all_locked(waiters, widgets);
+    s.real_root_widget = nullptr;
+    s.content_root_widget = nullptr;
+    // Deliberately not s.windows.clear(): this tears down only the LVGL widget tree, not the
+    // window records. On a real full shutdown every app has already removed its own window via
+    // window_manager_remove(), so the list is empty anyway and this is a no-op. But a caller can
+    // also stop()/start() this module on its own, temporarily, while apps keep running
+    // underneath - for example one borrowing the display/touch hardware directly. Those apps'
+    // tasks stay alive, blocked in their own event loops, with no way to know they need to call
+    // window_manager_create() again. Keeping the records lets window_manager_start() rebuild the
+    // shown ones automatically instead of leaving that app stuck with no window forever.
+    s.started = false;
+    mutex_unlock(&s.mutex);
+
+    for (WindowWaitSignal* waiter : waiters) {
+        give_and_release(waiter);
+    }
+
+    lvgl_lock();
+    release_display_locked();
+    hide_overlay_locked();
+    // The widgets of each app are deleted for that app, before the root widget
+    while (!hidden_overlays.empty()) {
+        delete_overlay_widget(hidden_overlays.back().first);
+    }
+    system_bars_detach();
+    lvgl_unlock();
+
+    for (const auto& widget : widgets) {
+        delete_widget(widget);
+    }
+    lvgl_lock();
+    if (root_widget != nullptr) {
+        lv_obj_delete(root_widget);
+    }
+    lvgl_unlock();
+    dialog_reap_tasks();
+    return widgets;
 }
 
 extern "C" {
@@ -1235,11 +1295,7 @@ error_t window_manager_start(void) {
     // The build is canceled when LVGL stopped before it ran. Then the module isn't started.
     const Transition transition = update_windows();
     if (!transition.failed.empty()) {
-        mutex_lock(&s.mutex);
-        s.started = false;
-        s.real_root_widget = nullptr;
-        s.content_root_widget = nullptr;
-        mutex_unlock(&s.mutex);
+        tear_down();
         mutex_unlock(&s.lifecycle_mutex);
         return ERROR_RESOURCE;
     }
@@ -1263,46 +1319,9 @@ error_t window_manager_stop(void) {
         mutex_unlock(&s.lifecycle_mutex);
         return ERROR_NONE;
     }
-    lv_obj_t* root_widget = s.real_root_widget;
-    std::vector<WindowWaitSignal*> waiters;
-    std::vector<TakenWidget> widgets;
-    take_all_locked(waiters, widgets);
-    s.real_root_widget = nullptr;
-    s.content_root_widget = nullptr;
-    // Deliberately not s.windows.clear(): this tears down only the LVGL widget tree, not the
-    // window records. On a real full shutdown every app has already removed its own window via
-    // window_manager_remove(), so the list is empty anyway and this is a no-op. But a caller can
-    // also stop()/start() this module on its own, temporarily, while apps keep running
-    // underneath - for example one borrowing the display/touch hardware directly. Those apps'
-    // tasks stay alive, blocked in their own event loops, with no way to know they need to call
-    // window_manager_create() again. Keeping the records lets window_manager_start() rebuild the
-    // shown ones automatically instead of leaving that app stuck with no window forever.
-    s.started = false;
     mutex_unlock(&s.mutex);
 
-    for (WindowWaitSignal* waiter : waiters) {
-        give_and_release(waiter);
-    }
-
-    lvgl_lock();
-    release_display_locked();
-    hide_overlay_locked();
-    // The widgets of each app are deleted for that app, before the root widget
-    while (!hidden_overlays.empty()) {
-        delete_overlay_widget(hidden_overlays.back().first);
-    }
-    system_bars_detach();
-    lvgl_unlock();
-
-    for (const auto& widget : widgets) {
-        delete_widget(widget);
-    }
-    lvgl_lock();
-    if (root_widget != nullptr) {
-        lv_obj_delete(root_widget);
-    }
-    lvgl_unlock();
-    dialog_reap_tasks();
+    const std::vector<TakenWidget> widgets = tear_down();
 
     mutex_unlock(&s.lifecycle_mutex);
     for (const auto& widget : widgets) {
@@ -1472,7 +1491,7 @@ error_t window_manager_show(WindowId id) {
 
     mutex_lock(&s.mutex);
     const auto iterator = std::ranges::find(s.windows, id, &WindowRecord::id);
-    if (iterator == s.windows.end() || !s.started || &*iterator == find_top_locked()) {
+    if (iterator == s.windows.end() || !s.started || (iterator->widget != nullptr && &*iterator == find_top_locked())) {
         const error_t error = iterator == s.windows.end() ? ERROR_NOT_FOUND : (s.started ? ERROR_NONE : ERROR_INVALID_STATE);
         mutex_unlock(&s.mutex);
         mutex_unlock(&s.lifecycle_mutex);

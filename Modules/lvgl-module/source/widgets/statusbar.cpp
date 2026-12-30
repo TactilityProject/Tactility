@@ -762,7 +762,7 @@ void lvgl_statusbar_set_bottom(lv_obj_t* obj, bool bottom, bool reversed) {
     lv_obj_set_height(obj, height);
     lv_obj_set_height(statusbar->icon_row, std::max<int32_t>(height - 2 * get_focus_ring_extent(statusbar->icon_row), 1));
     lv_obj_set_flex_flow(obj, bottom && reversed ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_margin_right(statusbar->time, bottom ? 4 : 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_margin_right(statusbar->time, bottom ? LV_DPX(4) : 0, LV_STATE_DEFAULT);
     // The actions, the spacer, the icons and then the time, or the other way around
     lv_obj_move_to_index(statusbar->action_container, bottom ? 0 : -1);
     lv_obj_move_to_index(statusbar->time, bottom ? -1 : 0);
@@ -775,6 +775,10 @@ lv_obj_t* lvgl_statusbar_get_action_container(lv_obj_t* obj) {
 
 lv_obj_t* lvgl_statusbar_get_window_container(lv_obj_t* obj) {
     return reinterpret_cast<Statusbar*>(obj)->window_container;
+}
+
+lv_obj_t* lvgl_statusbar_get_icon_container(lv_obj_t* obj) {
+    return reinterpret_cast<Statusbar*>(obj)->icon_row;
 }
 
 int32_t lvgl_statusbar_get_window_space(lv_obj_t* obj) {

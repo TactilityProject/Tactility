@@ -64,30 +64,31 @@ TEST_CASE("terminal renderer: the margins around the grid have the background co
     REQUIRE_EQ(device_construct_add_start(&displayDevice, "terminal_test,display"), ERROR_NONE);
     BinFont* font = tt::lvgl::loadMonoFont();
     REQUIRE(font != nullptr);
-    REQUIRE_EQ(vterm_init(), ERROR_NONE);
+    vterm_session_t* session = vterm_create();
+    REQUIRE_NE(session, nullptr);
     uint16_t originalPalette[16];
-    memcpy(originalPalette, vterm_get_palette(), sizeof(originalPalette));
+    memcpy(originalPalette, vterm_get_palette(session), sizeof(originalPalette));
 
     {
         TerminalRendererGeneric renderer;
         renderer.setFont(font);
+        renderer.setSession(session, nullptr);
         REQUIRE(renderer.begin(&displayDevice));
-        vterm_set_size_override(renderer.rows(), renderer.columns());
+        vterm_set_size_override(session, renderer.rows(), renderer.columns());
         // Hides the cursor
-        vterm_write(0, "\x1B[?25l", 6);
+        vterm_write(session, 0, "\x1B[?25l", 6);
 
         uint16_t palette[16];
         memcpy(palette, originalPalette, sizeof(palette));
         for (const uint16_t background : { 0x07E0, 0xF800, 0x0000 }) {
             palette[VTERM_BLACK] = background;
-            vterm_set_palette(palette);
+            vterm_set_palette(session, palette);
             renderer.render();
             CHECK(isFilledWith(background));
         }
     }
 
-    vterm_set_palette(originalPalette);
-    vterm_deinit();
+    vterm_destroy(session);
     tt::lvgl::closeMonoFont(font);
     device_stop(&displayDevice);
     device_remove(&displayDevice);

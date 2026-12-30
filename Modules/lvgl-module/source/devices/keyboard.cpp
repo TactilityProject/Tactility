@@ -541,9 +541,8 @@ void lvgl_keyboard_add_textarea(LvglSoftwareKeyboard* keyboard, lv_obj_t* textar
     lv_obj_add_event_cb(textarea, textarea_hide_keyboard, LV_EVENT_DELETE, nullptr);
 
     // lv_obj_t auto-remove themselves from the group when they are destroyed (last checked in LVGL 8.3)
-    // The default group differs from the active one while a window without the focus is built
-    lv_group_t* default_group = lv_group_get_default();
-    lv_group_add_obj(default_group != active_group ? default_group : app_group, textarea);
+    // The group of the window, dialog or overlay that is being built
+    lv_group_add_obj(lv_group_get_default(), textarea);
 
     lvgl_software_keyboard_activate(keyboard);
 }

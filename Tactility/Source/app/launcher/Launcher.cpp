@@ -256,8 +256,13 @@ void updateDesktop(Context* ctx) {
         return;
     }
 
+    lv_image_dsc_t* image = createDesktopImage(config);
+    if (image == nullptr && config.background != settings::launcher::Background::None) {
+        // The current image stays, and the next change tries again
+        return;
+    }
     lv_image_dsc_t* previous = ctx->desktopImage;
-    ctx->desktopImage = createDesktopImage(config);
+    ctx->desktopImage = image;
     ctx->desktopConfig = config;
     lvgl_lock();
     system_bars_set_background(ctx->desktopImage);

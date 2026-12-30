@@ -17,6 +17,8 @@ constexpr int32_t LINE_WIDTH_DP = 3;
  */
 struct Resize {
     lv_obj_t* window;
+    /** The input device that pressed the edge. Others don't affect the resize, until they press a window. */
+    lv_indev_t* indev;
     lv_point_t press;
     /** Relative to the area for windows, like all areas here */
     lv_area_t start;
@@ -31,13 +33,27 @@ struct Resize {
 
 static Resize resize;
 
+static void on_indev_deleted(lv_event_t* event);
+
 static void end_resize() {
+    if (resize.indev != nullptr) {
+        lv_indev_remove_event_cb_with_user_data(resize.indev, on_indev_deleted, nullptr);
+    }
     for (lv_obj_t* line : resize.lines) {
         if (line != nullptr) {
             lv_obj_delete(line);
         }
     }
     resize = {};
+}
+
+// A mouse that is unplugged doesn't release the window
+static void on_indev_deleted(lv_event_t* /*event*/) {
+    end_resize();
+}
+
+static bool is_resize_event(lv_event_t* event) {
+    return resize.window == lv_event_get_current_target_obj(event) && resize.indev == lv_event_get_indev(event);
 }
 
 static void show_outline() {
@@ -92,6 +108,8 @@ static void on_pressed(lv_event_t* event) {
     }
     const int32_t corner = LV_DPX(CORNER_SIZE_DP);
     resize.window = window;
+    resize.indev = indev;
+    lv_indev_add_event_cb(indev, on_indev_deleted, LV_EVENT_DELETE, nullptr);
     resize.press = point;
     resize.left = on_left || (!on_right && point.x < coords.x1 + corner);
     resize.right = !resize.left && point.x > coords.x2 - corner;
@@ -104,7 +122,7 @@ static void on_pressed(lv_event_t* event) {
 }
 
 static void on_pressing(lv_event_t* event) {
-    if (resize.window != lv_event_get_current_target_obj(event)) {
+    if (!is_resize_event(event)) {
         return;
     }
     lv_point_t point;
@@ -136,7 +154,7 @@ static void on_pressing(lv_event_t* event) {
 }
 
 static void on_released(lv_event_t* event) {
-    if (resize.window != lv_event_get_current_target_obj(event)) {
+    if (!is_resize_event(event)) {
         return;
     }
     const Resize done = resize;

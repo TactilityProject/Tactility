@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 static std::string writeSvg(const char* name, const char* content) {
     std::string path = std::string("/tmp/") + name;
@@ -69,6 +70,49 @@ TEST_CASE("lvgl_svg_rasterize_file fails on missing and invalid files") {
     lv_deinit();
 }
 
+TEST_CASE("lvgl_svg_rasterize_cover_rgb565 mixes the colours and covers the image without borders") {
+    // Black, white and black columns, with a gradient at the bottom
+    const std::string svg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+        <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="40" y2="0"><stop offset="0%" stop-color="#000000"/><stop offset="100%" stop-color="#ffffff"/></linearGradient></defs>
+        <rect width="40" height="20" fill="#000000"/><rect x="15" width="10" height="20" fill="#ffffff"/><rect y="18" width="40" height="2" fill="url(#g)"/></svg>)svg";
+    const lv_color_t black = lv_color_hex(0x002000);
+    const lv_color_t white = lv_color_hex(0xF80000);
+    const auto draw = [&](uint32_t width, uint32_t height) {
+        std::vector<uint16_t> pixels(width * height, 0x1234);
+        CHECK_EQ(lvgl_svg_rasterize_cover_rgb565(svg.data(), svg.size(), black, white, width, height, pixels.data()), ERROR_NONE);
+        return pixels;
+    };
+
+    // The same aspect ratio, and taller than the strips that it's drawn in
+    auto pixels = draw(800, 400);
+    CHECK_EQ(pixels[10 * 800 + 100], lv_color_to_u16(black));
+    CHECK_EQ(pixels[10 * 800 + 400], lv_color_to_u16(white));
+    CHECK_EQ(pixels[300 * 800 + 299], lv_color_to_u16(black));
+    CHECK_EQ(pixels[300 * 800 + 301], lv_color_to_u16(white));
+    const uint16_t middle = pixels[390 * 800 + 400];
+    CHECK_EQ(middle >> 11, 15);
+    CHECK_EQ((middle >> 5) & 0x3F, 4);
+
+    // Portrait: the height fits, and both sides are cut off evenly
+    pixels = draw(100, 200);
+    CHECK_EQ(pixels[0], lv_color_to_u16(white));
+    CHECK_EQ(pixels[99], lv_color_to_u16(white));
+    pixels = draw(160, 200);
+    CHECK_EQ(pixels[25], lv_color_to_u16(black));
+    CHECK_EQ(pixels[35], lv_color_to_u16(white));
+    CHECK_EQ(pixels[124], lv_color_to_u16(white));
+    CHECK_EQ(pixels[134], lv_color_to_u16(black));
+
+    // Wider than the document: the width fits, and the gradient at the bottom is cut off
+    pixels = draw(400, 100);
+    CHECK_EQ(pixels[99 * 400 + 0], lv_color_to_u16(black));
+    CHECK_EQ(pixels[99 * 400 + 399], lv_color_to_u16(black));
+
+    uint16_t pixel;
+    CHECK_EQ(lvgl_svg_rasterize_cover_rgb565("invalid", 7, black, white, 1, 1, &pixel), ERROR_INVALID_ARGUMENT);
+    CHECK_EQ(lvgl_svg_rasterize_cover_rgb565(svg.data(), svg.size(), black, white, 0, 1, &pixel), ERROR_INVALID_ARGUMENT);
+}
+
 static int rasterizeAllIn(const char* directory) {
     int count = 0;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
@@ -93,7 +137,7 @@ static int rasterizeAllIn(const char* directory) {
 
 TEST_CASE("every app and file icon rasterizes to a visible image") {
     lv_init();
-    CHECK_EQ(rasterizeAllIn(APP_ICON_DIR), 66);
+    CHECK_EQ(rasterizeAllIn(APP_ICON_DIR), 68);
     CHECK_EQ(rasterizeAllIn(FILE_ICON_DIR), 18);
     lv_deinit();
 }

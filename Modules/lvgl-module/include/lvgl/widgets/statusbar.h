@@ -113,6 +113,12 @@ lv_obj_t* lvgl_statusbar_get_action_container(lv_obj_t* statusbar);
 lv_obj_t* lvgl_statusbar_get_window_container(lv_obj_t* statusbar);
 
 /**
+ * @return the container of the status icons, which opens the system menu
+ * @warning Needs to be called with the LVGL lock.
+ */
+lv_obj_t* lvgl_statusbar_get_icon_container(lv_obj_t* statusbar);
+
+/**
  * @return the length in pixels that the window container and the status icons share. The status icons get what the
  * window container leaves.
  * @warning Needs to be called with the LVGL lock.

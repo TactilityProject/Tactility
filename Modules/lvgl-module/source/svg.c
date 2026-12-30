@@ -55,8 +55,8 @@ lv_draw_buf_t* lvgl_svg_rasterize_data(const char* data, size_t length, uint32_t
         rgba[i] = 0;
     }
     nsvgRasterize(rasterizer, image, offset_x, offset_y, scale, rgba, (int)size, (int)size, (int)size * 4);
-    // nanosvg returns without drawing when it can't allocate its scanline
-    if (rasterizer->scanline == NULL) {
+    // The drawing isn't complete when nanosvg runs out of memory
+    if (rasterizer->failed) {
         lv_draw_buf_destroy(draw_buf);
         free(rgba);
         nsvgDeleteRasterizer(rasterizer);
@@ -119,8 +119,8 @@ uint8_t* lvgl_svg_rasterize_rgba(const char* data, size_t length, LvglSvgSizeFn 
     const float offset_x = ((float)width - image->width * scale) / 2.0f;
     const float offset_y = ((float)height - image->height * scale) / 2.0f;
     nsvgRasterize(rasterizer, image, offset_x, offset_y, scale, rgba, (int)width, (int)height, (int)width * 4);
-    // nanosvg returns without drawing when it can't allocate its scanline
-    if (rasterizer->scanline == NULL) {
+    // The drawing isn't complete when nanosvg runs out of memory
+    if (rasterizer->failed) {
         free(rgba);
         nsvgDeleteRasterizer(rasterizer);
         nsvgDelete(image);
@@ -184,8 +184,8 @@ error_t lvgl_svg_rasterize_cover_rgb565(const char* data, size_t length, lv_colo
     for (uint32_t top = 0; top < height && error == ERROR_NONE; top += strip_height) {
         const uint32_t rows = height - top < strip_height ? height - top : strip_height;
         nsvgRasterize(rasterizer, image, offset_x, offset_y - (float)top, scale, rgba, (int)width, (int)rows, (int)width * 4);
-        // nanosvg returns without drawing when it can't allocate its scanline
-        if (rasterizer->scanline == NULL) {
+        // The drawing isn't complete when nanosvg runs out of memory
+        if (rasterizer->failed) {
             error = ERROR_OUT_OF_MEMORY;
             break;
         }
@@ -279,8 +279,8 @@ error_t lvgl_svg_rasterize_file_fit(const char* path, uint32_t max_width, uint32
     const uint32_t stride = draw_buf->header.stride;
     memset(draw_buf->data, 0, (size_t)stride * height);
     nsvgRasterize(rasterizer, image, 0.0f, 0.0f, scale, draw_buf->data, (int)width, (int)height, (int)stride);
-    // nanosvg returns without drawing when it can't allocate its scanline
-    if (rasterizer->scanline == NULL) {
+    // The drawing isn't complete when nanosvg runs out of memory
+    if (rasterizer->failed) {
         lv_draw_buf_destroy(draw_buf);
         nsvgDeleteRasterizer(rasterizer);
         nsvgDelete(image);

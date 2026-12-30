@@ -49,6 +49,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(window_manager_progress_dialog_close),
     DEFINE_MODULE_SYMBOL(system_bars_get_statusbar),
     DEFINE_MODULE_SYMBOL(system_bars_refresh),
+    DEFINE_MODULE_SYMBOL(system_bars_set_background),
     DEFINE_MODULE_SYMBOL(system_bars_add_pointer),
     DEFINE_MODULE_SYMBOL(system_bars_set_statusbar_visible),
     DEFINE_MODULE_SYMBOL(system_bars_get_layout),

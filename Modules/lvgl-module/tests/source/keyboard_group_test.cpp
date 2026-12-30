@@ -88,3 +88,22 @@ TEST_CASE_FIXTURE(Fixture, "Switching the keyboard group while a key is held rel
     lv_indev_read(indev);
     CHECK_EQ(clicks, 1);
 }
+
+TEST_CASE_FIXTURE(Fixture, "A textarea that is created in a dialog or overlay gets the typed keys") {
+    LvglSoftwareKeyboard keyboard {};
+    lvgl_software_keyboard_construct(&keyboard, lv_layer_top());
+    lvgl_keyboard_set_active_group(dialogGroup);
+    lv_obj_t* textarea = lv_textarea_create(lv_screen_active());
+    lvgl_keyboard_add_textarea(&keyboard, textarea);
+    CHECK_EQ(lv_obj_get_group(textarea), dialogGroup);
+    lv_group_focus_obj(textarea);
+
+    keypad = { .pressed = true, .key = 'a' };
+    lv_indev_read(indev);
+    keypad.pressed = false;
+    lv_indev_read(indev);
+    CHECK_EQ(lv_textarea_get_text(textarea), doctest::String("a"));
+
+    lv_obj_delete(textarea);
+    lvgl_software_keyboard_destruct(&keyboard);
+}

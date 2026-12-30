@@ -130,6 +130,8 @@ void KeyboardInput::setExclusive(bool exclusive) {
         for (Keyboard& keyboard : devices_) {
             keyboard.clearHeld();
         }
+        // Another instance can have disabled a keyboard that this one didn't find yet
+        rescan();
     }
     applyExclusive();
 }
