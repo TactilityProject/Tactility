@@ -17,6 +17,7 @@
 #include <tactility/file_ops.h>
 
 #include <lvgl.h>
+#include <lvgl/devices/indev.h>
 #include <lvgl/devices/keyboard.h>
 
 #include <new>
@@ -269,6 +270,12 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_add_event_cb(ctx->modeDropdown, onMobileKeyboardModeChanged, LV_EVENT_VALUE_CHANGED, ctx);
     if (!ctx->kbSettings.mobileKeyboardEnabled) {
         lv_obj_add_state(ctx->modeDropdown, LV_STATE_DISABLED);
+    }
+
+    // The pop-over needs a pointer to be usable; without one these settings have no effect.
+    if (!lvgl_indev_exists(LV_INDEV_TYPE_POINTER)) {
+        lv_obj_set_hidden(mobile_wrapper, true);
+        lv_obj_set_hidden(mode_wrapper, true);
     }
 }
 

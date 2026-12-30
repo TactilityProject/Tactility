@@ -209,8 +209,10 @@ static void onLvglStarted() {
     // Apply the "Mobile keyboard" long-press pop-over setting to the shared software keyboard.
     // Read live at press time, so this only needs to run once at start (like the backlight settings).
     const auto keyboardSettings = settings::keyboard::loadOrGetDefault();
+    lvgl_lock();
     lvgl_keyboard_set_mobile_popover_enabled(keyboardSettings.mobileKeyboardEnabled);
     lvgl_keyboard_set_mobile_popover_slide(keyboardSettings.mobileKeyboardSlide);
+    lvgl_unlock();
 
     memory_log_stats();
 }

@@ -77,8 +77,8 @@ lv_group_t* lvgl_keyboard_get_app_group(void);
 /**
  * @brief Adds the textarea to the shared keyboard navigation group (so any keypad indev -
  * hardware or on-screen - can type into it once it's focused), and, only when
- * lvgl_software_keyboard_is_enabled() is true (i.e. no hardware keyboard is present), wires it
- * up to show/hide the on-screen keyboard on focus/defocus/ready.
+ * lvgl_software_keyboard_is_enabled() is true, wires it up to show/hide the on-screen keyboard
+ * on focus/defocus/ready.
  * @warning Caller must hold the LVGL lock.
  * @param[in] keyboard the on-screen keyboard to associate with the textarea
  * @param[in] textarea the lv_textarea_t object to wire up
@@ -138,7 +138,10 @@ void lvgl_software_keyboard_show(struct LvglSoftwareKeyboard* keyboard, lv_obj_t
 void lvgl_software_keyboard_hide(struct LvglSoftwareKeyboard* keyboard);
 
 /**
- * The on-screen keyboard is only shown when there is no hardware keyboard driver active.
+ * The on-screen keyboard is shown when there is no hardware keyboard driver active. With the
+ * "Mobile keyboard" setting enabled (lvgl_keyboard_set_mobile_popover_enabled()) it is also
+ * offered alongside a hardware keyboard, but only on a device with a pointer input, so a board
+ * with a physical keyboard and no touch input doesn't get an untappable keyboard.
  * @return if we should show a on-screen keyboard for text input inside our apps
  */
 bool lvgl_software_keyboard_is_enabled();

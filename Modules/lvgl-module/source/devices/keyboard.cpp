@@ -2,6 +2,7 @@
 #define LV_USE_PRIVATE_API 1
 #include <lvgl.h>
 
+#include <lvgl/devices/indev.h>
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/devices/device_context.h>
 #include <lvgl/devices/keyboard_private.h>
@@ -906,21 +907,12 @@ void lvgl_software_keyboard_hide(LvglSoftwareKeyboard* keyboard) {
     lvgl_software_keyboard_unpan();
 }
 
-static bool has_pointer() {
-    for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr; indev = lv_indev_get_next(indev)) {
-        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool lvgl_software_keyboard_is_enabled() {
     // The on-screen keyboard is used when no hardware keyboard exists. With the "Mobile keyboard"
     // addon enabled it is also offered alongside a hardware keyboard — but only on a device that
     // actually has a pointer, so a board with a physical keyboard and no touch input doesn't get an
     // untappable keyboard covering part of the display.
-    return !lvgl_hardware_keyboard_is_available() || (mobile_popover_enabled && has_pointer());
+    return !lvgl_hardware_keyboard_is_available() || (mobile_popover_enabled && lvgl_indev_exists(LV_INDEV_TYPE_POINTER));
 }
 
 LvglSoftwareKeyboard* lvgl_software_keyboard_get_last() {
