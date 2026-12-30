@@ -60,7 +60,8 @@ bool properties_file_has(const PropertiesFile* file, const char* key);
 error_t properties_file_get(const PropertiesFile* file, const char* key, char* out_value, size_t out_value_size);
 
 /** Sets the value in the in-memory cache; only persisted to the backing file by
- * properties_file_close(). The key of an entry in a section starts with the section line, e.g. "[section]key". */
+ * properties_file_close(). The key of an entry in a section starts with the section line, e.g. "[section]key".
+ * Line breaks in @a value become spaces, as every entry is one line. */
 void properties_file_set(PropertiesFile* file, const char* key, const char* value);
 
 /** Removes the key from the in-memory cache, if it is there. Only persisted to the backing file by properties_file_close(). */

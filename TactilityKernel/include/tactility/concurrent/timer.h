@@ -103,13 +103,6 @@ TickType_t timer_get_expiry_time(struct Timer* timer);
  */
 error_t timer_set_pending_callback(struct Timer* timer, timer_pending_callback_t callback, void* context, uint32_t arg, TickType_t timeout);
 
-/**
- * @brief Set callback priority (priority of the timer daemon task).
- * @param[in] timer The timer instance.
- * @param[in] priority The priority.
- */
-void timer_set_callback_priority(struct Timer* timer, enum ThreadPriority priority);
-
 #ifdef __cplusplus
 }
 #endif

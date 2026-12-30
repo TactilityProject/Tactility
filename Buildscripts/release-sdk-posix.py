@@ -66,8 +66,8 @@ def main():
         # lvgl (basics)
         {'src': f'{build_path}/Libraries/lvgl/lib/liblvgl.a', 'dst': 'Libraries/lvgl/binary/liblvgl.a'},
         {'src': 'lv_conf.h', 'dst': 'Libraries/lvgl/include/'},
-        # minitar
-        {'src': f'{build_path}/Libraries/minitar/libminitar.a', 'dst': 'Libraries/minitar/binary/'},
+        # tarlet
+        {'src': f'{build_path}/Libraries/tarlet/libtarlet.a', 'dst': 'Libraries/tarlet/binary/'},
         # minmea
         {'src': f'{build_path}/Libraries/minmea/libminmea.a', 'dst': 'Libraries/minmea/binary/'},
     ]

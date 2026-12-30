@@ -61,7 +61,7 @@ list(APPEND REQUIRES_LIST
     wifi-module
     # Libraries/*
     lv_screenshot
-    minitar
+    tarlet
 )
 
 # A device can leave out the audio modules to save flash with "modules.audio=false" in device.properties

@@ -45,6 +45,7 @@ namespace app {
     namespace alertdialog { extern const ::AppManifest manifest; }
     namespace apphub { extern const ::AppManifest manifest; }
     namespace appearancesettings { extern const ::AppManifest manifest; }
+    namespace automatron { extern const ::AppManifest manifest; }
     namespace fontsettings { extern const ::AppManifest manifest; }
     namespace apphubdetails { extern const ::AppManifest manifest; }
     namespace appdetails { extern const ::AppManifest manifest; }
@@ -220,6 +221,10 @@ static void registerInternalApps() {
 
 #if TT_FEATURE_SCREENSHOT_ENABLED
     app_manager_add(&app::screenshot::manifest);
+#endif
+
+#if TT_FEATURE_AUTOMATRON_ENABLED
+    app_manager_add(&app::automatron::manifest);
 #endif
 
     if (device_exists_of_type(&GROVE_TYPE)) {

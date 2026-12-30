@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <netdb.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
@@ -67,6 +68,9 @@ int bio_receive(void* context, unsigned char* data, size_t size) {
     const int fd = connection->descriptor();
     const ssize_t received = recv(fd, data, size, 0);
     if (received >= 0) {
+        if (received == 0) {
+            connection->onStreamEnd();
+        }
         return static_cast<int>(received);
     }
     if (errno == EINTR) {
@@ -119,18 +123,22 @@ bool HttpPosixConnection::loadCertificate(const std::string& certPem) {
 }
 
 HttpPosixConnection::Wait HttpPosixConnection::waitReadable() {
+    const Wait result = waitFor(POLLIN, timeoutMs);
+    waitTimedOut = result == Wait::TimedOut;
+    return result;
+}
+
+HttpPosixConnection::Wait HttpPosixConnection::waitFor(short events, uint32_t waitMs) {
     // A deadline instead of counting the steps: a signal (the FreeRTOS simulator ticks with them) ends a poll early
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    waitTimedOut = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
     while (true) {
         if (isCancelled && isCancelled()) {
             return Wait::Cancelled;
         }
         int step = -1;
-        if (timeoutMs > 0) {
+        if (waitMs > 0) {
             const auto left = deadline - std::chrono::steady_clock::now();
             if (left <= std::chrono::steady_clock::duration::zero()) {
-                waitTimedOut = true;
                 return Wait::TimedOut;
             }
             step = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(left).count());
@@ -139,10 +147,10 @@ HttpPosixConnection::Wait HttpPosixConnection::waitReadable() {
             step = static_cast<int>(CANCEL_CHECK_MS);
         }
         // Without a timeout or a cancel check: wait for as long as it takes
-        pollfd watched { fd, POLLIN, 0 };
+        pollfd watched { fd, events, 0 };
         const int result = poll(&watched, 1, step);
         if (result > 0 || (result < 0 && errno != EINTR)) {
-            // Data, or a closed or broken connection: the receive tells which
+            // Ready, or a closed or broken connection: the next socket call tells which
             return Wait::Ready;
         }
     }
@@ -164,6 +172,29 @@ void HttpPosixConnection::setWriteTimeout(uint32_t timeoutMs) {
     set_send_timeout(fd, timeoutMs);
 }
 
+HttpPosixConnection::Wait HttpPosixConnection::connectTo(const sockaddr* address, socklen_t length, uint32_t waitMs) {
+    // connect() of lwIP has no timeout, so the wait is done here
+    const int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+        return Wait::Failed;
+    }
+    if (::connect(fd, address, length) != 0) {
+        if (errno != EINPROGRESS) {
+            return Wait::Failed;
+        }
+        const Wait waited = waitFor(POLLOUT, waitMs);
+        if (waited != Wait::Ready) {
+            return waited;
+        }
+        int error = 0;
+        socklen_t errorLength = sizeof(error);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &errorLength) != 0 || error != 0) {
+            return Wait::Failed;
+        }
+    }
+    return fcntl(fd, F_SETFL, flags) == 0 ? Wait::Ready : Wait::Failed;
+}
+
 bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) {
     secure = url.secure;
     this->timeoutMs = timeoutMs;
@@ -180,7 +211,18 @@ bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) 
         .tv_sec = static_cast<time_t>(timeoutMs / 1000),
         .tv_usec = static_cast<suseconds_t>((timeoutMs % 1000) * 1000)
     };
+    uint32_t addressesLeft = 0;
     for (auto* address = addresses; address != nullptr; address = address->ai_next) {
+        addressesLeft++;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (auto* address = addresses; address != nullptr && !(isCancelled && isCancelled()); address = address->ai_next, addressesLeft--) {
+        // An address that doesn't answer leaves time for the ones after it
+        uint32_t waitMs = 0;
+        if (timeoutMs > 0) {
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            waitMs = static_cast<uint32_t>(std::max<int64_t>(left / addressesLeft, 1));
+        }
         fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
         if (fd < 0) {
             continue;
@@ -191,11 +233,7 @@ bool HttpPosixConnection::connectSocket(const HttpUrl& url, uint32_t timeoutMs) 
         const int enabled = 1;
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
 #endif
-        int result;
-        do {
-            result = ::connect(fd, address->ai_addr, address->ai_addrlen);
-        } while (result != 0 && errno == EINTR);
-        if (result == 0) {
+        if (connectTo(address->ai_addr, address->ai_addrlen, waitMs) == Wait::Ready) {
             break;
         }
         close(fd);
@@ -308,6 +346,10 @@ int HttpPosixConnection::receive(char* buffer, size_t size) {
         }
         waitTimedOut = false;
         const int result = mbedtls_ssl_read(&ssl, reinterpret_cast<unsigned char*>(buffer), size);
+        if (result == 0 && streamEnded) {
+            // Without a close_notify alert, anyone on the network could have ended the stream
+            return -1;
+        }
         if (result >= 0) {
             return result;
         }

@@ -251,6 +251,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(directory_remove_tree),
     // filesystem/path.h
     DEFINE_MODULE_SYMBOL(path_exists),
+    DEFINE_MODULE_SYMBOL(path_normalize),
     DEFINE_MODULE_SYMBOL(path_tree_size),
     // memory
     DEFINE_MODULE_SYMBOL(MEMORY_POLICY_DEFAULT),
@@ -736,6 +737,7 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(usb_descriptor_next),
     DEFINE_MODULE_SYMBOL(usb_host_device_add_start),
     DEFINE_MODULE_SYMBOL(usb_host_device_receive),
+    DEFINE_MODULE_SYMBOL(usb_host_device_data_lost),
     DEFINE_MODULE_SYMBOL(usb_host_device_is_interface_bound),
     DEFINE_MODULE_SYMBOL(usb_host_device_rescan),
     DEFINE_MODULE_SYMBOL(usb_host_get_info),
@@ -847,11 +849,11 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(timer_is_running),
     DEFINE_MODULE_SYMBOL(timer_get_expiry_time),
     DEFINE_MODULE_SYMBOL(timer_set_pending_callback),
-    DEFINE_MODULE_SYMBOL(timer_set_callback_priority),
     // error
     DEFINE_MODULE_SYMBOL(error_to_string),
     // check
     DEFINE_MODULE_SYMBOL(__crash),
+    DEFINE_MODULE_SYMBOL(__check_failed),
     // log
 #ifndef ESP_PLATFORM
     DEFINE_MODULE_SYMBOL(log_generic),

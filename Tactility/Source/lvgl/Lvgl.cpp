@@ -42,6 +42,7 @@
 #include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/drivers/imu.h>
+#include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/module.h>
 
@@ -57,6 +58,8 @@ namespace service {
 }
 
 namespace lvgl {
+
+constexpr auto* TAG = "Lvgl";
 
 static void stopAppFromToolbar(lv_event_t*) {
     // The action of toolbars from lvgl_toolbar_create(), which don't know their app
@@ -115,17 +118,26 @@ static void applySavedTouchCalibration() {
 
 #endif // CONFIG_TT_TOUCH_CALIBRATION_SUPPORTED
 
+/** Set while the UI is on a display. LVGL also runs without one, and starts the UI again when a display starts. */
+static bool uiStarted = false;
+
 static void onLvglStarted() {
+    lvgl_lock();
+    uiStarted = lv_display_get_default() != nullptr;
+    lvgl_unlock();
+    if (!uiStarted) {
+        LOG_W(TAG, "No display");
+        return;
+    }
+
     // lv_display_create() (inside lvgl_devices_attach(), which already ran by this point) always
     // resets rotation to LV_DISPLAY_ROTATION_0. The only other code that ever applies a saved
     // orientation is the display settings app's dropdown change handler, so without this, every
     // LVGL restart (not just first boot) silently drops back to unrotated. Must run before
     // window_manager_start() below builds the window tree against the display's current size.
+    const auto displaySettings = settings::display::loadOrGetDefault();
     lvgl_lock();
-    if (auto* display = lv_display_get_default(); display != nullptr) {
-        auto displaySettings = settings::display::loadOrGetDefault();
-        lv_display_set_rotation(display, settings::display::toLvglDisplayRotation(displaySettings.orientation));
-    }
+    lv_display_set_rotation(lv_display_get_default(), settings::display::toLvglDisplayRotation(displaySettings.orientation));
     // The theme uses LVGL's built-in default font, the generated text font replaces it for every widget that inherits it
     const lv_font_t* text_font = lvgl_get_text_font(FONT_SIZE_DEFAULT);
     lv_obj_set_style_text_font(lv_screen_active(), text_font, LV_STATE_DEFAULT);
@@ -186,6 +198,11 @@ static void onLvglStarted() {
 }
 
 static void onLvglStopped() {
+    if (!uiStarted) {
+        return;
+    }
+    uiStarted = false;
+
     if (device_exists_of_type(&IMU_TYPE)) {
         check(service::removeService(service::autorotate::manifest.id));
     }

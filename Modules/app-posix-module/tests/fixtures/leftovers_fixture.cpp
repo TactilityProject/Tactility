@@ -59,6 +59,8 @@ struct StaticOwner {
     EventSubscription* subscription = nullptr;
 
     ~StaticOwner() {
+        // Only works on a task
+        delay_millis(5);
         if (timer != nullptr) {
             timer_free(timer);
         }

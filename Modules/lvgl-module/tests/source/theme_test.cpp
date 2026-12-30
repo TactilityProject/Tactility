@@ -15,6 +15,13 @@ TEST_CASE("lvgl_theme_lerp interpolates in steps of 20 percent") {
     CHECK_EQ(lvgl_theme_lerp(0, 100, 80), 80);
 }
 
+TEST_CASE("lvgl_theme_lerp scales the regular value above 100") {
+    CHECK_EQ(lvgl_theme_lerp(2, 16, 110), 17);
+    CHECK_EQ(lvgl_theme_lerp(2, 16, 150), 24);
+    CHECK_EQ(lvgl_theme_lerp(1, 0, 150), 0);
+    CHECK_EQ(lvgl_theme_lerp(-3, -8, 150), -12);
+}
+
 TEST_CASE("lvgl_theme_lerp interpolates downwards and with negative values") {
     CHECK_EQ(lvgl_theme_lerp(16, 2, 50), 9);
     CHECK_EQ(lvgl_theme_lerp(-3, -8, 0), -3);

@@ -115,7 +115,7 @@ long getSize(FILE* file) {
  * @param[out] outSize the amount of bytes that were read, excluding the sizePadding
  * @param[in] sizePadding optional padding to add at the end of the output data (the values are not set)
  */
-static std::unique_ptr<uint8_t[]> readBinaryInternal(const std::string& filepath, size_t& outSize, size_t sizePadding = 0) {
+static FileData readBinaryInternal(const std::string& filepath, size_t& outSize, size_t sizePadding = 0) {
     FILE* file = fopen(filepath.c_str(), "rb");
 
     if (file == nullptr) {
@@ -126,12 +126,16 @@ static std::unique_ptr<uint8_t[]> readBinaryInternal(const std::string& filepath
     long content_length = getSize(file);
     if (content_length == -1) {
         LOG_E(TAG, "Failed to determine content length for %s", filepath.c_str());
+        fclose(file);
         return nullptr;
     }
 
-    auto data = std::make_unique<uint8_t[]>(content_length + sizePadding);
+    constexpr MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
+    // At least 1 byte, as null means that it failed
+    FileData data(static_cast<uint8_t*>(memory_alloc_with_policy(std::max<size_t>(content_length + sizePadding, 1), &policy)));
     if (data == nullptr) {
         LOG_E(TAG, "Insufficient memory. Failed to allocate %ld bytes.", content_length);
+        fclose(file);
         return nullptr;
     }
 
@@ -157,11 +161,11 @@ static std::unique_ptr<uint8_t[]> readBinaryInternal(const std::string& filepath
     }
 }
 
-std::unique_ptr<uint8_t[]> readBinary(const std::string& filepath, size_t& outSize) {
+FileData readBinary(const std::string& filepath, size_t& outSize) {
     return readBinaryInternal(filepath, outSize);
 }
 
-std::unique_ptr<uint8_t[]> readString(const std::string& filepath) {
+FileData readString(const std::string& filepath, size_t* outSize) {
     size_t size = 0;
     auto data = readBinaryInternal(filepath, size, 1);
     if (data == nullptr) {
@@ -169,6 +173,9 @@ std::unique_ptr<uint8_t[]> readString(const std::string& filepath) {
     }
 
     data.get()[size] = 0; // Append null terminator
+    if (outSize != nullptr) {
+        *outSize = size;
+    }
     return data;
 }
 

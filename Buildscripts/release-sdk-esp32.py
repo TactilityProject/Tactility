@@ -76,7 +76,13 @@ def add_app_sdkconfig(target_path):
     if not os.path.isfile(src):
         print(f"Error: {src} does not exist")
         sys.exit(1)
-    shutil.copy2(src, os.path.join(target_path, filename))
+    with open(src, "r") as f:
+        content = f.read()
+    # Some of these settings determine the size of structs that apps allocate, such as StaticTask_t
+    with open(os.path.join('Buildscripts', 'sdkconfig-default.properties'), "r") as f:
+        firmware_settings = [line for line in f if line.startswith(("CONFIG_FREERTOS_", "CONFIG_FATFS_"))]
+    with open(os.path.join(target_path, filename), "w") as f:
+        f.write(content.rstrip("\n") + "\n\n# Same as the firmware\n" + "".join(firmware_settings))
 
 def main():
     if len(sys.argv) < 2:
@@ -106,8 +112,8 @@ def main():
         {'src': 'managed_components/espressif__elf_loader/*.cmake', 'dst': 'Libraries/elf_loader/'},
         {'src': 'managed_components/espressif__elf_loader/*.lf', 'dst': 'Libraries/elf_loader/'},
         {'src': 'managed_components/espressif__elf_loader/license.txt', 'dst': 'Libraries/elf_loader/'},
-        # minitar
-        {'src': 'build/esp-idf/minitar/libminitar.a', 'dst': 'Libraries/minitar/binary/'},
+        # tarlet
+        {'src': 'build/esp-idf/tarlet/libtarlet.a', 'dst': 'Libraries/tarlet/binary/'},
         # minmea
         {'src': 'build/esp-idf/minmea/libminmea.a', 'dst': 'Libraries/minmea/binary/'},
     ]

@@ -554,49 +554,18 @@ Step ExecCase::nextPattern(Machine& m)
 
 // region Groups and subshells
 
-ExecGroup::~ExecGroup()
+void SubshellScope::begin(sh_state& st)
 {
-    if (state == nullptr) return;
-    sh_state& st = *state;
-    // Restore. Option changes (set -e/-u) inside a subshell must not leak out.
-    free_vars(st.vars);
-    st.vars = savedVars;
-    for (const sh_var* v = st.subshell_env; v; v = v->next) {
-        if (v->value) sh_port_setenv(v->name, v->value);
-        else sh_port_unsetenv(v->name);
-    }
-    free_vars(st.subshell_env);
-    st.subshell_env = savedEnvironment;
-    st.in_subshell = savedInSubshell;
-    free_positional(st.pos, st.npos);
-    st.pos = savedPositional;
-    st.npos = savedPositionalCount;
-    free(st.arg0);
-    st.arg0 = savedArg0;
-    free(st.cwd);
-    st.cwd = savedLogicalCwd;
-    sh_port_chdir(savedCwd.c_str());
-    savedFlow.restore(st);
-    st.opt_errexit = savedErrexit;
-    st.opt_nounset = savedNounset;
-}
-
-Step ExecGroup::step(Machine& m)
-{
-    sh_state& st = m.st;
-    if (started) {
-        return m.done(m.result.status);
-    }
-    started = true;
-    if (!n->subshell) return m.call(ExecNode(n->body, exempt));
-
-    // Subshell ( list ): snapshot vars, positional params, cwd, and control
-    // flags; run isolated; the destructor restores everything but the resulting $?.
     savedVars = clone_vars(st.vars);
+    savedFunctions = st.funcs;
+    st.funcs = sh_funcs_clone(savedFunctions);
     savedEnvironment = st.subshell_env;
     savedInSubshell = st.in_subshell;
     st.subshell_env = nullptr;
     st.in_subshell = 1;
+    // `local` in a subshell must not add to the frame of the function around it
+    hasLocalFrame = st.scopes != nullptr;
+    if (hasLocalFrame) sh_scope_push(&st);
     savedPositional = st.pos;
     savedPositionalCount = st.npos;
     savedArg0 = st.arg0 ? strdup(st.arg0) : nullptr;
@@ -615,6 +584,48 @@ Step ExecGroup::step(Machine& m)
     savedErrexit = st.opt_errexit;
     savedNounset = st.opt_nounset;
     state = &st;
+}
+
+void SubshellScope::end()
+{
+    if (!state) return;
+    sh_state& st = *state;
+    state = nullptr;
+    if (hasLocalFrame) sh_scope_pop(&st);
+    free_vars(st.vars);
+    st.vars = savedVars;
+    sh_funcs_free(st.funcs);
+    st.funcs = savedFunctions;
+    for (const sh_var* v = st.subshell_env; v; v = v->next) {
+        if (v->value) sh_port_setenv(v->name, v->value);
+        else sh_port_unsetenv(v->name);
+    }
+    free_vars(st.subshell_env);
+    st.subshell_env = savedEnvironment;
+    st.in_subshell = savedInSubshell;
+    free_positional(st.pos, st.npos);
+    st.pos = savedPositional;
+    st.npos = savedPositionalCount;
+    free(st.arg0);
+    st.arg0 = savedArg0;
+    free(st.cwd);
+    st.cwd = savedLogicalCwd;
+    char cwd[512];
+    sh_port_getcwd(cwd, sizeof(cwd));
+    if (savedCwd != cwd) sh_port_chdir(savedCwd.c_str());
+    savedFlow.restore(st);
+    // Option changes (set -e/-u) inside a subshell must not leak out
+    st.opt_errexit = savedErrexit;
+    st.opt_nounset = savedNounset;
+}
+
+Step ExecGroup::step(Machine& m)
+{
+    if (started) {
+        return m.done(m.result.status);
+    }
+    started = true;
+    if (n->subshell) subshell.begin(m.st);
     return m.call(ExecNode(n->body, exempt));
 }
 
@@ -647,12 +658,13 @@ Step ExecPipe::step(Machine& m)
         return startStage(m);
     }
 
-    // A stage finished. Each stage runs like a subshell for control flow: an inner
+    // A stage finished. The last stage is only a subshell for control flow: an inner
     // `exit`, `return`, or errexit abort stays local to the stage (real shells fork
     // each stage). Only the final stage's status becomes the pipeline's, and
     // errexit is decided at the pipeline level (see ExecNode).
     status = m.result.status;
     savedFlow.restore(m.st);
+    subshell.end();
     sh_redir_restore(stageIo.get());
     stageRedirected = false;
     previousOutput = (stage < n->nchild - 1) ? ((stage % 2) ? tempA.c_str() : tempB.c_str()) : nullptr;
@@ -674,6 +686,7 @@ Step ExecPipe::startStage(Machine& m)
     }
     stageRedirected = true;
     savedFlow = FlowFlags::save(m.st);
+    if (output) subshell.begin(m.st);
     return m.call(ExecNode(n->children[stage], exempt));
 }
 
@@ -1019,15 +1032,13 @@ CommandSubst::~CommandSubst()
 }
 
 // Run `command` as command substitution: execute it with stdout captured to a temp
-// file, read the output back, and strip trailing newlines (POSIX). Control-flow
-// flags are saved/restored so an inner `exit`/`break`/`continue` stays local to
-// the substitution.
+// file, read the output back, and strip trailing newlines (POSIX). It runs in a
+// subshell, so what it changes stays local to the substitution.
 Step CommandSubst::step(Machine& m)
 {
     if (!started) {
         started = true;
         tempFile = temp_path(2);
-        savedFlow = FlowFlags::save(m.st);
         sh_redir_rt item = { 1, SH_RD_OUT, tempFile.c_str(), 0 };
         io = std::make_unique<sh_redir_saved>();
         if (sh_redir_apply(&item, 1, io.get()) != 0) {
@@ -1035,9 +1046,11 @@ Step CommandSubst::step(Machine& m)
             return finish(m, {});
         }
         redirected = true;
+        subshell.begin(m.st);
         return m.call(RunProgram(command, RunProgram::Mode::Plain));
     }
 
+    subshell.end();
     sh_redir_restore(io.get());
     redirected = false;
     std::string output;
@@ -1061,7 +1074,6 @@ Step CommandSubst::finish(Machine& m, std::string output)
     // the last one (POSIX). The program left it in last_status.
     st.cmdsub_ran = 1;
     st.cmdsub_status = st.last_status;
-    savedFlow.restore(st);
     while (!output.empty() && output.back() == '\n') output.pop_back();
     return m.done(std::move(output));
 }

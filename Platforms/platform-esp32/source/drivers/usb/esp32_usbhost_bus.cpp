@@ -44,6 +44,10 @@ constexpr auto REMOVE_RETRY_MS = 100;
 constexpr auto FAILED_RETRY_MS = 2000;
 constexpr auto IDLE_TIMEOUT_MS = 2000;
 constexpr auto BIND_TIMEOUT_MS = 2000;
+// The wait before a failed listener receives again doubles after every failure in a row
+constexpr auto RECOVERY_DELAY_MS = 10;
+constexpr uint8_t RECOVERY_ATTEMPTS = 6;
+constexpr auto RESTART_INTERVAL_MS = 60000;
 constexpr uint8_t INTERFACE_COUNT_MAX = 32;
 constexpr uint8_t REQUEST_CLEAR_FEATURE = 0x01;
 constexpr uint8_t REQUEST_SET_INTERFACE = 0x0B;
@@ -54,13 +58,18 @@ constexpr uint8_t SUBCLASS_MIDI_STREAMING = 0x03;
 
 struct BusDevice;
 
-/** Receives from an IN endpoint until it is disabled or the transfer fails */
+/** Receives from an IN endpoint until it is disabled */
 struct Listener {
     BusDevice* device = nullptr;
     usb_transfer_t* transfer = nullptr;
     uint8_t endpoint = 0;
     std::atomic<bool> enabled { false };
+    // Also set while the listener waits for its recovery, or is recovered
     std::atomic<bool> inflight { false };
+    // Failed transfers since the last one that succeeded
+    std::atomic<uint8_t> failures { 0 };
+    // Its transfer failed, and the worker task recovers it. Guarded by Esp32UsbHostBus::mutex.
+    bool failed = false;
     Listener* next = nullptr;
 };
 
@@ -104,6 +113,9 @@ struct BusDevice {
     std::atomic<bool> closing { false };
     // The alternate setting that the device uses per interface
     std::atomic<uint8_t> alternate_settings[INTERFACE_COUNT_MAX] {};
+    // When its drivers were bound again as a listener didn't recover. Only used by the worker task.
+    bool restarted = false;
+    TickType_t restart_ticks = 0;
     // Guarded by Esp32UsbHostBus::delivery_mutex
     bool deliver = false;
     // The fields below are guarded by Esp32UsbHostBus::mutex
@@ -115,6 +127,8 @@ struct BusDevice {
     bool rescan = false;
     // Its drivers are bound again from scratch
     bool rebind = false;
+    // Has a listener that failed
+    bool recover = false;
     // Bit per interface that a driver of the bus uses
     uint32_t owned_interfaces = 0;
     uint32_t claimed_interfaces = 0;
@@ -354,6 +368,9 @@ void listener_callback(usb_transfer_t* transfer) {
     Esp32UsbHostBus* bus = device->bus;
     const bool completed = transfer->status == USB_TRANSFER_STATUS_COMPLETED;
 
+    if (completed) {
+        listener->failures = 0;
+    }
     if (completed && listener->enabled && transfer->actual_num_bytes > 0) {
         mutex_lock(&bus->delivery_mutex);
         if (device->deliver) {
@@ -366,9 +383,22 @@ void listener_callback(usb_transfer_t* transfer) {
         if (usb_host_transfer_submit(transfer) == ESP_OK) {
             return;
         }
-        LOG_W(TAG, "%s: failed to listen to 0x%02x again", device->name, listener->endpoint);
-    } else if (!completed && transfer->status != USB_TRANSFER_STATUS_CANCELED && transfer->status != USB_TRANSFER_STATUS_NO_DEVICE) {
-        LOG_W(TAG, "%s: listening to 0x%02x failed (%d)", device->name, listener->endpoint, transfer->status);
+    }
+    if (listener->enabled && !device->gone && transfer->status != USB_TRANSFER_STATUS_NO_DEVICE) {
+        if (listener->failures == 0) {
+            LOG_W(TAG, "%s: listening to 0x%02x failed (%d)", device->name, listener->endpoint, transfer->status);
+        }
+        mutex_lock(&bus->delivery_mutex);
+        if (device->deliver) {
+            usb_host_device_data_lost(device->kernel, listener->endpoint);
+        }
+        mutex_unlock(&bus->delivery_mutex);
+        mutex_lock(&bus->mutex);
+        listener->failed = true;
+        device->recover = true;
+        mutex_unlock(&bus->mutex);
+        bus->work_pending = true;
+        return;
     }
     listener->enabled = false;
     listener->inflight = false;
@@ -384,6 +414,16 @@ bool destroy_listener(Listener* listener) {
     listener->enabled = false;
     // Its callback can submit the transfer once more after a cancel, so cancel until it stopped
     for (int waited = 0; listener->inflight && waited < CANCEL_TIMEOUT_MS; waited += POLL_MS) {
+        // The recovery didn't start, and has no transfer to wait for
+        mutex_lock(&device->bus->mutex);
+        const bool failed = listener->failed;
+        listener->failed = false;
+        mutex_unlock(&device->bus->mutex);
+        if (failed) {
+            listener->inflight = false;
+            device->inflight--;
+            break;
+        }
         if (waited % CANCEL_INTERVAL_MS == 0) {
             cancel_endpoint(device, listener->endpoint);
         }
@@ -660,6 +700,7 @@ error_t endpoint_listen(void* context, uint8_t endpoint, bool enabled) {
         mutex_unlock(&bus->mutex);
     }
 
+    listener->failures = 0;
     listener->enabled = true;
     listener->inflight = true;
     device->inflight++;
@@ -892,6 +933,69 @@ void rebind_device(BusDevice* device) {
     }
 }
 
+/**
+ * Makes a listener receive again after its transfer failed.
+ * @return false when it failed too often
+ */
+bool recover_listener(Listener* listener) {
+    BusDevice* device = listener->device;
+    bool recoverable = true;
+    while (listener->enabled && !device->gone) {
+        const uint8_t failures = listener->failures++;
+        if (failures >= RECOVERY_ATTEMPTS) {
+            recoverable = false;
+            listener->enabled = false;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(RECOVERY_DELAY_MS << failures));
+        clear_halt(device, listener->endpoint);
+        // The callback of the transfer takes over
+        if (listener->enabled && !device->gone && usb_host_transfer_submit(listener->transfer) == ESP_OK) {
+            return true;
+        }
+    }
+    // The listener can be freed once it isn't in flight
+    listener->inflight = false;
+    device->inflight--;
+    return recoverable;
+}
+
+/**
+ * Recovers the listeners that failed. When that doesn't help, the drivers of the device are restarted, which also
+ * releases what was pressed. An endpoint that fails again soon after that stays silent, so the other ones keep working.
+ */
+void recover_device(BusDevice* device) {
+    Esp32UsbHostBus* bus = device->bus;
+    bool recovered = true;
+    while (true) {
+        mutex_lock(&bus->mutex);
+        Listener* listener = device->listeners;
+        while (listener != nullptr && !listener->failed) {
+            listener = listener->next;
+        }
+        if (listener != nullptr) {
+            listener->failed = false;
+        }
+        mutex_unlock(&bus->mutex);
+        if (listener == nullptr) {
+            break;
+        }
+        recovered = recover_listener(listener) && recovered;
+    }
+    if (recovered || device->gone) {
+        return;
+    }
+    const TickType_t now = xTaskGetTickCount();
+    if (device->restarted && now - device->restart_ticks < pdMS_TO_TICKS(RESTART_INTERVAL_MS)) {
+        LOG_E(TAG, "%s keeps failing, stopped listening", device->name);
+        return;
+    }
+    LOG_W(TAG, "%s doesn't recover, restarting its drivers", device->name);
+    device->restarted = true;
+    device->restart_ticks = now;
+    rebind_device(device);
+}
+
 void rescan_device(BusDevice* device) {
     // True when a driver for the whole device was added
     if (usb_host_device_rescan(device->kernel)) {
@@ -901,7 +1005,7 @@ void rescan_device(BusDevice* device) {
     }
 }
 
-enum class Work { None, Bind, Remove, Rescan, Rebind };
+enum class Work { None, Bind, Remove, Recover, Rescan, Rebind };
 
 Work take_work(Esp32UsbHostBus* bus, BusDevice** out_device) {
     Work work = Work::None;
@@ -914,6 +1018,9 @@ Work take_work(Esp32UsbHostBus* bus, BusDevice** out_device) {
             work = Work::Remove;
         } else if (device->state == DeviceState::Pending) {
             work = Work::Bind;
+        } else if (device->recover && device->state == DeviceState::Bound) {
+            work = Work::Recover;
+            device->recover = false;
         } else if (device->rescan || device->rebind) {
             // A device whose driver failed to start gets another chance too
             if (device->state == DeviceState::Unbound) {
@@ -940,6 +1047,7 @@ void process_on_worker(void* context) {
         switch (work) {
             case Work::Bind: bind_device(device); break;
             case Work::Remove: remove_device(device); break;
+            case Work::Recover: recover_device(device); break;
             case Work::Rescan: rescan_device(device); break;
             case Work::Rebind: rebind_device(device); break;
             case Work::None: break;

@@ -422,8 +422,22 @@ bool app_hub_catalog_for_each(const char* catalog_path, AppHubCatalogVisitor vis
             break;
         }
     }
+    if (ferror(file) != 0) {
+        LOG_E(TAG, "Failed to read %s", catalog_path);
+        success = false;
+    }
     fclose(file);
     return success;
+}
+
+bool app_hub_catalog_exclude_icon_files(const char* catalog_path, tt::std::vector<tt::std::string>& files) {
+    return app_hub_catalog_for_each(catalog_path, [](const AppHubCatalogEntry& entry, void* context) {
+        auto& files = *static_cast<tt::std::vector<tt::std::string>*>(context);
+        const std::string icon = app_hub_catalog_get_icon_file(entry.id, entry.version_code, false);
+        const std::string mono_icon = app_hub_catalog_get_icon_file(entry.id, entry.version_code, true);
+        std::erase_if(files, [&](const tt::std::string& file) { return file == icon.c_str() || file == mono_icon.c_str(); });
+        return true;
+    }, &files);
 }
 
 bool app_hub_catalog_find(const char* catalog_path, const char* id, AppHubCatalogEntry& entry) {

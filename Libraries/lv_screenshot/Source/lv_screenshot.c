@@ -9,23 +9,15 @@ extern "C" {
 
 static void data_pre_processing(lv_draw_buf_t* snapshot, uint16_t bpp, lv_100ask_screenshot_sv_t screenshot_sv);
 
-bool lv_screenshot_create(lv_obj_t* obj, lv_100ask_screenshot_sv_t screenshot_sv, const char* filename) {
-    lv_draw_buf_t* snapshot = lv_snapshot_take(obj, LV_COLOR_FORMAT_RGB888);
-
-    if (snapshot) {
-        bool success = false;
-        if (screenshot_sv == LV_100ASK_SCREENSHOT_SV_PNG) {
-            data_pre_processing(snapshot, 24, screenshot_sv);
-            success = lv_screenshot_save_png_file(snapshot->data, snapshot->header.w, snapshot->header.h, 24, filename);
-        } else if (screenshot_sv == LV_100ASK_SCREENSHOT_SV_BMP) {
-            data_pre_processing(snapshot, 24, screenshot_sv);
-            success = lve_screenshot_save_bmp_file(snapshot->data, snapshot->header.w, snapshot->header.h, 24, filename);
-        }
-
-        lv_draw_buf_destroy(snapshot);
-        return success;
+bool lv_screenshot_save(lv_draw_buf_t* snapshot, lv_100ask_screenshot_sv_t screenshot_sv, const char* filename) {
+    if (screenshot_sv == LV_100ASK_SCREENSHOT_SV_PNG) {
+        data_pre_processing(snapshot, 24, screenshot_sv);
+        return lv_screenshot_save_png_file(snapshot->data, snapshot->header.w, snapshot->header.h, 24, filename);
     }
-
+    if (screenshot_sv == LV_100ASK_SCREENSHOT_SV_BMP) {
+        data_pre_processing(snapshot, 24, screenshot_sv);
+        return lve_screenshot_save_bmp_file(snapshot->data, snapshot->header.w, snapshot->header.h, 24, filename);
+    }
     return false;
 }
 

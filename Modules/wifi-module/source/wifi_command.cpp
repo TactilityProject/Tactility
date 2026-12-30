@@ -277,16 +277,6 @@ static int command_connect(Device* device, int argc, char* argv[]) {
     // Keeps auto-connect out of the way until this attempt finishes
     wifi_autoconnect_pause_until_connected();
 
-    // Disconnecting first keeps the old connection's disconnect from being reported as the result of this attempt
-    WifiStationState station_state = WIFI_STATION_STATE_DISCONNECTED;
-    wifi_get_station_state(device, &station_state);
-    if (station_state != WIFI_STATION_STATE_DISCONNECTED) {
-        error = disconnect_and_wait(device);
-        if (error != ERROR_NONE) {
-            return report_error("disconnect", error);
-        }
-    }
-
     printf("Connecting to %s...\n", settings.ssid);
     WifiEvent event {};
     error = run_and_wait(

@@ -23,8 +23,13 @@
 #include <tactility/check.h>
 #include <tactility/file_ops.h>
 #include <tactility/log.h>
+#include <tactility/memory.h>
 
+#include <sys/stat.h>
+
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <vector>
 
 // Included last, as it makes std:: resolve to tt::std
@@ -34,6 +39,8 @@
 namespace tt::app::notes {
 
 constexpr auto* TAG = "Notes";
+
+constexpr size_t MAX_FILE_SIZE = 64 * 1024;
 
 extern const ::AppManifest manifest;
 
@@ -107,15 +114,48 @@ const char* getText(const Context* ctx) {
     return ctx->uiNoteText != nullptr && !ctx->textChanged ? lv_textarea_get_text(ctx->uiNoteText) : ctx->text.c_str();
 }
 
-bool openFile(Context* ctx, const ::std::string& path) {
-    auto data = file::readString(path);
-    if (data != nullptr) {
-        lvgl_lock();
-        setText(ctx, reinterpret_cast<const char*>(data.get()), path.c_str());
-        lvgl_unlock();
-        LOG_I(TAG, "Loaded from %s", path.c_str());
+size_t getMaxFileSize() {
+    // The data of the file, the text and the text area each hold a copy. The largest block is 0 when it isn't known.
+    const size_t largestBlock = ::std::max(memory_heap_largest_block(), memory_external_largest_block());
+    return largestBlock == 0 ? MAX_FILE_SIZE : ::std::min(MAX_FILE_SIZE, largestBlock / 4);
+}
+
+/** @return a message for the user when it fails, or null */
+const char* openFile(Context* ctx, const ::std::string& path) {
+    struct stat info {};
+    if (stat(path.c_str(), &info) != 0) {
+        LOG_E(TAG, "Failed to find %s", path.c_str());
+        return tr("The note couldn't be opened.");
     }
-    return data != nullptr;
+    if (static_cast<uint64_t>(info.st_size) > getMaxFileSize()) {
+        LOG_E(TAG, "%s is too large", path.c_str());
+        return tr("This file is too large to open.");
+    }
+    size_t size = 0;
+    const auto data = file::readString(path, &size);
+    if (data == nullptr) {
+        return tr("The note couldn't be opened.");
+    }
+    // The file can have grown since its size was checked
+    if (size > getMaxFileSize()) {
+        LOG_E(TAG, "%s is too large", path.c_str());
+        return tr("This file is too large to open.");
+    }
+    const char* text = reinterpret_cast<const char*>(data.get());
+    // The text ends at a zero byte, so saving would lose what follows
+    if (strlen(text) != size) {
+        LOG_E(TAG, "%s isn't a text file", path.c_str());
+        return tr("This isn't a text file.");
+    }
+    lvgl_lock();
+    setText(ctx, text, path.c_str());
+    lvgl_unlock();
+    LOG_I(TAG, "Loaded from %s", path.c_str());
+    return nullptr;
+}
+
+void showOpenError(Context* ctx, const char* message) {
+    dialog::alert(ctx->appInstanceId, tr("Error"), message);
 }
 
 void showSaveError(Context* ctx) {
@@ -269,8 +309,9 @@ void onFileResult(Context* ctx) {
     }
     LOG_I(TAG, "Path: '%s'", path.c_str());
     if (!ctx->fileSaving) {
-        if (!openFile(ctx, path)) {
-            dialog::alert(ctx->appInstanceId, tr("Error"), tr("The note couldn't be opened."));
+        const char* error = openFile(ctx, path);
+        if (error != nullptr) {
+            showOpenError(ctx, error);
         }
     } else if (save(ctx, path.c_str())) {
         // The text can have changed while it was saved
@@ -397,9 +438,7 @@ int32_t appMain(int argc, char* argv[]) {
     Context ctx {};
     ctx.appInstanceId = appInstanceId;
     // Without the file name, "Save" can't replace a file that wasn't read with an empty note
-    if (argc > 0 && argv[0][0] != '\0') {
-        openFile(&ctx, argv[0]);
-    }
+    const char* openError = argc > 0 && argv[0][0] != '\0' ? openFile(&ctx, argv[0]) : nullptr;
 
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
@@ -414,6 +453,9 @@ int32_t appMain(int argc, char* argv[]) {
     WindowId window = 0;
     // Without a window the app has no way to close, so it ends
     ctx.shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    if (!ctx.shouldClose && openError != nullptr) {
+        showOpenError(&ctx, openError);
+    }
     while (!ctx.shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&event_group, &flags, portMAX_DELAY);

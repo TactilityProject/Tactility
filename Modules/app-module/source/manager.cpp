@@ -12,6 +12,7 @@
 #include <app/private/scheduler.h>
 
 #include <tactility/Allocator.hpp>
+#include <tactility/MutexGuard.hpp>
 
 #include <tactility/concurrent/mutex.h>
 #include <tactility/error.h>
@@ -256,6 +257,16 @@ void app_manager_set_package_modules_failed(const char* package_id) {
     notify_package_listeners();
 }
 
+void app_manager_set_package_starts_blocked(const char* package_id, bool blocked) {
+    auto& ledger = app_ledger();
+    mutex_lock(&ledger.mutex);
+    auto iterator = ledger.packages.find(package_id);
+    if (iterator != ledger.packages.end()) {
+        iterator->second.starts_blocked = blocked;
+    }
+    mutex_unlock(&ledger.mutex);
+}
+
 error_t app_manager_remove_package(const char* package_id) {
     auto& ledger = app_ledger();
     mutex_lock(&ledger.mutex);
@@ -310,23 +321,24 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
 
     auto& ledger = app_ledger();
 
-    // Packages that were installed before an OS update can have become incompatible
+    // Locked until the instance is in the ledger, so app_manager_set_package_starts_blocked() can't miss it
     mutex_lock(&ledger.mutex);
     for (const auto& record : ledger.packages | std::views::values) {
-        if ((!record.runnable || record.modules_failed) && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
+        // Packages that were installed before an OS update can have become incompatible
+        const bool is_unusable = !record.runnable || record.modules_failed;
+        if ((is_unusable || record.starts_blocked) && std::ranges::any_of(record.app_ids, [&](const std::string& app_id) { return app_id == context->id; })) {
             mutex_unlock(&ledger.mutex);
-            LOG_E(TAG, "%s is not compatible with this device", context->id);
-            return ERROR_NOT_SUPPORTED;
+            LOG_E(TAG, "%s %s", context->id, is_unusable ? "is not compatible with this device" : "is being removed");
+            return is_unusable ? ERROR_NOT_SUPPORTED : ERROR_RESOURCE_BUSY;
         }
     }
-    mutex_unlock(&ledger.mutex);
 
     AppCompletionSignal* completion = app_completion_create();
     if (completion == nullptr) {
+        mutex_unlock(&ledger.mutex);
         return ERROR_OUT_OF_MEMORY;
     }
 
-    mutex_lock(&ledger.mutex);
     AppInstanceId target_id = ledger.next_instance_id++;
     AppInstanceRecord record {
         .id = target_id,
@@ -356,7 +368,8 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
 
     for (size_t i = 0; i < binding_count; i++) {
         error_t bind_result = app_stream_subscribe(bindings[i].stream, bindings[i].buffer, bindings[i].buffer_capacity, bindings[i].event_group, target_id, bindings[i].producer_fd);
-        if (bind_result == ERROR_NONE) {
+        const bool is_subscribed = bind_result == ERROR_NONE;
+        if (is_subscribed) {
             // Before app_scheduler_start() below creates the task, so the child can never
             // observe this stream's window size as unset (see AppStreamBinding::window_size).
             app_stream_set_window_size(bindings[i].stream, bindings[i].window_size.columns, bindings[i].window_size.rows);
@@ -366,9 +379,10 @@ error_t app_manager_start_internal(const AppStartContext* context, AppInstanceId
         }
         if (bind_result != ERROR_NONE) {
             LOG_E(TAG, "[instance %d] Failed to bind stream at fd %d: %s", target_id, bindings[i].producer_fd, error_to_string(bind_result));
-            // Undo bindings[0..i): teardown() below only closes the fd, not the event bits
-            // or mutex app_stream_subscribe() claimed; only app_stream_unsubscribe() does.
-            for (size_t j = 0; j < i; j++) {
+            // app_instance_finish() below only closes the fds. The event bits and the mutex that
+            // app_stream_subscribe() claimed are only released by app_stream_unsubscribe().
+            const size_t subscribed_count = is_subscribed ? i + 1 : i;
+            for (size_t j = 0; j < subscribed_count; j++) {
                 app_stream_unsubscribe(bindings[j].stream);
             }
             app_instance_finish(target_id);
@@ -476,8 +490,13 @@ struct InstallPathRegistry {
     std::vector<std::string> paths;
     std::unordered_map<std::string, std::unique_ptr<ScannedPackageManifest>> scanned;
     Mutex mutex {};
+    // Held while a package is removed, so removals of the same package don't undo each other's app_manager_set_package_starts_blocked()
+    Mutex removal_mutex {};
 
-    InstallPathRegistry() { mutex_construct(&mutex); }
+    InstallPathRegistry() {
+        mutex_construct(&mutex);
+        mutex_construct(&removal_mutex);
+    }
 };
 
 InstallPathRegistry& install_path_registry() {
@@ -679,7 +698,7 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
 
     // Mirrors stop_all_instances_of() in app_install.cpp. Collect under ledger.mutex, stop
     // outside it: app_manager_stop() bound-joins the thread, which itself takes ledger.mutex.
-    const auto stop_all_instances = [manifests] {
+    const auto stop_all_instances = [manifests, app_id]() -> error_t {
         std::vector<uint32_t> instance_ids;
         auto& ledger = app_ledger();
         mutex_lock(&ledger.mutex);
@@ -693,20 +712,25 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
         }
         mutex_unlock(&ledger.mutex);
 
+        error_t result = ERROR_NONE;
         for (uint32_t id : instance_ids) {
-            app_manager_stop(id);
+            if (app_manager_stop(id) != ERROR_NONE) {
+                LOG_E(TAG, "An app of package %s is still running", app_id);
+                result = ERROR_RESOURCE_BUSY;
+            }
         }
+        return result;
     };
-    stop_all_instances();
-
-    // After the apps of the package, which can use its modules. A module that is in use makes the uninstall fail before anything is removed.
-    error_t unload_result = app_module_loader_unload_package(app_id);
-    if (unload_result != ERROR_NONE) {
-        return unload_result;
+    app_manager_set_package_starts_blocked(app_id, true);
+    error_t result = stop_all_instances();
+    if (result == ERROR_NONE) {
+        // After the apps of the package, which can use its modules. A module that is in use makes the uninstall fail before anything is removed.
+        result = app_module_loader_unload_package(app_id);
     }
-
-    // An app can be started again while the modules are unloaded
-    stop_all_instances();
+    if (result != ERROR_NONE) {
+        app_manager_set_package_starts_blocked(app_id, false);
+        return result;
+    }
 
     // app_manager_remove() takes ledger.mutex; call outside registry.mutex too, matching
     // the lock order in app_manager_install_path_scan().
@@ -720,9 +744,10 @@ static error_t unregister_scanned_package(const char* app_id, std::string& path)
 } // extern "C"
 
 error_t app_manager_install_path_release(const char* package_id, std::string& path) {
+    auto& registry = install_path_registry();
+    const tt::MutexGuard removal_lock(registry.removal_mutex);
     const error_t error = unregister_scanned_package(package_id, path);
     if (error == ERROR_NONE) {
-        auto& registry = install_path_registry();
         mutex_lock(&registry.mutex);
         registry.scanned.erase(package_id);
         mutex_unlock(&registry.mutex);
@@ -733,6 +758,8 @@ error_t app_manager_install_path_release(const char* package_id, std::string& pa
 extern "C" {
 
 error_t app_manager_install_path_uninstall(const char* app_id) {
+    auto& registry = install_path_registry();
+    const tt::MutexGuard removal_lock(registry.removal_mutex);
     std::string path;
     const error_t error = unregister_scanned_package(app_id, path);
     if (error != ERROR_NONE) {
@@ -745,7 +772,6 @@ error_t app_manager_install_path_uninstall(const char* app_id) {
         return ERROR_RESOURCE;
     }
 
-    auto& registry = install_path_registry();
     mutex_lock(&registry.mutex);
     registry.scanned.erase(app_id);
     mutex_unlock(&registry.mutex);

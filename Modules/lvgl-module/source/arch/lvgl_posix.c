@@ -14,13 +14,12 @@
 
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
+#include <lvgl/devices/devices_private.h>
 #include <lvgl/devices/keyboard_private.h>
 #include <jpeg_decoder.h>
 #include <png_decoder.h>
 
 extern struct LvglModuleConfig lvgl_module_config;
-extern void lvgl_devices_attach();
-extern void lvgl_devices_detach();
 
 static struct RecursiveMutex task_mutex;
 static bool task_mutex_initialised = false;
@@ -78,7 +77,7 @@ static void lvgl_task(void* arg) {
     lvgl_devices_attach();
 
     // on_start must be called from the task, otherwise the display doesn't work
-    if (lvgl_module_config.on_start) lvgl_module_config.on_start();
+    lvgl_call_on_start();
 
     task_lock();
     lvgl_task_ready = true;
@@ -103,7 +102,7 @@ static void lvgl_task(void* arg) {
         vTaskDelay(pdMS_TO_TICKS(task_delay_ms));
     }
 
-    if (lvgl_module_config.on_stop) lvgl_module_config.on_stop();
+    lvgl_call_on_stop();
 
     lvgl_devices_detach();
 

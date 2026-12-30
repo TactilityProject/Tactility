@@ -78,12 +78,15 @@ void saveEnabledInBackground(void* /*context*/) {
     }
 }
 
-/** Turns the radio on when needed and connects. Blocks while the radio turns on, so it runs on the app task. */
-void connectToAp(const WifiApSettings& ap) {
+/**
+ * Turns the radio on when needed and connects. Blocks while the radio turns on, so it runs on the app task.
+ * @return true when connecting started, which ends with a WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT
+ */
+bool connectToAp(const WifiApSettings& ap) {
     Device* wifi_device = nullptr;
     if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) != ERROR_NONE) {
         LOG_W(TAG, "No WiFi device found");
-        return;
+        return false;
     }
     error_t result = wifi_set_radio_on(wifi_device);
     if (result == ERROR_NONE) {
@@ -96,6 +99,7 @@ void connectToAp(const WifiApSettings& ap) {
         LOG_E(TAG, "Failed to connect (%s)", error_to_string(result));
     }
     device_put(wifi_device);
+    return result == ERROR_NONE;
 }
 
 /** Runs on the app task */
@@ -225,7 +229,10 @@ void handleRequests(Context* ctx) {
         // Other flows can save newer credentials while this view is open
         WifiApSettings settings {};
         if (wifi_settings_load(ctx->ssid.c_str(), &settings) == ERROR_NONE) {
-            connectToAp(settings);
+            if (!connectToAp(settings)) {
+                // Enables the button again
+                requestViewUpdate(ctx);
+            }
         } else {
             LOG_E(TAG, "Failed to load settings");
             requestViewUpdate(ctx);

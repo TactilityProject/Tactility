@@ -27,12 +27,18 @@ error_t app_resources_register(AppInstanceId app_instance_id, const CodeRange& c
  */
 void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_ms);
 
+/**
+ * Lets another task than the one that called app_resources_release_tasks() unload the app's binary and call app_resources_release().
+ * Call it on that task, before the binary is unloaded.
+ */
+void app_resources_continue_release(AppInstanceId app_instance_id);
+
 /** Stops the FreeRTOS timers of @a app_instance_id for good, and waits for a callback that is running. Must run before the app's binary is unloaded. */
 void app_resources_stop_timers(AppInstanceId app_instance_id);
 
 /**
  * Second phase: stops tracking @a app_instance_id, deletes its timers, closes its files, directories and fds and frees its memory.
- * Must run after the app's binary is unloaded, on the task that called app_resources_release_tasks().
+ * Must run after the app's binary is unloaded, on the task that called app_resources_release_tasks() or app_resources_continue_release().
  */
 void app_resources_release(AppInstanceId app_instance_id);
 
@@ -48,5 +54,5 @@ public:
     AppTrackingPause& operator=(const AppTrackingPause&) = delete;
 };
 
-/** @return true while the calling thread has an AppTrackingPause. Only call this from a task. */
-bool app_tracking_is_paused();
+/** @return true when the calls of the calling thread count for @a app_instance_id, so not while it has an AppTrackingPause. Only call this from a task. */
+bool app_tracking_is_for(AppInstanceId app_instance_id);

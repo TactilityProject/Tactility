@@ -16,6 +16,7 @@
 #include <tactility/OwnedMutex.hpp>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/concurrent/thread.h>
+#include <tactility/filesystem/directory.h>
 #include <tactility/filesystem/file.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/log.h>
@@ -671,6 +672,44 @@ error_t failRefresh(error_t error) {
     return error;
 }
 
+/** Removes the cached icons of app versions that aren't in the catalog of any repository */
+void removeUnusedIcons() {
+    char directory[FILE_MAX_PATH_STRING_LENGTH];
+    if (!getUserDataPath(ICONS_DIRECTORY_NAME, directory, sizeof(directory))) {
+        return;
+    }
+    tt::std::vector<tt::std::string> files;
+    file_replace_recover_directory(directory);
+    directory_list(directory, &files, [](const DirectoryEntry* entry, void* context) {
+        // Other files can be downloads that are still running
+        if (!entry->is_directory && std::string_view(entry->name).ends_with(".svg")) {
+            static_cast<tt::std::vector<tt::std::string>*>(context)->push_back(entry->name);
+        }
+    });
+    if (files.empty()) {
+        return;
+    }
+
+    lock();
+    RepositoryList repositories;
+    bool complete = loadRepositories(repositories);
+    for (const auto& repository : repositories) {
+        char path[FILE_MAX_PATH_STRING_LENGTH];
+        const error_t error = getCatalogPath(repository, path, sizeof(path)) ? file_replace_recover(path) : ERROR_RESOURCE;
+        // A repository without a catalog file was never downloaded
+        if (error != ERROR_NOT_FOUND && (error != ERROR_NONE || !app_hub_catalog_exclude_icon_files(path, files))) {
+            complete = false;
+        }
+    }
+    unlock();
+    if (!complete) {
+        return;
+    }
+    for (const auto& file : files) {
+        file_replace_remove((tt::std::string(directory) + "/" + file).c_str());
+    }
+}
+
 /** @return the error of the last repository that failed. A repository that fails keeps its previous catalog file. */
 error_t executeRefresh() {
     char directory[FILE_MAX_PATH_STRING_LENGTH];
@@ -704,7 +743,11 @@ error_t executeRefresh() {
             return ERROR_INVALID_STATE;
         }
         if (found != ERROR_NONE) {
-            return found == ERROR_NOT_FOUND ? lastError : found;
+            if (found != ERROR_NOT_FOUND) {
+                return found;
+            }
+            removeUnusedIcons();
+            return lastError;
         }
 
         file_remove(tempCatalogPath);
@@ -1149,7 +1192,6 @@ error_t app_hub_get_icon(const char* id, bool mono, char* path, size_t path_size
             return download(url.c_str(), getCertificate(source.official), cachePath.c_str(), events, stopBits);
         });
         if (error != ERROR_NONE) {
-            file_remove(cachePath.c_str());
             return error;
         }
     }

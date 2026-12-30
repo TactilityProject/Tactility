@@ -1,6 +1,8 @@
 #include "doctest.h"
 
 #include <lvgl.h>
+#include <lvgl/devices/devices_private.h>
+#include <lvgl/module.h>
 
 #include <tactility/device.h>
 #include <tactility/driver.h>
@@ -8,8 +10,7 @@
 
 extern "C" {
 
-void lvgl_devices_attach();
-void lvgl_devices_detach();
+LvglModuleConfig lvgl_module_config {};
 
 // These tests run without a theme
 void lvgl_theme_deinit(void) {}

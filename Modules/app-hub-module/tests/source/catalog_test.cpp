@@ -301,3 +301,20 @@ TEST_CASE("app hub: the description of the details is translated") {
     CHECK_EQ(details.description, "Long");
     remove(path.c_str());
 }
+
+TEST_CASE("app hub: only the icons of app versions that aren't in the catalog remain in the list") {
+    const auto path = writeAppsJson(R"({"pageCount": 1, "apps": [{"id": "test.a", "version": 2, "name": "A", "description": "A"}, {"id": "test.b", "version": 1, "name": "B", "description": "B"}]})");
+    remove(CATALOG_PATH.c_str());
+    int32_t pageCount = 0;
+    REQUIRE(app_hub_catalog_append_page(path.c_str(), CATALOG_PATH.c_str(), pageCount));
+    REQUIRE_EQ(readCatalog().size(), 2);
+
+    tt::std::vector<tt::std::string> files { "test.a-1-icon.svg", "test.a-2-icon.svg", "test.a-2-icon-mono.svg", "test.b-1-icon.svg", "test.c-1-icon-mono.svg" };
+    CHECK(app_hub_catalog_exclude_icon_files(CATALOG_PATH.c_str(), files));
+    CHECK_EQ(files, tt::std::vector<tt::std::string> { "test.a-1-icon.svg", "test.c-1-icon-mono.svg" });
+    remove(CATALOG_PATH.c_str());
+    CHECK_FALSE(app_hub_catalog_exclude_icon_files(CATALOG_PATH.c_str(), files));
+    // Reading a directory fails with an I/O error
+    CHECK_FALSE(app_hub_catalog_exclude_icon_files("/tmp", files));
+    remove(path.c_str());
+}

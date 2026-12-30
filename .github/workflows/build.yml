@@ -74,6 +74,20 @@ jobs:
         uses: ./.github/actions/build-sdk-posix
         with:
           cross_platform: ${{ matrix.target.cross_platform }}
+      # Last, so the simulator and the SDK are uploaded when a test fails. Offline, as the app catalog of a new version is only published after this build.
+      - name: "Run Release Tests"
+        if: ${{ matrix.target.simulator }}
+        run: |
+          pip install cryptography
+          python3 Buildscripts/release-test.py --simulator buildsim/Tactility/Tactility --offline --app "$RUNNER_TEMP"/new-project-gui/build/*.app --output release-test-results
+      - name: "Upload Release Test Results"
+        if: ${{ failure() && matrix.target.simulator }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReleaseTestResults-${{ matrix.target.os_name }}-${{ matrix.target.architecture }}
+          path: release-test-results
+          if-no-files-found: ignore
+          retention-days: 7
   BuildLinuxDesktop:
     needs: [ Version ]
     env:
@@ -355,6 +369,8 @@ jobs:
           body_path: release-notes.md
           files: release-files/*
           make_latest: true
+          # One file at a time: uploading them all at once exceeds the rate limit of GitHub
+          preserve_order: true
   # main overwrites its -dev SDK. Beta and stable versions are tagged, so they are published once.
   PublishSdk:
     runs-on: ubuntu-latest

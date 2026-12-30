@@ -1,0 +1,11 @@
+# Checks in the Terminal that command substitutions and pipes don't change the shell.
+# The Terminal only closes when every command succeeded.
+
+start tactility.terminal
+wait app tactility.terminal
+# Creates the virtual keyboard, which the Terminal looks for once a second
+type ""
+sleep 1500
+type "d=$(pwd); y=1; x=$(cd / && y=2 && pwd); [ \"$x $y $(pwd)\" = \"/ 1 $d\" ] && echo hi | read z && [ $z = hi ] && exit\n"
+wait stopped tactility.terminal 10000
+check stopped tactility.terminal

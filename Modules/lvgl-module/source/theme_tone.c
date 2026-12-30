@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <lvgl.h>
+#include <lvgl/theme.h>
 
 #include <math.h>
 #include <stdbool.h>
@@ -116,4 +117,9 @@ lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone) {
         result.b = source_lab.b * low;
     }
     return oklab_to_color(result);
+}
+
+/** lvgl_theme_lerp() for the LVGL Style Sheets */
+int32_t lvgl_theme_size_value(int32_t compact, int32_t regular, int32_t size) {
+    return lvgl_theme_lerp(compact, regular, (uint8_t)size);
 }

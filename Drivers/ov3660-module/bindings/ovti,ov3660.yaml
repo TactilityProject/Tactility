@@ -1,0 +1,49 @@
+description: OmniVision OV3660 3MP DVP camera sensor
+
+include: [ "i2c-device.yaml" ]
+
+compatible: "ovti,ov3660"
+
+properties:
+  rotation-offset:
+    type: int
+    enum: [ 0, 90, 180, 270 ]
+    default: 0
+    description: Counterclockwise rotation in degrees that puts the picture upright.
+  pin-d0:
+    type: phandles
+    required: true
+  pin-d1:
+    type: phandles
+    required: true
+  pin-d2:
+    type: phandles
+    required: true
+  pin-d3:
+    type: phandles
+    required: true
+  pin-d4:
+    type: phandles
+    required: true
+  pin-d5:
+    type: phandles
+    required: true
+  pin-d6:
+    type: phandles
+    required: true
+  pin-d7:
+    type: phandles
+    required: true
+  pin-vsync:
+    type: phandles
+    required: true
+  pin-de:
+    type: phandles
+    required: true
+  pin-pclk:
+    type: phandles
+    required: true
+  pin-xclk:
+    type: phandles
+    required: true
+    description: Outputs the 20 MHz clock of the sensor while the camera is open.

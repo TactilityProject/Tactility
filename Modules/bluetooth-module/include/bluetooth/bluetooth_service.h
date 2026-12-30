@@ -51,7 +51,9 @@ error_t bluetooth_service_set_radio_enabled(bool enabled);
 error_t bluetooth_service_connect(const BtAddr addr, enum BtProfileId profile);
 
 /**
- * Disconnects a peer. For the central profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED.
+ * Disconnects a peer. For the central profile the result is delivered as BT_EVENT_PROFILE_STATE_CHANGED, and the peer isn't
+ * connected automatically until bluetooth_service_connect() is called for it, automatic connections are turned on for it,
+ * or the radio restarts.
  * @return the result of the request: an error means that no event follows
  */
 error_t bluetooth_service_disconnect(const BtAddr addr, enum BtProfileId profile);

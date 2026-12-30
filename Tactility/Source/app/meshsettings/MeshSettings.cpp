@@ -108,6 +108,7 @@ struct Context {
     bool rxBoostedGain = false;
     /** What the switch asked for, apart from the value that was loaded for display, which a refresh can replace */
     ::std::atomic<bool> rxBoostedGainRequest { false };
+    ::std::atomic<bool> advancedRequest { false };
     bool telemetrySharing = false;
     ::std::atomic<bool> telemetrySharingRequest { false };
     bool hasMeshCore = false;
@@ -319,13 +320,9 @@ void signalRadioSetting(lv_event_t* event, RadioSetting kind) {
 void onSelectFrequencyPressed(lv_event_t* event) { signalRadioSetting(event, RadioSetting::Frequency); }
 void onAdvancedSwitch(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    if (lv_obj_has_state(ctx->advancedSwitch, LV_STATE_CHECKED)) {
-        // The switch turns on after the warning is accepted, which needs the app's own thread
-        task_event_group_signal(ctx->eventGroup, ctx->advancedBit);
-    } else {
-        ctx->showAdvanced = false;
-    }
-    updateLabels(ctx);
+    ctx->advancedRequest = lv_obj_has_state(ctx->advancedSwitch, LV_STATE_CHECKED);
+    // The app's own thread changes what updateLabels() shows, so only that thread can call it
+    task_event_group_signal(ctx->eventGroup, ctx->advancedBit);
 }
 
 void onRxBoostedGainSwitch(lv_event_t* event) {
@@ -565,7 +562,8 @@ void applySharedRadioSetting(RadioSetting kind, int32_t value) {
 }
 
 void onAdvancedWarningResult(Context* ctx, int32_t result) {
-    ctx->showAdvanced = result == 0;
+    // The switch can be turned off before the warning covers it
+    ctx->showAdvanced = result == 0 && ctx->advancedRequest;
 }
 
 void onFrequencyDialogResult(Context* ctx) {
@@ -903,8 +901,14 @@ int32_t appMain(int argc, char* argv[]) {
             // A refresh that read the setting before it was applied may show the old state
             changed = true;
         }
-        if ((flags & ctx.advancedBit) && canStartDialog()) {
-            startAdvancedWarning(&ctx);
+        if (flags & ctx.advancedBit) {
+            if (!ctx.advancedRequest) {
+                ctx.showAdvanced = false;
+            } else if (canStartDialog()) {
+                startAdvancedWarning(&ctx);
+            }
+            // The switch turns on after the warning is accepted
+            changed = true;
         }
         if ((flags & ctx.changeNameBit) && canStartDialog()) {
             startNameDialog(&ctx);

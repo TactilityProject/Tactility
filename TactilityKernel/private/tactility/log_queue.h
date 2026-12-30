@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,6 +36,13 @@ void log_queue_init(void);
  * Truncates messages longer than LOG_QUEUE_MESSAGE_MAX_LENGTH - 1.
  */
 void log_queue_write(const char* data, size_t length);
+
+/**
+ * Waits until the drain task has written all queued lines, before the system crashes.
+ * Returns right away when the current context can't wait.
+ * @return true when nothing is queued
+ */
+bool log_queue_flush(uint32_t timeout_ms);
 
 #ifdef __cplusplus
 }

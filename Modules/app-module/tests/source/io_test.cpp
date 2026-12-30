@@ -13,12 +13,14 @@
 
 #include <service/manager.h>
 
+#include <tactility/concurrent/task_suspend.h>
 #include <tactility/delay.h>
 
 #include <fcntl.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -94,9 +96,10 @@ int32_t blocked_writer_app_main(int, char*[]) {
     const char message[] = "0123456789"; // larger than the test's 4-byte stream capacity
     size_t sent = 0;
     while (sent < sizeof(message) - 1) {
+        errno = EINTR;
         ssize_t written = app_io_write(STDOUT_FILENO, message + sent, sizeof(message) - 1 - sent);
         if (written < 0) {
-            g_blocked_writer_saw_error.store(true, std::memory_order_release);
+            g_blocked_writer_saw_error.store(errno == EPIPE, std::memory_order_release);
             break;
         }
         sent += static_cast<size_t>(written);
@@ -479,7 +482,14 @@ int32_t app_with_stdio_task(int, char*[]) {
     const auto create = [](void* context, void** out_handle) {
         return xTaskCreate(keep_using_stdio, "stdio", 4096, context, 1, reinterpret_cast<TaskHandle_t*>(out_handle)) == pdPASS;
     };
-    const auto end = [](void* handle) { vTaskDelete(static_cast<TaskHandle_t>(handle)); };
+    const auto end = [](void* handle, bool force) {
+        const auto task = static_cast<TaskHandle_t>(handle);
+        if (!task_suspend_unless_locked(task) && !force) {
+            return false;
+        }
+        vTaskDelete(task);
+        return true;
+    };
     stdio_task_created = app_resources_register(id, {}, false) == ERROR_NONE
         && app_resources_create_task(id, create, reinterpret_cast<void*>(static_cast<uintptr_t>(id)), end, nullptr);
     delay_millis(20);

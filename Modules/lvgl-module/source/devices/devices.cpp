@@ -1,10 +1,15 @@
 #include <lvgl/devices/display.h>
 #include <lvgl/devices/device_context.h>
+#include <lvgl/devices/devices_private.h>
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/devices/mouse.h>
 #include <lvgl/devices/pointer.h>
+#include <lvgl/listener_private.h>
 #include <lvgl/lvgl.h>
+#include <lvgl/module.h>
 #include <tactility/check.h>
+#include <tactility/concurrent/mutex.h>
+#include <tactility/concurrent/thread.h>
 #include <tactility/device.h>
 #include <tactility/device_event.h>
 #include <tactility/drivers/display.h>
@@ -38,6 +43,11 @@ constexpr uint16_t DRAW_BUFFER_LINES = 0;
 
 constexpr auto* TAG = "lvgl";
 
+/** The task that builds the widgets of the UI and reads its settings */
+constexpr size_t UI_TASK_STACK_SIZE = 8192;
+
+extern "C" LvglModuleConfig lvgl_module_config;
+
 // Boards are not expected to expose more devices of a single type than this; device_for_each_of_type()
 // callbacks run under the device ledger lock, so devices are collected here and processed afterwards.
 constexpr auto LVGL_DEVICES_MAX_PER_TYPE = 8;
@@ -48,6 +58,8 @@ struct LvglDeviceList {
     struct Device* devices[LVGL_DEVICES_MAX_COMBINED_INPUT];
     size_t count;
     size_t limit;
+    /** Collected although it's stopping, for a device that failed to stop. Nullable. */
+    struct Device* stop_failed;
 };
 
 /**
@@ -82,9 +94,7 @@ struct IdleRepaintContext {
     bool refresh_done_since_activity;
 };
 
-// One slot per display bound in lvgl_devices_attach()'s loop below that turns out to be
-// DISPLAY_CAPABILITY_SLOW_REFRESH; a board with multiple such displays needs independent idle
-// tracking for each; slots are 1:1 with idle_repaint_contexts' index, not a compacted list.
+// One slot per bound display that is DISPLAY_CAPABILITY_SLOW_REFRESH. A slot without a timer is free.
 struct IdleRepaintContexts {
     IdleRepaintContext slots[LVGL_DEVICES_MAX_PER_TYPE] = {};
 };
@@ -100,8 +110,9 @@ extern "C" {
 
 static bool lvgl_device_list_collect(struct Device* device, void* context) {
     struct LvglDeviceList* list = (struct LvglDeviceList*)context;
-    // Input devices that start later are bound by lvgl_on_device_event()
-    if (list->count < list->limit && device_is_ready(device) && device_get(device) == ERROR_NONE) {
+    // Devices that start later are bound by lvgl_on_device_event()
+    const bool usable = device_is_ready(device) && (!device_is_stopping(device) || device == list->stop_failed);
+    if (list->count < list->limit && usable && device_get(device) == ERROR_NONE) {
         list->devices[list->count++] = device;
     }
     return true;
@@ -205,29 +216,6 @@ static void lvgl_unbind_input_device(struct Device* device) {
     }
 }
 
-// Binds input devices that start while LVGL runs (e.g. a Bluetooth or USB keyboard or mouse).
-// Detaches on STOPPING because the device's resources are gone once STOPPED fires.
-static void lvgl_on_device_event(const void*, const void* data, size_t, void*) {
-    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
-    const struct DeviceType* type = device_get_type(device);
-    if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &TOUCH_TYPE) {
-        return;
-    }
-    if (event != DEVICE_EVENT_STARTED && event != DEVICE_EVENT_STOPPING && event != DEVICE_EVENT_STOP_FAILED) {
-        return;
-    }
-
-    lvgl_lock();
-    if (devices_attached) {
-        if (event == DEVICE_EVENT_STOPPING) {
-            lvgl_unbind_input_device(device);
-        } else {
-            lvgl_bind_input_device(device, lv_display_get_default());
-        }
-    }
-    lvgl_unlock();
-}
-
 // Reads the tick of the last input, which the display only exposes as time since then.
 // Fails when the task was preempted during the read, which would skew the result beyond ACTIVITY_MARGIN_MS.
 static bool read_activity(lv_display_t* display, uint32_t* inactive_ms, uint32_t* activity_at) {
@@ -307,104 +295,127 @@ static uint16_t get_buffer_height(struct Device* display, uint16_t vres, bool pr
     return vres > 10 ? vres / 10 : vres;
 }
 
-void lvgl_devices_attach() {
-    lvgl_lock();
+/** @return the slot of a bound display, or a free one for nullptr. Returns nullptr when there is none. */
+static IdleRepaintContext* find_idle_repaint_context(lv_display_t* display) {
+    for (size_t i = 0; i < LVGL_DEVICES_MAX_PER_TYPE; i++) {
+        IdleRepaintContext* ctx = &idle_repaint_contexts()[i];
+        if (ctx->lvgl_display == display) {
+            return ctx;
+        }
+    }
+    return nullptr;
+}
 
-    // Subscribed before the devices are collected, so a device that stops meanwhile is unbound once the lock is released
-    devices_attached = true;
-    if (event_subscribe_callback(device_event_channel(), nullptr, lvgl_on_device_event, nullptr, &device_subscription) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to subscribe to device events");
+static lv_display_t* lvgl_find_display_by_device(struct Device* device) {
+    for (lv_display_t* display = lv_display_get_next(nullptr); display != nullptr; display = lv_display_get_next(display)) {
+        auto* context = static_cast<LvglDeviceContext*>(lv_display_get_driver_data(display));
+        if (context != nullptr && context->device == device) {
+            return display;
+        }
+    }
+    return nullptr;
+}
+
+static void lvgl_bind_display(struct Device* kernel_display_device) {
+    if (lvgl_find_display_by_device(kernel_display_device) != nullptr) {
+        return;
     }
 
-    lv_disp_t* lvgl_display = NULL;
+    // Placeholder drivers (boards not yet migrated to the kernel display driver) register with a
+    // NULL api: they exist so the devicetree node resolves, but have nothing for LVGL to bind to.
+    if (device_get_driver(kernel_display_device)->api == NULL) {
+        return;
+    }
 
-    struct LvglDeviceList display_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE };
+    uint16_t vres = display_get_resolution_y(kernel_display_device);
+    enum DisplayColorFormat color_format = display_get_color_format(kernel_display_device);
+    bool swap_bytes = color_format == DISPLAY_COLOR_FORMAT_RGB565_SWAPPED ||
+        color_format == DISPLAY_COLOR_FORMAT_BGR565_SWAPPED ||
+        color_format == DISPLAY_COLOR_FORMAT_BGR565;
+    bool display_requires_full_frame = display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME);
+    // Without CAP_SWAP_XY the driver can't rotate 90/270 in hardware (display_swap_xy() is
+    // null and silently skipped by lvgl_display_apply_rotation()). LVGL would still switch
+    // its own logical w/h for those rotations, mismatching the panel's fixed physical
+    // orientation (e.g. RGB/DPI panels, whose video timing is fixed at panel-init time).
+    // sw_rotate makes LVGL rotate the rendered pixels in software instead, so the driver
+    // itself is never asked to do something it can't.
+    bool can_hw_rotate = display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_CAP_SWAP_XY) &&
+        display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_CAP_MIRROR);
+    bool prefer_external_ram = get_prefer_external_ram(kernel_display_device);
+    struct LvglDisplayConfig lvgl_display_config = {
+        .buffer_height = get_buffer_height(kernel_display_device, vres, prefer_external_ram),
+        .double_buffer = false,
+        .sw_rotate = !can_hw_rotate,
+        .swap_bytes = swap_bytes,
+        .force_full_frame = display_requires_full_frame,
+        .prefer_external_ram = prefer_external_ram
+    };
+    lv_disp_t* added_display = NULL;
+    if (lvgl_display_add(kernel_display_device, &lvgl_display_config, &added_display) == ERROR_NONE) {
+        LOG_I(TAG, "Bound %s to LVGL", kernel_display_device->name);
+        // Under the same lock as the creation of the display, so its first frame isn't drawn yet.
+        // Without invalidation, a change to a widget doesn't resume the refresh timer either.
+        if (rendering_paused) {
+            lv_display_enable_invalidation(added_display, false);
+            lv_timer_t* timer = lv_display_get_refr_timer(added_display);
+            if (timer != NULL) {
+                lv_timer_pause(timer);
+            }
+        }
+        // Slow-refresh panels accumulate ghosting from normal partial redraws over time, and
+        // worse from content an app drew directly via draw_bitmap() outside LVGL's own screen
+        // model, which LVGL has no way to know needs repainting. This function runs both at
+        // boot and whenever an app that stopped LVGL closes, so clearing here covers both
+        // cases without extra plumbing at app-close time specifically.
+        if (display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_SLOW_REFRESH)) {
+            // The first attach follows the boot logo, which the first LVGL render overdraws completely
+            static bool first_attach = true;
+            if (!first_attach) {
+                display_clear(kernel_display_device);
+            }
+            first_attach = false;
+            lv_display_add_event_cb(added_display, slow_refresh_rotation_cb, LV_EVENT_RESOLUTION_CHANGED, kernel_display_device);
+            // Fewer redraws while scrolling, so content moves in bigger steps
+            lv_timer_t* refresh_timer = lv_display_get_refr_timer(added_display);
+            if (refresh_timer != NULL) {
+                lv_timer_set_period(refresh_timer, SLOW_REFRESH_PERIOD_MS);
+            }
+            IdleRepaintContext* ctx = find_idle_repaint_context(nullptr);
+            if (ctx != nullptr) {
+                ctx->lvgl_display = added_display;
+                ctx->kernel_display_device = kernel_display_device;
+                // The panel was just cleared or fully drawn, so the first idle stretch needs no repaint
+                uint32_t inactive_ms;
+                while (!read_activity(added_display, &inactive_ms, &ctx->handled_activity_at)) {}
+                ctx->repaint_done_since_activity = true;
+                ctx->refresh_done_since_activity = true;
+                ctx->timer = lv_timer_create(idle_repaint_timer_cb, 1000, ctx);
+            }
+        }
+    } else {
+        LOG_E(TAG, "Failed to bind %s to LVGL", kernel_display_device->name);
+    }
+}
+
+static void lvgl_unbind_display(lv_display_t* display) {
+    if (IdleRepaintContext* ctx = find_idle_repaint_context(display); ctx != nullptr) {
+        lv_timer_delete(ctx->timer);
+        *ctx = {};
+    }
+    lvgl_display_remove(display);
+}
+
+/** Requires the LVGL lock. @param[in] stop_failed a device to bind although it's stopping, nullable */
+static void lvgl_bind_all(struct Device* stop_failed) {
+    struct LvglDeviceList display_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE, .stop_failed = stop_failed };
     device_for_each_of_type(&DISPLAY_TYPE, &display_devices, lvgl_device_list_collect);
     for (size_t i = 0; i < display_devices.count; i++) {
-        struct Device* kernel_display_device = display_devices.devices[i];
-
-        // Placeholder drivers (boards not yet migrated to the kernel display driver) register with a
-        // NULL api: they exist so the devicetree node resolves, but have nothing for LVGL to bind to.
-        if (device_get_driver(kernel_display_device)->api == NULL) {
-            continue;
-        }
-
-        uint16_t vres = display_get_resolution_y(kernel_display_device);
-        enum DisplayColorFormat color_format = display_get_color_format(kernel_display_device);
-        bool swap_bytes = color_format == DISPLAY_COLOR_FORMAT_RGB565_SWAPPED ||
-            color_format == DISPLAY_COLOR_FORMAT_BGR565_SWAPPED ||
-            color_format == DISPLAY_COLOR_FORMAT_BGR565;
-        bool display_requires_full_frame = display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_REQUIRES_FULL_FRAME);
-        // Without CAP_SWAP_XY the driver can't rotate 90/270 in hardware (display_swap_xy() is
-        // null and silently skipped by lvgl_display_apply_rotation()). LVGL would still switch
-        // its own logical w/h for those rotations, mismatching the panel's fixed physical
-        // orientation (e.g. RGB/DPI panels, whose video timing is fixed at panel-init time).
-        // sw_rotate makes LVGL rotate the rendered pixels in software instead, so the driver
-        // itself is never asked to do something it can't.
-        bool can_hw_rotate = display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_CAP_SWAP_XY) &&
-            display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_CAP_MIRROR);
-        bool prefer_external_ram = get_prefer_external_ram(kernel_display_device);
-        struct LvglDisplayConfig lvgl_display_config = {
-            .buffer_height = get_buffer_height(kernel_display_device, vres, prefer_external_ram),
-            .double_buffer = false,
-            .sw_rotate = !can_hw_rotate,
-            .swap_bytes = swap_bytes,
-            .force_full_frame = display_requires_full_frame,
-            .prefer_external_ram = prefer_external_ram
-        };
-        lv_disp_t* added_display = NULL;
-        if (lvgl_display_add(kernel_display_device, &lvgl_display_config, &added_display) == ERROR_NONE) {
-            LOG_I(TAG, "Bound %s to LVGL", kernel_display_device->name);
-            // Under the same lock as the creation of the display, so its first frame isn't drawn yet.
-            // Without invalidation, a change to a widget doesn't resume the refresh timer either.
-            if (rendering_paused) {
-                lv_display_enable_invalidation(added_display, false);
-                lv_timer_t* timer = lv_display_get_refr_timer(added_display);
-                if (timer != NULL) {
-                    lv_timer_pause(timer);
-                }
-            }
-            // Slow-refresh panels accumulate ghosting from normal partial redraws over time, and
-            // worse from content an app drew directly via draw_bitmap() outside LVGL's own screen
-            // model, which LVGL has no way to know needs repainting. This function runs both at
-            // boot and whenever an app that stopped LVGL closes, so clearing here covers both
-            // cases without extra plumbing at app-close time specifically.
-            if (display_has_capability(kernel_display_device, DISPLAY_CAPABILITY_SLOW_REFRESH)) {
-                // The first attach follows the boot logo, which the first LVGL render overdraws completely
-                static bool first_attach = true;
-                if (!first_attach) {
-                    display_clear(kernel_display_device);
-                }
-                first_attach = false;
-                lv_display_add_event_cb(added_display, slow_refresh_rotation_cb, LV_EVENT_RESOLUTION_CHANGED, kernel_display_device);
-                // Fewer redraws while scrolling, so content moves in bigger steps
-                lv_timer_t* refresh_timer = lv_display_get_refr_timer(added_display);
-                if (refresh_timer != NULL) {
-                    lv_timer_set_period(refresh_timer, SLOW_REFRESH_PERIOD_MS);
-                }
-                IdleRepaintContext* ctx = &idle_repaint_contexts()[i];
-                if (ctx->timer == nullptr) {
-                    ctx->lvgl_display = added_display;
-                    ctx->kernel_display_device = kernel_display_device;
-                    // The panel was just cleared or fully drawn, so the first idle stretch needs no repaint
-                    uint32_t inactive_ms;
-                    while (!read_activity(added_display, &inactive_ms, &ctx->handled_activity_at)) {}
-                    ctx->repaint_done_since_activity = true;
-                    ctx->refresh_done_since_activity = true;
-                    ctx->timer = lv_timer_create(idle_repaint_timer_cb, 1000, ctx);
-                }
-            }
-            // Pointers/keyboards below bind to the first display bound here, matching that display's
-            // refresh behavior.
-            if (lvgl_display == NULL) {
-                lvgl_display = added_display;
-            }
-        } else {
-            LOG_E(TAG, "Failed to bind %s to LVGL", kernel_display_device->name);
-        }
+        lvgl_bind_display(display_devices.devices[i]);
     }
+    // The input devices belong to the first display
+    lv_display_t* lvgl_display = lv_display_get_default();
 
-    struct LvglDeviceList pointer_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_COMBINED_INPUT };
+    struct LvglDeviceList pointer_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_COMBINED_INPUT, .stop_failed = nullptr };
     device_for_each_of_type(&TOUCH_TYPE, &pointer_devices, lvgl_device_list_collect);
     for (size_t i = 0; i < pointer_devices.count; i++) {
         struct Device* kernel_pointer_device = pointer_devices.devices[i];
@@ -427,7 +438,7 @@ void lvgl_devices_attach() {
         }
     }
 
-    struct LvglDeviceList keyboard_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE };
+    struct LvglDeviceList keyboard_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE, .stop_failed = nullptr };
     device_for_each_of_type(&KEYBOARD_TYPE, &keyboard_devices, lvgl_device_list_collect);
     for (size_t i = 0; i < keyboard_devices.count; i++) {
         struct Device* kernel_keyboard_device = keyboard_devices.devices[i];
@@ -439,7 +450,7 @@ void lvgl_devices_attach() {
         }
     }
 
-    struct LvglDeviceList mouse_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE };
+    struct LvglDeviceList mouse_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE, .stop_failed = nullptr };
     device_for_each_of_type(&MOUSE_TYPE, &mouse_devices, lvgl_device_list_collect);
     for (size_t i = 0; i < mouse_devices.count; i++) {
         struct Device* kernel_mouse_device = mouse_devices.devices[i];
@@ -455,15 +466,10 @@ void lvgl_devices_attach() {
     lvgl_device_list_release(&pointer_devices);
     lvgl_device_list_release(&keyboard_devices);
     lvgl_device_list_release(&mouse_devices);
-
-    lvgl_unlock();
 }
 
-void lvgl_devices_detach() {
-    lvgl_lock();
-
-    devices_attached = false;
-
+/** Requires the LVGL lock */
+static void lvgl_unbind_all() {
     lv_indev_t* indev = lv_indev_get_next(NULL);
     while (indev != NULL) {
         lv_indev_type_t type = lv_indev_get_type(indev);
@@ -499,22 +505,232 @@ void lvgl_devices_detach() {
         indev = lv_indev_get_next(NULL);
     }
 
-    for (size_t i = 0; i < LVGL_DEVICES_MAX_PER_TYPE; i++) {
-        IdleRepaintContext* ctx = &idle_repaint_contexts()[i];
-        if (ctx->timer != nullptr) {
-            lv_timer_delete(ctx->timer);
-            *ctx = {};
-        }
-    }
-
     lv_disp_t* display = lv_disp_get_next(NULL);
     while (display != NULL) {
-        lvgl_display_remove(display);
+        lvgl_unbind_display(display);
         display = lv_disp_get_next(NULL);
     }
 
     lvgl_theme_deinit();
+}
 
+static Mutex& lifecycle_mutex() {
+    static Mutex* instance = [] {
+        static Mutex mutex {};
+        mutex_construct(&mutex);
+        return &mutex;
+    }();
+    return *instance;
+}
+
+void lvgl_lifecycle_lock(void) {
+    mutex_lock(&lifecycle_mutex());
+}
+
+void lvgl_lifecycle_unlock(void) {
+    mutex_unlock(&lifecycle_mutex());
+}
+
+/** Guarded by the LVGL lock: the task that runs on_start or on_stop, which already runs as part of a lifecycle operation */
+static TaskHandle_t callback_task = nullptr;
+/** Guarded by the LVGL lock: on_start changed the default display, so the UI is built again after it */
+static bool restart_after_callback = false;
+
+static void run_callback(void (*callback)(void)) {
+    if (callback == nullptr) {
+        return;
+    }
+    lvgl_lock();
+    callback_task = xTaskGetCurrentTaskHandle();
+    lvgl_unlock();
+    callback();
+    lvgl_lock();
+    callback_task = nullptr;
+    lvgl_unlock();
+}
+
+void lvgl_call_on_stop(void) {
+    run_callback(lvgl_module_config.on_stop);
+    // The devices are bound again or detached after this
+    lvgl_lock();
+    restart_after_callback = false;
+    lvgl_unlock();
+}
+
+void lvgl_call_on_start(void) {
+    run_callback(lvgl_module_config.on_start);
+    while (true) {
+        lvgl_lock();
+        const bool restart = restart_after_callback;
+        lvgl_unlock();
+        if (!restart) {
+            return;
+        }
+        lvgl_call_on_stop();
+        lvgl_lock();
+        lvgl_unbind_all();
+        lvgl_bind_all(nullptr);
+        lvgl_unlock();
+        run_callback(lvgl_module_config.on_start);
+    }
+}
+
+/** Starting and stopping the UI needs a larger stack than callers can have, such as apps and the kernel worker */
+static void run_on_ui_task(thread_main_fn_t function, void* context) {
+    Thread* thread = thread_alloc_full("lvgl_ui", UI_TASK_STACK_SIZE, function, context, -1);
+    check(thread != nullptr);
+    check(thread_start(thread) == ERROR_NONE);
+    check(thread_join(thread, portMAX_DELAY, 1) == ERROR_NONE);
+    thread_free(thread);
+}
+
+void lvgl_start_ui(void) {
+    run_on_ui_task([](void*) -> int32_t { lvgl_call_on_start(); return 0; }, nullptr);
+}
+
+void lvgl_stop_ui(void) {
+    run_on_ui_task([](void*) -> int32_t { lvgl_call_on_stop(); return 0; }, nullptr);
+}
+
+/** @return false when the device stopped since it sent the event. A device that failed to stop is only ready after the event. */
+static bool can_bind(const struct Device* device, enum DeviceEvent event) {
+    return event == DEVICE_EVENT_STOP_FAILED || device_is_ready(device);
+}
+
+/**
+ * Handles a display that on_start or on_stop starts or stops. Waiting for the lifecycle lock would wait for the callback itself.
+ * @return false when another task sent the event
+ */
+static bool handle_display_event_of_callback(struct Device* device, enum DeviceEvent event) {
+    lvgl_lock();
+    if (callback_task != xTaskGetCurrentTaskHandle()) {
+        lvgl_unlock();
+        return false;
+    }
+    if (devices_attached) {
+        lv_display_t* display = lvgl_find_display_by_device(device);
+        if (event == DEVICE_EVENT_STOPPING) {
+            if (display != nullptr) {
+                restart_after_callback |= display == lv_display_get_default();
+                lvgl_unbind_display(display);
+            }
+        } else if (can_bind(device, event)) {
+            if (lv_display_get_default() == nullptr) {
+                restart_after_callback = true;
+            } else {
+                lvgl_bind_display(device);
+            }
+        }
+    }
+    lvgl_unlock();
+    return true;
+}
+
+/** @return false when the devices were detached, which waits for the callback that calls this */
+static bool lock_lifecycle_while_attached() {
+    while (!mutex_try_lock(&lifecycle_mutex(), pdMS_TO_TICKS(10))) {
+        lvgl_lock();
+        const bool attached = devices_attached;
+        lvgl_unlock();
+        if (!attached) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Stops the UI, binds the devices again and starts the UI, as every object on the default display is deleted along with it.
+ * @param[in] context a device to bind although it's stopping, nullable
+ */
+static int32_t restart_ui(void* context) {
+    lvgl_listeners_notify_stopping();
+    lvgl_call_on_stop();
+
+    lvgl_lock();
+    lvgl_unbind_all();
+    lvgl_bind_all(static_cast<struct Device*>(context));
+    lvgl_unlock();
+
+    lvgl_call_on_start();
+    lvgl_listeners_notify_started();
+    return 0;
+}
+
+static void lvgl_on_display_event(struct Device* device, enum DeviceEvent event) {
+    if (handle_display_event_of_callback(device, event) || !lock_lifecycle_while_attached()) {
+        return;
+    }
+    lvgl_lock();
+    bool restart = false;
+    if (devices_attached) {
+        lv_display_t* display = lvgl_find_display_by_device(device);
+        if (event == DEVICE_EVENT_STOPPING) {
+            restart = display != nullptr && display == lv_display_get_default();
+            if (display != nullptr && !restart) {
+                lvgl_unbind_display(display);
+            }
+        } else if (can_bind(device, event)) {
+            restart = lv_display_get_default() == nullptr;
+            if (!restart) {
+                lvgl_bind_display(device);
+            }
+        }
+    }
+    lvgl_unlock();
+
+    if (restart) {
+        LOG_I(TAG, "Restarting the UI, as %s %s", device->name, event == DEVICE_EVENT_STOPPING ? "stops" : "started");
+        run_on_ui_task(restart_ui, event == DEVICE_EVENT_STOP_FAILED ? device : nullptr);
+    }
+    lvgl_lifecycle_unlock();
+}
+
+// Binds devices that start while LVGL runs (e.g. a Bluetooth or USB keyboard or mouse).
+// Detaches on STOPPING because the device's resources are gone once STOPPED fires.
+static void lvgl_on_device_event(const void*, const void* data, size_t, void*) {
+    const auto& [device, event] = *static_cast<const DeviceEventInfo*>(data);
+    if (event != DEVICE_EVENT_STARTED && event != DEVICE_EVENT_STOPPING && event != DEVICE_EVENT_STOP_FAILED) {
+        return;
+    }
+    const struct DeviceType* type = device_get_type(device);
+    if (type == &DISPLAY_TYPE) {
+        lvgl_on_display_event(device, event);
+        return;
+    }
+    if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &TOUCH_TYPE) {
+        return;
+    }
+
+    lvgl_lock();
+    if (devices_attached) {
+        if (event == DEVICE_EVENT_STOPPING) {
+            lvgl_unbind_input_device(device);
+        } else if (can_bind(device, event)) {
+            lvgl_bind_input_device(device, lv_display_get_default());
+        }
+    }
+    lvgl_unlock();
+}
+
+void lvgl_devices_attach() {
+    lvgl_lock();
+
+    // Subscribed before the devices are collected, so a device that stops meanwhile is unbound once the lock is released
+    devices_attached = true;
+    if (event_subscribe_callback(device_event_channel(), nullptr, lvgl_on_device_event, nullptr, &device_subscription) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to subscribe to device events");
+    }
+
+    lvgl_bind_all(nullptr);
+
+    lvgl_unlock();
+}
+
+void lvgl_devices_detach() {
+    lvgl_lock();
+    devices_attached = false;
+    lvgl_unbind_all();
     lvgl_unlock();
 
     // Without the lock, as this waits for a callback that can be waiting for it

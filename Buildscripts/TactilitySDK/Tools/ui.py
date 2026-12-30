@@ -165,6 +165,7 @@ def scan_apps(repo: Path) -> list[AppEntry]:
 FALLBACK_DESCRIPTIONS = {
     "help": "List tt commands",
     "app": "Build, install, run and clean apps",
+    "automatron": "Run UI tests on the device",
     "host": "Show or store the device host name",
     "icon-studio": "Create app svg icons",
     "push": "Copy a file or folder to the device",

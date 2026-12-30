@@ -343,6 +343,42 @@ TEST_CASE("shell: subshell isolation and groups") {
     CHECK_EQ(sh.var("b"), "4");
 }
 
+TEST_CASE("shell: command substitution runs in a subshell") {
+    Shell sh;
+    sh.run(
+        "mkdir -p $TMP/sub; cd $TMP; before=$PWD; f() { r=old; }; set -- one two\n"
+        "y=1; z=$(y=2; cd sub; f() { r=new; }; g() { :; }; shift; set -u; echo $y $1)\n"
+        "f; [ \"$PWD\" = \"$before\" ]; cwd=$?; first=$1; g 2>/dev/null; g=$?; u=$unset_variable; done=1; cd /; rmdir $TMP/sub"
+    );
+    CHECK_EQ(sh.var("z"), "2 two");
+    CHECK_EQ(sh.var("y"), "1");
+    CHECK_EQ(sh.var("r"), "old");
+    CHECK_EQ(sh.var("cwd"), "0");
+    CHECK_EQ(sh.var("first"), "one");
+    CHECK_EQ(sh.var("g"), "127");
+    CHECK_EQ(sh.var("done"), "1");
+}
+
+TEST_CASE("shell: command substitution keeps its exit status") {
+    Shell sh;
+    sh.run("x=$(y=2; exit 3); s=$?");
+    CHECK_EQ(sh.var("s"), "3");
+}
+
+TEST_CASE("shell: a subshell isolates functions and local variables") {
+    Shell sh;
+    sh.run("f() { r=old; }; ( f() { r=new; }; unset -f h ); f; x=1; g() { (x=2; local x=3); }; g");
+    CHECK_EQ(sh.var("r"), "old");
+    CHECK_EQ(sh.var("x"), "1");
+}
+
+TEST_CASE("shell: a function that is running can be redefined in a command substitution") {
+    Shell sh;
+    sh.run("f() { x=$(f() { echo new; }; f); y=old; }; f; f");
+    CHECK_EQ(sh.var("x"), "new");
+    CHECK_EQ(sh.var("y"), "old");
+}
+
 TEST_CASE("shell: nested command substitution") {
     Shell sh;
     sh.run("x=$(echo $(echo $(echo deep))); y=$(echo a; echo; echo); z=`echo tick`");
@@ -413,6 +449,15 @@ TEST_CASE("shell: pipelines") {
     sh.run("x=$(echo a b c | { read p q; echo $q; }); echo hello | read v; r=$v");
     CHECK_EQ(sh.var("x"), "b c");
     CHECK_EQ(sh.var("r"), "hello");
+}
+
+TEST_CASE("shell: only the last stage of a pipeline changes the shell") {
+    Shell sh;
+    sh.run("a=1; b=1; c=1; { a=2; echo x; } | { b=2; read d; echo $d; } | { c=2; read e; }");
+    CHECK_EQ(sh.var("a"), "1");
+    CHECK_EQ(sh.var("b"), "1");
+    CHECK_EQ(sh.var("c"), "2");
+    CHECK_EQ(sh.var("e"), "x");
 }
 
 // endregion
@@ -543,51 +588,67 @@ TEST_CASE("shell: excessive nesting fails cleanly and the shell keeps working") 
 
 #if defined(__linux__)
 
-#include <pthread.h>
+#include <ucontext.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
-
-// platform-posix wraps pthread_attr_setstack() into a no-op, the linker still provides the real one.
-extern "C" int __real_pthread_attr_setstack(pthread_attr_t* attr, void* stackaddr, size_t stacksize);
 
 namespace {
 
 struct StackRun {
+    ucontext_t caller;
+    ucontext_t script_context;
     sh_state* state;
     const char* script;
     int status;
 };
 
+StackRun* current_run = nullptr;
+
 /**
- * Runs a script on a thread with a pattern-filled stack and returns how many bytes of that stack it touched.
- * Only for scripts that stay inside the interpreter: this thread is not a FreeRTOS task.
+ * Runs a script on a pattern-filled stack and returns how many bytes of that stack it touched.
+ * It stays on the calling task, because the interpreter uses functions that only work on a FreeRTOS task.
  */
-size_t runMeasuringStack(sh_state* state, const std::string& script, int* status) {
+size_t runMeasuringStackOnce(sh_state* state, const std::string& script, int* status) {
     constexpr size_t STACK_SIZE = 512 * 1024;
     constexpr unsigned char PATTERN = 0xA5;
     auto* stack = static_cast<unsigned char*>(aligned_alloc(4096, STACK_SIZE));
+    REQUIRE_NE(stack, nullptr);
     memset(stack, PATTERN, STACK_SIZE);
 
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    __real_pthread_attr_setstack(&attr, stack, STACK_SIZE);
-    StackRun run { state, script.c_str(), -1 };
-    pthread_t thread;
-    pthread_create(&thread, &attr, [](void* parameter) -> void* {
-        auto* run = static_cast<StackRun*>(parameter);
-        run->status = sh_run_string(run->state, run->script);
-        return nullptr;
-    }, &run);
-    pthread_join(thread, nullptr);
-    pthread_attr_destroy(&attr);
+    StackRun run {};
+    run.state = state;
+    run.script = script.c_str();
+    run.status = -1;
+    REQUIRE_EQ(getcontext(&run.script_context), 0);
+    run.script_context.uc_stack.ss_sp = stack;
+    run.script_context.uc_stack.ss_size = STACK_SIZE;
+    run.script_context.uc_link = &run.caller;
+    current_run = &run;
+    makecontext(&run.script_context, [] {
+        current_run->status = sh_run_string(current_run->state, current_run->script);
+    }, 0);
+    const int swapped = swapcontext(&run.caller, &run.script_context);
 
     // The stack grows down: everything above the lowest overwritten byte was used.
     size_t untouched = 0;
     while (untouched < STACK_SIZE && stack[untouched] == PATTERN) untouched++;
     free(stack);
+    REQUIRE_EQ(swapped, 0);
     *status = run.status;
     return STACK_SIZE - untouched;
+}
+
+/** The signal handler of the simulator's tick also uses the stack, so the lowest of several runs counts. */
+size_t runMeasuringStack(sh_state* state, const std::string& script, int* status) {
+    size_t used = SIZE_MAX;
+    for (int i = 0; i < 5; i++) {
+        used = std::min(used, runMeasuringStackOnce(state, script, status));
+        if (*status != 0) break;
+    }
+    return used;
 }
 
 } // namespace

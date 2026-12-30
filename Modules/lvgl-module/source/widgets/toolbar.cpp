@@ -36,7 +36,7 @@ static const _lv_font_t* getToolbarFont(uint8_t size) {
 /** The size of icon buttons, which leaves room for the theme's focus indicator */
 static uint32_t getActionButtonSize(uint8_t size) {
     auto toolbar_height = getToolbarHeight(size);
-    auto padding = lvgl_theme_lerp(8, (uint32_t)(toolbar_height * 0.2f), size);
+    auto padding = lvgl_theme_lerp(8, (uint32_t)(toolbar_height * 0.2f), LV_MIN(size, 100));
     return toolbar_height - padding;
 }
 

@@ -51,6 +51,12 @@ void mesh_settings_load_muted(void (*visitor)(const char* token, void* context),
 error_t mesh_settings_save_muted(const char* token, bool muted);
 
 /**
+ * Stores that a conversation has another token, in one write.
+ * @param[in] new_token gets notifications turned off, or NULL when the conversation doesn't exist anymore
+ */
+error_t mesh_settings_move_muted(const char* old_token, const char* new_token);
+
+/**
  * Visits the stored number of unread messages of each conversation. The key is the token that mesh_settings_save_unread()
  * was given, and the value is the count.
  */

@@ -129,14 +129,7 @@ void sh_state_free(sh_state *st)
     free(st->cwd);
     st->cwd = NULL;
 
-    sh_func *f = st->funcs;
-    while (f) {
-        sh_func *next = f->next;
-        free(f->name);
-        sh_free_node(f->body);
-        free(f);
-        f = next;
-    }
+    sh_funcs_free(st->funcs);
     st->funcs = NULL;
 
     while (st->scopes) sh_scope_pop(st);
@@ -181,6 +174,32 @@ int sh_func_unset(sh_state *st, const char *name)
         pp = &(*pp)->next;
     }
     return 0;
+}
+
+sh_func *sh_funcs_clone(const sh_func *funcs)
+{
+    sh_func *head = NULL;
+    sh_func **tail = &head;
+    for (; funcs; funcs = funcs->next) {
+        sh_func *f = malloc(sizeof(*f));
+        f->name = strdup(funcs->name);
+        f->body = sh_share_node(funcs->body);
+        f->next = NULL;
+        *tail = f;
+        tail = &f->next;
+    }
+    return head;
+}
+
+void sh_funcs_free(sh_func *funcs)
+{
+    while (funcs) {
+        sh_func *next = funcs->next;
+        free(funcs->name);
+        sh_free_node(funcs->body);
+        free(funcs);
+        funcs = next;
+    }
 }
 
 // ---- local scopes ----------------------------------------------------------

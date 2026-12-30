@@ -3,8 +3,36 @@
 
 #include <tactility/device_internal.h>
 #include <tactility/error.h>
+#include <tactility/OwnedMutex.hpp>
+#include <tactility/time.h>
 
 #define I2C_DRIVER_API(driver) ((struct I2cControllerApi*)driver->api)
+
+// Held while a register is read, changed and written, so concurrent updates of its bits aren't lost.
+// Shared by all controllers.
+static tt::OwnedMutex register_update_mutex;
+
+static TickType_t get_remaining_ticks(TickType_t timeout, TickType_t start_time) {
+    return timeout == portMAX_DELAY ? portMAX_DELAY : get_timeout_remaining_ticks(timeout, start_time);
+}
+
+static error_t update_register8(Device* device, uint8_t address, uint8_t reg, uint8_t bits_to_reset, uint8_t bits_to_set, TickType_t timeout) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) return call.error;
+    const auto* api = I2C_DRIVER_API(device_get_driver(device));
+    const TickType_t start_time = get_ticks();
+    if (!mutex_try_lock(&register_update_mutex.handle, timeout)) return ERROR_TIMEOUT;
+    uint8_t data = 0;
+    TickType_t remaining = get_remaining_ticks(timeout, start_time);
+    error_t error = remaining > 0 ? api->read_register(device, address, reg, &data, 1, remaining) : ERROR_TIMEOUT;
+    if (error == ERROR_NONE) {
+        data = (data & ~bits_to_reset) | bits_to_set;
+        remaining = get_remaining_ticks(timeout, start_time);
+        error = remaining > 0 ? api->write_register(device, address, reg, &data, 1, remaining) : ERROR_TIMEOUT;
+    }
+    mutex_unlock(&register_update_mutex.handle);
+    return error;
+}
 
 extern "C" {
 
@@ -58,25 +86,11 @@ error_t i2c_controller_register8_get(Device* device, uint8_t address, uint8_t re
 }
 
 error_t i2c_controller_register8_set_bits(Device* device, uint8_t address, uint8_t reg, uint8_t bits_to_set, TickType_t timeout) {
-    const DeviceCall call(device);
-    if (call.error != ERROR_NONE) return call.error;
-    const auto* driver = device_get_driver(device);
-    uint8_t data = 0;
-    auto error = I2C_DRIVER_API(driver)->read_register(device, address, reg, &data, 1, timeout);
-    if (error != ERROR_NONE) return error;
-    data |= bits_to_set;
-    return I2C_DRIVER_API(driver)->write_register(device, address, reg, &data, 1, timeout);
+    return update_register8(device, address, reg, 0, bits_to_set, timeout);
 }
 
 error_t i2c_controller_register8_reset_bits(Device* device, uint8_t address, uint8_t reg, uint8_t bits_to_reset, TickType_t timeout) {
-    const DeviceCall call(device);
-    if (call.error != ERROR_NONE) return call.error;
-    const auto* driver = device_get_driver(device);
-    uint8_t data = 0;
-    auto error = I2C_DRIVER_API(driver)->read_register(device, address, reg, &data, 1, timeout);
-    if (error != ERROR_NONE) return error;
-    data &= ~bits_to_reset;
-    return I2C_DRIVER_API(driver)->write_register(device, address, reg, &data, 1, timeout);
+    return update_register8(device, address, reg, bits_to_reset, 0, timeout);
 }
 
 error_t i2c_controller_write_register_array(Device* device, uint8_t address, const uint8_t* data, uint16_t dataSize, TickType_t timeout) {

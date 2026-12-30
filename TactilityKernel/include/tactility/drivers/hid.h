@@ -216,7 +216,8 @@ void hid_emit_consumer_key(struct Device* device, uint16_t usage, bool pressed);
  * A Variable item with a list of usages is split into one field per usage (e.g. X, Y and Wheel).
  * A Variable item with a usage range stays one field: value i has usage usage_min + i (e.g. buttons).
  * An Array item stays one field: each value selects a usage of usage_min..usage_max (e.g. keys).
- * An Array item with a list of usages is read as the range from the first to the last usage of the list.
+ * An Array item with a list of usages stays one field too: usage_min and usage_max are the lowest and highest usage of
+ * the list, and hid_field_get_usage() finds the usage of a value.
  * Fields that start at a bit offset beyond 65535 are left out.
  */
 struct HidField {
@@ -235,10 +236,16 @@ struct HidField {
     uint8_t flags;
     int32_t logical_min;
     int32_t logical_max;
+    /** The usage list of an Array item in the report descriptor, or NULL. For hid_field_get_usage(). */
+    const uint8_t* usage_items;
+    uint16_t usage_item_count;
+    /** The usage page that applies at usage_items */
+    uint16_t usage_items_page;
 };
 
 /**
  * @brief Parses the input, output and feature fields of a report descriptor. Constant (padding) items are skipped.
+ * @param[in] descriptor the report descriptor, which must exist as long as the fields are used
  * @param[out] out_fields receives at most @a max_fields fields
  * @return the number of fields in the descriptor, which can be more than @a max_fields
  */

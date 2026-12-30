@@ -188,6 +188,12 @@ struct UsbHostDriverApi {
      * use usb_host_transfer() to receive during start_device.
      */
     void (*on_data)(struct Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length);
+    /**
+     * @brief Receiving from an IN endpoint that the driver listens to failed, so data can be missing before the next on_data().
+     * The transport receives again by itself. Drivers that combine packets drop an incomplete message here.
+     * Has the same restrictions as on_data(). Optional.
+     */
+    void (*on_data_lost)(struct Device* device, uint8_t endpoint_address);
 };
 
 /** A USB device that is connected to a USB host */
@@ -225,6 +231,13 @@ error_t usb_host_device_add_start(struct Device* device);
  * @param[in] device the USB_HOST_DEVICE_TYPE device
  */
 void usb_host_device_receive(struct Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length);
+
+/**
+ * @brief Tells the driver that listens to an IN endpoint that data can be missing, after a transfer failed.
+ * The transport must not call it while the device is being stopped.
+ * @param[in] device the USB_HOST_DEVICE_TYPE device
+ */
+void usb_host_device_data_lost(struct Device* device, uint8_t endpoint_address);
 
 /**
  * @brief Tells whether a driver is bound that uses an interface: the driver of the device itself, or the

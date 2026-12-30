@@ -2,6 +2,8 @@
 
 #include <mesh/mesh_store.h>
 
+#include <tactility/filesystem/file.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -450,7 +452,8 @@ TEST_CASE("MeshStore ignores a message that a failed write left in two segments"
     REQUIRE_NE(lastDigit, std::string::npos);
     REQUIRE_NE(name[lastDigit], '9');
     name[lastDigit]++;
-    std::filesystem::copy_file(segments[0], segments[0].parent_path() / name);
+    // std::filesystem::copy_file() fails when the tick signal of FreeRTOS interrupts it
+    REQUIRE_EQ(file_copy(segments[0].c_str(), (segments[0].parent_path() / name).c_str(), false), ERROR_NONE);
 
     MeshStore store;
     REQUIRE_EQ(store.open(directory.c_str()), ERROR_NONE);
@@ -458,4 +461,45 @@ TEST_CASE("MeshStore ignores a message that a failed write left in two segments"
     MeshMessage read {};
     REQUIRE_EQ(store.get(2, &read), ERROR_NONE);
     CHECK_EQ(std::string(read.text), "two");
+}
+
+TEST_CASE("MeshStore keeps the messages of a channel apart from those of a later channel with the same index") {
+    const std::string directory = makeTempDirectory();
+    const auto add = [](MeshStore& store, uint8_t channel, uint32_t channelId, const char* text) {
+        auto message = makeMessage(text, false, MESH_DELIVERY_RECEIVED);
+        message.peer = {};
+        message.channel = channel;
+        REQUIRE_EQ(store.add(&message, channelId), ERROR_NONE);
+    };
+
+    for (int round = 0; round < 2; round++) {
+        MeshStore store;
+        REQUIRE_EQ(store.open(directory.c_str()), ERROR_NONE);
+        if (round == 0) {
+            // Without ids, like older versions store them. The channel with index 2 was left.
+            add(store, 1, 0, "old family");
+            add(store, 2, 0, "old left");
+            REQUIRE_EQ(store.assignChannelIds("test", { { 0, 10 }, { 1, 11 } }), ERROR_NONE);
+            add(store, 1, 11, "family");
+            add(store, 1, 12, "test");
+            add(store, 2, 13, "deleted");
+            add(store, 2, 14, "kept");
+            REQUIRE_EQ(store.removeConversation("test", nullptr, { 2, 13 }), ERROR_NONE);
+        }
+
+        MeshMessage messages[8];
+        REQUIRE_EQ(store.getConversation("test", nullptr, { 1, 11 }, 0, messages, 8), 2);
+        CHECK_EQ(std::string(messages[0].text), "family");
+        CHECK_EQ(std::string(messages[1].text), "old family");
+        CHECK_EQ(store.getChannelId(messages[1].seq), 11);
+        // The channel can have another index than before
+        REQUIRE_EQ(store.getConversation("test", nullptr, { 3, 12 }, 0, messages, 8), 1);
+        CHECK_EQ(std::string(messages[0].text), "test");
+        CHECK_EQ(store.getConversation("test", nullptr, { 2, 13 }, 0, messages, 8), 0);
+        REQUIRE_EQ(store.getConversation("test", nullptr, { 2, 14 }, 0, messages, 8), 1);
+        CHECK_EQ(std::string(messages[0].text), "kept");
+        REQUIRE_EQ(store.getConversation("test", nullptr, { 2, MeshStore::LEFT_CHANNEL_ID }, 0, messages, 8), 1);
+        CHECK_EQ(std::string(messages[0].text), "old left");
+    }
+    std::filesystem::remove_all(directory);
 }

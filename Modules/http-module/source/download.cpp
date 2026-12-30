@@ -45,6 +45,10 @@ void download_task_main(void* raw_context) {
     LOG_I(TAG, "Downloading %s to %s", context->url.c_str(), context->targetPath.c_str());
 
     auto event = http_download_run(context->url, context->config, context->targetPath, context->link);
+    if (event.type == HTTP_DOWNLOAD_EVENT_ERROR && http_download_is_cancelled(context->link)) {
+        // The cancellation ended a wait for the server
+        event = http_download_make_cancelled_event(event.status_code);
+    }
     if (event.type == HTTP_DOWNLOAD_EVENT_ERROR) {
         LOG_E(TAG, "Download of %s failed: %s", context->url.c_str(), event.error.message);
     } else if (event.type == HTTP_DOWNLOAD_EVENT_CANCELLED) {

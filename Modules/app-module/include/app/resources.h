@@ -18,8 +18,12 @@ extern "C" {
  * Every function does nothing when the calling task's app instance doesn't track the resource.
  */
 
-/** Ends a task that was still running when its app's main task ended. */
-typedef void (*AppResourceTaskDelete)(void* handle);
+/**
+ * Ends a task that was still running when its app's main task ended.
+ * @param[in] force whether to end a task that holds a mutex too, which stays locked then
+ * @return false when the task holds a mutex and @a force is false. The task keeps running then.
+ */
+typedef bool (*AppResourceTaskDelete)(void* handle, bool force);
 
 /** Waits for a task that AppResourceTaskDelete only asked to end, so it no longer runs app code. */
 typedef void (*AppResourceTaskJoin)(void* handle);
@@ -61,6 +65,14 @@ bool app_resources_enter_task(AppInstanceId app_instance_id);
  * it doesn't become part of the instance otherwise. For a thread that isn't a FreeRTOS task.
  */
 bool app_resources_enter_thread(AppInstanceId app_instance_id);
+
+/**
+ * Makes the calling thread's calls count for @a app_instance_id instead of its own app, for a system function that calls the code of another app.
+ * Restore the returned value right after it.
+ * @param[in] app_instance_id the app, or 0 for the app that the thread belongs to
+ * @return the previous value
+ */
+AppInstanceId app_resources_set_thread_app(AppInstanceId app_instance_id);
 
 void app_resources_track_alloc(void* ptr);
 void app_resources_untrack_alloc(void* ptr);

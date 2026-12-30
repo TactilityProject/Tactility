@@ -47,6 +47,7 @@ struct Context {
     std::string initialPassword;
     bool hideStatusbar = false;
 
+    // From starting the connection attempt until its result. Only used by the app task.
     bool connecting = false;
     bool connectionError = false;
     // The access point of the pending connection attempt, saved when it succeeds and rememberAp is set
@@ -96,17 +97,24 @@ void saveEnabledInBackground(void* /*context*/) {
     }
 }
 
-/** Turns the radio on and connects. Blocks while the radio turns on, so it runs on the app task. */
-void connectToAp(const WifiApSettings& ap) {
+/**
+ * Turns the radio on and connects. Blocks while the radio turns on, so it runs on the app task.
+ * @return true when connecting started, which ends with a WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT
+ */
+bool connectToAp(Context* ctx, const WifiApSettings& ap) {
     Device* wifi_device = nullptr;
     if (device_get_first_by_type(&WIFI_TYPE, &wifi_device) != ERROR_NONE) {
         LOG_W(TAG, "No WiFi device found");
-        return;
+        return false;
     }
     error_t result = wifi_set_radio_on(wifi_device);
     if (result == ERROR_NONE) {
         if (file_ops_queue(saveEnabledInBackground, nullptr, nullptr) != ERROR_NONE) {
             LOG_E(TAG, "Failed to queue saving the Wi-Fi state");
+        }
+        // Results that are in the queue belong to earlier attempts
+        WifiEvent event {};
+        while (ctx->wifiDevice != nullptr && event_poll(ctx->wifiSubscription, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {
         }
         result = wifi_station_connect(wifi_device, ap.ssid, ap.password, ap.channel);
     }
@@ -114,32 +122,33 @@ void connectToAp(const WifiApSettings& ap) {
         LOG_E(TAG, "Failed to connect (%s)", error_to_string(result));
     }
     device_put(wifi_device);
+    return result == ERROR_NONE;
 }
 
 void onWifiEvent(Context* ctx, WifiEvent event) {
+    if (event.type != WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT || !ctx->connecting) {
+        return;
+    }
+    ctx->connecting = false;
     bool shouldClose = false;
 
+    // Something else can connect to another access point, which replaces this attempt
+    char target_ssid[33] = {};
+    wifi_station_get_target_ssid(ctx->wifiDevice, target_ssid);
+
     lvgl_lock();
-    if (event.type == WIFI_EVENT_TYPE_STATION_CONNECTION_RESULT) {
-        if (event.connection_error == WIFI_STATION_CONNECTION_ERROR_NONE) {
-            if (ctx->connecting) {
-                ctx->connecting = false;
-                shouldClose = true;
-                if (ctx->rememberAp) {
-                    // Queued, so file IO doesn't block the UI
-                    auto* job = new (::std::nothrow) SaveApJob { ctx->pendingAp };
-                    if (job == nullptr || file_ops_queue(saveApInBackground, job, nullptr) != ERROR_NONE) {
-                        LOG_E(TAG, "Failed to queue storing credentials");
-                        delete job;
-                    }
-                }
-            }
-        } else {
-            if (ctx->connecting) {
-                ctx->connecting = false;
-                ctx->connectionError = true;
+    if (event.connection_error == WIFI_STATION_CONNECTION_ERROR_NONE && strcmp(target_ssid, ctx->pendingAp.ssid) == 0) {
+        shouldClose = true;
+        if (ctx->rememberAp) {
+            // Queued, so file IO doesn't block the UI
+            auto* job = new (::std::nothrow) SaveApJob { ctx->pendingAp };
+            if (job == nullptr || file_ops_queue(saveApInBackground, job, nullptr) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to queue storing credentials");
+                delete job;
             }
         }
+    } else {
+        ctx->connectionError = true;
     }
     lvgl_unlock();
 
@@ -215,7 +224,6 @@ void onConnectPressed(lv_event_t* event) {
     settings.channel = 0;
     settings.auto_connect = WIFI_SETTINGS_AUTO_CONNECT_DEFAULT; // No UI yet, so use global setting
 
-    ctx->connecting = true;
     ctx->pendingAp = settings;
     ctx->rememberAp = store;
 
@@ -412,7 +420,12 @@ int32_t appMain(int argc, char* argv[]) {
             lvgl_lock();
             const WifiApSettings ap = ctx.pendingAp;
             lvgl_unlock();
-            connectToAp(ap);
+            ctx.connecting = connectToAp(&ctx, ap);
+            if (!ctx.connecting) {
+                lvgl_lock();
+                ctx.connectionError = true;
+                lvgl_unlock();
+            }
         }
 
         AppEvent event {};

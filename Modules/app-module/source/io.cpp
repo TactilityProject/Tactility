@@ -7,6 +7,7 @@
 #include <app/scheduler.h>
 
 #include <tactility/delay.h>
+#include <tactility/freertos/task.h>
 #include <tactility/time.h>
 
 #include <cerrno>
@@ -63,8 +64,15 @@ bool is_app_ending() {
     if (!app_is_ending()) {
         return false;
     }
-    // Keeps a task that tries again from using all processor time
-    delay_ticks(1);
+    // Keeps a task that tries again from using processor time that others need. It doesn't wait here, because a task that
+    // prints holds the lock of stdout, and would hold it nearly always while the task is about to be deleted.
+    if (uxTaskPriorityGet(nullptr) != tskIDLE_PRIORITY) {
+        vTaskPrioritySet(nullptr, tskIDLE_PRIORITY);
+        // A task that holds a mutex keeps the priority of a task that waits for it
+        if (uxTaskPriorityGet(nullptr) != tskIDLE_PRIORITY) {
+            delay_ticks(1);
+        }
+    }
     errno = EINTR;
     return true;
 }
@@ -238,6 +246,9 @@ error_t app_io_poll(int fd, uint32_t* out_bits) {
     if (table == nullptr) {
         return ERROR_NOT_FOUND;
     }
+    if (is_app_ending()) {
+        return ERROR_INVALID_STATE;
+    }
     AppFile file {};
     if (!app_fd_table_get_and_retain(table, fd, &file)) {
         return app_fd_table_is_app_owned(table, fd) ? ERROR_INVALID_STATE : ERROR_NOT_FOUND;
@@ -253,6 +264,9 @@ error_t app_io_ioctl(int fd, AppIoctlRequest request, void* arg) {
     AppFdTable* table = current_app_fd_table();
     if (table == nullptr) {
         return ERROR_NOT_FOUND;
+    }
+    if (is_app_ending()) {
+        return ERROR_NOT_SUPPORTED;
     }
     AppFile file {};
     if (!app_fd_table_get_and_retain(table, fd, &file)) {

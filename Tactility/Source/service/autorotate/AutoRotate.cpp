@@ -4,17 +4,24 @@
 
 #include <tactility/delay.h>
 #include <tactility/drivers/imu.h>
+#include <tactility/file_ops.h>
+#include <tactility/log.h>
 
 #include <lvgl/lvgl.h>
 
 namespace tt::service::autorotate {
 
+constexpr auto* TAG = "AutoRotate";
+
 using settings::display::Orientation;
 
 void AutoRotateService::tick() {
     if (settingsReloadRequested.exchange(false, std::memory_order_acq_rel)) {
-        auto reloaded = settings::display::loadOrGetDefault();
-        if (!lvgl_try_lock(100)) {
+        settings::display::DisplaySettings reloaded;
+        const error_t error = file_ops_run([](void* context) {
+            *static_cast<settings::display::DisplaySettings*>(context) = settings::display::loadOrGetDefault();
+        }, &reloaded);
+        if (error != ERROR_NONE || !lvgl_try_lock(100)) {
             // Put the request back - a reloadSettings() call racing this exchange must not be lost.
             settingsReloadRequested.store(true, std::memory_order_release);
             return;
@@ -55,7 +62,12 @@ void AutoRotateService::tick() {
     lvgl_unlock();
 
     cachedDisplaySettings.orientation = orientation;
-    settings::display::saveOrientation(orientation);
+    const error_t error = file_ops_queue([](void* context) {
+        settings::display::saveOrientation(static_cast<Orientation>(reinterpret_cast<uintptr_t>(context)));
+    }, reinterpret_cast<void*>(static_cast<uintptr_t>(orientation)), nullptr);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue saving the orientation: %s", error_to_string(error));
+    }
 }
 
 bool AutoRotateService::onStart(ServiceContext& service) {
@@ -68,8 +80,7 @@ bool AutoRotateService::onStart(ServiceContext& service) {
         settingsReloadRequested.store(true, std::memory_order_release);
     }
 
-    timer = std::make_unique<Timer>(Timer::Type::Periodic, millis_to_ticks(TICK_INTERVAL_MS), [this]{ this->tick(); });
-    timer->setCallbackPriority(Thread::Priority::Lower);
+    timer = std::make_unique<WorkerTimer>(millis_to_ticks(TICK_INTERVAL_MS), [this]{ this->tick(); });
     timer->start();
     return true;
 }

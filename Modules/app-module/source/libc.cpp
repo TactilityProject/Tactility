@@ -9,6 +9,7 @@
 #include <app/signal.h>
 
 #include <tactility/delay.h>
+#include <tactility/filesystem/path.h>
 #include <tactility/paths.h>
 #include <tactility/time.h>
 
@@ -68,44 +69,6 @@ bool sleep_unless_signalled(TickType_t ticks, TickType_t* out_remaining) {
         delay_ticks(remaining < SIGNAL_CHECK_INTERVAL_TICKS ? remaining : SIGNAL_CHECK_INTERVAL_TICKS);
     }
 }
-
-#ifdef ESP_PLATFORM
-/**
- * Collapses the ".", ".." and empty segments of an absolute path, in place.
- * Every segment written is preceded by a '/' that was read, so writing never overtakes reading.
- */
-void normalize_path(char* path) {
-    size_t length = 0;
-    const char* segment = path;
-    while (*segment != '\0') {
-        while (*segment == '/') {
-            segment++;
-        }
-        const char* end = segment;
-        while (*end != '\0' && *end != '/') {
-            end++;
-        }
-        const size_t segment_length = end - segment;
-        if (segment_length == 2 && segment[0] == '.' && segment[1] == '.') {
-            while (length > 0 && path[length - 1] != '/') {
-                length--;
-            }
-            if (length > 0) {
-                length--; // the '/' before the removed segment
-            }
-        } else if (segment_length > 0 && !(segment_length == 1 && segment[0] == '.')) {
-            path[length++] = '/';
-            memmove(path + length, segment, segment_length);
-            length += segment_length;
-        }
-        segment = end;
-    }
-    if (length == 0) {
-        path[length++] = '/';
-    }
-    path[length] = '\0';
-}
-#endif
 
 } // namespace
 
@@ -192,7 +155,7 @@ bool app_libc_try_resolve_path(const char* path, char* buf, size_t size, const c
     }
 
 #ifdef ESP_PLATFORM
-    normalize_path(buf);
+    path_normalize(buf);
 #endif
     *out_path = buf;
     return true;

@@ -179,6 +179,32 @@ TEST_CASE("app_stream_subscribe over an existing subscription atomically replace
     app_manager_remove("test.stream.replace");
 }
 
+TEST_CASE("an app that can't start because of an alias releases the event bits of its streams") {
+    ensure_memory_loader_registered();
+    AppManifest manifest { "test.stream.alias", "Alias", APP_CATEGORY_USER, { APP_LOCATION_MEMORY, reinterpret_cast<void*>(window_size_probe_main) } };
+    REQUIRE_EQ(app_manager_add(&manifest), ERROR_NONE);
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+
+    uint8_t stdin_buffer[4];
+    uint8_t stdout_buffer[4];
+    AppStream stdin_stream {};
+    AppStream stdout_stream {};
+    AppStreamBinding bindings[] = {
+        { STDIN_FILENO, &stdin_stream, stdin_buffer, sizeof(stdin_buffer), &event_group, {}, -1 },
+        { STDOUT_FILENO, &stdout_stream, stdout_buffer, sizeof(stdout_buffer), &event_group, {}, APP_MAX_FDS },
+    };
+    AppStartContext context;
+    REQUIRE_EQ(app_start_context_from_id("test.stream.alias", &context), ERROR_NONE);
+    app_start_context_set_streams(&context, bindings, 2);
+    AppInstanceId instance_id = 0;
+    CHECK_EQ(app_start_with_context(&context, &instance_id), ERROR_OUT_OF_RANGE);
+    CHECK_EQ(event_group.claimed_bits, 0u);
+
+    task_event_group_destruct(&event_group);
+    app_manager_remove("test.stream.alias");
+}
+
 TEST_CASE("app_stream_subscribe applies AppStreamBinding::window_size before the child task exists") {
     // Guards against a real bug: a fast-finishing child (like coreutils' `help`) can run its whole
     // main() to completion before app_start_with_context() even returns to its caller, so setting

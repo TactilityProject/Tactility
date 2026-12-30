@@ -17,6 +17,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/module.h>
+#include <tactility/paths.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -34,6 +35,13 @@ std::atomic<int> g_starts { 0 };
 std::atomic<int> g_stops { 0 };
 // The app that tracked resources are attributed to while the module starts or stops
 AppInstanceId g_owner_in_module = 0;
+// Its next start fails, with a reference that keeps it loaded
+Module* g_stuck_module = nullptr;
+// The next module that starts becomes g_stuck_module
+bool g_stick_next_module = false;
+// An app to start while the module stops, and the result
+const char* g_app_to_start = nullptr;
+error_t g_app_start_result = ERROR_NONE;
 
 const AppLoaderApi& path_loader() {
     if (service_manager_find_instance(APP_LOADER_PATH_SERVICE_ID) == nullptr) {
@@ -43,7 +51,7 @@ const AppLoaderApi& path_loader() {
     return *static_cast<const AppLoaderApi*>(service_instance_get_data(instance));
 }
 
-// Keeps the installed fixture loaded so its static Module stays valid. dlopen() yields the same instance for every load of one file.
+// Keeps the installed fixture loaded so its static Module stays valid. The loader shares a module between its loads.
 Module* hold_fixture(AppRuntime* out_runtime) {
     const auto& loader = path_loader();
     AppLocation location { APP_LOCATION_PATH, const_cast<char*>(MODULE_INSTALL_DIR_BINARY_PATH) };
@@ -56,9 +64,23 @@ Module* hold_fixture(AppRuntime* out_runtime) {
 } // namespace
 
 // Called by the dlopen()ed module fixture
-extern "C" void module_fixture_event(bool started) {
+extern "C" bool module_fixture_event(Module* module, bool started) {
     (started ? g_starts : g_stops)++;
     g_owner_in_module = app_resources_current_app();
+    if (started && g_stick_next_module) {
+        g_stuck_module = module;
+    }
+    if (started && g_stuck_module != nullptr) {
+        CHECK_EQ(module_get_code(g_stuck_module), ERROR_NONE);
+        return false;
+    }
+    if (!started && g_app_to_start != nullptr) {
+        AppStartContext context;
+        CHECK_EQ(app_start_context_from_id(g_app_to_start, &context), ERROR_NONE);
+        AppInstanceId instance_id = 0;
+        g_app_start_result = app_start_with_context(&context, &instance_id);
+    }
+    return true;
 }
 
 TEST_CASE("loader get_module returns the module main() returned") {
@@ -152,15 +174,16 @@ static AppPackage find_registered_package(const char* package_id) {
     return search.out;
 }
 
-static int count_failures(const char* package_id) {
+static int count_failures(const char* package_id, const char* binary = "missing") {
     struct Search {
         const char* package_id;
+        const char* binary;
         int count;
-    } search { package_id, 0 };
+    } search { package_id, binary, 0 };
     app_module_for_each_failure([](const AppModuleFailure* failure, void* context) {
         auto* search = static_cast<Search*>(context);
         if (strcmp(failure->package_id, search->package_id) == 0) {
-            CHECK_EQ(std::string(failure->binary), "missing");
+            CHECK_EQ(std::string(failure->binary), search->binary);
             CHECK_NE(failure->error, ERROR_NONE);
             search->count++;
         }
@@ -183,6 +206,25 @@ TEST_CASE("module loader leaves nothing running when a binary is missing") {
     CHECK_EQ(app_module_loader_load_package("test.module.partial", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_NONE);
     CHECK_EQ(count_failures("test.module.partial"), 0);
     app_module_loader_unload_package("test.module.partial");
+}
+
+TEST_CASE("module loader keeps a module that doesn't start and that can't be unloaded") {
+    path_loader();
+    AppRuntime holder = nullptr;
+    Module* module = hold_fixture(&holder);
+
+    g_stuck_module = module;
+    CHECK_EQ(app_module_loader_load_package("test.module.stuck", MODULE_INSTALL_DIR_PATH, { "module_fixture" }), ERROR_RESOURCE);
+    g_stuck_module = nullptr;
+    CHECK_EQ(count_failures("test.module.stuck", "module_fixture"), 1);
+    CHECK_EQ(app_module_loader_unload_package("test.module.stuck"), ERROR_RESOURCE_BUSY);
+
+    module_put_code(module);
+    CHECK_EQ(app_module_loader_unload_package("test.module.stuck"), ERROR_NONE);
+    CHECK_EQ(module->internal, nullptr);
+    CHECK_EQ(count_failures("test.module.stuck"), 0);
+
+    path_loader().unload(holder);
 }
 
 TEST_CASE("app_module_for_each visits the modules of loaded packages only") {
@@ -282,6 +324,75 @@ TEST_CASE("a scanned package with a module that doesn't load can be uninstalled"
     CHECK_EQ(app_manager_find_package("test.module.broken", &package), ERROR_NOT_FOUND);
     CHECK_EQ(count_failures("test.module.broken"), 0);
     CHECK_FALSE(std::filesystem::exists(package_path));
+    std::filesystem::remove_all(root);
+}
+
+/** Writes a ustar archive with regular files */
+static void write_tar(const std::string& path, const std::vector<std::pair<std::string, std::string>>& files) {
+    std::ofstream archive(path, std::ios::binary);
+    for (const auto& [name, content] : files) {
+        char header[512] = {};
+        strncpy(header, name.c_str(), 99);
+        snprintf(header + 100, 8, "%07o", 0644);
+        snprintf(header + 124, 12, "%011o", static_cast<unsigned>(content.size()));
+        header[156] = '0';
+        memcpy(header + 257, "ustar", 6);
+        memcpy(header + 263, "00", 2);
+        memset(header + 148, ' ', 8);
+        unsigned checksum = 0;
+        for (const char byte : header) {
+            checksum += static_cast<unsigned char>(byte);
+        }
+        snprintf(header + 148, 8, "%06o", checksum);
+        archive.write(header, sizeof(header));
+        archive << content << std::string((512 - content.size() % 512) % 512, '\0');
+    }
+    archive << std::string(1024, '\0');
+}
+
+TEST_CASE("an installed package and its module") {
+    path_loader();
+    char root[] = "/tmp/app_module_install_test_XXXXXX";
+    REQUIRE(mkdtemp(root) != nullptr);
+    paths_set_root_path_override(root);
+    std::ifstream fixture(MODULE_INSTALL_DIR_BINARY_PATH, std::ios::binary);
+    const std::string binary((std::istreambuf_iterator<char>(fixture)), std::istreambuf_iterator<char>());
+    const std::string package_path = std::string(root) + "/test.module.live.app";
+    write_tar(package_path, {
+        { "manifest.properties",
+            "manifest.version=0.3\n"
+            "id=test.module.live\n"
+            "version.name=1.0.0\n"
+            "version.code=1\n"
+            "target.sdk=" TT_VERSION "\n"
+            "target.platforms=all\n"
+            "module.0.binary=module_fixture\n"
+            "app.0.id=test.module.live.app\n"
+            "app.0.name=Live\n"
+            "app.0.binary=main\n" },
+        { MODULE_INSTALL_DIR_BINARY_PATH + strlen(MODULE_INSTALL_DIR_PATH) + 1, binary },
+    });
+
+    SUBCASE("its apps don't start while it is removed") {
+        REQUIRE_EQ(app_install(package_path.c_str()), ERROR_NONE);
+        g_app_start_result = ERROR_NONE;
+        g_app_to_start = "test.module.live.app";
+        CHECK_EQ(app_uninstall("test.module.live"), ERROR_NONE);
+        g_app_to_start = nullptr;
+        CHECK_EQ(g_app_start_result, ERROR_RESOURCE_BUSY);
+    }
+
+    SUBCASE("its apps don't start when its module failed and can't be unloaded") {
+        g_stick_next_module = true;
+        CHECK_EQ(app_install(package_path.c_str()), ERROR_RESOURCE);
+        g_stick_next_module = false;
+        CHECK(find_registered_package("test.module.live").modules_failed);
+        REQUIRE_NE(g_stuck_module, nullptr);
+        module_put_code(g_stuck_module);
+        g_stuck_module = nullptr;
+        CHECK_EQ(app_uninstall("test.module.live"), ERROR_NONE);
+    }
+    paths_set_root_path_override(nullptr);
     std::filesystem::remove_all(root);
 }
 

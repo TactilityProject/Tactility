@@ -108,6 +108,17 @@ void deliver(Device* device, uint8_t endpoint_address, const uint8_t* data, size
     }
 }
 
+void deliver_data_lost(Device* device, uint8_t endpoint_address) {
+    const DeviceCall call(device);
+    if (call.error != ERROR_NONE) {
+        return;
+    }
+    const auto* api = static_cast<const UsbHostDriverApi*>(device_get_driver(device)->api);
+    if (api != nullptr && api->on_data_lost != nullptr) {
+        api->on_data_lost(device, endpoint_address);
+    }
+}
+
 // region Composite driver
 
 bool contains_interface(const UsbHostInterface& function, uint8_t interface_number) {
@@ -204,15 +215,18 @@ int find_interface_of_endpoint(const UsbHostDeviceConfig& config, uint8_t endpoi
     return -1;
 }
 
-void composite_receive(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
+/** @return the device whose driver uses the endpoint, or nullptr */
+Device* find_receiver(Device* device, uint8_t endpoint_address) {
+    if (device_get_driver(device) != &usb_host_composite_driver) {
+        return device;
+    }
     auto* composite = static_cast<Composite*>(device_get_driver_data(device));
     const int interface_number = find_interface_of_endpoint(*get_config(device), endpoint_address);
     if (interface_number < 0) {
-        return;
+        return nullptr;
     }
-    if (Child* child = find_child(*composite, static_cast<uint8_t>(interface_number))) {
-        deliver(child->device, endpoint_address, data, length);
-    }
+    Child* child = find_child(*composite, static_cast<uint8_t>(interface_number));
+    return child != nullptr ? child->device : nullptr;
 }
 
 error_t composite_start(Device* device) {
@@ -310,10 +324,14 @@ error_t usb_host_device_add_start(Device* device) {
 }
 
 void usb_host_device_receive(Device* device, uint8_t endpoint_address, const uint8_t* data, size_t length) {
-    if (device_get_driver(device) == &usb_host_composite_driver) {
-        composite_receive(device, endpoint_address, data, length);
-    } else {
-        deliver(device, endpoint_address, data, length);
+    if (Device* receiver = find_receiver(device, endpoint_address)) {
+        deliver(receiver, endpoint_address, data, length);
+    }
+}
+
+void usb_host_device_data_lost(Device* device, uint8_t endpoint_address) {
+    if (Device* receiver = find_receiver(device, endpoint_address)) {
+        deliver_data_lost(receiver, endpoint_address);
     }
 }
 

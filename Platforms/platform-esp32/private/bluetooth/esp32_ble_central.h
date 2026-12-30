@@ -63,10 +63,11 @@ error_t ble_central_disconnect(const BtAddr addr);
 error_t ble_central_get_connected_peers(BtAddr* out, size_t* count);
 
 /**
- * Connects to the first of these bonded peripherals that advertises, with the filter accept list
+ * Connects to the first of these peripherals that advertises, with the filter accept list
  * instead of a scan. Pending until one connects, or until a scan, ble_central_connect() or another
  * call cancels it.
- * @retval ERROR_NOT_FOUND no peer is left to wait for, or one of them isn't bonded and needs a scan
+ * @retval ERROR_NOT_FOUND no peer is left to wait for: each is connected or failed recently
+ * @retval ERROR_RESOURCE too many peers or connections
  */
 error_t ble_central_connect_any(struct Device* device, const BtAddr* addrs, size_t count);
 

@@ -7,6 +7,7 @@
 #include <tactility/Memory.hpp>
 
 #include <tactility/check.h>
+#include <tactility/concurrent/task_suspend.h>
 #include <tactility/delay.h>
 #include <tactility/freertos/timers.h>
 #include <tactility/freertos/task.h>
@@ -70,7 +71,7 @@ std::atomic<int> registry_size { 0 };
 // The same for the hooks that only apply to trackers with `cleanup`, which include every allocation
 std::atomic<int> cleanup_count { 0 };
 
-// Set by app_resources_enter_thread(). Only read once registry_size is non-zero, as thread_local can't be read before the scheduler starts on ESP32.
+// The app that the calls of the thread are tracked for, 0 for the one it belongs to. Only read once registry_size is non-zero, as thread_local can't be read before the scheduler starts on ESP32.
 thread_local AppInstanceId thread_owner = 0;
 
 // Number of AppTrackingPause instances of the thread
@@ -147,8 +148,8 @@ AppTrackingPause::~AppTrackingPause() {
     pause_depth--;
 }
 
-bool app_tracking_is_paused() {
-    return pause_depth != 0;
+bool app_tracking_is_for(AppInstanceId app_instance_id) {
+    return current_owner() == app_instance_id;
 }
 
 error_t app_resources_register(AppInstanceId app_instance_id, const CodeRange& code, bool cleanup) {
@@ -171,23 +172,35 @@ void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_m
     }
 
     std::vector<std::pair<void*, AppResourceTaskJoin>> joins;
-    {
-        std::lock_guard lock(registry_mutex);
-        auto iterator = registry.find(app_instance_id);
-        if (iterator == registry.end()) {
-            return;
-        }
-        Tracker* tracker = iterator->second;
-        tracker->tasks_released = true;
-        // Deleted while holding the lock, so none of them can be stopped halfway through a tracker call
-        for (auto& [handle, task] : tracker->tasks) {
-            task.delete_task(handle);
-            if (task.join_task != nullptr) {
-                joins.emplace_back(handle, task.join_task);
+    const TickType_t delete_start = get_ticks();
+    bool is_done = false;
+    while (!is_done) {
+        const bool force = get_ticks() - delete_start >= pdMS_TO_TICKS(TASK_MUTEX_WAIT_MS);
+        {
+            std::lock_guard lock(registry_mutex);
+            auto iterator = registry.find(app_instance_id);
+            if (iterator == registry.end()) {
+                return;
             }
+            Tracker* tracker = iterator->second;
+            tracker->tasks_released = true;
+            // Deleted while holding the lock, so none of them can be stopped halfway through a tracker call
+            tracker->deleted_task_count += std::erase_if(tracker->tasks, [&](const auto& entry) {
+                const auto& [handle, task] = entry;
+                if (!task.delete_task(handle, force)) {
+                    return false;
+                }
+                if (task.join_task != nullptr) {
+                    joins.emplace_back(handle, task.join_task);
+                }
+                return true;
+            });
+            is_done = tracker->tasks.empty();
         }
-        tracker->deleted_task_count = tracker->tasks.size();
-        tracker->tasks.clear();
+        if (!is_done) {
+            // Without the lock, as a task can need it before it releases its mutex
+            delay_ticks(1);
+        }
     }
 
     // Outside the lock: a task that is ending may still make tracker calls
@@ -195,6 +208,10 @@ void app_resources_release_tasks(AppInstanceId app_instance_id, uint32_t grace_m
         join_task(handle);
     }
 
+    thread_owner = app_instance_id;
+}
+
+void app_resources_continue_release(AppInstanceId app_instance_id) {
     thread_owner = app_instance_id;
 }
 
@@ -317,6 +334,12 @@ bool app_resources_enter_thread(AppInstanceId app_instance_id) {
     }
     thread_owner = app_instance_id;
     return true;
+}
+
+AppInstanceId app_resources_set_thread_app(AppInstanceId app_instance_id) {
+    const AppInstanceId previous = thread_owner;
+    thread_owner = app_instance_id;
+    return previous;
 }
 
 void app_resources_track_alloc(void* ptr) {

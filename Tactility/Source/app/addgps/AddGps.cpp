@@ -44,6 +44,7 @@ struct Context {
     uint32_t selectUartBit = 0;
     uint32_t selectModelBit = 0;
     uint32_t selectBaudBit = 0;
+    uint32_t addBit = 0;
     /** Signaled after a selection dialog stores its result and originating kind. */
     uint32_t selectResultBit = 0;
     SelectionState selectionState;
@@ -89,11 +90,6 @@ void updateViews(Context* ctx) {
     lv_label_set_text(ctx->baudValueLabel, std::to_string(ctx->baudRates[ctx->baudIndex]).c_str());
 }
 
-void onBackPressed(lv_event_t* event) {
-    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
-    app_event_emit_close(ctx->appInstanceId);
-}
-
 void onSelectUartPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     task_event_group_signal(ctx->eventGroup, ctx->selectUartBit);
@@ -111,7 +107,14 @@ void onSelectBaudPressed(lv_event_t* event) {
 
 void onAddGpsPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->addBit);
+}
 
+/**
+ * Saves the selected configuration, and shows an alert when it fails.
+ * @return true when it was added
+ */
+bool addGps(Context* ctx) {
     GpsConfiguration new_configuration = {
         .uart_name = { 0x00 },
         .baud_rate = ctx->baudRates[ctx->baudIndex],
@@ -122,7 +125,7 @@ void onAddGpsPressed(lv_event_t* event) {
     strncpy(new_configuration.uart_name, ctx->uartName.c_str(), sizeof(new_configuration.uart_name) - 1);
     if (new_configuration.uart_name[0] == 0x00) {
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("You must select a bus/uart."));
-        return;
+        return false;
     }
 
     LOG_I(TAG, "Saving: uart=%s, model=%d, baud=%u", new_configuration.uart_name, (int)new_configuration.model, (unsigned)new_configuration.baud_rate);
@@ -131,9 +134,8 @@ void onAddGpsPressed(lv_event_t* event) {
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("A GPS is already configured for this bus."));
     } else if (error != ERROR_NONE) {
         dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to add configuration"));
-    } else {
-        onBackPressed(event);
     }
+    return error == ERROR_NONE;
 }
 
 std::vector<std::string> getUartNames() {
@@ -247,6 +249,7 @@ int32_t appMain(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&event_group, &ctx.selectModelBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.selectBaudBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&event_group, &ctx.selectResultBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.addBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
@@ -281,6 +284,10 @@ int32_t appMain(int argc, char* argv[]) {
                     }
                 }
             }
+        }
+
+        if ((flags & ctx.addBit) != 0 && addGps(&ctx)) {
+            shouldClose = true;
         }
 
         if (flags & ctx.selectUartBit) ctx.selectionState.request(SelectionState::Kind::Uart);

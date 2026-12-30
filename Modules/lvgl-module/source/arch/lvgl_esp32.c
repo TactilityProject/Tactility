@@ -8,6 +8,7 @@
 
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
+#include <lvgl/devices/devices_private.h>
 #include <lvgl/devices/keyboard_private.h>
 #include <jpeg_decoder.h>
 #include <png_decoder.h>
@@ -27,8 +28,6 @@
 #define TAG "lvgl_esp32"
 
 extern struct LvglModuleConfig lvgl_module_config;
-extern void lvgl_devices_attach();
-extern void lvgl_devices_detach();
 
 /** The longest time between two calls of lv_timer_handler() */
 #define MAX_SLEEP_MS 500
@@ -131,7 +130,7 @@ error_t lvgl_arch_start() {
 
     lvgl_devices_attach();
 
-    if (lvgl_module_config.on_start) lvgl_module_config.on_start();
+    lvgl_start_ui();
 
     return ERROR_NONE;
 }
@@ -141,7 +140,7 @@ error_t lvgl_arch_stop() {
     // It would wait for itself
     check(xTaskGetCurrentTaskHandle() != task);
 
-    if (lvgl_module_config.on_stop) lvgl_module_config.on_stop();
+    lvgl_stop_ui();
 
     lvgl_devices_detach();
 

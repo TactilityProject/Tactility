@@ -113,6 +113,10 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
 
 int32_t appMain(int argc, char* argv[]) {
     LOG_W(TAG, "This app is deprecated and will be removed: use window_manager_selection_dialog()");
+    if (argc < 1) {
+        LOG_E(TAG, "The title is missing");
+        return -1;
+    }
     AppInstanceId appInstanceId = app_scheduler_current_app_id();
     Context ctx { appInstanceId };
     ctx.argc = argc;

@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <climits>
 #include <cstdlib>
 
 namespace {
@@ -27,9 +28,23 @@ constexpr uint32_t GRACE_MS = 200;
 
 std::atomic<int> deleted_tasks { 0 };
 
-void delete_task(void* handle) {
+bool delete_task(void* handle, bool) {
     deleted_tasks++;
     vTaskDelete(static_cast<TaskHandle_t>(handle));
+    return true;
+}
+
+// How often delete_locked_task() refuses to delete a task that isn't forced to end
+int refusal_count = 0;
+bool was_forced = false;
+
+bool delete_locked_task(void* handle, bool force) {
+    if (!force && refusal_count > 0) {
+        refusal_count--;
+        return false;
+    }
+    was_forced = force;
+    return delete_task(handle, force);
 }
 
 bool is_open(int fd) {
@@ -118,6 +133,32 @@ TEST_CASE("app resources: release closes and frees what is still tracked") {
     CHECK_FALSE(app_resources_enter_task(TRACKED_ID));
 }
 
+TEST_CASE("app resources: calls count for the app that was set for the thread") {
+    constexpr AppInstanceId OTHER_ID = TRACKED_ID + 1;
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
+    REQUIRE_EQ(app_resources_register(OTHER_ID, {}, true), ERROR_NONE);
+    app_scheduler_set_current_app_id(OTHER_ID);
+    const int own_fd = open("/dev/null", O_RDONLY);
+    const int fd = open("/dev/null", O_RDONLY);
+    app_resources_track_fd(own_fd);
+
+    CHECK_EQ(app_resources_set_thread_app(TRACKED_ID), 0);
+    CHECK_EQ(app_resources_current_app(), TRACKED_ID);
+    app_resources_track_fd(fd);
+    CHECK_EQ(app_resources_set_thread_app(0), TRACKED_ID);
+    CHECK_EQ(app_resources_current_app(), OTHER_ID);
+
+    app_scheduler_set_current_app_id(0);
+    app_resources_release_tasks(OTHER_ID, GRACE_MS);
+    app_resources_release(OTHER_ID);
+    CHECK_FALSE(is_open(own_fd));
+    CHECK(is_open(fd));
+
+    app_resources_release_tasks(TRACKED_ID, GRACE_MS);
+    app_resources_release(TRACKED_ID);
+    CHECK_FALSE(is_open(fd));
+}
+
 TEST_CASE("app resources: a task that ends within the grace period is not deleted") {
     REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
     app_scheduler_set_current_app_id(TRACKED_ID);
@@ -155,6 +196,28 @@ TEST_CASE("app resources: a task still running after the grace period is deleted
     app_resources_release_tasks(TRACKED_ID, GRACE_MS);
     app_resources_release(TRACKED_ID);
     CHECK_EQ(deleted_tasks.load(), 1);
+}
+
+TEST_CASE("app resources: a task that holds a mutex is deleted later") {
+    REQUIRE_EQ(app_resources_register(TRACKED_ID, {}, true), ERROR_NONE);
+    app_scheduler_set_current_app_id(TRACKED_ID);
+    deleted_tasks = 0;
+    TaskParameters parameters { TRACKED_ID, false };
+    CHECK(app_resources_create_task(TRACKED_ID, create_task, &parameters, delete_locked_task, nullptr));
+    app_scheduler_set_current_app_id(0);
+
+    bool is_forced = false;
+    SUBCASE("when it released the mutex") {
+        refusal_count = 5;
+    }
+    SUBCASE("when it doesn't release the mutex in time") {
+        refusal_count = INT_MAX;
+        is_forced = true;
+    }
+    app_resources_release_tasks(TRACKED_ID, 0);
+    app_resources_release(TRACKED_ID);
+    CHECK_EQ(deleted_tasks.load(), 1);
+    CHECK_EQ(was_forced, is_forced);
 }
 
 TEST_CASE("app resources: what is freed and closed between the two phases is not released again") {

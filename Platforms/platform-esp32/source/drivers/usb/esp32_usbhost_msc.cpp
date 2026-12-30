@@ -38,7 +38,7 @@ constexpr auto MAX_MSC_DEVICES      = 2;
 constexpr auto MSC_EVENT_QUEUE_SIZE = 8;
 constexpr auto MSC_PROC_TASK_STACK  = 4096;
 constexpr auto MSC_PROC_TASK_PRIORITY = 5;
-constexpr auto MSC_STOP_TIMEOUT_MS  = 2000;
+constexpr auto MSC_STOP_TIMEOUT_MS  = 2500;
 
 typedef struct {
     uint8_t usb_addr;
@@ -415,17 +415,10 @@ static error_t backend_stop(void* context) {
     if (ctx->proc_task != nullptr) {
         ctx->proc_running = false;
 
-        bool exited = (xSemaphoreTake(ctx->proc_task_done, pdMS_TO_TICKS(MSC_STOP_TIMEOUT_MS)) == pdTRUE);
-        if (!exited) {
-            // Retry once with a short extra wait before resorting to force-delete.
-            exited = (xSemaphoreTake(ctx->proc_task_done, pdMS_TO_TICKS(500)) == pdTRUE);
-        }
-        if (!exited) {
-            LOG_W(TAG, "MSC proc task stop timed out, force terminating");
-            vTaskDeleteWithCaps(ctx->proc_task);
-            vTaskDelay(pdMS_TO_TICKS(50));
-            // Task was killed mid-cleanup — free devices ourselves as best-effort.
-            free_all_msc_devices(ctx);
+        if (xSemaphoreTake(ctx->proc_task_done, pdMS_TO_TICKS(MSC_STOP_TIMEOUT_MS)) != pdTRUE) {
+            // The USB host worker can still use the stack of the task, so it must exit by itself. Stopping again retries.
+            LOG_E(TAG, "MSC proc task stop timed out, resources retained");
+            return ERROR_RESOURCE;
         }
         ctx->proc_task = nullptr;
         vSemaphoreDelete(ctx->proc_task_done);

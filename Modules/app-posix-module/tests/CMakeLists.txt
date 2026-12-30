@@ -40,10 +40,18 @@ set_target_properties(leftovers_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(static_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/static_fixture.cpp)
 set_target_properties(static_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Fixture: counts in a global variable, which every instance must have for itself.
+add_library(globals_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/globals_fixture.cpp)
+set_target_properties(globals_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Fixture: makes path-based calls with relative paths, which must resolve against the app's own cwd.
 add_library(paths_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/paths_fixture.cpp)
 target_include_directories(paths_fixture PRIVATE ${CMAKE_SOURCE_DIR}/TactilityKernel/include)
 set_target_properties(paths_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Fixture: reports getpid(), as an app and as a library that isn't part of the app.
+add_library(pid_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/pid_fixture.cpp)
+set_target_properties(pid_fixture PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Fixture: a module binary whose main() returns its struct Module, with its lifecycle reported back to the test binary.
 add_library(module_fixture SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/fixtures/module_fixture.cpp)
@@ -81,7 +89,7 @@ add_custom_target(module_install_dir_fixture DEPENDS "${MODULE_INSTALL_DIR_BIN_D
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/source/*.cpp)
 add_executable(AppPosixModuleTests EXCLUDE_FROM_ALL ${TEST_SOURCES})
-add_dependencies(AppPosixModuleTests app_posix_module_test_fixture printf_fixture exit_fixture leak_fixture leftovers_fixture paths_fixture static_fixture install_dir_fixture module_install_dir_fixture)
+add_dependencies(AppPosixModuleTests app_posix_module_test_fixture printf_fixture exit_fixture leak_fixture leftovers_fixture paths_fixture pid_fixture static_fixture globals_fixture install_dir_fixture module_install_dir_fixture)
 
 target_include_directories(AppPosixModuleTests PRIVATE ${DOCTESTINC} ${CMAKE_SOURCE_DIR}/Modules/app-module/private)
 target_compile_definitions(AppPosixModuleTests PRIVATE
@@ -91,7 +99,9 @@ target_compile_definitions(AppPosixModuleTests PRIVATE
     LEAK_FIXTURE_APP_PATH="$<TARGET_FILE:leak_fixture>"
     LEFTOVERS_FIXTURE_APP_PATH="$<TARGET_FILE:leftovers_fixture>"
     PATHS_FIXTURE_APP_PATH="$<TARGET_FILE:paths_fixture>"
+    PID_FIXTURE_APP_PATH="$<TARGET_FILE:pid_fixture>"
     STATIC_FIXTURE_APP_PATH="$<TARGET_FILE:static_fixture>"
+    GLOBALS_FIXTURE_APP_PATH="$<TARGET_FILE:globals_fixture>"
     FIXTURE_NON_ELF_PATH="${NON_ELF_FIXTURE_PATH}"
     FIXTURE_INSTALL_DIR_PATH="${INSTALL_DIR_FIXTURE_PATH}"
     MODULE_FIXTURE_PATH="$<TARGET_FILE:module_fixture>"

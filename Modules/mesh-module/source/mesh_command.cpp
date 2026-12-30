@@ -208,10 +208,10 @@ static int command_join(int argc, char* argv[]) {
         return 1;
     }
 
-    // A new channel gets the next free index
+    // A new channel gets the next free index after the primary one
     MeshChannel channels[CHANNEL_LIMIT];
     size_t count = 0;
-    uint8_t index = 0;
+    uint8_t index = 1;
     bool found = false;
     if (mesh_get_channels(channels, CHANNEL_LIMIT, &count) == ERROR_NONE) {
         for (size_t i = 0; i < count; i++) {
@@ -288,6 +288,8 @@ static void inspect_print_message(const tt::std::map<uint8_t, MeshChannel>& chan
         const auto channel = channels.find(message.channel);
         if (channel != channels.end()) {
             snprintf(target, sizeof(target), "%s", channel->second.name);
+        } else if (message.channel == MESH_CHANNEL_NONE) {
+            snprintf(target, sizeof(target), "left channel");
         } else {
             snprintf(target, sizeof(target), "channel %u", (unsigned)message.channel);
         }
