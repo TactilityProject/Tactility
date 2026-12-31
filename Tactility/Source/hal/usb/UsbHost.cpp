@@ -151,6 +151,34 @@ static bool apply(Device* host, bool enabled) {
     return true;
 }
 
+bool suspend() {
+    Device* host = findHost();
+    if (host == nullptr || !device_is_ready(host)) {
+        return true;
+    }
+    device_hotplug_unregister(host);
+    if (device_stop(host) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to stop USB host");
+        device_hotplug_register(host);
+        return false;
+    }
+    return true;
+}
+
+void resume() {
+    Device* host = findHost();
+    if (host == nullptr) {
+        return;
+    }
+    if (!device_is_ready(host) && device_start(host) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to restart USB host");
+        startFailed = true;
+        return;
+    }
+    device_hotplug_register(host);
+    startFailed = false;
+}
+
 void systemStart() {
     // The USB boot mode starts mass storage on the USB controller, which the host would take
     if (usb::isUsbBootMode()) {

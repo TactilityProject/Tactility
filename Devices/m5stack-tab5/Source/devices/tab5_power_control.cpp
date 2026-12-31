@@ -17,9 +17,10 @@
 
 #define TAG "Tab5PowerControl"
 
-// GPIO expander 1 (0x44) pins - see the pinout table in Configuration.cpp. Only these three are
-// this driver's concern; the rest (WLAN enable, USB-A 5V, nCHG_QC_EN's boot default, charge
-// state LED) stay owned by Configuration.cpp's initExpander1().
+// GPIO expander 1 (0x44) pins - see the pinout table in Configuration.cpp. Only these four are
+// this driver's concern; the rest (WLAN enable, nCHG_QC_EN's boot default, charge state LED)
+// stay owned by Configuration.cpp's initExpander1().
+static constexpr int GPIO_EXP1_PIN_USB_A_5V_ENABLE = 3;      // HIGH = USB-A 5V boost enabled
 static constexpr int GPIO_EXP1_PIN_DEVICE_POWER = 4;         // PWROFF_PULSE
 static constexpr int GPIO_EXP1_PIN_IP2326_NCHG_QC_EN = 5;    // active-low: LOW = quick charge enabled
 static constexpr int GPIO_EXP1_PIN_IP2326_CHG_EN = 7;        // HIGH = charging enabled
@@ -27,6 +28,8 @@ static constexpr int GPIO_EXP1_PIN_IP2326_CHG_EN = 7;        // HIGH = charging 
 struct Tab5PowerControlInternal {
     bool charging_allowed;
     bool quick_charge_enabled;
+    bool power_output_enabled;
+    GpioDescriptor* usb_a_5v_pin;
     Device* power_controller_device;
 };
 
@@ -99,6 +102,28 @@ static error_t ps_set_quick_charge_enabled(Device* device, bool enabled) {
     return ERROR_NONE;
 }
 
+static bool ps_supports_power_output(Device* device) {
+    auto* internal = static_cast<Tab5PowerControlInternal*>(device_get_driver_data(device));
+    return internal->usb_a_5v_pin != nullptr;
+}
+
+static bool ps_is_power_output_enabled(Device* device) {
+    auto* internal = static_cast<Tab5PowerControlInternal*>(device_get_driver_data(device));
+    return internal->power_output_enabled;
+}
+
+static error_t ps_set_power_output_enabled(Device* device, bool enabled) {
+    auto* internal = static_cast<Tab5PowerControlInternal*>(device_get_driver_data(device));
+    if (internal->usb_a_5v_pin == nullptr) {
+        return ERROR_NOT_SUPPORTED;
+    }
+    const error_t error = gpio_descriptor_set_level(internal->usb_a_5v_pin, enabled);
+    if (error == ERROR_NONE) {
+        internal->power_output_enabled = enabled;
+    }
+    return error;
+}
+
 static constexpr PowerSupplyApi TAB5_POWER_CONTROL_API = {
     .supports_property = ps_supports_property,
     .get_property = ps_get_property,
@@ -108,6 +133,9 @@ static constexpr PowerSupplyApi TAB5_POWER_CONTROL_API = {
     .supports_quick_charge = ps_supports_quick_charge,
     .is_quick_charge_enabled = ps_is_quick_charge_enabled,
     .set_quick_charge_enabled = ps_set_quick_charge_enabled,
+    .supports_power_output = ps_supports_power_output,
+    .is_power_output_enabled = ps_is_power_output_enabled,
+    .set_power_output_enabled = ps_set_power_output_enabled,
 };
 
 // endregion
@@ -170,13 +198,29 @@ static error_t start(Device* device) {
     }
     internal->charging_allowed = false;
     internal->quick_charge_enabled = false;
+    internal->power_output_enabled = false;
+    internal->usb_a_5v_pin = nullptr;
     internal->power_controller_device = nullptr;
     device_set_driver_data(device, internal);
+
+    auto* io_expander1 = device_get_parent(device);
+
+    // The USB-A 5V boost defaults to on (host power) but can be switched off through the power
+    // supply API while the port acts as a USB device, so it can't stay a gpio-hog.
+    internal->usb_a_5v_pin = gpio_descriptor_acquire(io_expander1, GPIO_EXP1_PIN_USB_A_5V_ENABLE, GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO);
+    if (internal->usb_a_5v_pin != nullptr) {
+        if (gpio_descriptor_set_level(internal->usb_a_5v_pin, true) == ERROR_NONE) {
+            internal->power_output_enabled = true;
+        } else {
+            LOG_W(TAG, "Failed to enable USB-A 5V by default");
+        }
+    } else {
+        LOG_W(TAG, "Failed to acquire USB-A 5V pin");
+    }
 
     // DEVICE_POWER (PWROFF_PULSE) is only ever pulsed on demand (see pc_request) - configure it
     // as an idle-low output up front so it's in a known state (previously done by Configuration.cpp's
     // initExpander1(), now owned here - see that function's comment for why it no longer touches it).
-    auto* io_expander1 = device_get_parent(device);
     auto* device_power_pin = gpio_descriptor_acquire(io_expander1, GPIO_EXP1_PIN_DEVICE_POWER, GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO);
     if (device_power_pin != nullptr) {
         gpio_descriptor_set_level(device_power_pin, false);
@@ -198,6 +242,9 @@ static error_t start(Device* device) {
 
     error_t error = device_create_child(device, "tab5-power-controller", &tab5_power_controller_driver, &internal->power_controller_device);
     if (error != ERROR_NONE) {
+        if (internal->usb_a_5v_pin != nullptr) {
+            gpio_descriptor_release(internal->usb_a_5v_pin);
+        }
         device_set_driver_data(device, nullptr);
         free(internal);
         return error;
@@ -211,6 +258,10 @@ static error_t stop(Device* device) {
     const error_t error = device_destroy_child(&internal->power_controller_device);
     if (error != ERROR_NONE) {
         return error;
+    }
+    if (internal->usb_a_5v_pin != nullptr) {
+        gpio_descriptor_release(internal->usb_a_5v_pin);
+        internal->usb_a_5v_pin = nullptr;
     }
     free(internal);
     device_set_driver_data(device, nullptr);

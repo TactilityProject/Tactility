@@ -35,3 +35,6 @@ msgstr "nein"
 
 msgid "yes"
 msgstr "ja"
+
+msgid "Power output"
+msgstr "Stromausgang"

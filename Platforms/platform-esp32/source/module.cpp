@@ -24,6 +24,15 @@
 #include <sys/errno.h>
 #include <sys/time.h>
 
+#include <esp_intr_alloc.h>
+#include <esp_private/esp_cache_private.h>
+#include <esp_private/usb_phy.h>
+#include <esp_rom_sys.h>
+#if SOC_USB_OTG_SUPPORTED
+#include <soc/usb_dwc_struct.h>
+#include <soc/usb_periph.h>
+#endif
+
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S31)
 #include <driver/ppa.h>
 // libgcc provides this float-to-int64 helper, but the toolchain headers don't declare it.
@@ -42,6 +51,10 @@ extern "C" long long __fixsfdi(float value);
 #include <tactility/system_time.h>
 
 #include <soc/soc_caps.h>
+
+// Declared only inside esp_log_get_default_level() in esp_log_level.h; modules that
+// use ESP_LOGx need the backing variable when dynamic level control is enabled.
+extern "C" esp_log_level_t esp_log_default_level;
 
 // GCC soft-float / compiler-rt helpers an app may need but can't reach through a header -
 // reference: https://gcc.gnu.org/onlinedocs/gccint/Soft-float-library-routines.html
@@ -142,6 +155,7 @@ extern "C" {
     unsigned long long (__atomic_load_8)(const volatile void*, int);
     void (__atomic_store_8)(volatile void*, unsigned long long, int);
     unsigned long long (__atomic_exchange_8)(volatile void*, unsigned long long, int);
+    unsigned long long (__atomic_fetch_add_8)(volatile void*, unsigned long long, int);
 #endif
     // Byte swap, shift and bit counting helpers for all targets
     unsigned int __bswapsi2(unsigned int x);
@@ -242,6 +256,8 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(esp_log_set_vprintf),
     DEFINE_MODULE_SYMBOL(esp_log_write),
     DEFINE_MODULE_SYMBOL(esp_log_timestamp),
+    DEFINE_MODULE_SYMBOL(esp_log_default_level),
+    DEFINE_MODULE_SYMBOL(esp_rom_printf),
     // esp_err
     DEFINE_MODULE_SYMBOL(esp_err_to_name),
     DEFINE_MODULE_SYMBOL(_esp_error_check_failed),
@@ -320,11 +336,33 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(heap_caps_get_free_size),
     DEFINE_MODULE_SYMBOL(heap_caps_get_largest_free_block),
     DEFINE_MODULE_SYMBOL(heap_caps_aligned_alloc),
+    DEFINE_MODULE_SYMBOL(heap_caps_aligned_calloc),
     DEFINE_MODULE_SYMBOL(heap_caps_malloc),
     DEFINE_MODULE_SYMBOL(heap_caps_calloc),
     DEFINE_MODULE_SYMBOL(heap_caps_free),
     // esp_cache.h
     DEFINE_MODULE_SYMBOL(esp_cache_get_line_size_by_addr),
+    DEFINE_MODULE_SYMBOL(esp_cache_get_alignment),
+    // esp_intr_alloc.h
+    DEFINE_MODULE_SYMBOL(esp_intr_alloc),
+    DEFINE_MODULE_SYMBOL(esp_intr_free),
+    DEFINE_MODULE_SYMBOL(esp_intr_enable),
+    DEFINE_MODULE_SYMBOL(esp_intr_disable),
+    // esp_rom_sys.h
+    DEFINE_MODULE_SYMBOL(esp_rom_delay_us),
+#if SOC_USB_OTG_SUPPORTED
+    // USB PHY + DWC2 controller data, used by the Tab5 Streamer module's high-speed device stack.
+    DEFINE_MODULE_SYMBOL(usb_new_phy),
+    DEFINE_MODULE_SYMBOL(usb_del_phy),
+    DEFINE_MODULE_SYMBOL(usb_dwc_info),
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+    DEFINE_MODULE_SYMBOL(USB_DWC_HS),
+#endif
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+    DEFINE_MODULE_SYMBOL(USB_OTGHS),
+#endif
+
+#endif
     // esp_timer.h
     DEFINE_MODULE_SYMBOL(esp_timer_create),
     DEFINE_MODULE_SYMBOL(esp_timer_stop),
@@ -436,6 +474,7 @@ static const ModuleSymbol platform_esp32_symbols[] = {
     DEFINE_MODULE_SYMBOL(__atomic_load_8),
     DEFINE_MODULE_SYMBOL(__atomic_store_8),
     DEFINE_MODULE_SYMBOL(__atomic_exchange_8),
+    DEFINE_MODULE_SYMBOL(__atomic_fetch_add_8),
 #endif
     // byte swap, shift and bit counting
     DEFINE_MODULE_SYMBOL(__bswapsi2),

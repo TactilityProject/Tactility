@@ -32,3 +32,6 @@ msgstr "いいえ"
 
 msgid "yes"
 msgstr "はい"
+
+msgid "Power output"
+msgstr "電源出力"

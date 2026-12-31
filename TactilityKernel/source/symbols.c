@@ -133,6 +133,8 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(device_for_each_of_type),
     DEFINE_MODULE_SYMBOL(device_exists_of_type),
     DEFINE_MODULE_SYMBOL(device_get),
+    DEFINE_MODULE_SYMBOL(device_hotplug_register),
+    DEFINE_MODULE_SYMBOL(device_hotplug_unregister),
     DEFINE_MODULE_SYMBOL(device_hotplug_notify),
     DEFINE_MODULE_SYMBOL(device_get_start_error),
     DEFINE_MODULE_SYMBOL(device_put),
@@ -452,6 +454,9 @@ const struct ModuleSymbol KERNEL_SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(power_supply_supports_quick_charge),
     DEFINE_MODULE_SYMBOL(power_supply_is_quick_charge_enabled),
     DEFINE_MODULE_SYMBOL(power_supply_set_quick_charge_enabled),
+    DEFINE_MODULE_SYMBOL(power_supply_supports_power_output),
+    DEFINE_MODULE_SYMBOL(power_supply_is_power_output_enabled),
+    DEFINE_MODULE_SYMBOL(power_supply_set_power_output_enabled),
     DEFINE_MODULE_SYMBOL(POWER_SUPPLY_TYPE),
     // drivers/pwm
     DEFINE_MODULE_SYMBOL(pwm_set_period),

@@ -101,6 +101,24 @@ struct PowerSupplyApi {
      * @retval ERROR_NONE when the operation was successful
      */
     error_t (*set_quick_charge_enabled)(struct Device* device, bool enabled);
+
+    /**
+     * @brief Checks whether this device supports enabling/disabling a power output (e.g. a 5V rail).
+     * Optional: NULL means not supported.
+     */
+    bool (*supports_power_output)(struct Device* device);
+
+    /**
+     * @brief Checks whether the power output is currently enabled.
+     */
+    bool (*is_power_output_enabled)(struct Device* device);
+
+    /**
+     * @brief Enables or disables the power output.
+     * @retval ERROR_NOT_SUPPORTED when power output control is not supported
+     * @retval ERROR_NONE when the operation was successful
+     */
+    error_t (*set_power_output_enabled)(struct Device* device, bool enabled);
 };
 
 /**
@@ -145,6 +163,21 @@ bool power_supply_is_quick_charge_enabled(struct Device* device);
  * @brief Enables or disables quick charging on the specified power supply device.
  */
 error_t power_supply_set_quick_charge_enabled(struct Device* device, bool enabled);
+
+/**
+ * @brief Checks whether the specified power supply device supports controlling a power output.
+ */
+bool power_supply_supports_power_output(struct Device* device);
+
+/**
+ * @brief Checks whether the power output of the specified power supply device is enabled.
+ */
+bool power_supply_is_power_output_enabled(struct Device* device);
+
+/**
+ * @brief Enables or disables the power output of the specified power supply device.
+ */
+error_t power_supply_set_power_output_enabled(struct Device* device, bool enabled);
 
 extern const struct DeviceType POWER_SUPPLY_TYPE;
 

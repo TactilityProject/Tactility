@@ -22,3 +22,6 @@ On chips with a hardware JPEG codec (ESP32-P4, ESP32-S31), whole images are deco
 
 This module is licensed under the [Apache v2.0](LICENSE-Apache-2.0.md) license.
 TJpgDec is licensed under its own [license](LICENSE-tjpgd.txt).
+The enhanced pipeline sources under `source/enhanced/` are adapted from
+[esp-devkit](https://github.com/Hiroki-Kawakami/esp-devkit) and licensed under MIT
+(see [LICENSE-esp-devkit.txt](LICENSE-esp-devkit.txt)).

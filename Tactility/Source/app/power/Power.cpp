@@ -2,6 +2,8 @@
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/lvgl/Style.h>
 #include <Tactility/app/shutdown/Shutdown.h>
+#include <Tactility/hal/usb/UsbHost.h>
+#include <Tactility/settings/PowerSettings.h>
 
 #include <app/event.h>
 #include <app/manifest.h>
@@ -10,8 +12,10 @@
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
+#include <tactility/log.h>
 #include <tactility/power.h>
 
 #include <lvgl/lvgl.h>
@@ -47,13 +51,49 @@ struct DeviceEntry {
     ::Device* device = nullptr;
     lv_obj_t* enableSwitch = nullptr;
     lv_obj_t* quickChargeSwitch = nullptr;
+    lv_obj_t* powerOutputSwitch = nullptr;
     std::vector<PropertyWidget> propertyWidgets;
+};
+
+enum class PowerControl {
+    Charge,
+    QuickCharge,
+    PowerOutput,
+};
+
+struct PowerRequest {
+    ::Device* device;
+    PowerControl control;
+    bool enabled;
 };
 
 struct Context {
     uint32_t appInstanceId;
+    TaskEventGroup* eventGroup = nullptr;
+    uint32_t requestBit = 0;
     std::vector<DeviceEntry> entries;
+    // Selected controls that haven't been applied yet, at most one per device/control. Guarded by the LVGL lock.
+    std::vector<PowerRequest> requests;
 };
+
+PowerRequest* findRequest(Context* ctx, const ::Device* device, PowerControl control) {
+    for (auto& request : ctx->requests) {
+        if (request.device == device && request.control == control) {
+            return &request;
+        }
+    }
+    return nullptr;
+}
+
+/** Records a request without touching hardware or files (LVGL event callbacks can't block or use files). */
+void queueRequest(Context* ctx, ::Device* device, PowerControl control, bool enabled) {
+    if (auto* request = findRequest(ctx, device, control)) {
+        request->enabled = enabled;
+    } else {
+        ctx->requests.push_back({ device, control, enabled });
+    }
+    task_event_group_signal(ctx->eventGroup, ctx->requestBit);
+}
 
 
 bool collectDevice(::Device* device, void* context) {
@@ -97,7 +137,7 @@ void updatePropertyLabel(::Device* device, PowerSupplyProperty property, lv_obj_
 void releaseDevice(DeviceEntry& entry) {
     device_put(entry.device);
     entry.device = nullptr;
-    for (auto* widget : { entry.enableSwitch, entry.quickChargeSwitch }) {
+    for (auto* widget : { entry.enableSwitch, entry.quickChargeSwitch, entry.powerOutputSwitch }) {
         if (widget != nullptr) {
             lv_obj_add_state(widget, LV_STATE_DISABLED);
         }
@@ -118,12 +158,16 @@ void updateUi(Context* ctx) {
             continue;
         }
 
-        if (entry.enableSwitch != nullptr) {
+        if (entry.enableSwitch != nullptr && findRequest(ctx, entry.device, PowerControl::Charge) == nullptr) {
             lv_obj_set_state(entry.enableSwitch, LV_STATE_CHECKED, power_supply_is_allowed_to_charge(entry.device));
         }
 
-        if (entry.quickChargeSwitch != nullptr) {
+        if (entry.quickChargeSwitch != nullptr && findRequest(ctx, entry.device, PowerControl::QuickCharge) == nullptr) {
             lv_obj_set_state(entry.quickChargeSwitch, LV_STATE_CHECKED, power_supply_is_quick_charge_enabled(entry.device));
+        }
+
+        if (entry.powerOutputSwitch != nullptr && findRequest(ctx, entry.device, PowerControl::PowerOutput) == nullptr) {
+            lv_obj_set_state(entry.powerOutputSwitch, LV_STATE_CHECKED, power_supply_is_power_output_enabled(entry.device));
         }
 
         for (auto& widget : entry.propertyWidgets) {
@@ -133,33 +177,30 @@ void updateUi(Context* ctx) {
 }
 
 void onPowerEnabledChanged(lv_event_t* event) {
-    lv_event_code_t code = lv_event_get_code(event);
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
     auto* enable_switch = lv_event_get_target_obj(event);
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* device = static_cast<::Device*>(lv_obj_get_user_data(enable_switch));
-    if (code == LV_EVENT_VALUE_CHANGED) {
-        bool is_on = lv_obj_has_state(enable_switch, LV_STATE_CHECKED);
-
-        if (power_supply_is_allowed_to_charge(device) != is_on) {
-            power_supply_set_allowed_to_charge(device, is_on);
-            updateUi(ctx);
-        }
-    }
+    const bool is_on = lv_obj_has_state(enable_switch, LV_STATE_CHECKED);
+    queueRequest(ctx, device, PowerControl::Charge, is_on);
 }
 
 void onQuickChargeChanged(lv_event_t* event) {
-    lv_event_code_t code = lv_event_get_code(event);
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
     auto* qc_switch = lv_event_get_target_obj(event);
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* device = static_cast<::Device*>(lv_obj_get_user_data(qc_switch));
-    if (code == LV_EVENT_VALUE_CHANGED) {
-        bool is_on = lv_obj_has_state(qc_switch, LV_STATE_CHECKED);
+    const bool is_on = lv_obj_has_state(qc_switch, LV_STATE_CHECKED);
+    queueRequest(ctx, device, PowerControl::QuickCharge, is_on);
+}
 
-        if (power_supply_is_quick_charge_enabled(device) != is_on) {
-            power_supply_set_quick_charge_enabled(device, is_on);
-            updateUi(ctx);
-        }
-    }
+void onPowerOutputChanged(lv_event_t* event) {
+    if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+    auto* output_switch = lv_event_get_target_obj(event);
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    auto* device = static_cast<::Device*>(lv_obj_get_user_data(output_switch));
+    const bool is_on = lv_obj_has_state(output_switch, LV_STATE_CHECKED);
+    queueRequest(ctx, device, PowerControl::PowerOutput, is_on);
 }
 
 void onPowerOffPressed(lv_event_t* /*event*/) {
@@ -245,6 +286,28 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
             entry.quickChargeSwitch = qc_switch;
         }
 
+        if (power_supply_supports_power_output(device)) {
+            lv_obj_t* output_container = lv_obj_create(card);
+            lv_obj_set_width(output_container, LV_PCT(100));
+            lv_obj_set_height(output_container, LV_SIZE_CONTENT);
+            lv_obj_set_flex_flow(output_container, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(output_container, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_scrollable(output_container, false);
+            lv_obj_set_style_pad_all(output_container, 0, 0);
+            lv_obj_set_style_pad_gap(output_container, 0, 0);
+            lvgl::obj_set_style_bg_invisible(output_container);
+
+            lv_obj_t* label = lv_label_create(output_container);
+            lv_label_set_text(label, tr("Power output"));
+            lv_obj_set_flex_grow(label, 1);
+
+            lv_obj_t* output_switch = lv_switch_create(output_container);
+            lv_obj_set_user_data(output_switch, device);
+            lv_obj_add_event_cb(output_switch, onPowerOutputChanged, LV_EVENT_VALUE_CHANGED, ctx);
+            lv_obj_set_state(output_switch, LV_STATE_CHECKED, power_supply_is_power_output_enabled(device));
+            entry.powerOutputSwitch = output_switch;
+        }
+
         if (i == 0 && power_off_supported) {
             lv_obj_t* power_off_container = lv_obj_create(card);
             lv_obj_set_width(power_off_container, LV_PCT(100));
@@ -287,6 +350,72 @@ void releaseEntries(Context* ctx) {
     ctx->entries.clear();
 }
 
+/** Moves queued requests to a local list, holding a device reference for each. Must be called with the LVGL lock held. */
+std::vector<PowerRequest> takeRequests(Context* ctx) {
+    std::vector<PowerRequest> requests;
+    requests.reserve(ctx->requests.size());
+    for (const auto& request : ctx->requests) {
+        if (device_get(request.device) == ERROR_NONE) {
+            requests.push_back(request);
+        }
+    }
+    ctx->requests.clear();
+    return requests;
+}
+
+/** Applies and saves requests outside the LVGL lock: USB host suspension and file writes may block. */
+void applyRequests(std::vector<PowerRequest>& requests) {
+    for (const auto& request : requests) {
+        ::Device* device = request.device;
+        if (!device_is_ready(device)) {
+            device_put(device);
+            continue;
+        }
+        bool applied = true;
+        switch (request.control) {
+            case PowerControl::Charge:
+                // Charging is deliberately not persisted: it is re-enabled after a reboot as a safety measure.
+                if (power_supply_is_allowed_to_charge(device) != request.enabled &&
+                    power_supply_set_allowed_to_charge(device, request.enabled) != ERROR_NONE) {
+                    LOG_W(TAG, "Failed to set charging state of %s", device->name);
+                }
+                break;
+            case PowerControl::QuickCharge:
+                if (power_supply_is_quick_charge_enabled(device) != request.enabled &&
+                    power_supply_set_quick_charge_enabled(device, request.enabled) != ERROR_NONE) {
+                    LOG_W(TAG, "Failed to set quick charge state of %s", device->name);
+                    applied = false;
+                }
+                if (applied && !settings::power::saveQuickChargeEnabled(device, request.enabled)) {
+                    LOG_W(TAG, "Failed to save quick charge state of %s", device->name);
+                }
+                break;
+            case PowerControl::PowerOutput:
+                if (power_supply_is_power_output_enabled(device) != request.enabled) {
+                    const bool usb_host_was_enabled = hal::usbhost::isEnabled();
+                    if (!hal::usbhost::suspend()) {
+                        LOG_W(TAG, "Failed to suspend USB host for power output change of %s", device->name);
+                        applied = false;
+                    } else {
+                        if (power_supply_set_power_output_enabled(device, request.enabled) != ERROR_NONE) {
+                            LOG_W(TAG, "Failed to set power output state of %s", device->name);
+                            applied = false;
+                        }
+                        if (usb_host_was_enabled) {
+                            hal::usbhost::resume();
+                        }
+                    }
+                }
+                if (applied && !settings::power::savePowerOutputEnabled(device, request.enabled)) {
+                    LOG_W(TAG, "Failed to save power output state of %s", device->name);
+                }
+                break;
+        }
+        device_put(device);
+    }
+    requests.clear();
+}
+
 int32_t appMain(int argc, char* argv[]) {
     uint32_t appInstanceId = app_scheduler_current_app_id();
     Context ctx {};
@@ -294,6 +423,8 @@ int32_t appMain(int argc, char* argv[]) {
 
     TaskEventGroup event_group {};
     task_event_group_construct(&event_group);
+    ctx.eventGroup = &event_group;
+    check(task_event_group_claim_bit(&event_group, &ctx.requestBit) == ERROR_NONE);
 
     AppEventSubscription sub {};
     check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
@@ -317,6 +448,7 @@ int32_t appMain(int argc, char* argv[]) {
         }
         if (shouldClose) break;
 
+        std::vector<PowerRequest> requests;
         WindowContent content {};
         if (window_manager_begin(window, &content)) {
             if (content.is_new) {
@@ -324,15 +456,27 @@ int32_t appMain(int argc, char* argv[]) {
                 createWidgets(content.root, &ctx);
             }
             updateUi(&ctx);
+            // Move requests out while the LVGL lock is held; apply them after releasing it.
+            requests = takeRequests(&ctx);
             window_manager_end(window);
         } else {
+            lvgl_lock();
+            requests = takeRequests(&ctx);
             releaseEntries(&ctx);
+            lvgl_unlock();
         }
+        applyRequests(requests);
     }
 
     window_manager_close(window);
+    std::vector<PowerRequest> final_requests;
+    lvgl_lock();
+    final_requests = takeRequests(&ctx);
     releaseEntries(&ctx);
+    lvgl_unlock();
+    applyRequests(final_requests);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
+    task_event_group_release_bit(&event_group, ctx.requestBit);
     task_event_group_destruct(&event_group);
 
     return 0;

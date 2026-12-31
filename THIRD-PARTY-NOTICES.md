@@ -88,6 +88,14 @@ Website: https://www.espressif.com/
 
 License: [Apache License v2.0](https://github.com/espressif/esp-idf/blob/master/LICENSE)
 
+### esp-devkit
+
+The enhanced JPEG strip decoder and PPA pipeline (`Modules/jpeg-module/source/enhanced`) are adapted from esp-devkit.
+
+Website: https://github.com/Hiroki-Kawakami/esp-devkit
+
+License: [MIT License](Modules/jpeg-module/LICENSE-esp-devkit.txt)
+
 ### Google Fonts & Material Design Icons
 
 Websites:
