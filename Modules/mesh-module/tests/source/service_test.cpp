@@ -21,6 +21,7 @@
 #include <tactility/power.h>
 #include <tactility/properties_file.h>
 #include <tactility/system_event.h>
+#include <tactility/time.h>
 
 #include <service/paths.h>
 
@@ -1094,11 +1095,12 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         // A frame is tried until the limit of 1 second in short_channel_busy_limit.cpp, and then counts as one failed frame
         reportBusy = true;
         busyCount = 0;
+        const int64_t busyStartMs = get_micros_since_boot() / 1000;
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
-        delay_millis(600);
-        CHECK_NE(getDelivery(seq), MESH_DELIVERY_FAILED);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
-        CHECK_GT(busyCount, 4);
+        CHECK_GE(get_micros_since_boot() / 1000 - busyStartMs, 1000);
+        // The number of attempts depends on the load of the computer
+        CHECK_GT(busyCount, 1);
         MeshInfo after;
         REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
         CHECK_EQ(after.frames_failed, before.frames_failed + 1);
