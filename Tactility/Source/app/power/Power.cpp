@@ -374,13 +374,10 @@ void applyRequests(std::vector<PowerRequest>& requests) {
         bool applied = true;
         switch (request.control) {
             case PowerControl::Charge:
+                // Charging is deliberately not persisted: it is re-enabled after a reboot as a safety measure.
                 if (power_supply_is_allowed_to_charge(device) != request.enabled &&
                     power_supply_set_allowed_to_charge(device, request.enabled) != ERROR_NONE) {
                     LOG_W(TAG, "Failed to set charging state of %s", device->name);
-                    applied = false;
-                }
-                if (applied && !settings::power::saveChargeEnabled(device, request.enabled)) {
-                    LOG_W(TAG, "Failed to save charging state of %s", device->name);
                 }
                 break;
             case PowerControl::QuickCharge:

@@ -18,7 +18,6 @@ namespace tt::settings::power {
 namespace {
 
 constexpr auto* TAG = "PowerSettings";
-constexpr auto* SETTINGS_KEY_SUFFIX_CHARGE_ENABLED = ".chargeEnabled";
 constexpr auto* SETTINGS_KEY_SUFFIX_QUICK_CHARGE_ENABLED = ".quickChargeEnabled";
 constexpr auto* SETTINGS_KEY_SUFFIX_POWER_OUTPUT_ENABLED = ".powerOutputEnabled";
 
@@ -100,13 +99,6 @@ bool saveProperty(Device* device, const char* suffix, bool enabled) {
 
 } // namespace
 
-bool saveChargeEnabled(Device* device, bool enabled) {
-    if (device == nullptr || !power_supply_supports_charge_control(device)) {
-        return false;
-    }
-    return saveProperty(device, SETTINGS_KEY_SUFFIX_CHARGE_ENABLED, enabled);
-}
-
 bool saveQuickChargeEnabled(Device* device, bool enabled) {
     if (device == nullptr || !power_supply_supports_quick_charge(device)) {
         return false;
@@ -121,7 +113,7 @@ bool savePowerOutputEnabled(Device* device, bool enabled) {
     return saveProperty(device, SETTINGS_KEY_SUFFIX_POWER_OUTPUT_ENABLED, enabled);
 }
 
-void applyCharging() {
+void applyQuickCharge() {
     std::string path;
     std::map<std::string, std::string> saved;
     mutex_lock(&file_mutex.handle);
@@ -135,12 +127,6 @@ void applyCharging() {
         const auto& properties = *static_cast<const std::map<std::string, std::string>*>(context);
 
         bool enabled = false;
-        if (power_supply_supports_charge_control(device) &&
-            readBool(properties, deviceKey(device, SETTINGS_KEY_SUFFIX_CHARGE_ENABLED), enabled)) {
-            if (power_supply_set_allowed_to_charge(device, enabled) != ERROR_NONE) {
-                LOG_W(TAG, "Failed to restore charging state of %s", device->name);
-            }
-        }
         if (power_supply_supports_quick_charge(device) &&
             readBool(properties, deviceKey(device, SETTINGS_KEY_SUFFIX_QUICK_CHARGE_ENABLED), enabled)) {
             if (power_supply_set_quick_charge_enabled(device, enabled) != ERROR_NONE) {

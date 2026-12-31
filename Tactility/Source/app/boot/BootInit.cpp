@@ -577,18 +577,22 @@ bool bootInit(TickType_t startTime) {
     prepareFileSystems();
 
     LOG_I(TAG, "Init power settings");
-    settings::power::applyCharging();
-    if (settings::power::hasPowerOutputChange()) {
-        // Switching port power off while the host is active can trip an assert in the USB host
-        // library when a device is attached or enumerating, so stop the host first.
-        const bool usb_host_was_enabled = hal::usbhost::isEnabled();
-        if (hal::usbhost::suspend()) {
-            settings::power::applyPowerOutput();
-            if (usb_host_was_enabled) {
-                hal::usbhost::resume();
+    if (safe_mode_is_active()) {
+        LOG_W(TAG, "Safe mode: skipping power settings");
+    } else {
+        settings::power::applyQuickCharge();
+        if (settings::power::hasPowerOutputChange()) {
+            // Switching port power off while the host is active can trip an assert in the USB host
+            // library when a device is attached or enumerating, so stop the host first.
+            const bool usb_host_was_enabled = hal::usbhost::isEnabled();
+            if (hal::usbhost::suspend()) {
+                settings::power::applyPowerOutput();
+                if (usb_host_was_enabled) {
+                    hal::usbhost::resume();
+                }
+            } else {
+                LOG_W(TAG, "Skipped power output settings: USB host is still running");
             }
-        } else {
-            LOG_W(TAG, "Skipped power output settings: USB host is still running");
         }
     }
 
