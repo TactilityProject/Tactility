@@ -44,11 +44,7 @@ static error_t start(Device* device) {
 
     auto address = GET_CONFIG(device)->address;
 
-    // Clear VLF and other status flags
-    if (i2c_controller_register8_set(i2c_controller, address, REG_FLAG, 0x00, I2C_TIMEOUT_TICKS) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to clear FLAG register at 0x%02X", address);
-        return ERROR_RESOURCE;
-    }
+    // Preserve REG_FLAG (including FLAG_VLF) until valid time is written, matching sibling RTC drivers.
 
     // Enable battery backup: set bits 4 and 5 of CTRL1 (0x1F)
     uint8_t ctrl1 = 0;
@@ -142,7 +138,18 @@ error_t rx8130ce_set_datetime(Device* device, const RtcDateTime* dt) {
         }
     }
 
-    return error;
+    if (error != ERROR_NONE) {
+        return error;
+    }
+
+    // Clear VLF only after valid time registers are written and the oscillator is resumed.
+    error_t flag_error = i2c_controller_register8_reset_bits(i2c_controller, address, REG_FLAG, FLAG_VLF, I2C_TIMEOUT_TICKS);
+    if (flag_error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to clear VLF flag after datetime write");
+        return flag_error;
+    }
+
+    return ERROR_NONE;
 }
 
 RtcApi rx8130ce_rtc_api = {
