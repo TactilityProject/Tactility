@@ -374,3 +374,48 @@ msgstr "색조"
 
 msgid "Saturation"
 msgstr "채도"
+
+msgid "Favourites"
+msgstr "즐겨찾기"
+
+msgid "Games"
+msgstr "게임"
+
+msgid "Network"
+msgstr "네트워크"
+
+msgid "Media"
+msgstr "미디어"
+
+msgid "Productivity"
+msgstr "생산성"
+
+msgid "Tools"
+msgstr "도구"
+
+msgid "Development"
+msgstr "개발"
+
+msgid "Electronics"
+msgstr "전자"
+
+msgid "System"
+msgstr "시스템"
+
+msgid "Other"
+msgstr "기타"
+
+msgid "No results"
+msgstr "결과 없음"
+
+msgid "Search apps and settings"
+msgstr "앱 및 설정 검색"
+
+msgid "Connections"
+msgstr "연결"
+
+msgid "Display and sound"
+msgstr "화면 및 소리"
+
+msgid "Input"
+msgstr "입력"

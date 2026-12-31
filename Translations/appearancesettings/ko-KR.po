@@ -150,11 +150,50 @@ msgstr "글꼴 관리"
 msgid "Align"
 msgstr "정렬"
 
-msgid "Failed to save the system bars settings"
-msgstr "시스템 바 설정을 저장하지 못했습니다"
-
 msgid "Left"
 msgstr "왼쪽"
 
 msgid "Right"
 msgstr "오른쪽"
+
+msgid "Windows"
+msgstr "창"
+
+msgid "Show apps"
+msgstr "앱 표시"
+
+msgid "Full screen"
+msgstr "전체 화면"
+
+msgid "Floating"
+msgstr "플로팅"
+
+msgid "Open apps"
+msgstr "앱 열기"
+
+msgid "Maximized"
+msgstr "최대화"
+
+msgid "In a window"
+msgstr "창으로"
+
+msgid "Background"
+msgstr "배경"
+
+msgid "None"
+msgstr "없음"
+
+msgid "Swell"
+msgstr "너울"
+
+msgid "Dunes"
+msgstr "모래 언덕"
+
+msgid "Ripples"
+msgstr "물결"
+
+msgid "Tide lines"
+msgstr "조수 선"
+
+msgid "Current"
+msgstr "흐름"

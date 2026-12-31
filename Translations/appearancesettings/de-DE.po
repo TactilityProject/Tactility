@@ -146,3 +146,45 @@ msgstr "Gelb"
 
 msgid "Manage fonts"
 msgstr "Schriften verwalten"
+
+msgid "Windows"
+msgstr "Fenster"
+
+msgid "Show apps"
+msgstr "Apps anzeigen"
+
+msgid "Full screen"
+msgstr "Vollbild"
+
+msgid "Floating"
+msgstr "Schwebend"
+
+msgid "Open apps"
+msgstr "Apps öffnen"
+
+msgid "Maximized"
+msgstr "Maximiert"
+
+msgid "In a window"
+msgstr "Im Fenster"
+
+msgid "Background"
+msgstr "Hintergrund"
+
+msgid "None"
+msgstr "Keiner"
+
+msgid "Swell"
+msgstr "Dünung"
+
+msgid "Dunes"
+msgstr "Dünen"
+
+msgid "Ripples"
+msgstr "Wellenringe"
+
+msgid "Tide lines"
+msgstr "Gezeitenlinien"
+
+msgid "Current"
+msgstr "Strömung"

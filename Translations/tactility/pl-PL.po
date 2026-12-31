@@ -368,3 +368,48 @@ msgstr "Odcień"
 
 msgid "Saturation"
 msgstr "Nasycenie"
+
+msgid "Favourites"
+msgstr "Ulubione"
+
+msgid "Games"
+msgstr "Gry"
+
+msgid "Network"
+msgstr "Sieć"
+
+msgid "Media"
+msgstr "Multimedia"
+
+msgid "Productivity"
+msgstr "Produktywność"
+
+msgid "Tools"
+msgstr "Narzędzia"
+
+msgid "Development"
+msgstr "Programowanie"
+
+msgid "Electronics"
+msgstr "Elektronika"
+
+msgid "System"
+msgstr "System"
+
+msgid "Other"
+msgstr "Inne"
+
+msgid "No results"
+msgstr "Brak wyników"
+
+msgid "Search apps and settings"
+msgstr "Szukaj aplikacji i ustawień"
+
+msgid "Connections"
+msgstr "Połączenia"
+
+msgid "Display and sound"
+msgstr "Ekran i dźwięk"
+
+msgid "Input"
+msgstr "Wprowadzanie"

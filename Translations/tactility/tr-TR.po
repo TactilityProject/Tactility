@@ -368,3 +368,48 @@ msgstr "Ton"
 
 msgid "Saturation"
 msgstr "Doygunluk"
+
+msgid "Favourites"
+msgstr "Favoriler"
+
+msgid "Games"
+msgstr "Oyunlar"
+
+msgid "Network"
+msgstr "Ağ"
+
+msgid "Media"
+msgstr "Medya"
+
+msgid "Productivity"
+msgstr "Üretkenlik"
+
+msgid "Tools"
+msgstr "Araçlar"
+
+msgid "Development"
+msgstr "Geliştirme"
+
+msgid "Electronics"
+msgstr "Elektronik"
+
+msgid "System"
+msgstr "Sistem"
+
+msgid "Other"
+msgstr "Diğer"
+
+msgid "No results"
+msgstr "Sonuç yok"
+
+msgid "Search apps and settings"
+msgstr "Uygulama ve ayar ara"
+
+msgid "Connections"
+msgstr "Bağlantılar"
+
+msgid "Display and sound"
+msgstr "Ekran ve ses"
+
+msgid "Input"
+msgstr "Giriş"

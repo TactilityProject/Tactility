@@ -146,3 +146,45 @@ msgstr "Geel"
 
 msgid "Manage fonts"
 msgstr "Lettertypen beheren"
+
+msgid "Windows"
+msgstr "Vensters"
+
+msgid "Show apps"
+msgstr "Apps tonen"
+
+msgid "Full screen"
+msgstr "Volledig scherm"
+
+msgid "Floating"
+msgstr "Zwevend"
+
+msgid "Open apps"
+msgstr "Apps openen"
+
+msgid "Maximized"
+msgstr "Gemaximaliseerd"
+
+msgid "In a window"
+msgstr "In een venster"
+
+msgid "Background"
+msgstr "Achtergrond"
+
+msgid "None"
+msgstr "Geen"
+
+msgid "Swell"
+msgstr "Deining"
+
+msgid "Dunes"
+msgstr "Duinen"
+
+msgid "Ripples"
+msgstr "Rimpelingen"
+
+msgid "Tide lines"
+msgstr "Getijdenlijnen"
+
+msgid "Current"
+msgstr "Stroming"

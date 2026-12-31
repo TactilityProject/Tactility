@@ -146,3 +146,45 @@ msgstr "Amarillo"
 
 msgid "Manage fonts"
 msgstr "Gestionar fuentes"
+
+msgid "Windows"
+msgstr "Ventanas"
+
+msgid "Show apps"
+msgstr "Mostrar apps"
+
+msgid "Full screen"
+msgstr "Pantalla completa"
+
+msgid "Floating"
+msgstr "Flotantes"
+
+msgid "Open apps"
+msgstr "Abrir apps"
+
+msgid "Maximized"
+msgstr "Maximizadas"
+
+msgid "In a window"
+msgstr "En una ventana"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "None"
+msgstr "Ninguno"
+
+msgid "Swell"
+msgstr "Oleaje"
+
+msgid "Dunes"
+msgstr "Dunas"
+
+msgid "Ripples"
+msgstr "Ondas"
+
+msgid "Tide lines"
+msgstr "Líneas de marea"
+
+msgid "Current"
+msgstr "Corriente"

@@ -368,3 +368,48 @@ msgstr "Teinte"
 
 msgid "Saturation"
 msgstr "Saturation"
+
+msgid "Favourites"
+msgstr "Favoris"
+
+msgid "Games"
+msgstr "Jeux"
+
+msgid "Network"
+msgstr "Réseau"
+
+msgid "Media"
+msgstr "Multimédia"
+
+msgid "Productivity"
+msgstr "Productivité"
+
+msgid "Tools"
+msgstr "Outils"
+
+msgid "Development"
+msgstr "Développement"
+
+msgid "Electronics"
+msgstr "Électronique"
+
+msgid "System"
+msgstr "Système"
+
+msgid "Other"
+msgstr "Autres"
+
+msgid "No results"
+msgstr "Aucun résultat"
+
+msgid "Search apps and settings"
+msgstr "Rechercher des applications et des paramètres"
+
+msgid "Connections"
+msgstr "Connexions"
+
+msgid "Display and sound"
+msgstr "Écran et son"
+
+msgid "Input"
+msgstr "Saisie"

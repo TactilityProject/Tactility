@@ -1,0 +1,16 @@
+# Two terminals run at the same time, and the keys go to the one that is shown.
+# Needs external RAM on devices, as the Terminal doesn't have a window without it.
+
+start tactility.terminal
+wait app tactility.terminal
+wait settle
+start tactility.terminal
+# Creates the virtual keyboard, which the Terminal looks for once a second
+type ""
+sleep 2000
+type "exit\n"
+sleep 1500
+# Only the second one ended
+check app tactility.terminal
+type "exit\n"
+wait stopped tactility.terminal 10000

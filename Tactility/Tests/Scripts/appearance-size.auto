@@ -3,18 +3,18 @@
 start tactility.appearance
 wait app tactility.appearance
 wait settle
-check missing '*[text="Appearance"] > icon_button:nth(1)'
+check missing '*[text="Appearance"] > icon_button > image'
 
 # The second slider is the size, and the Apply button is only shown with changes
 click 'card button[text="\uF067"]:nth(1):any'
-click '*[text="Appearance"] > icon_button:nth(1)'
-wait gone '*[text="Appearance"] > icon_button:nth(1)' 20000
+click '*[text="Appearance"] > icon_button > image'
+wait gone '*[text="Appearance"] > icon_button > image' 20000
 wait app tactility.appearance 20000
 wait settle
 
 click 'card button[text="\uF068"]:nth(1):any'
-click '*[text="Appearance"] > icon_button:nth(1)'
-wait gone '*[text="Appearance"] > icon_button:nth(1)' 20000
+click '*[text="Appearance"] > icon_button > image'
+wait gone '*[text="Appearance"] > icon_button > image' 20000
 wait app tactility.appearance 20000
 wait settle
 

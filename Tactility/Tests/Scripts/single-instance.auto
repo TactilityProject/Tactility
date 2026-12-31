@@ -1,0 +1,33 @@
+# Opening an app from the launcher shows the running one when it has a single instance (I2C Scanner), and starts another one otherwise (Files).
+# Needs a display that isn't circular, English as the language, and no other open apps.
+require app tactility.i2cscanner
+wait app tactility.launcher
+wait settle
+click '"I2C Scanner":any'
+wait app tactility.i2cscanner
+wait settle
+# The highlighted button in the statusbar minimizes the topmost window
+click 'screen icon_button_tonal > image'
+wait app tactility.launcher
+wait settle
+click '"I2C Scanner":any'
+wait app tactility.i2cscanner
+stop tactility.i2cscanner
+wait stopped tactility.i2cscanner
+wait app tactility.launcher
+wait settle
+
+click '"Files":any'
+wait app tactility.files
+wait settle
+click 'screen icon_button_tonal > image'
+wait app tactility.launcher
+wait settle
+click '"Files":any'
+wait app tactility.files
+stop tactility.files
+# The first one is still running
+wait app tactility.launcher
+check running tactility.files
+stop tactility.files
+wait stopped tactility.files

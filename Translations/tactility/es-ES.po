@@ -368,3 +368,48 @@ msgstr "Tono"
 
 msgid "Saturation"
 msgstr "Saturación"
+
+msgid "Favourites"
+msgstr "Favoritos"
+
+msgid "Games"
+msgstr "Juegos"
+
+msgid "Network"
+msgstr "Red"
+
+msgid "Media"
+msgstr "Multimedia"
+
+msgid "Productivity"
+msgstr "Productividad"
+
+msgid "Tools"
+msgstr "Herramientas"
+
+msgid "Development"
+msgstr "Desarrollo"
+
+msgid "Electronics"
+msgstr "Electrónica"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Other"
+msgstr "Otros"
+
+msgid "No results"
+msgstr "Sin resultados"
+
+msgid "Search apps and settings"
+msgstr "Buscar aplicaciones y ajustes"
+
+msgid "Connections"
+msgstr "Conexiones"
+
+msgid "Display and sound"
+msgstr "Pantalla y sonido"
+
+msgid "Input"
+msgstr "Entrada"

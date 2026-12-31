@@ -146,3 +146,45 @@ msgstr "Jaune"
 
 msgid "Manage fonts"
 msgstr "Gérer les polices"
+
+msgid "Windows"
+msgstr "Fenêtres"
+
+msgid "Show apps"
+msgstr "Afficher les apps"
+
+msgid "Full screen"
+msgstr "Plein écran"
+
+msgid "Floating"
+msgstr "Flottantes"
+
+msgid "Open apps"
+msgstr "Ouvrir les apps"
+
+msgid "Maximized"
+msgstr "Agrandies"
+
+msgid "In a window"
+msgstr "Dans une fenêtre"
+
+msgid "Background"
+msgstr "Arrière-plan"
+
+msgid "None"
+msgstr "Aucun"
+
+msgid "Swell"
+msgstr "Houle"
+
+msgid "Dunes"
+msgstr "Dunes"
+
+msgid "Ripples"
+msgstr "Ondulations"
+
+msgid "Tide lines"
+msgstr "Lignes de marée"
+
+msgid "Current"
+msgstr "Courant"

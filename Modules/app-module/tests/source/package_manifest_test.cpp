@@ -105,6 +105,39 @@ TEST_CASE("package manifest v3: an invalid cleanup rejects the manifest") {
     CHECK_EQ(parse_app_flags(properties, flags), ERROR_INVALID_ARGUMENT);
 }
 
+TEST_CASE("package manifest v3: category is other by default and when it's unknown") {
+    auto properties = minimal_v3_properties();
+    const auto get_category = [&properties] {
+        PackageManifest package {};
+        AppManifestBinding bindings[1] {};
+        REQUIRE_EQ(package_manifest_parse_v3(properties, package, bindings, 1), ERROR_NONE);
+        return bindings[0].manifest.menu_category;
+    };
+    CHECK_EQ(get_category(), APP_MENU_CATEGORY_OTHER);
+    properties["app.0.category"] = "games";
+    CHECK_EQ(get_category(), APP_MENU_CATEGORY_GAMES);
+    properties["app.0.category"] = "system";
+    CHECK_EQ(get_category(), APP_MENU_CATEGORY_SYSTEM);
+    properties["app.0.category"] = "electronics";
+    CHECK_EQ(get_category(), APP_MENU_CATEGORY_ELECTRONICS);
+    properties["app.0.category"] = "holograms";
+    CHECK_EQ(get_category(), APP_MENU_CATEGORY_OTHER);
+}
+
+TEST_CASE("package manifest v3: singleInstance sets its flag") {
+    auto properties = minimal_v3_properties();
+    uint8_t flags = 0xFF;
+    REQUIRE_EQ(parse_app_flags(properties, flags), ERROR_NONE);
+    CHECK_EQ(flags & APP_MANIFEST_FLAG_SINGLE_INSTANCE, 0);
+
+    properties["app.0.singleInstance"] = "true";
+    REQUIRE_EQ(parse_app_flags(properties, flags), ERROR_NONE);
+    CHECK_NE(flags & APP_MANIFEST_FLAG_SINGLE_INSTANCE, 0);
+
+    properties["app.0.singleInstance"] = "yes";
+    CHECK_EQ(parse_app_flags(properties, flags), ERROR_INVALID_ARGUMENT);
+}
+
 TEST_CASE("package manifest compatibility: requires_device_id must list this device, if set") {
     PackageManifest package {};
     strcpy(package.target_sdk, TT_VERSION);
