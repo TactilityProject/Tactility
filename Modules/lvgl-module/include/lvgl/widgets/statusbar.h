@@ -74,6 +74,16 @@ int32_t lvgl_statusbar_get_height(void);
 void lvgl_statusbar_set_side(lv_obj_t* statusbar, bool side);
 
 /**
+ * @brief Makes the bar of the split layout a taskbar for the bottom of the screen, or a bar for the top. The taskbar is
+ * high enough for the action container, which it starts with, and ends with the time. The caller places the statusbar in its parent.
+ * @param[in] statusbar the statusbar, which isn't in the side layout
+ * @param[in] bottom true for the taskbar
+ * @param[in] reversed true to start the taskbar at the right
+ * @warning Needs to be called with the LVGL lock.
+ */
+void lvgl_statusbar_set_bottom(lv_obj_t* statusbar, bool bottom, bool reversed);
+
+/**
  * @brief Places the strip of the side layout on the right of the screen instead of the left. This decides which key leaves the strip.
  * The caller places the statusbar in its parent.
  * @warning Needs to be called with the LVGL lock.
@@ -90,10 +100,30 @@ void lvgl_statusbar_set_side_right(lv_obj_t* statusbar, bool right);
 void lvgl_statusbar_set_side_insets(lv_obj_t* statusbar, int32_t top, int32_t bottom);
 
 /**
- * @return the container for the action buttons of apps in the side layout, or NULL on circular displays. It is hidden in the split layout.
+ * @return the container for the action buttons of apps in the side layout and in the taskbar, or NULL on circular displays. It is hidden in the bar at the top.
  * @warning Needs to be called with the LVGL lock.
  */
 lv_obj_t* lvgl_statusbar_get_action_container(lv_obj_t* statusbar);
+
+/**
+ * @return the container for the buttons of the open windows, or NULL on circular displays. It is centered in
+ * the free space, as a row in the split layout and a column in the side layout. It is hidden until the caller shows it.
+ * @warning Needs to be called with the LVGL lock.
+ */
+lv_obj_t* lvgl_statusbar_get_window_container(lv_obj_t* statusbar);
+
+/**
+ * @return the container of the status icons, which opens the system menu
+ * @warning Needs to be called with the LVGL lock.
+ */
+lv_obj_t* lvgl_statusbar_get_icon_container(lv_obj_t* statusbar);
+
+/**
+ * @return the length in pixels that the window container and the status icons share. The status icons get what the
+ * window container leaves.
+ * @warning Needs to be called with the LVGL lock.
+ */
+int32_t lvgl_statusbar_get_window_space(lv_obj_t* statusbar);
 
 #ifdef __cplusplus
 }

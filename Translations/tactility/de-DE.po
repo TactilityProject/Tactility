@@ -368,3 +368,48 @@ msgstr "Farbton"
 
 msgid "Saturation"
 msgstr "Sättigung"
+
+msgid "Favourites"
+msgstr "Favoriten"
+
+msgid "Games"
+msgstr "Spiele"
+
+msgid "Network"
+msgstr "Netzwerk"
+
+msgid "Media"
+msgstr "Medien"
+
+msgid "Productivity"
+msgstr "Produktivität"
+
+msgid "Tools"
+msgstr "Werkzeuge"
+
+msgid "Development"
+msgstr "Entwicklung"
+
+msgid "Electronics"
+msgstr "Elektronik"
+
+msgid "System"
+msgstr "System"
+
+msgid "Other"
+msgstr "Sonstige"
+
+msgid "No results"
+msgstr "Keine Ergebnisse"
+
+msgid "Search apps and settings"
+msgstr "Apps und Einstellungen suchen"
+
+msgid "Connections"
+msgstr "Verbindungen"
+
+msgid "Display and sound"
+msgstr "Anzeige und Ton"
+
+msgid "Input"
+msgstr "Eingabe"

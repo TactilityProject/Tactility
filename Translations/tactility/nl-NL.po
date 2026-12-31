@@ -368,3 +368,48 @@ msgstr "Tint"
 
 msgid "Saturation"
 msgstr "Verzadiging"
+
+msgid "Favourites"
+msgstr "Favorieten"
+
+msgid "Games"
+msgstr "Spellen"
+
+msgid "Network"
+msgstr "Netwerk"
+
+msgid "Media"
+msgstr "Media"
+
+msgid "Productivity"
+msgstr "Productiviteit"
+
+msgid "Tools"
+msgstr "Hulpmiddelen"
+
+msgid "Development"
+msgstr "Ontwikkeling"
+
+msgid "Electronics"
+msgstr "Elektronica"
+
+msgid "System"
+msgstr "Systeem"
+
+msgid "Other"
+msgstr "Overig"
+
+msgid "No results"
+msgstr "Geen resultaten"
+
+msgid "Search apps and settings"
+msgstr "Apps en instellingen zoeken"
+
+msgid "Connections"
+msgstr "Verbindingen"
+
+msgid "Display and sound"
+msgstr "Scherm en geluid"
+
+msgid "Input"
+msgstr "Invoer"

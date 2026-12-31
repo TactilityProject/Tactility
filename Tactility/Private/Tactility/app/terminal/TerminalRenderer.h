@@ -7,9 +7,14 @@
 
 #include <tactility/drivers/display.h>
 
+extern "C" {
+#include <Tactility/app/terminal/vterm/vterm.h>
+}
+
 struct BinFont;
 struct Device;
 struct PixelBuffer;
+class Scrollback;
 
 /**
  * Draws the active vterm's cell grid to a display device.
@@ -36,6 +41,15 @@ public:
      */
     void setFont(BinFont* font) { this->font = font; }
 
+    /**
+     * Sets what to draw. Must be called before begin(), and both must outlive end().
+     * @param[in] scrollback the history that the view can be scrolled back into, or nullptr when there is none
+     */
+    void setSession(vterm_session_t* session, const Scrollback* scrollback) {
+        this->session = session;
+        this->scrollback = scrollback;
+    }
+
     /** Takes effect at the next render() that draws the cursor */
     void setCursorStyle(tt::settings::terminal::CursorStyle style) { cursorStyle = style; }
 
@@ -61,11 +75,27 @@ public:
     int columns() const { return cols; }
     int rows() const { return rowCount; }
 
+    /** The most columns that the grid can get while the terminal runs */
+    virtual int maxColumns() const { return cols; }
+
+    /**
+     * Follows a change of the size of the terminal on screen. Call it on the task that renders.
+     * @param[out] resized whether the size changed, which requires drawing everything again. The grid can still have the same dimensions.
+     * @retval false the buffers for the new size could not be allocated, so the terminal can't be shown anymore
+     */
+    virtual bool updateSize(bool& resized) {
+        resized = false;
+        return true;
+    }
+
     /** Called by the I/O task before every pass, e.g. to make the widgets when the window is shown */
     virtual void prepare() {}
 
     /** False while the terminal is not on screen, e.g. when another app's window covers it. */
     virtual bool isShown() const { return true; }
+
+    /** Whether the keys of keyboards go to the terminal */
+    virtual bool hasFocus() const { return isShown(); }
 
     /**
      * Takes the distance in pixels that touch input asked to scroll since the last call.
@@ -150,6 +180,9 @@ protected:
     /** Wraps the display's two panel-sized frame buffers as hwFrameBuffers[0/1] (non-owning - see
      * pixel_buffer_wrap()) and sets usingHwFrameBuffer, if it reports any. */
     bool acquireHwDoubleBuffer();
+
+    vterm_session_t* session = nullptr;
+    const Scrollback* scrollback = nullptr;
 
     Device* display = nullptr;
 

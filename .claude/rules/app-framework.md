@@ -16,6 +16,10 @@ Apps can be loaded from:
 
 Apps can build optional UI via the LVGL window-manager module (see `lvgl.md`).
 
+Apps that hold a radio, port or audio device, or that show one set of data (e.g. settings apps), set `APP_MANIFEST_FLAG_SINGLE_INSTANCE` (`app.N.singleInstance=true`). Apps whose windows have a subject of their own (a file, chat or shell session) don't. Code that opens an app for the user, e.g. a launcher or a notification, calls `window_manager_start_app()` (`<lvgl_window_manager/window_manager.h>`), which shows the running window of such an app.
+
+The start menu groups apps by `menu_category` (`app.N.category` in `manifest.properties`), which is `APP_MENU_CATEGORY_OTHER` by default (ADR 0047).
+
 ## Signals
 
 Ctrl+C in the shell follows the app's `ISIG` termios flag (ADR 0031). It is set by default: the shell sends `SIGINT` and drops the key. Apps that read Ctrl+C as a key clear `ISIG` with `tcsetattr()` on stdin.

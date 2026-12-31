@@ -150,11 +150,50 @@ msgstr "Gerenciar fontes"
 msgid "Align"
 msgstr "Alinhamento"
 
-msgid "Failed to save the system bars settings"
-msgstr "Não foi possível salvar as configurações das barras do sistema"
-
 msgid "Left"
 msgstr "Esquerda"
 
 msgid "Right"
 msgstr "Direita"
+
+msgid "Windows"
+msgstr "Janelas"
+
+msgid "Show apps"
+msgstr "Mostrar apps"
+
+msgid "Full screen"
+msgstr "Tela cheia"
+
+msgid "Floating"
+msgstr "Flutuantes"
+
+msgid "Open apps"
+msgstr "Abrir apps"
+
+msgid "Maximized"
+msgstr "Maximizados"
+
+msgid "In a window"
+msgstr "Em uma janela"
+
+msgid "Background"
+msgstr "Plano de fundo"
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "Swell"
+msgstr "Ondas"
+
+msgid "Dunes"
+msgstr "Dunas"
+
+msgid "Ripples"
+msgstr "Ondulações"
+
+msgid "Tide lines"
+msgstr "Linhas da maré"
+
+msgid "Current"
+msgstr "Correnteza"

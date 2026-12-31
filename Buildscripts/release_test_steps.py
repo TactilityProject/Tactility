@@ -170,8 +170,8 @@ def switch_chip(test, page, chips, apply=""):
         select(selected[0])
 
 
-# The button with the check mark in the toolbar
-APPLY = "click 'icon_button > image'"
+# The button with the check mark in the toolbar of the window
+APPLY = "click 'window icon_button > image'"
 
 
 def display_theme(test):

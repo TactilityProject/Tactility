@@ -37,6 +37,15 @@ void LineEditor::setTerminalColumns(int columns) {
     terminalColumns = (columns > 0) ? columns : 80;
 }
 
+void LineEditor::resize(int columns) {
+    const int previous = terminalColumns;
+    setTerminalColumns(columns);
+    if (terminalColumns != previous) {
+        // The terminal doesn't wrap the drawn rows again, so the row tracking still matches the screen
+        refresh();
+    }
+}
+
 /** Screen columns a string occupies, ignoring SGR escape sequences, which are zero-width. */
 static size_t printableWidth(const char* text) {
     size_t width = 0;

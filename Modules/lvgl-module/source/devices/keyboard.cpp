@@ -32,7 +32,9 @@ static lv_obj_t* panned_object;
 static lv_obj_t* active_top_object;
 
 static lv_group_t* keyboard_group;
-// The group that keypad indevs are attached to: keyboard_group, or the group of an overlay
+// keyboard_group, or the group of the window that has the focus
+static lv_group_t* app_group;
+// The group that keypad indevs are attached to: app_group, or the group of an overlay
 static lv_group_t* active_group;
 
 extern "C" {
@@ -45,6 +47,7 @@ void lvgl_keyboard_on_start_lvgl() {
     // but gets all widgets by default. This is a temporary work-around until a proper default group is
     // created to fix the trackball issue (see ideas.md, search for "group")
     lv_group_set_default(keyboard_group);
+    app_group = keyboard_group;
     active_group = keyboard_group;
     lvgl_unlock();
 }
@@ -59,11 +62,12 @@ void lvgl_keyboard_on_stop_lvgl() {
     lvgl_unlock();
 
     keyboard_group = nullptr;
+    app_group = nullptr;
     active_group = nullptr;
 }
 
 void lvgl_keyboard_set_active_group(lv_group_t* group) {
-    active_group = group != nullptr ? group : keyboard_group;
+    active_group = group != nullptr ? group : app_group;
     lv_group_set_default(active_group);
     auto* indev = lv_indev_get_next(nullptr);
     while (indev != nullptr) {
@@ -86,7 +90,16 @@ void lvgl_keyboard_set_active_group(lv_group_t* group) {
 }
 
 lv_group_t* lvgl_keyboard_get_app_group() {
-    return keyboard_group;
+    return app_group;
+}
+
+void lvgl_keyboard_set_app_group(lv_group_t* group) {
+    lv_group_t* const previous = app_group;
+    app_group = group != nullptr ? group : keyboard_group;
+    // An overlay keeps the keyboard
+    if (active_group == previous && app_group != previous) {
+        lvgl_keyboard_set_active_group(nullptr);
+    }
 }
 
 // KeyboardKeyData::key is always a Unicode codepoint (see its doc comment / the CodePoint enum) -
@@ -884,6 +897,8 @@ static void lvgl_software_keyboard_follow_cursor(LvglSoftwareKeyboard* keyboard,
 void lvgl_software_keyboard_show(LvglSoftwareKeyboard* keyboard, lv_obj_t* textarea) {
     assert(keyboard->object != nullptr);
     lv_obj_set_hidden(keyboard->object, false);
+    // The textarea can be in an overlay, which is on top of its siblings
+    lv_obj_move_foreground(keyboard->object);
     lv_keyboard_set_textarea(keyboard->object, textarea);
     lvgl_software_keyboard_pan(keyboard, textarea);
 }
@@ -929,7 +944,8 @@ void lvgl_keyboard_add_textarea(LvglSoftwareKeyboard* keyboard, lv_obj_t* textar
     lv_obj_add_event_cb(textarea, textarea_hide_keyboard, LV_EVENT_DELETE, nullptr);
 
     // lv_obj_t auto-remove themselves from the group when they are destroyed (last checked in LVGL 8.3)
-    lv_group_add_obj(keyboard_group, textarea);
+    // The group of the window, dialog or overlay that is being built
+    lv_group_add_obj(lv_group_get_default(), textarea);
 
     lvgl_software_keyboard_activate(keyboard);
 }

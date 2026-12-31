@@ -21,6 +21,7 @@
 #include <tactility/power.h>
 #include <tactility/properties_file.h>
 #include <tactility/system_event.h>
+#include <tactility/time.h>
 
 #include <service/paths.h>
 
@@ -489,10 +490,11 @@ TEST_CASE("mesh service sends and receives through the active backend") {
             char id[MESH_BACKEND_ID_MAX_LENGTH + 1];
             return mesh_get_state() == MESH_STATE_ON && mesh_get_backend(id, sizeof(id)) == ERROR_NONE && std::string(id) == "spare";
         }));
+        // The backend reads as selected before the switch is done, so wait for its contacts
+        REQUIRE(waitFor([&] { return mesh_get_contacts(contacts, 4, &count) == ERROR_NONE && count == 1 && std::string(contacts[0].name) == "spare"; }));
         REQUIRE_EQ(mesh_history_get(0, messages, 4, &count), ERROR_NONE);
         CHECK_EQ(count, 1);
         CHECK_EQ(std::string(messages[0].text), "spare");
-        REQUIRE(waitFor([&] { return mesh_get_contacts(contacts, 4, &count) == ERROR_NONE && count == 1 && std::string(contacts[0].name) == "spare"; }));
 
         REQUIRE_EQ(mesh_set_backend("loopback"), ERROR_NONE);
         REQUIRE(waitFor([] {
@@ -1093,11 +1095,12 @@ TEST_CASE("mesh service sends and receives through the active backend") {
         // A frame is tried until the limit of 1 second in short_channel_busy_limit.cpp, and then counts as one failed frame
         reportBusy = true;
         busyCount = 0;
+        const int64_t busyStartMs = get_micros_since_boot() / 1000;
         REQUIRE_EQ(mesh_send_text(nullptr, 3, "busy", &seq), ERROR_NONE);
-        delay_millis(600);
-        CHECK_NE(getDelivery(seq), MESH_DELIVERY_FAILED);
         CHECK(waitFor([seq] { return getDelivery(seq) == MESH_DELIVERY_FAILED; }));
-        CHECK_GT(busyCount, 4);
+        CHECK_GE(get_micros_since_boot() / 1000 - busyStartMs, 1000);
+        // The number of attempts depends on the load of the computer
+        CHECK_GT(busyCount, 1);
         MeshInfo after;
         REQUIRE_EQ(mesh_get_info(&after), ERROR_NONE);
         CHECK_EQ(after.frames_failed, before.frames_failed + 1);

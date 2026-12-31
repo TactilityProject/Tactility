@@ -29,6 +29,19 @@ enum AppCategory {
     APP_CATEGORY_USER,
 };
 
+/** The group of an app in the start menu: one of APP_MENU_CATEGORY_*. Values that the firmware doesn't know count as APP_MENU_CATEGORY_OTHER. */
+typedef uint8_t AppMenuCategory;
+
+#define APP_MENU_CATEGORY_OTHER 0
+#define APP_MENU_CATEGORY_GAMES 1
+#define APP_MENU_CATEGORY_NETWORK 2
+#define APP_MENU_CATEGORY_MEDIA 3
+#define APP_MENU_CATEGORY_PRODUCTIVITY 4
+#define APP_MENU_CATEGORY_TOOLS 5
+#define APP_MENU_CATEGORY_DEVELOPMENT 6
+#define APP_MENU_CATEGORY_SYSTEM 7
+#define APP_MENU_CATEGORY_ELECTRONICS 8
+
 /** Bit flags for AppManifest::flags. */
 enum AppManifestFlags {
     /** Excluded from generic app-browsing UIs (e.g. Launcher, Settings) and from shell commands */
@@ -42,6 +55,12 @@ enum AppManifestFlags {
      * Must not be used by an app that hands ownership of memory, files or tasks to the system, as they would be released twice.
      */
     APP_MANIFEST_FLAG_CLEANUP = 1 << 2,
+    /**
+     * When the user opens the app while it is running, e.g. from the Launcher, its window is shown instead of starting another instance.
+     * Shell commands and other apps still start another instance.
+     * For apps that hold a radio, port or audio device, or that show one set of data.
+     */
+    APP_MANIFEST_FLAG_SINGLE_INSTANCE = 1 << 3,
 };
 
 /** Largest stack depth (in words) an app may request. Keeps `depth * sizeof(StackType_t)` safely
@@ -73,6 +92,8 @@ struct AppManifest {
     uint8_t flags;
     /** Stack allocation config for this app's task. */
     struct AppStackConfig stack;
+    /** APP_MENU_CATEGORY_OTHER by default */
+    AppMenuCategory menu_category;
 };
 
 bool app_manifest_id_is_valid(const char* id);

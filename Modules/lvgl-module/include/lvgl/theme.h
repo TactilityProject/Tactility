@@ -38,6 +38,13 @@ void lvgl_theme_get_settings(LvglThemeSettings* settings);
 void lvgl_theme_get_default_settings(LvglThemeSettings* settings);
 
 /**
+ * @brief The colour with the hue and chroma of a colour at a tone, like the tonal palettes of Material 3.
+ * @param[in] source the colour that gives the hue and chroma
+ * @param[in] tone the lightness from 0 (black) to 100 (white)
+ */
+lv_color_t lvgl_theme_palette_tone(lv_color_t source, int32_t tone);
+
+/**
  * @brief Overrides the compile-time default UI density, for devices that only know it at runtime.
  * Call before the theme settings are read.
  * @param[in] spacing 0 (compact) to 100 (regular)

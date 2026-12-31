@@ -150,11 +150,50 @@ msgstr "管理字体"
 msgid "Align"
 msgstr "对齐"
 
-msgid "Failed to save the system bars settings"
-msgstr "无法保存系统栏设置"
-
 msgid "Left"
 msgstr "靠左"
 
 msgid "Right"
 msgstr "靠右"
+
+msgid "Windows"
+msgstr "窗口"
+
+msgid "Show apps"
+msgstr "显示应用"
+
+msgid "Full screen"
+msgstr "全屏"
+
+msgid "Floating"
+msgstr "浮动"
+
+msgid "Open apps"
+msgstr "打开应用"
+
+msgid "Maximized"
+msgstr "最大化"
+
+msgid "In a window"
+msgstr "窗口"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "None"
+msgstr "无"
+
+msgid "Swell"
+msgstr "涌浪"
+
+msgid "Dunes"
+msgstr "沙丘"
+
+msgid "Ripples"
+msgstr "涟漪"
+
+msgid "Tide lines"
+msgstr "潮汐线"
+
+msgid "Current"
+msgstr "水流"

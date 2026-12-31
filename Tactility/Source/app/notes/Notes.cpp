@@ -519,7 +519,8 @@ extern const ::AppManifest manifest = {
     .category = APP_CATEGORY_USER,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
     .flags = 0,
-    .stack = {}
+    .stack = {},
+    .menu_category = APP_MENU_CATEGORY_PRODUCTIVITY
 };
 
 } // namespace tt::app::notes

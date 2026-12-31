@@ -23,6 +23,7 @@
 #include <lvgl/widgets/card.h>
 
 #include <cstring>
+#include <utility>
 
 namespace tt::app::notificationsettings {
 
@@ -41,6 +42,8 @@ struct Context {
     tt::std::vector<tt::std::string> names;
     /** What the module has, so that the app's task only applies what changed. The LVGL lock guards both. */
     tt::std::vector<bool> applied;
+    /** Holds the rows. Only valid while the window is live. */
+    lv_obj_t* wrapper = nullptr;
 };
 
 void onSwitchChanged(lv_event_t* event) {
@@ -64,19 +67,7 @@ lv_obj_t* createRow(lv_obj_t* parent) {
     return row;
 }
 
-void createWidgets(lv_obj_t* parent, Context* ctx) {
-    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
-
-    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Notifications"));
-
-    auto* wrapper = lv_obj_create(parent);
-    lv_obj_set_style_border_width(wrapper, 0, LV_STATE_DEFAULT);
-    lv_obj_set_flex_flow(wrapper, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_width(wrapper, LV_PCT(100));
-    lv_obj_set_flex_grow(wrapper, 1);
-    lv_obj_set_style_pad_row(wrapper, 8, LV_STATE_DEFAULT);
-
+void createSources(lv_obj_t* wrapper, Context* ctx) {
     if (ctx->sources.empty()) {
         auto* label = lv_label_create(wrapper);
         lv_obj_set_width(label, LV_PCT(100));
@@ -108,6 +99,22 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
         // The arrow keys would toggle a switch that is in the input group itself
         lvgl_grid_navigation_add(row);
     }
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
+
+    window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Notifications"));
+
+    auto* wrapper = lv_obj_create(parent);
+    lv_obj_set_style_border_width(wrapper, 0, LV_STATE_DEFAULT);
+    lv_obj_set_flex_flow(wrapper, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_width(wrapper, LV_PCT(100));
+    lv_obj_set_flex_grow(wrapper, 1);
+    lv_obj_set_style_pad_row(wrapper, 8, LV_STATE_DEFAULT);
+    ctx->wrapper = wrapper;
+    createSources(wrapper, ctx);
 }
 
 /** Reads what the module has. Reads storage the first time, so it is called without the LVGL lock. */
@@ -165,6 +172,28 @@ void applyChanges(Context* ctx) {
     }
 }
 
+/** Adds the senders that are new since the last time. @return whether there were any */
+bool refreshSources(Context* ctx) {
+    Context latest {};
+    loadSources(&latest);
+    lvgl_lock();
+    // Senders are only added, at the end
+    const bool changed = latest.sources.size() > ctx->sources.size();
+    if (changed) {
+        for (size_t i = 0; i < ctx->sources.size(); i++) {
+            if (ctx->sources[i].enabled != ctx->applied[i]) {
+                // This switch still has to be applied
+                latest.sources[i].enabled = ctx->sources[i].enabled;
+            }
+        }
+        ctx->sources = ::std::move(latest.sources);
+        ctx->names = ::std::move(latest.names);
+        ctx->applied = ::std::move(latest.applied);
+    }
+    lvgl_unlock();
+    return changed;
+}
+
 int32_t appMain(int argc, char* argv[]) {
     Context ctx {};
     ctx.appInstanceId = app_scheduler_current_app_id();
@@ -173,6 +202,8 @@ int32_t appMain(int argc, char* argv[]) {
     task_event_group_construct(&eventGroup);
     ctx.eventGroup = &eventGroup;
     check(task_event_group_claim_bit(&eventGroup, &ctx.applyBit) == ERROR_NONE);
+    NotificationSubscription notifications {};
+    check(notification_subscribe(&notifications, &eventGroup) == ERROR_NONE);
     loadSources(&ctx);
 
     AppEventSubscription appEvents {};
@@ -182,6 +213,7 @@ int32_t appMain(int argc, char* argv[]) {
     if (window_manager_open(ctx.appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE) {
         // Without a window the app has no way to close, so it ends here
         app_event_unsubscribe(&appEvents);
+        notification_unsubscribe(&notifications);
         task_event_group_destruct(&eventGroup);
         return -1;
     }
@@ -193,6 +225,14 @@ int32_t appMain(int argc, char* argv[]) {
 
         if (flags & ctx.applyBit) {
             applyChanges(&ctx);
+        }
+
+        bool sourcesChanged = false;
+        if (flags & notifications.bit) {
+            NotificationEvent notification {};
+            while (notification_poll(&notifications, &notification) == ERROR_NONE) {
+            }
+            sourcesChanged = refreshSources(&ctx);
         }
 
         AppEvent event {};
@@ -207,6 +247,9 @@ int32_t appMain(int argc, char* argv[]) {
         if (!shouldClose && window_manager_begin(window, &content)) {
             if (content.is_new) {
                 createWidgets(content.root, &ctx);
+            } else if (sourcesChanged) {
+                lv_obj_clean(ctx.wrapper);
+                createSources(ctx.wrapper, &ctx);
             }
             window_manager_end(window);
         }
@@ -216,6 +259,7 @@ int32_t appMain(int argc, char* argv[]) {
     window_manager_close(window);
     applyChanges(&ctx);
     check(app_event_unsubscribe(&appEvents) == ERROR_NONE);
+    notification_unsubscribe(&notifications);
     task_event_group_destruct(&eventGroup);
     return 0;
 }
@@ -227,7 +271,7 @@ extern const ::AppManifest manifest = {
     .name = "Notifications",
     .category = APP_CATEGORY_SETTINGS,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {}
 };
 

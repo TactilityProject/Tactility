@@ -1,0 +1,20 @@
+# The statusbar has a button for the window of an app. It minimizes the topmost window and shows a minimized one.
+# When there is no room for a button per window, a button opens a list of them.
+# Needs a display that isn't circular, and no other open apps.
+start tactility.files
+wait app tactility.files
+wait settle
+click 'screen icon_button_tonal > image'
+wait app tactility.launcher
+check running tactility.files
+wait settle
+
+# The button isn't highlighted now. The statusbar comes before the tiles of the launcher, which have the same structure.
+click 'screen obj > icon_button > image'
+wait app tactility.files
+wait settle
+
+stop tactility.files
+wait app tactility.launcher
+wait settle
+check missing 'screen icon_button_tonal > image'

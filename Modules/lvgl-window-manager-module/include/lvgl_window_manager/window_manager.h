@@ -10,6 +10,7 @@
 #include <tactility/freertos/freertos.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -18,11 +19,24 @@ extern "C" {
 
 typedef uint32_t WindowId;
 
+enum WindowMode {
+    /** Only the topmost window is shown. It fills the area between the system bars. */
+    WINDOW_MODE_SINGLE,
+    /**
+     * All windows that aren't minimized are shown, from bottom to top. The user moves a window by its toolbar, resizes
+     * it by its edges and maximizes it with a button. Windows with a toolbar of window_manager_toolbar_create() or a
+     * header of window_manager_set_header() start smaller than the area, unless window_manager_set_open_maximized() is
+     * set. The other ones get a title bar and start maximized.
+     * Pressing a window puts it on top, which gives it the focus.
+     */
+    WINDOW_MODE_STACKED,
+};
+
 enum WindowState {
-    /** id is the current topmost window and has live widgets, or they are being built. */
+    /** id is shown and has live widgets, or they are being built. */
     WINDOW_STATE_GRANTED,
     /** id has no widgets - either it's buried under a newer window (it may resurface and get
-     * rebuilt if everything above it is removed), its widgets weren't built yet since it was shown,
+     * rebuilt if everything above it is removed), it's minimized, its widgets weren't built yet since it was shown,
      * or it no longer exists at all (removed). */
     WINDOW_STATE_REVOKED,
 };
@@ -65,6 +79,22 @@ error_t window_manager_start(void);
  * every tracked window. Idempotent - a second call while already stopped is a no-op.
  */
 error_t window_manager_stop(void);
+
+/**
+ * Changes how the windows are shown, which is WINDOW_MODE_SINGLE at first. The apps build their windows again.
+ * @warning Don't call it with the LVGL lock held, such as from an LVGL event callback.
+ * @retval ERROR_NONE on success, also when the window manager isn't started
+ * @retval ERROR_RESOURCE the mode changed, but not all windows could be shown
+ */
+error_t window_manager_set_mode(enum WindowMode mode);
+
+enum WindowMode window_manager_get_mode(void);
+
+/**
+ * Sets whether all windows start maximized in WINDOW_MODE_STACKED, which is false at first.
+ * Windows that are open already keep their size.
+ */
+void window_manager_set_open_maximized(bool maximized);
 
 /**
  * Called to populate a window's widgets: once by window_manager_create() when the window is
@@ -136,9 +166,9 @@ WindowId window_manager_create_ext(AppInstanceId app_instance_id, WindowCreateWi
 void window_manager_remove(WindowId id);
 
 enum WindowEventType {
-    /** The window became the topmost one. It has no widgets yet, or was built already by window_manager_create(). */
+    /** The window is shown: it became the topmost one, or it isn't minimized in stacked mode. It has no widgets yet, or was built already by window_manager_create(). */
     WINDOW_EVENT_SHOWN,
-    /** The window isn't the topmost one anymore, or was removed. Its widgets are deleted. */
+    /** The window isn't shown anymore: another one covers it in single mode, it was minimized, or it was removed. Its widgets are deleted. */
     WINDOW_EVENT_HIDDEN,
 };
 
@@ -155,7 +185,7 @@ struct EventChannel* window_event_channel(void);
 
 /** What window_manager_begin() gives access to. Only valid until window_manager_end(). */
 struct WindowContent {
-    /** A full-size container without padding */
+    /** A container without padding that fills the window. Take the size of the app from it instead of from the display, as it can change. */
     lv_obj_t* root;
     /** True the first time after the window was shown: the container is empty and must be filled */
     bool is_new;
@@ -203,6 +233,53 @@ void window_manager_end(WindowId id);
 void window_manager_close(WindowId id);
 
 /**
+ * Minimizes a window: its widgets are deleted, and the window below it is shown. The app keeps running and gets the
+ * same events as when its window is covered. The window only comes back with window_manager_show().
+ * @param[in] id the window
+ * @warning Don't call it with the LVGL lock held, such as from an LVGL event callback.
+ * @retval ERROR_NONE on success, also when it was minimized already
+ * @retval ERROR_NOT_FOUND the window doesn't exist
+ * @retval ERROR_INVALID_STATE all other windows are minimized, or the window manager isn't started
+ * @retval ERROR_RESOURCE it was minimized, but the window below it couldn't be shown
+ */
+error_t window_manager_minimize(WindowId id);
+
+/**
+ * Puts a window that is minimized or covered on top of the others.
+ * @param[in] id the window
+ * @warning Don't call it with the LVGL lock held, such as from an LVGL event callback.
+ * @retval ERROR_NONE on success, also when it was the topmost window already
+ * @retval ERROR_NOT_FOUND the window doesn't exist
+ * @retval ERROR_INVALID_STATE the window manager isn't started
+ * @retval ERROR_RESOURCE it is the topmost window now, but it couldn't be shown
+ */
+error_t window_manager_show(WindowId id);
+
+/**
+ * Opens an app for the user, e.g. from a launcher. When the app has APP_MANIFEST_FLAG_SINGLE_INSTANCE and it is running,
+ * its window is put on top. Otherwise a new instance starts.
+ * @param[in] app_id the manifest id of the app
+ * @warning Starting an app can load it from a file, so don't call it on the LVGL thread for apps that can be installed.
+ * @retval ERROR_NONE on success, also when the running app has no window yet. The window is shown later, on another task.
+ * @retval ERROR_NOT_FOUND no app with this id is registered
+ */
+error_t window_manager_start_app(const char* app_id);
+
+struct WindowInfo {
+    WindowId id;
+    AppInstanceId app_instance_id;
+    bool minimized;
+};
+
+/**
+ * Lists the windows from bottom to top. The topmost window is the last one that isn't minimized.
+ * @param[out] out_windows can be NULL when @a capacity is 0
+ * @param[in] capacity the size of @a out_windows. Windows that don't fit are left out.
+ * @return the number of windows, which can be more than @a capacity
+ */
+size_t window_manager_get_windows(struct WindowInfo* out_windows, size_t capacity);
+
+/**
  * Finds the app of the topmost window. Apps without a window, such as shell commands, are never the topmost app.
  * Use app_manager_get_app_id() (app/manager.h) to get its manifest id.
  * @param[out] out_app_instance_id untouched on failure
@@ -213,7 +290,8 @@ error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id);
 
 /**
  * Creates a toolbar with a close button that sends a close event to an app.
- * Change what the button does with lvgl_toolbar_set_nav_action() (lvgl/widgets/toolbar.h), which also has the
+ * In WINDOW_MODE_STACKED it has a button that maximizes the window, and dragging the toolbar moves the window.
+ * Change what the close button does with lvgl_toolbar_set_nav_action() (lvgl/widgets/toolbar.h), which also has the
  * functions for the title and the actions.
  * @param[in] parent the parent object for the new toolbar
  * @param[in] app_instance_id the app that the close button closes
@@ -222,6 +300,15 @@ error_t window_manager_get_topmost_app(AppInstanceId* out_app_instance_id);
  * @warning The LVGL lock must be held. May be called from WindowCreateWidgetsFn.
  */
 lv_obj_t* window_manager_toolbar_create(lv_obj_t* parent, AppInstanceId app_instance_id, const char* title);
+
+/**
+ * Gives a header that an app uses instead of window_manager_toolbar_create() the same functions in
+ * WINDOW_MODE_STACKED: a button after its close button that maximizes the window, and dragging the header moves the window.
+ * @param[in] header has the close button and all other widgets of the header already
+ * @param[in] close_button an icon button in the header, in a container that lays out its children in a row
+ * @warning The LVGL lock must be held
+ */
+void window_manager_set_header(lv_obj_t* header, lv_obj_t* close_button);
 
 /** @return the current state of @a id; WINDOW_STATE_REVOKED if @a id is buried, not built yet or doesn't exist. */
 enum WindowState window_manager_get_state(WindowId id);

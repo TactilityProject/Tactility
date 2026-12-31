@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <lvgl/devices/pointer.h>
+#include <lvgl/devices/pointer_private.h>
 #include <lvgl/devices/device_context.h>
 #include <lvgl/grid_navigation.h>
 
@@ -18,6 +19,9 @@ static const TickType_t LVGL_POINTER_READ_TIMEOUT = pdMS_TO_TICKS(10);
 // Only ever set/cleared by lvgl_pointer_add()/lvgl_pointer_remove(), so it can never point at an
 // indev created by other code (e.g. the deprecated HAL's own LVGL pointer registration).
 static lv_indev_t* default_pointer_indev = NULL;
+
+// Guarded by the LVGL lock
+static void (*added_callback)(lv_indev_t* indev) = NULL;
 
 // Mirrors Tactility/Source/settings/TouchCalibrationSettings.cpp's isValid().
 static const int32_t LVGL_POINTER_CALIBRATION_MIN_RANGE = 20;
@@ -302,8 +306,21 @@ error_t lvgl_pointer_add(struct Device* device, lv_display_t* display, uint8_t m
     if (default_pointer_indev == NULL) {
         default_pointer_indev = pool->slot_indev[0];
     }
+    for (uint8_t i = 0; i < created; i++) {
+        lvgl_pointer_notify_added(out_indevs[i]);
+    }
 
     return ERROR_NONE;
+}
+
+void lvgl_pointer_set_added_callback(void (*callback)(lv_indev_t* indev)) {
+    added_callback = callback;
+}
+
+void lvgl_pointer_notify_added(lv_indev_t* indev) {
+    if (added_callback != NULL) {
+        added_callback(indev);
+    }
 }
 
 lv_indev_t* lvgl_pointer_get_default(void) {

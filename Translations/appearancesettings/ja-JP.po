@@ -150,11 +150,50 @@ msgstr "フォントの管理"
 msgid "Align"
 msgstr "配置"
 
-msgid "Failed to save the system bars settings"
-msgstr "システムバーの設定を保存できませんでした"
-
 msgid "Left"
 msgstr "左"
 
 msgid "Right"
 msgstr "右"
+
+msgid "Windows"
+msgstr "ウィンドウ"
+
+msgid "Show apps"
+msgstr "アプリの表示"
+
+msgid "Full screen"
+msgstr "全画面"
+
+msgid "Floating"
+msgstr "フローティング"
+
+msgid "Open apps"
+msgstr "アプリの開き方"
+
+msgid "Maximized"
+msgstr "最大化"
+
+msgid "In a window"
+msgstr "ウィンドウ"
+
+msgid "Background"
+msgstr "背景"
+
+msgid "None"
+msgstr "なし"
+
+msgid "Swell"
+msgstr "うねり"
+
+msgid "Dunes"
+msgstr "砂丘"
+
+msgid "Ripples"
+msgstr "波紋"
+
+msgid "Tide lines"
+msgstr "潮の線"
+
+msgid "Current"
+msgstr "流れ"

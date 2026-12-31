@@ -69,6 +69,7 @@ namespace app {
     namespace shutdown { extern const ::AppManifest manifest; }
     namespace qrcode { extern const ::AppManifest manifest; }
     namespace selectiondialog { extern const ::AppManifest manifest; }
+    namespace settingsapp { extern const ::AppManifest manifest; }
     namespace setup { extern const ::AppManifest manifest; }
     namespace shell { extern const ::AppManifest manifest; extern const ::AppManifest sh_manifest; }
     namespace systeminfo { extern const ::AppManifest manifest; }
@@ -217,6 +218,7 @@ static void registerInternalApps() {
 
     // Notifications also come from apps and services on devices without a radio
     app_manager_add(&app::notificationsettings::manifest);
+    app_manager_add(&app::settingsapp::manifest);
     app_manager_add(&app::softwaresettings::manifest);
     app_manager_add(&app::standbysettings::manifest);
 

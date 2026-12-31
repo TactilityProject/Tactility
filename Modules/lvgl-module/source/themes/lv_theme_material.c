@@ -14,6 +14,7 @@ extern const lv_obj_class_t lvgl_icon_button_filled_class;
 extern const lv_obj_class_t lvgl_icon_button_tonal_class;
 extern const lv_obj_class_t lvgl_sliderbox_class;
 extern const lv_obj_class_t lvgl_card_class;
+extern const lv_obj_class_t lvgl_window_class;
 extern const lv_obj_class_t lvgl_tile_card_class;
 extern const lv_obj_class_t lvgl_focus_container_class;
 extern const lv_obj_class_t lvgl_chip_class;
@@ -393,6 +394,8 @@ typedef struct {
 #endif
     lv_style_t screen;
     lv_style_t container;
+    lv_style_t window;
+    lv_style_t window_focused;
     lv_style_t card;
     lv_style_t tile_card;
     lv_style_t page_indicator;
@@ -825,6 +828,13 @@ static void style_init(my_theme_t * theme)
     lv_style_set_pad_gap(&theme->styles.container, CONTAINER_GAP);
     lv_style_set_line_color(&theme->styles.container, DIVIDER_COLOR);
     lv_style_set_line_width(&theme->styles.container, DIVIDER_WIDTH);
+
+    style_init_reset(&theme->styles.window);
+    lv_style_set_border_color(&theme->styles.window, CONTAINER_BORDER_COLOR);
+    lv_style_set_border_width(&theme->styles.window, DENSITY_BORDER);
+
+    style_init_reset(&theme->styles.window_focused);
+    lv_style_set_border_color(&theme->styles.window_focused, COLOR_PRIMARY);
 
     style_init_reset(&theme->styles.card);
     lv_style_set_bg_color(&theme->styles.card, CARD_COLOR);
@@ -1832,6 +1842,15 @@ static void theme_apply(lv_theme_t * th, lv_obj_t * obj)
         lv_obj_add_style(obj, &theme->styles.container, 0);
         lv_obj_add_style(obj, &theme->styles.scrollbar, LV_PART_SCROLLBAR);
         lv_obj_add_style(obj, &theme->styles.scrollbar_scrolled, LV_PART_SCROLLBAR | LV_STATE_SCROLLED);
+        return;
+    }
+    if(lv_obj_check_type(obj, &lvgl_window_class)) {
+        /* window */
+        lv_obj_add_style(obj, &theme->styles.container, 0);
+        lv_obj_add_style(obj, &theme->styles.scrollbar, LV_PART_SCROLLBAR);
+        lv_obj_add_style(obj, &theme->styles.scrollbar_scrolled, LV_PART_SCROLLBAR | LV_STATE_SCROLLED);
+        lv_obj_add_style(obj, &theme->styles.window, 0);
+        lv_obj_add_style(obj, &theme->styles.window_focused, LV_STATE_CHECKED);
         return;
     }
 #if LV_USE_BUTTON

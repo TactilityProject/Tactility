@@ -150,11 +150,50 @@ msgstr "Zarządzaj czcionkami"
 msgid "Align"
 msgstr "Wyrównanie"
 
-msgid "Failed to save the system bars settings"
-msgstr "Nie udało się zapisać ustawień pasków systemowych"
-
 msgid "Left"
 msgstr "Lewo"
 
 msgid "Right"
 msgstr "Prawo"
+
+msgid "Windows"
+msgstr "Okna"
+
+msgid "Show apps"
+msgstr "Pokazuj aplikacje"
+
+msgid "Full screen"
+msgstr "Pełny ekran"
+
+msgid "Floating"
+msgstr "Pływające"
+
+msgid "Open apps"
+msgstr "Otwieraj aplikacje"
+
+msgid "Maximized"
+msgstr "Zmaksymalizowane"
+
+msgid "In a window"
+msgstr "W oknie"
+
+msgid "Background"
+msgstr "Tło"
+
+msgid "None"
+msgstr "Brak"
+
+msgid "Swell"
+msgstr "Fale"
+
+msgid "Dunes"
+msgstr "Wydmy"
+
+msgid "Ripples"
+msgstr "Kręgi na wodzie"
+
+msgid "Tide lines"
+msgstr "Linie pływów"
+
+msgid "Current"
+msgstr "Nurt"

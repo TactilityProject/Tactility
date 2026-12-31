@@ -26,7 +26,9 @@
 
 #include <Tactility/app/TileGrid.h>
 #include <Tactility/i18n/AppNames.h>
+#include <Tactility/app/launcher/DesktopImage.h>
 #include <Tactility/app/launcher/FirmwareUpdateResult.h>
+#include <Tactility/app/launcher/Launcher.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 #include <Tactility/app/setup/Setup.h>
 #ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
@@ -76,10 +78,21 @@ struct Context {
     lv_obj_t* grid = nullptr;
     /** The page of the grid, kept while there are no widgets */
     uint32_t page = 0;
+    /** The transparent content of the window in stacked mode. Set while the widget exists, accessed with the LVGL lock held. */
+    lv_obj_t* desktop = nullptr;
+    /** Signaled when the background or the size of the desktop changed */
+    uint32_t desktopBit = 0;
+    // Only used by appMain
+    DesktopImageConfig desktopConfig;
+    lv_image_dsc_t* desktopImage = nullptr;
 };
 
-void collectItems(lv_obj_t* grid, void* userData) {
-    auto* ctx = static_cast<Context*>(userData);
+/** The running launcher, or nullptr. Guarded by the LVGL lock. */
+Context* runningContext = nullptr;
+/** Guarded by the LVGL lock */
+settings::launcher::Background currentBackground = settings::launcher::Background::None;
+
+void requestOutdatedIcons(Context* ctx) {
     // The theme changed since the icons were rasterized, or the locale since the app names were read: the file operations
     // task loads them again, then the grid is rebuilt
     const bool appIconsOutdated = !areAppIconsCurrent() || !i18n::areAppNamesCurrent();
@@ -90,6 +103,11 @@ void collectItems(lv_obj_t* grid, void* userData) {
         if (settingsIconsOutdated) ctx->settingsIconsRequested = true;
         task_event_group_signal(ctx->eventGroup, ctx->packagesChangedBit);
     }
+}
+
+void collectItems(lv_obj_t* grid, void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    requestOutdatedIcons(ctx);
     addTileGridItems(grid, getLauncherMode(ctx->mode).collect());
 }
 
@@ -120,29 +138,29 @@ struct StartAppJob {
 // Starting an app can load it from a file, so it runs on the file operations task, which frees the job
 void startApp(void* context) {
     auto* job = static_cast<StartAppJob*>(context);
-    uint32_t instance_id = 0;
-    AppStartContext start_context;
-    if (app_start_context_from_id(job->appId.c_str(), &start_context) == ERROR_NONE) {
-        if (app_start_with_context(&start_context, &instance_id) == ERROR_NONE) {
-            appStartMillis = get_millis();
-        }
+    if (window_manager_start_app(job->appId.c_str()) == ERROR_NONE) {
+        appStartMillis = get_millis();
     }
     delete job;
     isStartQueued = false;
 }
 
-void onAppClicked(lv_obj_t*, const LvglTileGridItem* item, void*) {
+void queueStartApp(const char* appId) {
     const size_t startMillis = appStartMillis;
     if (isStartQueued || (startMillis != 0 && get_millis() - startMillis < APP_WINDOW_TIMEOUT_MS)) {
         return;
     }
     isStartQueued = true;
-    auto* job = new (::std::nothrow) StartAppJob { item->id };
+    auto* job = new (::std::nothrow) StartAppJob { appId };
     if (job == nullptr || file_ops_queue(startApp, job, nullptr) != ERROR_NONE) {
-        LOG_E(TAG, "Failed to queue starting %s", item->id);
+        LOG_E(TAG, "Failed to queue starting %s", appId);
         delete job;
         isStartQueued = false;
     }
+}
+
+void onAppClicked(lv_obj_t*, const LvglTileGridItem* item, void*) {
+    queueStartApp(item->id);
 }
 
 void requestRepopulate(void* context, bool keepSelection) {
@@ -203,7 +221,61 @@ void onGridDeleted(lv_event_t* event) {
     ctx->grid = nullptr;
 }
 
+void onDesktopEvent(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    if (lv_event_get_code(event) == LV_EVENT_DELETE) {
+        ctx->desktop = nullptr;
+    } else {
+        task_event_group_signal(ctx->eventGroup, ctx->desktopBit);
+    }
+}
+
+void createDesktop(lv_obj_t* parent, Context* ctx) {
+    ctx->desktop = parent;
+    lv_obj_set_style_bg_opa(parent, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    system_bars_set_background(ctx->desktopImage);
+    lv_obj_add_event_cb(ctx->desktop, onDesktopEvent, LV_EVENT_SIZE_CHANGED, ctx);
+    lv_obj_add_event_cb(ctx->desktop, onDesktopEvent, LV_EVENT_DELETE, ctx);
+}
+
+/** Draws the background again when what it depends on changed. Call without the LVGL lock, as drawing takes long. */
+void updateDesktop(Context* ctx) {
+    DesktopImageConfig config;
+    lvgl_lock();
+    if (ctx->desktop != nullptr && !lvgl_theme_is_mono()) {
+        LvglThemeSettings theme;
+        lvgl_theme_get_settings(&theme);
+        config.background = currentBackground;
+        config.primaryColor = lv_color_to_u32(theme.color_primary) & 0xFFFFFF;
+        config.width = lv_display_get_horizontal_resolution(lv_obj_get_display(ctx->desktop));
+        config.height = lv_display_get_vertical_resolution(lv_obj_get_display(ctx->desktop));
+    }
+    lvgl_unlock();
+
+    if (config == ctx->desktopConfig) {
+        return;
+    }
+
+    lv_image_dsc_t* image = createDesktopImage(config);
+    if (image == nullptr && config.background != settings::launcher::Background::None) {
+        // The current image stays, and the next change tries again
+        return;
+    }
+    lv_image_dsc_t* previous = ctx->desktopImage;
+    ctx->desktopImage = image;
+    ctx->desktopConfig = config;
+    lvgl_lock();
+    system_bars_set_background(ctx->desktopImage);
+    lvgl_unlock();
+    deleteDesktopImage(previous);
+}
+
 void createWidgets(lv_obj_t* parent, Context* ctx) {
+    if (window_manager_get_mode() == WINDOW_MODE_STACKED) {
+        // The start menu has the apps, so this is the desktop behind the windows
+        createDesktop(parent, ctx);
+        return;
+    }
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
@@ -353,9 +425,14 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &event_group;
     check(task_event_group_claim_bit(&event_group, &ctx.packagesChangedBit) == ERROR_NONE);
     check(app_manager_add_package_listener(onPackagesChanged, &ctx) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.desktopBit) == ERROR_NONE);
     uint32_t bootCompletedBit = 0;
     check(task_event_group_claim_bit(&event_group, &bootCompletedBit) == ERROR_NONE);
     setBootCompletedListener(&event_group, bootCompletedBit);
+
+    lvgl_lock();
+    runningContext = &ctx;
+    lvgl_unlock();
 
     WindowId window = 0;
     bool windowCreated = false;
@@ -444,17 +521,28 @@ int32_t appMain(int argc, char* argv[]) {
             }
             window_manager_end(window);
         }
+        if (windowCreated) {
+            updateDesktop(&ctx);
+        }
     }
 
+    lvgl_lock();
+    runningContext = nullptr;
+    lvgl_unlock();
     if (windowCreated) {
         window_manager_close(window);
     }
+    lvgl_lock();
+    system_bars_set_background(nullptr);
+    lvgl_unlock();
+    deleteDesktopImage(ctx.desktopImage);
     // No tile shows an icon image anymore
     releaseRetiredAppIcons();
     releaseRetiredSettingsIcons();
     app_manager_remove_package_listener(onPackagesChanged, &ctx);
     setBootCompletedListener(nullptr, 0);
     task_event_group_release_bit(&event_group, bootCompletedBit);
+    task_event_group_release_bit(&event_group, ctx.desktopBit);
     task_event_group_release_bit(&event_group, ctx.packagesChangedBit);
     file_ops_unsubscribe(&file_ops_sub);
     check(app_event_unsubscribe(&sub) == ERROR_NONE);
@@ -463,6 +551,32 @@ int32_t appMain(int argc, char* argv[]) {
 }
 
 } // namespace
+
+void startAppFromMenu(const char* appId) {
+    queueStartApp(appId);
+}
+
+void showAppActions(const char* appId, const char* name) {
+    if (runningContext != nullptr) {
+        LvglTileGridItem item {};
+        item.id = appId;
+        item.name = name;
+        APPS_MODE.onLongPressed({ runningContext->appInstanceId, requestRepopulate, runningContext }, item);
+    }
+}
+
+void refreshAppIcons() {
+    if (runningContext != nullptr) {
+        requestOutdatedIcons(runningContext);
+    }
+}
+
+void setBackground(settings::launcher::Background background) {
+    currentBackground = background;
+    if (runningContext != nullptr) {
+        task_event_group_signal(runningContext->eventGroup, runningContext->desktopBit);
+    }
+}
 
 extern const ::AppManifest manifest = {
     .id = "tactility.launcher",

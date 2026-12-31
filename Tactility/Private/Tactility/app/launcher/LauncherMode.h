@@ -83,6 +83,17 @@ const lv_image_dsc_t* defaultAppIcon(bool* recolor);
  */
 lv_draw_buf_t* rasterizeAppIcon(const char* appId, uint32_t size, bool* recolor);
 
+/** The loaded icon of a settings app, which is painted in the theme's icon colour, or nullptr when there is none. See loadSettingsIcons(). */
+const lv_image_dsc_t* findSettingsIcon(const char* appId);
+
+/**
+ * Makes a smaller copy of a loaded icon of an app, or of the default icon. Doesn't read files.
+ * Call with the LVGL lock held, as the icons that a load replaced are freed with that lock held.
+ * @param[out] recolor true when the icon is single colour and should be painted in the theme's icon colour
+ * @return the image, to be freed with lv_draw_buf_destroy(), or nullptr when no icons are loaded
+ */
+lv_draw_buf_t* copyAppIcon(const char* appId, uint32_t size, bool* recolor);
+
 extern const LauncherMode APPS_MODE;
 extern const LauncherMode SETTINGS_MODE;
 

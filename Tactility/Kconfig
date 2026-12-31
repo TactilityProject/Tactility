@@ -142,6 +142,46 @@ menu "Tactility App"
         config TT_SYSTEM_BARS_LANDSCAPE_SIDE
             bool "Side"
     endchoice
+    config TT_DISPLAY_SIZE
+        int "Display size (hundredths of an inch)"
+        default 0
+        range 0 100000
+        help
+            The physical size of the display, from display.size in device.properties. 0 when it isn't known.
+    choice TT_WINDOW_MODE
+        prompt "Default window mode"
+        default TT_WINDOW_MODE_AUTO
+        help
+            How apps are shown until the user picks it in the Appearance settings.
+        config TT_WINDOW_MODE_AUTO
+            bool "Auto"
+            help
+                Stacked for displays of 4 inch and larger, with at least 480 pixels on the shortest side.
+                Basic for other displays, for displays with a slow refresh such as e-paper, and without PSRAM.
+        config TT_WINDOW_MODE_BASIC
+            bool "Basic"
+            help
+                One app at a time, which fills the screen. The Appearance settings don't offer another mode.
+        config TT_WINDOW_MODE_STACKED
+            bool "Stacked"
+            help
+                All windows that aren't minimized are shown, with a start menu.
+    endchoice
+    choice TT_STACKED_WINDOWS
+        prompt "Default size of stacked windows"
+        depends on TT_WINDOW_MODE_STACKED
+        default TT_STACKED_WINDOWS_DEFAULT
+        help
+            How apps open in the stacked mode until the user picks it in the Appearance settings.
+        config TT_STACKED_WINDOWS_DEFAULT
+            bool "Default"
+            help
+                Maximized for displays up to 5.5 inch. Floating for larger ones, and when the size isn't known.
+        config TT_STACKED_WINDOWS_MAXIMIZED
+            bool "Maximized"
+        config TT_STACKED_WINDOWS_FLOATING
+            bool "Floating"
+    endchoice
     config TT_TOUCH_CALIBRATION_SUPPORTED
         bool "Set true when a touch screen calibration app should be included"
         default n

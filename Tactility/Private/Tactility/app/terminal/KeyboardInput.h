@@ -10,7 +10,7 @@
  * plugged/unplugged after the terminal starts is picked up without restarting the app. */
 class KeyboardInput {
 public:
-    using KeyHandler = bool (*)(unsigned int key, bool ctrl, bool alt);
+    using KeyHandler = bool (*)(unsigned int key, bool ctrl, bool alt, void* context);
 
     KeyboardInput();
     ~KeyboardInput();
@@ -18,11 +18,12 @@ public:
     bool empty() const { return devices_.empty(); }
 
     /** @return true if onKey returned true for any key read */
-    bool pump(KeyHandler onKey);
+    bool pump(KeyHandler onKey, void* context);
 
     /**
      * While exclusive, LVGL's own indevs for these keyboards are disabled, since they would
      * otherwise consume keys from the same devices. No effect while LVGL is not running.
+     * They stay disabled until the instance that disabled them last is no longer exclusive.
      */
     void setExclusive(bool exclusive);
 

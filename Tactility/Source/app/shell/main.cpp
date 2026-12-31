@@ -134,6 +134,8 @@ int main(int argc, char* argv[]) {
     };
     while (readKey()) {
         const char* line = nullptr;
+        // The window of the terminal can be resized
+        editor->resize(getTerminalColumns());
         if (editor->feed(c, &line)) {
             Shell::execute(interpreter, line);
             // Print \n if output didn't end with it, to make the shell more readable.

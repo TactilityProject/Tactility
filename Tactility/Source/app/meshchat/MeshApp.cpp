@@ -1035,8 +1035,9 @@ extern const ::AppManifest manifest = {
     .name = "Mesh",
     .category = APP_CATEGORY_USER,
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = { .depth = 7168, .desired_memory_capability = 0 },
+    .menu_category = APP_MENU_CATEGORY_NETWORK
 };
 
 } // namespace tt::app::meshchat

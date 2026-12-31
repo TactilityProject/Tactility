@@ -23,6 +23,9 @@ public:
      * begin(). */
     void setTerminalColumns(int columns);
 
+    /** Changes the terminal width after begin(), and draws the line again when it's different. */
+    void resize(int columns);
+
     /** Draws the prompt and resets the edit buffer. */
     void begin(const char* prompt);
 

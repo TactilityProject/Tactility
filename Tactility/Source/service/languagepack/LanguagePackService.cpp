@@ -12,8 +12,7 @@
 #include <Tactility/settings/Language.h>
 #include <Tactility/settings/SystemSettings.h>
 
-#include <app/manager.h>
-#include <app/start.h>
+#include <lvgl_window_manager/window_manager.h>
 #include <localisation/localisation.h>
 #include <notification/notification.h>
 #include <service/manifest.h>
@@ -330,14 +329,6 @@ void requestDownload() {
 
 // region Events
 
-void openApp(const char* appId) {
-    AppStartContext context;
-    AppInstanceId instance = 0;
-    if (!app_manager_is_running(appId) && app_start_context_from_id(appId, &context) == ERROR_NONE) {
-        app_start_with_context(&context, &instance);
-    }
-}
-
 void actionTask(void* /*parameter*/) {
     lock();
     const Phase phase = state != nullptr ? state->phase : Phase::Downloading;
@@ -345,7 +336,7 @@ void actionTask(void* /*parameter*/) {
     if (phase == Phase::Done) {
         app::shutdown::start(app::shutdown::MODE_REBOOT);
     } else if (phase == Phase::Waiting || (phase == Phase::Failed && !isNetworkConnected())) {
-        openApp(WIFI_APP_ID);
+        window_manager_start_app(WIFI_APP_ID);
     } else if (phase == Phase::Failed) {
         requestDownload();
     }

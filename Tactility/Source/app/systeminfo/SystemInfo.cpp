@@ -1118,6 +1118,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lvgl_tabs_add_tab_with_icon(ctx->tabs, LVGL_ICON_SHARED_INFO, tr("About"));
     lvgl_tabs_set_selected(ctx->tabs, ctx->selectedTab);
     lv_obj_add_event_cb(ctx->tabs, onTabChanged, LV_EVENT_VALUE_CHANGED, ctx);
+    window_manager_set_header(header, closeButton);
 
     auto* content = lv_obj_create(parent);
     lv_obj_set_style_border_width(content, 0, LV_STATE_DEFAULT);
@@ -1281,8 +1282,9 @@ extern const ::AppManifest manifest = {
     .name = "System Info",
     .category = APP_CATEGORY_SYSTEM,
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {},
+    .menu_category = APP_MENU_CATEGORY_SYSTEM
 };
 
 } // namespace

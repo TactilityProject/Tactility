@@ -8,6 +8,9 @@
 
 constexpr auto* TAG = "terminal-keyb";
 
+/** The instance that disabled the LVGL indevs, guarded by the LVGL lock. When another terminal is shown, it can do so before the previous one enables them. */
+static const KeyboardInput* exclusiveOwner = nullptr;
+
 KeyboardInput::KeyboardInput() {
     rescan();
 }
@@ -81,7 +84,7 @@ void KeyboardInput::awaitKeyRelease() {
     }
 }
 
-bool KeyboardInput::pump(KeyHandler onKey) {
+bool KeyboardInput::pump(KeyHandler onKey, void* context) {
     refresh();
 
     bool handled = false;
@@ -104,7 +107,7 @@ bool KeyboardInput::pump(KeyHandler onKey) {
                 keyboard.removeHeld(data.key);
             } else if (!keyboard.isHeld(data.key)) {
                 keyboard.addHeld(data.key);
-                if (onKey(data.key, (data.modifiers & KEYBOARD_MODIFIER_CTRL) != 0, (data.modifiers & KEYBOARD_MODIFIER_ALT) != 0)) {
+                if (onKey(data.key, (data.modifiers & KEYBOARD_MODIFIER_CTRL) != 0, (data.modifiers & KEYBOARD_MODIFIER_ALT) != 0, context)) {
                     handled = true;
                 }
             }
@@ -127,6 +130,8 @@ void KeyboardInput::setExclusive(bool exclusive) {
         for (Keyboard& keyboard : devices_) {
             keyboard.clearHeld();
         }
+        // Another instance can have disabled a keyboard that this one didn't find yet
+        rescan();
     }
     applyExclusive();
 }
@@ -136,6 +141,14 @@ void KeyboardInput::applyExclusive() {
         return;
     }
     lvgl_lock();
+    if (exclusive_) {
+        exclusiveOwner = this;
+    } else if (exclusiveOwner == this) {
+        exclusiveOwner = nullptr;
+    } else {
+        lvgl_unlock();
+        return;
+    }
     for (const Keyboard& keyboard : devices_) {
         lv_indev_t* indev = lvgl_keyboard_find_by_device(keyboard.device);
         if (indev != nullptr) {

@@ -374,3 +374,48 @@ msgstr "色相"
 
 msgid "Saturation"
 msgstr "飽和度"
+
+msgid "Favourites"
+msgstr "我的最愛"
+
+msgid "Games"
+msgstr "遊戲"
+
+msgid "Network"
+msgstr "網路"
+
+msgid "Media"
+msgstr "媒體"
+
+msgid "Productivity"
+msgstr "生產力"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "Development"
+msgstr "開發"
+
+msgid "Electronics"
+msgstr "電子"
+
+msgid "System"
+msgstr "系統"
+
+msgid "Other"
+msgstr "其他"
+
+msgid "No results"
+msgstr "沒有結果"
+
+msgid "Search apps and settings"
+msgstr "搜尋應用程式和設定"
+
+msgid "Connections"
+msgstr "連線"
+
+msgid "Display and sound"
+msgstr "顯示和聲音"
+
+msgid "Input"
+msgstr "輸入"

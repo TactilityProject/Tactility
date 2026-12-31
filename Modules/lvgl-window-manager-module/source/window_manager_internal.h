@@ -3,6 +3,7 @@
 
 #include <app/instance.h>
 #include <lvgl.h>
+#include <lvgl_window_manager/window_manager.h>
 #include <tactility/Memory.hpp>
 #include <tactility/error.h>
 
@@ -61,10 +62,48 @@ void dialog_content_watch_keys_locked(void* handle, lv_obj_t* obj);
 
 /**
  * @param[in] app_instance_id the app
- * @return the widget of the window of the app, or NULL when the app has no topmost window
+ * @return the widget of the window of the app, or NULL when the app has no window that is shown
  * @warning Caller must hold the LVGL lock
  */
 lv_obj_t* window_manager_get_app_widget_locked(AppInstanceId app_instance_id);
+
+/**
+ * @return the window that the widget is in, or 0. Finds nothing while window_manager_create() builds the window.
+ * @warning Caller must hold the LVGL lock
+ */
+WindowId window_manager_find_window_locked(const lv_obj_t* obj);
+
+struct SystemBarsPage;
+
+/** @return what the window that has the widget shows in the page bar, or NULL. Caller must hold the LVGL lock. */
+SystemBarsPage* window_manager_find_page_locked(const lv_obj_t* obj);
+
+/** Puts the window that has the widget on top in stacked mode, and gives it the focus. Caller must hold the LVGL lock. */
+void window_manager_raise_locked(lv_obj_t* obj);
+
+/** The app moves its window with the widget, so the window needs no title bar and doesn't start maximized. Caller must hold the LVGL lock. */
+void window_manager_use_header_locked(const lv_obj_t* obj);
+
+/** @return whether the window that has the widget fills the whole area in stacked mode. Caller must hold the LVGL lock. */
+bool window_manager_is_maximized_locked(const lv_obj_t* obj);
+
+/** Maximizes the window that has the widget, or restores its size. Caller must hold the LVGL lock. */
+void window_manager_toggle_maximized_locked(const lv_obj_t* obj);
+
+/** Creates the header of a window whose app has none, with the buttons of its page. Caller must hold the LVGL lock. */
+lv_obj_t* window_manager_title_bar_create(lv_obj_t* parent, AppInstanceId app_instance_id, SystemBarsPage* page);
+
+/** Resizes a window when its edges are dragged. Caller must hold the LVGL lock. */
+void window_manager_resize_add(lv_obj_t* window);
+
+/** @return the window that has the widget, or NULL when it can't be moved. Caller must hold the LVGL lock. */
+lv_obj_t* window_manager_find_movable_locked(const lv_obj_t* obj);
+
+/** Moves what window_manager_find_movable_locked() returned, as far as it stays in view. Caller must hold the LVGL lock. */
+void window_manager_move_locked(lv_obj_t* widget, int32_t x, int32_t y);
+
+/** Changes the place and size of what window_manager_find_movable_locked() returned, relative to the area for windows. Caller must hold the LVGL lock. */
+void window_manager_resize_locked(lv_obj_t* widget, const lv_area_t* area);
 
 /**
  * @return the container that the windows are placed in, which is the area that an app can use, or NULL when the window manager isn't started

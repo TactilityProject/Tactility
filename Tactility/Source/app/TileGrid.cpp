@@ -42,25 +42,14 @@ void onSystemNextPage(void* userData) {
     lvgl_tile_grid_next_page(static_cast<lv_obj_t*>(userData));
 }
 
-/** The grid that the page buttons change. Only used with the LVGL lock held. */
-lv_obj_t* buttonsGrid = nullptr;
-
 void onButtonsGridDeleted(lv_event_t* event) {
-    if (buttonsGrid == lv_event_get_target_obj(event)) {
-        buttonsGrid = nullptr;
-        system_bars_set_page_button_callbacks(nullptr, nullptr, nullptr);
-        system_bars_set_page_buttons_visible(false);
-    }
+    system_bars_set_widget_page_buttons(lv_event_get_target_obj(event), nullptr, nullptr, false);
 }
 
 void onPagingVisible(lv_obj_t* grid, bool visible) {
-    // The buttons follow the grid that was built last, e.g. when another window's grid used them before
-    if (buttonsGrid != grid) {
-        buttonsGrid = grid;
-        lv_obj_add_event_cb(grid, onButtonsGridDeleted, LV_EVENT_DELETE, nullptr);
-        system_bars_set_page_button_callbacks(onSystemPreviousPage, onSystemNextPage, grid);
-    }
-    system_bars_set_page_buttons_visible(visible);
+    lv_obj_remove_event_cb(grid, onButtonsGridDeleted);
+    lv_obj_add_event_cb(grid, onButtonsGridDeleted, LV_EVENT_DELETE, nullptr);
+    system_bars_set_widget_page_buttons(grid, onSystemPreviousPage, onSystemNextPage, visible);
 }
 
 const LvglTileGridPaging SYSTEM_BARS_PAGING = {

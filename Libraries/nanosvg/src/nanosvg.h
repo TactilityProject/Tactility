@@ -171,6 +171,7 @@ typedef struct NSVGimage
 	float width;				// Width of the image.
 	float height;				// Height of the image.
 	NSVGshape* shapes;			// Linked list of shapes in the image.
+	int failed;					// Set when parsing ran out of memory, so the image isn't complete.
 } NSVGimage;
 
 // Parses SVG file from a file, returns SVG image as paths.
@@ -732,9 +733,14 @@ static void nsvg__resetPath(NSVGparser* p)
 static void nsvg__addPoint(NSVGparser* p, float x, float y)
 {
 	if (p->npts+1 > p->cpts) {
-		p->cpts = p->cpts ? p->cpts*2 : 8;
-		p->pts = (float*)realloc(p->pts, p->cpts*2*sizeof(float));
-		if (!p->pts) return;
+		int cpts = p->cpts ? p->cpts*2 : 8;
+		float* pts = (float*)realloc(p->pts, cpts*2*sizeof(float));
+		if (!pts) {
+			p->image->failed = 1;
+			return;
+		}
+		p->pts = pts;
+		p->cpts = cpts;
 	}
 	p->pts[p->npts*2+0] = x;
 	p->pts[p->npts*2+1] = y;
@@ -883,7 +889,10 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 	if (stops == NULL) return NULL;
 
 	grad = (NSVGgradient*)malloc(sizeof(NSVGgradient) + sizeof(NSVGgradientStop)*(nstops-1));
-	if (grad == NULL) return NULL;
+	if (grad == NULL) {
+		p->image->failed = 1;
+		return NULL;
+	}
 
 	// The shape width and height.
 	if (data->units == NSVG_OBJECT_SPACE) {
@@ -1057,6 +1066,7 @@ static void nsvg__addShape(NSVGparser* p)
 	return;
 
 error:
+	p->image->failed = 1;
 	if (shape) free(shape);
 }
 
@@ -1114,6 +1124,7 @@ static void nsvg__addPath(NSVGparser* p, char closed)
 	return;
 
 error:
+	p->image->failed = 1;
 	if (path != NULL) {
 		if (path->pts != NULL) free(path->pts);
 		free(path);
@@ -2725,7 +2736,10 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
 {
 	int i;
 	NSVGgradientData* grad = (NSVGgradientData*)malloc(sizeof(NSVGgradientData));
-	if (grad == NULL) return;
+	if (grad == NULL) {
+		p->image->failed = 1;
+		return;
+	}
 	memset(grad, 0, sizeof(NSVGgradientData));
 	grad->units = NSVG_OBJECT_SPACE;
 	grad->type = type;
@@ -2810,9 +2824,13 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
 	grad = p->gradients;
 	if (grad == NULL) return;
 
+	stop = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*(grad->nstops+1));
+	if (stop == NULL) {
+		p->image->failed = 1;
+		return;
+	}
+	grad->stops = stop;
 	grad->nstops++;
-	grad->stops = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*grad->nstops);
-	if (grad->stops == NULL) return;
 
 	// Insert
 	idx = grad->nstops-1;
@@ -2964,10 +2982,13 @@ static void nsvg__content(void* ud, const char* s)
 			selStart++; // strip leading '.'
 
 			style = (NSVGstyleDeclaration*)malloc(sizeof(NSVGstyleDeclaration));
-			if (style == NULL)
+			if (style == NULL) {
+				p->image->failed = 1;
 				continue;
+			}
 			style->className = nsvg__strndup(selStart, (size_t)(selEnd - selStart));
 			if (style->className == NULL) {
+				p->image->failed = 1;
 				free(style);
 				continue;
 			}
@@ -2996,6 +3017,7 @@ static void nsvg__content(void* ud, const char* s)
 		for (i = 0; i < nstyles; i++) {
 			styles[i]->propertiesText = nsvg__strndup(propsStart, (size_t)(propsEnd - propsStart));
 			if (styles[i]->propertiesText == NULL) {
+				p->image->failed = 1;
 				free(styles[i]->className);
 				free(styles[i]);
 			} else {

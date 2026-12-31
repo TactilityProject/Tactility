@@ -1,0 +1,13 @@
+# The Settings app lists the settings by subject and opens them.
+# Needs English as the language.
+require app tactility.settings
+start tactility.settings
+wait app tactility.settings
+wait 'label[text="Connections"]:any'
+check exists 'list_button[text="Appearance"]:any'
+click 'list_button[text="Appearance"]:any'
+wait app tactility.appearance
+wait settle
+stop tactility.appearance
+wait app tactility.settings
+stop tactility.settings

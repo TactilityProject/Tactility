@@ -7,8 +7,6 @@
 #include <Tactility/settings/DisplaySettings.h>
 #include <Tactility/settings/RadioSettings.h>
 
-#include <app/manager.h>
-#include <app/start.h>
 
 #include <location/location.h>
 
@@ -231,14 +229,7 @@ static void onToggleLongPressed(lv_event_t* event) {
     }
     // The app's window is created in the app layer, which the overlay would cover
     window_manager_overlay_hide();
-    if (app_manager_is_running(option->settingsAppId)) {
-        return;
-    }
-    AppStartContext context;
-    uint32_t instance_id = 0;
-    if (app_start_context_from_id(option->settingsAppId, &context) == ERROR_NONE) {
-        app_start_with_context(&context, &instance_id);
-    }
+    window_manager_start_app(option->settingsAppId);
 }
 
 static void onCloseClicked(lv_event_t* /*event*/) {

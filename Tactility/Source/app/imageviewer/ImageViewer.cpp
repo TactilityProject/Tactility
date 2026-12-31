@@ -687,7 +687,7 @@ void createTopBar(lv_obj_t* parent, Context& ctx) {
     lv_obj_set_flex_align(ctx.topBar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     auto* closeGroup = createButtonGroup(ctx.topBar);
-    createIconButton(closeGroup, LV_SYMBOL_CLOSE, false, onClosePressed, &ctx);
+    auto* closeButton = createIconButton(closeGroup, LV_SYMBOL_CLOSE, false, onClosePressed, &ctx);
     lvgl_grid_navigation_add(closeGroup);
 
     auto* titles = lv_obj_create(ctx.topBar);
@@ -708,6 +708,7 @@ void createTopBar(lv_obj_t* parent, Context& ctx) {
     auto* infoGroup = createButtonGroup(ctx.topBar);
     createIconButton(infoGroup, LVGL_ICON_SHARED_INFO, true, onInfoPressed, &ctx);
     lvgl_grid_navigation_add(infoGroup);
+    window_manager_set_header(ctx.topBar, closeButton);
 }
 
 void createZoomBar(lv_obj_t* parent, Context& ctx) {

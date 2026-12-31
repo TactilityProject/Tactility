@@ -36,6 +36,34 @@ std::optional<size_t> parse_app_key_index(const std::string& key) {
     return index;
 }
 
+struct MenuCategoryName {
+    const char* name;
+    AppMenuCategory category;
+};
+
+constexpr MenuCategoryName MENU_CATEGORY_NAMES[] = {
+    { "other", APP_MENU_CATEGORY_OTHER },
+    { "games", APP_MENU_CATEGORY_GAMES },
+    { "network", APP_MENU_CATEGORY_NETWORK },
+    { "media", APP_MENU_CATEGORY_MEDIA },
+    { "productivity", APP_MENU_CATEGORY_PRODUCTIVITY },
+    { "tools", APP_MENU_CATEGORY_TOOLS },
+    { "development", APP_MENU_CATEGORY_DEVELOPMENT },
+    { "system", APP_MENU_CATEGORY_SYSTEM },
+    { "electronics", APP_MENU_CATEGORY_ELECTRONICS },
+};
+
+// An app for newer firmware can have a category that this firmware doesn't know, so that isn't an error
+AppMenuCategory parse_menu_category(const std::string& value) {
+    for (const auto& entry : MENU_CATEGORY_NAMES) {
+        if (value == entry.name) {
+            return entry.category;
+        }
+    }
+    LOG_W(TAG, "Unknown category: %s", value.c_str());
+    return APP_MENU_CATEGORY_OTHER;
+}
+
 // Parses one "app.<index>.*" block into @a out_binding.
 error_t parse_app_manifest(const std::map<std::string, std::string>& properties, size_t index, AppManifestBinding& out_binding) {
     auto prefix = tt::string::format("app.%zu.", index);
@@ -144,6 +172,25 @@ error_t parse_app_manifest(const std::map<std::string, std::string>& properties,
         if (cleanup_iterator->second == "true") {
             out_manifest.flags |= APP_MANIFEST_FLAG_CLEANUP;
         }
+    }
+
+    // <index>.singleInstance (optional; defaults to false)
+    auto single_instance_iterator = properties.find(prefix + "singleInstance");
+    if (single_instance_iterator != properties.end()) {
+        if (!app_package_manifest_is_valid_bool(single_instance_iterator->second)) {
+            LOG_E(TAG, "Invalid %ssingleInstance", prefix.c_str());
+            return ERROR_INVALID_ARGUMENT;
+        }
+        if (single_instance_iterator->second == "true") {
+            out_manifest.flags |= APP_MANIFEST_FLAG_SINGLE_INSTANCE;
+        }
+    }
+
+    // <index>.category (optional; defaults to other)
+    out_manifest.menu_category = APP_MENU_CATEGORY_OTHER;
+    auto category_iterator = properties.find(prefix + "category");
+    if (category_iterator != properties.end()) {
+        out_manifest.menu_category = parse_menu_category(category_iterator->second);
     }
 
     // <index>.extensions (optional): comma-separated file extensions the app opens

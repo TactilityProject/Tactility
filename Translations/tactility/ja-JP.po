@@ -374,3 +374,48 @@ msgstr "色相"
 
 msgid "Saturation"
 msgstr "彩度"
+
+msgid "Favourites"
+msgstr "お気に入り"
+
+msgid "Games"
+msgstr "ゲーム"
+
+msgid "Network"
+msgstr "ネットワーク"
+
+msgid "Media"
+msgstr "メディア"
+
+msgid "Productivity"
+msgstr "仕事効率化"
+
+msgid "Tools"
+msgstr "ツール"
+
+msgid "Development"
+msgstr "開発"
+
+msgid "Electronics"
+msgstr "電子工作"
+
+msgid "System"
+msgstr "システム"
+
+msgid "Other"
+msgstr "その他"
+
+msgid "No results"
+msgstr "結果がありません"
+
+msgid "Search apps and settings"
+msgstr "アプリと設定を検索"
+
+msgid "Connections"
+msgstr "接続"
+
+msgid "Display and sound"
+msgstr "画面と音"
+
+msgid "Input"
+msgstr "入力"

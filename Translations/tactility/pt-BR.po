@@ -368,3 +368,48 @@ msgstr "Matiz"
 
 msgid "Saturation"
 msgstr "Saturação"
+
+msgid "Favourites"
+msgstr "Favoritos"
+
+msgid "Games"
+msgstr "Jogos"
+
+msgid "Network"
+msgstr "Rede"
+
+msgid "Media"
+msgstr "Mídia"
+
+msgid "Productivity"
+msgstr "Produtividade"
+
+msgid "Tools"
+msgstr "Ferramentas"
+
+msgid "Development"
+msgstr "Desenvolvimento"
+
+msgid "Electronics"
+msgstr "Eletrônica"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Other"
+msgstr "Outros"
+
+msgid "No results"
+msgstr "Nenhum resultado"
+
+msgid "Search apps and settings"
+msgstr "Pesquisar apps e configurações"
+
+msgid "Connections"
+msgstr "Conexões"
+
+msgid "Display and sound"
+msgstr "Tela e som"
+
+msgid "Input"
+msgstr "Entrada"

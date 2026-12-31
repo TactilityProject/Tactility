@@ -66,11 +66,12 @@ struct BuiltInIconAsset {
 
 const BuiltInIconAsset BUILT_IN_ICONS[] = {
     BUILT_IN_ICON("tactility.apphub", tactility_apphub),
-    BUILT_IN_ICON("tactility.chat", tactility_chat),
     BUILT_IN_ICON("tactility.files", tactility_files),
     BUILT_IN_ICON("tactility.i2cscanner", tactility_i2cscanner),
     BUILT_IN_ICON("tactility.mesh", tactility_mesh),
+    BUILT_IN_ICON("tactility.meshconversation", tactility_meshconversation),
     BUILT_IN_ICON("tactility.notes", tactility_notes),
+    BUILT_IN_ICON("tactility.settings", tactility_settings),
     BUILT_IN_ICON("tactility.systeminfo", tactility_systeminfo),
     BUILT_IN_ICON("tactility.terminal", tactility_terminal),
 };
@@ -686,6 +687,61 @@ lv_draw_buf_t* rasterizeAppIcon(const char* appId, uint32_t size, bool* recolor)
     auto icon = rasterizeBuiltIn(*asset, size, preferMono);
     *recolor = icon.recolor;
     return icon.image;
+}
+
+namespace {
+
+/** Averages the pixels of the source that each pixel of the target covers, weighted by their opacity */
+void scaleIcon(const lv_image_dsc_t* source, lv_draw_buf_t* target, uint32_t size) {
+    for (uint32_t y = 0; y < size; y++) {
+        auto* targetRow = reinterpret_cast<lv_color32_t*>(target->data + y * target->header.stride);
+        const uint32_t top = y * source->header.h / size;
+        const uint32_t bottom = ::std::max<uint32_t>((y + 1) * source->header.h / size, top + 1);
+        for (uint32_t x = 0; x < size; x++) {
+            const uint32_t left = x * source->header.w / size;
+            const uint32_t right = ::std::max<uint32_t>((x + 1) * source->header.w / size, left + 1);
+            uint32_t red = 0, green = 0, blue = 0, alpha = 0;
+            for (uint32_t sourceY = top; sourceY < bottom; sourceY++) {
+                const auto* sourceRow = reinterpret_cast<const lv_color32_t*>(source->data + sourceY * source->header.stride);
+                for (uint32_t sourceX = left; sourceX < right; sourceX++) {
+                    const lv_color32_t pixel = sourceRow[sourceX];
+                    red += pixel.red * pixel.alpha;
+                    green += pixel.green * pixel.alpha;
+                    blue += pixel.blue * pixel.alpha;
+                    alpha += pixel.alpha;
+                }
+            }
+            const uint32_t count = (bottom - top) * (right - left);
+            const uint32_t divisor = ::std::max<uint32_t>(alpha, 1);
+            targetRow[x] = {
+                .blue = static_cast<uint8_t>(blue / divisor),
+                .green = static_cast<uint8_t>(green / divisor),
+                .red = static_cast<uint8_t>(red / divisor),
+                .alpha = static_cast<uint8_t>(alpha / count),
+            };
+        }
+    }
+}
+
+} // namespace
+
+lv_draw_buf_t* copyAppIcon(const char* appId, uint32_t size, bool* recolor) {
+    const lv_image_dsc_t* source = packageIcon(appId, recolor);
+    if (source == nullptr) {
+        source = findSettingsIcon(appId);
+        *recolor = true;
+    }
+    if (source == nullptr) {
+        source = builtInIcon(appId, false, recolor);
+    }
+    if (source == nullptr || source->header.cf != LV_COLOR_FORMAT_ARGB8888) {
+        return nullptr;
+    }
+    lv_draw_buf_t* target = lv_draw_buf_create(size, size, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+    if (target != nullptr) {
+        scaleIcon(source, target, size);
+    }
+    return target;
 }
 
 const LauncherMode APPS_MODE = {

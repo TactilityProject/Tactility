@@ -9,16 +9,18 @@ extern "C" {
 
 namespace {
 
+vterm_session_t* vterm = nullptr;
+
 void write(const char* text) {
-    vterm_write(0, text, strlen(text));
+    vterm_write(vterm, 0, text, strlen(text));
 }
 
 uint32_t cell(int row, int col) {
-    return vterm_get_direct_buffer()[row * VTERM_COLS + col].ch;
+    return vterm_get_direct_buffer(vterm)[row * VTERM_COLS + col].ch;
 }
 
 uint16_t attr(int row, int col) {
-    return vterm_get_direct_buffer()[row * VTERM_COLS + col].attr;
+    return vterm_get_direct_buffer(vterm)[row * VTERM_COLS + col].attr;
 }
 
 std::string row(int index, int columns) {
@@ -31,17 +33,18 @@ std::string row(int index, int columns) {
 
 void cursor(int& col, int& row) {
     int visible = 0;
-    vterm_get_cursor(0, &col, &row, &visible);
+    vterm_get_cursor(vterm, 0, &col, &row, &visible);
 }
 
 struct Session {
     Session() {
-        REQUIRE_EQ(vterm_init(), ERROR_NONE);
-        vterm_set_size_override(5, 10);
+        vterm = vterm_create();
+        REQUIRE_NE(vterm, nullptr);
+        vterm_set_size_override(vterm, 5, 10);
     }
     ~Session() {
-        vterm_clear_size_override();
-        vterm_deinit();
+        vterm_clear_size_override(vterm);
+        vterm_destroy(vterm);
     }
 };
 
@@ -55,9 +58,48 @@ std::string column0(int rows) {
 
 } // namespace
 
+TEST_CASE("vterm: a resize keeps the rows up to the cursor, and gives the others to the history") {
+    Session session;
+    static std::string history;
+    history.clear();
+    vterm_set_scroll_callback(vterm, [](void*) { history += static_cast<char>(cell(0, 0)); }, nullptr);
+    write("1\r\n2\r\n3\r\n4\r\n5abc");
+
+    vterm_resize(vterm, 3, 3);
+    CHECK_EQ(column0(5), "345  ");
+    CHECK_EQ(history, "12");
+    int col = 0;
+    int row_index = 0;
+    cursor(col, row_index);
+    CHECK_EQ(col, 2);
+    CHECK_EQ(row_index, 2);
+
+    // The hidden columns are there again, and the output continues at the new size
+    vterm_resize(vterm, 5, 10);
+    CHECK_EQ(row(2, 4), "5abc");
+    write("\r\n6\r\n7\r\n8");
+    CHECK_EQ(column0(5), "45678");
+    CHECK_EQ(history, "123");
+}
+
+TEST_CASE("vterm: a resize while the alternate screen is shown keeps the cursor of the normal screen in view") {
+    Session session;
+    write("1\r\n2\r\n3\r\n4\r\n5");
+    write("\x1B[?1049h\x1B[HA");
+    vterm_resize(vterm, 3, 10);
+    CHECK_EQ(column0(3), "A  ");
+    write("\x1B[?1049l");
+    CHECK_EQ(column0(3), "345");
+    int col = 0;
+    int row_index = 0;
+    cursor(col, row_index);
+    CHECK_EQ(row_index, 2);
+}
+
 TEST_CASE("vterm: a scroll region limits line feeds and inserted lines to its rows") {
-    REQUIRE_EQ(vterm_init(), ERROR_NONE);
-    vterm_set_size_override(5, 10);
+    vterm = vterm_create();
+    REQUIRE_NE(vterm, nullptr);
+    vterm_set_size_override(vterm, 5, 10);
 
     write("\x1B[2J\x1B[H1\r\n2\r\n3\r\n4\r\n5");
     CHECK_EQ(column0(5), "12345");
@@ -83,34 +125,36 @@ TEST_CASE("vterm: a scroll region limits line feeds and inserted lines to its ro
     write("\x1B[r\x1B[5;1H\n");
     CHECK_EQ(column0(5), "34 5 ");
 
-    vterm_clear_size_override();
-    vterm_deinit();
+    vterm_clear_size_override(vterm);
+    vterm_destroy(vterm);
 }
 
 TEST_CASE("vterm: an omitted scroll region top defaults to the first row") {
-    REQUIRE_EQ(vterm_init(), ERROR_NONE);
-    vterm_set_size_override(5, 10);
+    vterm = vterm_create();
+    REQUIRE_NE(vterm, nullptr);
+    vterm_set_size_override(vterm, 5, 10);
 
     write("\x1B[2J\x1B[H1\r\n2\r\n3\r\n4\r\n5");
     write("\x1B[;4r\x1B[4;1H\n");
     CHECK_EQ(column0(5), "234 5");
 
-    vterm_clear_size_override();
-    vterm_deinit();
+    vterm_clear_size_override(vterm);
+    vterm_destroy(vterm);
 }
 
 TEST_CASE("vterm: CHA moves the cursor to a column on the current row") {
-    REQUIRE_EQ(vterm_init(), ERROR_NONE);
-    vterm_set_size_override(5, 10);
+    vterm = vterm_create();
+    REQUIRE_NE(vterm, nullptr);
+    vterm_set_size_override(vterm, 5, 10);
 
     write("\x1B[2J\x1B[3;2H\x1B[5G");
     int col = -1, row = -1, visible = 0;
-    vterm_get_cursor(0, &col, &row, &visible);
+    vterm_get_cursor(vterm, 0, &col, &row, &visible);
     CHECK_EQ(col, 4);
     CHECK_EQ(row, 2);
 
-    vterm_clear_size_override();
-    vterm_deinit();
+    vterm_clear_size_override(vterm);
+    vterm_destroy(vterm);
 }
 
 TEST_CASE("vterm: UTF-8 is decoded into codepoints, also when split across writes") {
@@ -275,10 +319,11 @@ TEST_CASE("vterm: bold doesn't change a 256 colour foreground") {
 }
 
 TEST_CASE("vterm: the palette has the xterm cube and greys") {
-    CHECK_EQ(vterm_palette_colour(196), 0xF800);
-    CHECK_EQ(vterm_palette_colour(231), 0xFFFF);
-    CHECK_EQ(vterm_palette_colour(232), 0x0841);
-    CHECK_EQ(vterm_palette_colour(VTERM_RED), vterm_get_palette()[VTERM_RED]);
+    Session session;
+    CHECK_EQ(vterm_palette_colour(vterm, 196), 0xF800);
+    CHECK_EQ(vterm_palette_colour(vterm, 231), 0xFFFF);
+    CHECK_EQ(vterm_palette_colour(vterm, 232), 0x0841);
+    CHECK_EQ(vterm_palette_colour(vterm, VTERM_RED), vterm_get_palette(vterm)[VTERM_RED]);
 }
 
 namespace {
@@ -286,7 +331,7 @@ namespace {
 std::string input() {
     std::string result;
     int c;
-    while ((c = vterm_getchar(0, 0)) >= 0) {
+    while ((c = vterm_getchar(vterm, 0, 0)) >= 0) {
         result += static_cast<char>(c);
     }
     return result;
@@ -322,11 +367,11 @@ TEST_CASE("vterm: device attributes are reported") {
 
 TEST_CASE("vterm: DECCKM selects application cursor keys") {
     Session session;
-    CHECK_FALSE(vterm_get_application_cursor_keys(0));
+    CHECK_FALSE(vterm_get_application_cursor_keys(vterm, 0));
     write("\x1B[?1h");
-    CHECK(vterm_get_application_cursor_keys(0));
+    CHECK(vterm_get_application_cursor_keys(vterm, 0));
     write("\x1B[?1l");
-    CHECK_FALSE(vterm_get_application_cursor_keys(0));
+    CHECK_FALSE(vterm_get_application_cursor_keys(vterm, 0));
 }
 
 TEST_CASE("vterm: intensity doesn't change an explicit palette index") {
@@ -352,4 +397,43 @@ TEST_CASE("vterm: SGR and REP keep a pending wrap") {
     write("\x1B[3;1H123456789C\x1B[1b");
     CHECK_EQ(cell(2, 9), static_cast<uint32_t>('C'));
     CHECK_EQ(cell(3, 0), static_cast<uint32_t>('C'));
+}
+
+TEST_CASE("vterm: sessions are independent") {
+    vterm_session_t* first = vterm_create();
+    vterm_session_t* second = vterm_create();
+    REQUIRE_NE(first, nullptr);
+    REQUIRE_NE(second, nullptr);
+    vterm_take_dirty(first);
+    vterm_take_dirty(second);
+
+    vterm_write(first, 0, "a", 1);
+    CHECK(vterm_take_dirty(first));
+    CHECK_FALSE(vterm_take_dirty(second));
+    CHECK_EQ(vterm_get_direct_buffer(first)[0].ch, 'a');
+    CHECK_EQ(vterm_get_direct_buffer(second)[0].ch, ' ');
+
+    vterm_send_input(first, 0, 'x');
+    CHECK_EQ(vterm_getchar(second, 0, 0), -1);
+    CHECK_EQ(vterm_getchar(first, 0, 0), 'x');
+
+    uint16_t palette[16] = {};
+    const uint16_t red = vterm_palette_colour(second, VTERM_RED);
+    vterm_set_palette(first, palette);
+    CHECK_EQ(vterm_palette_colour(first, VTERM_RED), 0);
+    CHECK_EQ(vterm_palette_colour(second, VTERM_RED), red);
+
+    vterm_destroy(first);
+    vterm_write(second, 0, "b", 1);
+    CHECK_EQ(vterm_get_direct_buffer(second)[0].ch, 'b');
+    vterm_destroy(second);
+}
+
+TEST_CASE("vterm: a full row still wraps after only the height changed") {
+    Session session;
+    write("0123456789");
+    vterm_resize(vterm, 4, 10);
+    write("a");
+    CHECK_EQ(row(0, 10), "0123456789");
+    CHECK_EQ(cell(1, 0), 'a');
 }

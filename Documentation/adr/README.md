@@ -59,3 +59,4 @@ An ADR captures one significant architectural decision: the context, the choice 
 | [0044](0044-replace-files-through-the-kernel.md) | Files are replaced through the kernel | Proposed |
 | [0045](0045-apps-end-in-a-fixed-order.md) | Apps end in a fixed order that removes what they leave behind | Proposed |
 | [0046](0046-apps-build-their-own-windows.md) | Apps build their own windows | Proposed |
+| [0047](0047-windows-can-be-stacked.md) | Windows can be stacked | Proposed |

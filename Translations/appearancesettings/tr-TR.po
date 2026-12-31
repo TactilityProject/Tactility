@@ -146,3 +146,45 @@ msgstr "Sarı"
 
 msgid "Manage fonts"
 msgstr "Yazı tiplerini yönet"
+
+msgid "Windows"
+msgstr "Pencereler"
+
+msgid "Show apps"
+msgstr "Uygulamaları göster"
+
+msgid "Full screen"
+msgstr "Tam ekran"
+
+msgid "Floating"
+msgstr "Yüzen"
+
+msgid "Open apps"
+msgstr "Uygulamaları aç"
+
+msgid "Maximized"
+msgstr "Ekranı kaplamış"
+
+msgid "In a window"
+msgstr "Pencerede"
+
+msgid "Background"
+msgstr "Arka plan"
+
+msgid "None"
+msgstr "Yok"
+
+msgid "Swell"
+msgstr "Dalgalar"
+
+msgid "Dunes"
+msgstr "Kumullar"
+
+msgid "Ripples"
+msgstr "Halkalar"
+
+msgid "Tide lines"
+msgstr "Gelgit çizgileri"
+
+msgid "Current"
+msgstr "Akıntı"

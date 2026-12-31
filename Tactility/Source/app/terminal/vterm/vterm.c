@@ -2,13 +2,13 @@
 * vterm.c - Virtual Terminal Manager (Zero Copy / Swap Architecture)
 * 
 * Memory Architecture:
-* - s_iram_buffer: 19KB buffer of the active VT, in PSRAM when available. The Display reads this.
-* - cells: Pointer in vterm_t. Points to s_iram_buffer (Active) or storage_cells (Inactive).
+* - iram_buffer: 19KB buffer of the active VT, in PSRAM when available. The Display reads this.
+* - cells: Pointer in vterm_t. Points to iram_buffer (Active) or storage_cells (Inactive).
 * - storage_cells: PSRAM buffers for inactive VTs.
 * 
 * On Switch:
-* 1. Copy s_iram_buffer -> old_vt->storage_cells (Save state)
-* 2. Copy new_vt->storage_cells -> s_iram_buffer (Load state)
+* 1. Copy iram_buffer -> old_vt->storage_cells (Save state)
+* 2. Copy new_vt->storage_cells -> iram_buffer (Load state)
 */
 
 #include <Tactility/app/terminal/vterm/vterm.h>
@@ -24,10 +24,6 @@
 #define INPUT_QUEUE_SIZE    64
 #define BUFFER_SIZE_BYTES   (VTERM_ROWS * VTERM_COLS * sizeof(vterm_cell_t))
 
-// The single "Hot" buffer used by the display and the active writer
-// Must be 32-bit aligned for the optimized renderer
-static vterm_cell_t* s_iram_buffer = NULL;
-
 /* The cursor position and colours saved by DECSC, or when the alternate screen is shown */
 typedef struct {
     int x;
@@ -39,7 +35,10 @@ typedef struct {
 } vterm_saved_cursor_t;
 
 typedef struct {
-    // If this VT is active, this points to s_iram_buffer.
+    // The session that this VT is part of
+    vterm_session_t *session;
+
+    // If this VT is active, this points to iram_buffer.
     // If inactive, this points to storage_cells.
     vterm_cell_t *cells;
 
@@ -112,28 +111,53 @@ enum {
     ESCAPE_STRING_ESC,   // After ESC in a string, which may start ST (ESC \)
 };
 
-static vterm_t *s_vterms = NULL;
-volatile int s_active_vt = 0;
+struct vterm_session {
+    // The single "Hot" buffer used by the display and the active writer
+    // Must be 32-bit aligned for the optimized renderer
+    vterm_cell_t *iram_buffer;
 
-// Set whenever a write or switch touches the active VT's visible content; vterm_take_dirty()
-// reads and clears it. Best-effort (no lock): a write racing a read can at worst cost one extra,
-// harmless render pass next tick, never a missed one, since a set is never cleared except by the
-// reader consuming it.
-static volatile bool s_dirty = true;
+    vterm_t *vterms;
+    volatile int active_vt;
 
-/* Tactility: called with the top line still intact, just before it scrolls off. Lets the
- * shell keep a scrollback history without vterm having to own one. */
-static void (*s_scroll_callback)(void) = NULL;
+    // Set whenever a write or switch touches the active VT's visible content; vterm_take_dirty()
+    // reads and clears it. Best-effort (no lock): a write racing a read can at worst cost one extra,
+    // harmless render pass next tick, never a missed one, since a set is never cleared except by the
+    // reader consuming it.
+    volatile bool dirty;
 
-void vterm_set_scroll_callback(void (*callback)(void)) {
-    s_scroll_callback = callback;
+    /* Tactility: called with the top line still intact, just before it scrolls off. Lets the
+     * shell keep a scrollback history without vterm having to own one. */
+    void (*scroll_callback)(void *context);
+    void *scroll_context;
+
+    void (*on_switch_cb)(int new_vt);
+    void (*on_input_cb)(void *context);
+    void *on_input_context;
+    // Held while the input callback is replaced or invoked, so replacing it waits for a call in progress.
+    struct Mutex input_cb_mux;
+
+    // Per-task size override (for SSH sessions with different terminal dimensions)
+    TaskHandle_t size_override_task;
+    int size_override_rows;
+    int size_override_cols;
+
+    // Hotkey detection
+    char esc_buf[16];
+    int esc_len;
+    TickType_t esc_start;
+    // Guards flushing esc_buf
+    struct Mutex input_mux;
+
+    uint16_t palette[16];
+
+    int graphics_mode_active;
+    int saved_active_vt;
+};
+
+void vterm_set_scroll_callback(vterm_session_t *session, void (*callback)(void *context), void *context) {
+    session->scroll_callback = callback;
+    session->scroll_context = context;
 }
-
-static void (*s_on_switch_cb)(int new_vt) = NULL;
-static void (*s_on_input_cb)(void *context) = NULL;
-static void *s_on_input_context = NULL;
-// Held while the input callback is replaced or invoked, so replacing it waits for a call in progress.
-static struct Mutex s_input_cb_mux;
 
 /*
  * How many rows the writing task should treat as the bottom of the screen.
@@ -145,9 +169,9 @@ static struct Mutex s_input_cb_mux;
  * VTERM_ROWS - by which point far more than a screenful has already been written off the bottom,
  * invisibly, with nothing to show for it.
  */
-static int effective_rows(void) {
+static int effective_rows(const vterm_t *vt) {
     int rows;
-    vterm_get_size(&rows, NULL);
+    vterm_get_size(vt->session, &rows, NULL);
     return rows;
 }
 
@@ -155,16 +179,15 @@ static int effective_rows(void) {
  * than VTERM_COLS directly, or a panel with fewer columns never wraps until the cursor reaches
  * column VTERM_COLS - by which point text has been written off the right edge of the visible
  * grid, invisibly, instead of wrapping onto the next line. */
-static int effective_cols(void) {
+static int effective_cols(const vterm_t *vt) {
     int cols;
-    vterm_get_size(NULL, &cols);
+    vterm_get_size(vt->session, NULL, &cols);
     return cols;
 }
 
 // Forward declarations
 static void vterm_clear_internal(vterm_t *vt);
 static void vterm_save_cursor(vterm_t *vt, vterm_saved_cursor_t *saved);
-void vterm_send_input(int vt_id, char c);
 
 // ============ Internal Functions ============
 
@@ -175,11 +198,11 @@ static void vterm_scroll(vterm_t *vt)
      * only point at which a line is lost, so it is the only hook needed. The callback is optional -
      * vterm works exactly as before when none is installed. */
     // The alternate screen has no history
-    if (vt->cells == vterm_get_direct_buffer() && vt->normal_screen == NULL && s_scroll_callback) {
-        s_scroll_callback();
+    if (vt->cells == vt->session->iram_buffer && vt->normal_screen == NULL && vt->session->scroll_callback) {
+        vt->session->scroll_callback(vt->session->scroll_context);
     }
 
-    const int rows = effective_rows();
+    const int rows = effective_rows(vt);
 
     // Move lines 1..N-1 to 0..N-2
     // Calculate size of (ROWS - 1) lines
@@ -200,7 +223,7 @@ static void vterm_scroll(vterm_t *vt)
 /* Exclusive end row of the scroll region, within the visible rows. */
 static int region_bottom(const vterm_t *vt)
 {
-    const int rows = effective_rows();
+    const int rows = effective_rows(vt);
     return (vt->scroll_bottom > 0 && vt->scroll_bottom < rows) ? vt->scroll_bottom : rows;
 }
 
@@ -221,7 +244,7 @@ static void vterm_scroll_region_up(vterm_t *vt)
 {
     const int top = vt->scroll_top;
     const int bottom = region_bottom(vt);
-    if (top == 0 && bottom == effective_rows()) {
+    if (top == 0 && bottom == effective_rows(vt)) {
         vterm_scroll(vt);
         return;
     }
@@ -250,7 +273,7 @@ static void vterm_line_feed(vterm_t *vt)
 {
     if (vt->cursor_y == region_bottom(vt) - 1) {
         vterm_scroll_region_up(vt);
-    } else if (vt->cursor_y < effective_rows() - 1) {
+    } else if (vt->cursor_y < effective_rows(vt) - 1) {
         vt->cursor_y++;
     }
 }
@@ -321,7 +344,7 @@ static void vterm_print(vterm_t *vt, uint32_t codepoint)
     cell->attr = print_attr(vt);
     vt->last_char = codepoint;
 
-    if (vt->cursor_x + 1 < effective_cols()) {
+    if (vt->cursor_x + 1 < effective_cols(vt)) {
         vt->cursor_x++;
     } else if (vt->autowrap) {
         // Last column written: stay here and wrap only if something else arrives.
@@ -356,10 +379,10 @@ static void vterm_control(vterm_t *vt, char c)
             cell->attr = print_attr(vt);
             cell++;
             vt->cursor_x++;
-        } while (vt->cursor_x < effective_cols() && (vt->cursor_x % 8) != 0);
-        if (vt->cursor_x >= effective_cols()) {
+        } while (vt->cursor_x < effective_cols(vt) && (vt->cursor_x % 8) != 0);
+        if (vt->cursor_x >= effective_cols(vt)) {
             // Park at the last column with the wrap deferred, rather than moving off the row.
-            vt->cursor_x = effective_cols() - 1;
+            vt->cursor_x = effective_cols(vt) - 1;
             vt->pending_wrap = vt->autowrap;
         }
         break;
@@ -412,8 +435,8 @@ static void vterm_save_cursor(vterm_t *vt, vterm_saved_cursor_t *saved)
 /* DECRC */
 static void vterm_restore_cursor(vterm_t *vt, const vterm_saved_cursor_t *saved)
 {
-    vt->cursor_x = saved->x < effective_cols() ? saved->x : effective_cols() - 1;
-    vt->cursor_y = saved->y < effective_rows() ? saved->y : effective_rows() - 1;
+    vt->cursor_x = saved->x < effective_cols(vt) ? saved->x : effective_cols(vt) - 1;
+    vt->cursor_y = saved->y < effective_rows(vt) ? saved->y : effective_rows(vt) - 1;
     vt->current_attr = saved->attr;
     vt->bold = saved->bold;
     vt->reverse = saved->reverse;
@@ -641,7 +664,7 @@ static void vterm_reply(vterm_t *vt, const char *response)
         return;
     }
     for (const char *c = response; *c != '\0'; c++) {
-        vterm_send_input((int)(vt - s_vterms), *c);
+        vterm_send_input(vt->session, (int)(vt - vt->session->vterms), *c);
     }
 }
 
@@ -719,8 +742,8 @@ static void vterm_dispatch_csi(vterm_t *vt, char final)
         vt->pending_wrap = 0;
     }
 
-    const int rows = effective_rows();
-    const int cols = effective_cols();
+    const int rows = effective_rows(vt);
+    const int cols = effective_cols(vt);
     vterm_cell_t *row = &vt->cells[vt->cursor_y * VTERM_COLS];
 
     switch (final) {
@@ -1099,31 +1122,43 @@ static void vterm_process_byte(vterm_t *vt, unsigned char c)
 
 // ============ Public API ============
 
-// Defined below, next to flush_input_buffer(), which it guards.
-static struct Mutex s_input_mux;
+static const uint16_t DEFAULT_PALETTE[16];
 
-error_t vterm_init(void)
+vterm_session_t *vterm_create(void)
 {
-    mutex_construct(&s_input_mux);
-    mutex_construct(&s_input_cb_mux);
-
     const struct MemoryPolicy state_policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = 0 };
 
+    vterm_session_t *session = (vterm_session_t *)memory_calloc_with_policy(1, sizeof(vterm_session_t), &state_policy);
+    if (session == NULL) return NULL;
+    mutex_construct(&session->input_mux);
+    mutex_construct(&session->input_cb_mux);
+    memcpy(session->palette, DEFAULT_PALETTE, sizeof(session->palette));
+    session->saved_active_vt = -1;
+
     // 1. Allocate the shared HOT buffer
-    s_iram_buffer = (vterm_cell_t *)memory_calloc_with_policy(1, BUFFER_SIZE_BYTES, &state_policy);
-    if (!s_iram_buffer) {
+    session->iram_buffer = (vterm_cell_t *)memory_calloc_with_policy(1, BUFFER_SIZE_BYTES, &state_policy);
+    if (!session->iram_buffer) {
         printf("Failed to allocate IRAM vterm buffer\n");
-        return ERROR_OUT_OF_MEMORY;
+        vterm_destroy(session);
+        return NULL;
     }
 
     // 2. Allocate VTs struct
-    s_vterms = (vterm_t *)memory_calloc_with_policy(VTERM_COUNT, sizeof(vterm_t), &state_policy);
-    if (!s_vterms) return ERROR_OUT_OF_MEMORY;
+    session->vterms = (vterm_t *)memory_calloc_with_policy(VTERM_COUNT, sizeof(vterm_t), &state_policy);
+    if (!session->vterms) {
+        vterm_destroy(session);
+        return NULL;
+    }
 
     for (int i = 0; i < VTERM_COUNT; i++) {
-        vterm_t *vt = &s_vterms[i];
+        vterm_t *vt = &session->vterms[i];
+        vt->session = session;
         vt->input_queue = xQueueCreate(INPUT_QUEUE_SIZE, sizeof(char));
         vt->mutex = xSemaphoreCreateMutex();
+        if (vt->input_queue == NULL || vt->mutex == NULL) {
+            vterm_destroy(session);
+            return NULL;
+        }
 
 #if VTERM_COUNT > 1
         // Allocate PSRAM backing store for VT switching
@@ -1131,7 +1166,8 @@ error_t vterm_init(void)
         vt->storage_cells = (vterm_cell_t *)memory_alloc_with_policy(BUFFER_SIZE_BYTES, &external_policy);
         if (!vt->storage_cells) {
             printf("Failed to allocate PSRAM for VT %d (PSRAM required for %d VTs)\n", i, VTERM_COUNT);
-            return ERROR_OUT_OF_MEMORY;
+            vterm_destroy(session);
+            return NULL;
         }
 
         // Default: point to storage. Switch() will fix the active one.
@@ -1139,37 +1175,31 @@ error_t vterm_init(void)
 #else
         // Single VT mode: no storage needed, always uses IRAM buffer
         vt->storage_cells = NULL;
-        vt->cells = s_iram_buffer;
+        vt->cells = session->iram_buffer;
 #endif
 
         vterm_clear_internal(vt);
     }
 
     // 3. Set up initial active VT (0)
-    s_active_vt = 0;
-    s_dirty = true;
+    session->active_vt = 0;
+    session->dirty = true;
 #if VTERM_COUNT > 1
     // Load VT0 storage into IRAM
-    memcpy(s_iram_buffer, s_vterms[0].storage_cells, BUFFER_SIZE_BYTES);
+    memcpy(session->iram_buffer, session->vterms[0].storage_cells, BUFFER_SIZE_BYTES);
     // Point VT0 to IRAM
-    s_vterms[0].cells = s_iram_buffer;
+    session->vterms[0].cells = session->iram_buffer;
 #endif
-    // In single VT mode, cells already points to s_iram_buffer
+    // In single VT mode, cells already points to iram_buffer
 
-    return ERROR_NONE;
+    return session;
 }
 
-/*
- * Frees everything vterm_init() allocates, and clears every module-global vterm_init() sets, so a
- * caller that runs once per app instance (the terminal app: vterm_init() on every launch, no guard
- * against re-entry) doesn't leak the IRAM buffer, the vterm array, or each VT's queue/mutex/PSRAM
- * storage on every relaunch.
- */
-void vterm_deinit(void)
+void vterm_destroy(vterm_session_t *session)
 {
-    if (s_vterms != NULL) {
+    if (session->vterms != NULL) {
         for (int i = 0; i < VTERM_COUNT; i++) {
-            vterm_t *vt = &s_vterms[i];
+            vterm_t *vt = &session->vterms[i];
             if (vt->input_queue != NULL) {
                 vQueueDelete(vt->input_queue);
             }
@@ -1185,69 +1215,60 @@ void vterm_deinit(void)
                 memory_free(vt->normal_screen);
             }
         }
-        memory_free(s_vterms);
-        s_vterms = NULL;
+        memory_free(session->vterms);
     }
 
-    if (s_iram_buffer != NULL) {
-        memory_free(s_iram_buffer);
-        s_iram_buffer = NULL;
+    if (session->iram_buffer != NULL) {
+        memory_free(session->iram_buffer);
     }
 
-    s_active_vt = 0;
-    s_dirty = true;
-    s_scroll_callback = NULL;
-    s_on_switch_cb = NULL;
-    s_on_input_cb = NULL;
-    s_on_input_context = NULL;
-
-    vterm_clear_size_override();
-    mutex_destruct(&s_input_mux);
-    mutex_destruct(&s_input_cb_mux);
+    mutex_destruct(&session->input_mux);
+    mutex_destruct(&session->input_cb_mux);
+    memory_free(session);
 }
 
-vterm_cell_t *vterm_get_direct_buffer(void)
+vterm_cell_t *vterm_get_direct_buffer(vterm_session_t *session)
 {
-    return s_iram_buffer;
+    return session->iram_buffer;
 }
 
-void vterm_switch(int vt_id)
+void vterm_switch(vterm_session_t *session, int vt_id)
 {
 #if VTERM_COUNT > 1
     if (vt_id < 0 || vt_id >= VTERM_COUNT) return;
-    if (vt_id == s_active_vt) return;
+    if (vt_id == session->active_vt) return;
 
-    vterm_t *old_vt = &s_vterms[s_active_vt];
-    vterm_t *new_vt = &s_vterms[vt_id];
+    vterm_t *old_vt = &session->vterms[session->active_vt];
+    vterm_t *new_vt = &session->vterms[vt_id];
 
     // Lock both to ensure no writing happens during swap
     xSemaphoreTake(old_vt->mutex, portMAX_DELAY);
     xSemaphoreTake(new_vt->mutex, portMAX_DELAY);
 
     // 1. Save Active State: Copy IRAM -> Old PSRAM Storage
-    memcpy(old_vt->storage_cells, s_iram_buffer, BUFFER_SIZE_BYTES);
+    memcpy(old_vt->storage_cells, session->iram_buffer, BUFFER_SIZE_BYTES);
     old_vt->cells = old_vt->storage_cells; // Old now points to PSRAM
 
     // 2. Load New State: Copy New PSRAM Storage -> IRAM
-    memcpy(s_iram_buffer, new_vt->storage_cells, BUFFER_SIZE_BYTES);
-    new_vt->cells = s_iram_buffer; // New now points to IRAM
+    memcpy(session->iram_buffer, new_vt->storage_cells, BUFFER_SIZE_BYTES);
+    new_vt->cells = session->iram_buffer; // New now points to IRAM
 
-    s_active_vt = vt_id;
-    s_dirty = true;
+    session->active_vt = vt_id;
+    session->dirty = true;
 
     xSemaphoreGive(new_vt->mutex);
     xSemaphoreGive(old_vt->mutex);
 
-    if (s_on_switch_cb) s_on_switch_cb(vt_id);
+    if (session->on_switch_cb) session->on_switch_cb(vt_id);
 #else
     (void)vt_id; // Single VT mode: switching disabled
 #endif
 }
 
-void vterm_write(int vt_id, const char *data, size_t len)
+void vterm_write(vterm_session_t *session, int vt_id, const char *data, size_t len)
 {
     if (vt_id < 0 || vt_id >= VTERM_COUNT) return;
-    vterm_t *vt = &s_vterms[vt_id];
+    vterm_t *vt = &session->vterms[vt_id];
 
     xSemaphoreTake(vt->mutex, portMAX_DELAY);
 
@@ -1260,7 +1281,7 @@ void vterm_write(int vt_id, const char *data, size_t len)
     uint16_t attr = print_attr(vt);
     int pending_wrap = vt->pending_wrap;
 
-    const int cols = effective_cols();
+    const int cols = effective_cols(vt);
     vterm_cell_t *cells_base = vt->cells;
     vterm_cell_t *cursor_ptr = &cells_base[cy * VTERM_COLS + cx];
     vterm_cell_t *row_end = &cells_base[cy * VTERM_COLS + cols];
@@ -1321,14 +1342,14 @@ void vterm_write(int vt_id, const char *data, size_t len)
     vt->pending_wrap = pending_wrap;
 
     // Set only after the cells are final, so a reader that consumes the flag sees complete content.
-    if (len > 0 && vt->cells == s_iram_buffer) {
-        __atomic_store_n(&s_dirty, true, __ATOMIC_RELEASE);
+    if (len > 0 && vt->cells == session->iram_buffer) {
+        __atomic_store_n(&session->dirty, true, __ATOMIC_RELEASE);
     }
 
     xSemaphoreGive(vt->mutex);
 }
 
-void vterm_write_translated(const char *data, size_t size)
+void vterm_write_translated(vterm_session_t *session, const char *data, size_t size)
 {
     size_t start = 0;
 
@@ -1340,118 +1361,148 @@ void vterm_write_translated(const char *data, size_t size)
             continue; // already-paired CRLF passes through untouched
         }
         if (i > start) {
-            vterm_write(s_active_vt, data + start, i - start);
+            vterm_write(session, session->active_vt, data + start, i - start);
         }
-        vterm_write(s_active_vt, "\r\n", 2);
+        vterm_write(session, session->active_vt, "\r\n", 2);
         start = i + 1;
     }
 
     if (start < size) {
-        vterm_write(s_active_vt, data + start, size - start);
+        vterm_write(session, session->active_vt, data + start, size - start);
     }
 }
 
 // Helpers
-void vterm_set_switch_callback(void (*cb)(int)) { s_on_switch_cb = cb; }
-void vterm_set_input_callback(void (*cb)(void *), void *context) {
-    mutex_lock(&s_input_cb_mux);
-    s_on_input_cb = cb;
-    s_on_input_context = context;
-    mutex_unlock(&s_input_cb_mux);
+void vterm_set_switch_callback(vterm_session_t *session, void (*cb)(int)) { session->on_switch_cb = cb; }
+void vterm_set_input_callback(vterm_session_t *session, void (*cb)(void *), void *context) {
+    mutex_lock(&session->input_cb_mux);
+    session->on_input_cb = cb;
+    session->on_input_context = context;
+    mutex_unlock(&session->input_cb_mux);
 }
-int vterm_get_active(void) { return s_active_vt; }
-// Per-task size override (for SSH sessions with different terminal dimensions)
-static TaskHandle_t s_size_override_task = NULL;
-static int s_size_override_rows = 0;
-static int s_size_override_cols = 0;
-
-void vterm_set_size_override(int rows, int cols) {
+int vterm_get_active(vterm_session_t *session) { return session->active_vt; }
+void vterm_set_size_override(vterm_session_t *session, int rows, int cols) {
     // Clamp to LCD size — larger terminals cause OOM on ESP32 (limited SRAM)
     if (cols > VTERM_COLS) cols = VTERM_COLS;
     if (rows > VTERM_ROWS) rows = VTERM_ROWS;
-    s_size_override_rows = rows;
-    s_size_override_cols = cols;
-    s_size_override_task = xTaskGetCurrentTaskHandle();
+    session->size_override_rows = rows;
+    session->size_override_cols = cols;
+    session->size_override_task = xTaskGetCurrentTaskHandle();
 }
 
-void vterm_clear_size_override(void) {
-    s_size_override_task = NULL;
+static void limit_saved_cursor(vterm_saved_cursor_t *saved, int removed_rows) {
+    saved->y = saved->y > removed_rows ? saved->y - removed_rows : 0;
 }
 
-void vterm_get_size(int *r, int *c) {
-    if (s_size_override_task == xTaskGetCurrentTaskHandle()) {
-        if (r) *r = s_size_override_rows;
-        if (c) *c = s_size_override_cols;
+void vterm_resize(vterm_session_t *session, int rows, int cols) {
+    if (rows == session->size_override_rows && cols == session->size_override_cols) {
+        return;
+    }
+    for (int i = 0; i < VTERM_COUNT; i++) {
+        vterm_t *vt = &session->vterms[i];
+        // The rows around the cursor stay in view, and the ones above them go to the history
+        const int cursor_y = vt->cursor_y;
+        const int removed_rows = cursor_y >= rows ? cursor_y - rows + 1 : 0;
+        for (int row = 0; row < removed_rows; row++) {
+            vterm_scroll(vt);
+        }
+        vt->cursor_y = cursor_y - removed_rows;
+        limit_saved_cursor(&vt->saved, removed_rows);
+        clear_rows(vt, rows, VTERM_ROWS);
+        if (vt->normal_screen != NULL && vt->alternate_saved.y >= rows) {
+            const int removed_normal_rows = vt->alternate_saved.y - rows + 1;
+            memmove(vt->normal_screen, &vt->normal_screen[removed_normal_rows * VTERM_COLS],
+                    (VTERM_ROWS - removed_normal_rows) * VTERM_COLS * sizeof(vterm_cell_t));
+            clear_cells(&vt->normal_screen[(VTERM_ROWS - removed_normal_rows) * VTERM_COLS],
+                        removed_normal_rows * VTERM_COLS, VTERM_DEFAULT_ATTR);
+            limit_saved_cursor(&vt->alternate_saved, removed_normal_rows);
+        }
+        if (vt->cursor_x >= cols) {
+            vt->cursor_x = cols - 1;
+        }
+        if (cols != session->size_override_cols) {
+            vt->pending_wrap = 0;
+        }
+        vt->scroll_top = 0;
+        vt->scroll_bottom = 0;
+    }
+    vterm_set_size_override(session, rows, cols);
+    session->dirty = true;
+}
+
+void vterm_clear_size_override(vterm_session_t *session) {
+    session->size_override_task = NULL;
+}
+
+void vterm_get_size(vterm_session_t *session, int *r, int *c) {
+    if (session->size_override_task == xTaskGetCurrentTaskHandle()) {
+        if (r) *r = session->size_override_rows;
+        if (c) *c = session->size_override_cols;
         return;
     }
     if(r) *r=VTERM_ROWS;
     if(c) *c=VTERM_COLS;
 }
 
-void vterm_get_cursor(int vt_id, int *col, int *row, int *visible) {
+void vterm_get_cursor(vterm_session_t *session, int vt_id, int *col, int *row, int *visible) {
     if (vt_id >= 0 && vt_id < VTERM_COUNT) {
-        vterm_t *vt = &s_vterms[vt_id];
+        vterm_t *vt = &session->vterms[vt_id];
         if (col) *col = vt->cursor_x;
         if (row) *row = vt->cursor_y;
         if (visible) *visible = vt->cursor_visible;
     }
 }
 
-bool vterm_get_application_cursor_keys(int vt_id) {
-    return vt_id >= 0 && vt_id < VTERM_COUNT && s_vterms[vt_id].application_cursor_keys;
+bool vterm_get_application_cursor_keys(vterm_session_t *session, int vt_id) {
+    return vt_id >= 0 && vt_id < VTERM_COUNT && session->vterms[vt_id].application_cursor_keys;
 }
 
-bool vterm_take_dirty(void) {
-    return __atomic_exchange_n(&s_dirty, false, __ATOMIC_ACQ_REL);
+bool vterm_take_dirty(vterm_session_t *session) {
+    return __atomic_exchange_n(&session->dirty, false, __ATOMIC_ACQ_REL);
 }
 
-int vterm_getchar(int vt_id, int timeout_ms) {
+int vterm_getchar(vterm_session_t *session, int vt_id, int timeout_ms) {
     if (vt_id < 0 || vt_id >= VTERM_COUNT) return -1;
     char c;
     TickType_t wait = (timeout_ms < 0) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
-    if (xQueueReceive(s_vterms[vt_id].input_queue, &c, wait) == pdTRUE) return (unsigned char)c;
+    if (xQueueReceive(session->vterms[vt_id].input_queue, &c, wait) == pdTRUE) return (unsigned char)c;
     return -1;
 }
 
-void vterm_send_input(int vt_id, char c) {
+void vterm_send_input(vterm_session_t *session, int vt_id, char c) {
     if (vt_id < 0 || vt_id >= VTERM_COUNT) return;
-    xQueueSend(s_vterms[vt_id].input_queue, &c, 0);
-    mutex_lock(&s_input_cb_mux);
-    if (s_on_input_cb) s_on_input_cb(s_on_input_context);
-    mutex_unlock(&s_input_cb_mux);
+    xQueueSend(session->vterms[vt_id].input_queue, &c, 0);
+    mutex_lock(&session->input_cb_mux);
+    if (session->on_input_cb) session->on_input_cb(session->on_input_context);
+    mutex_unlock(&session->input_cb_mux);
 }
 
-void vterm_input_flush(int vt_id) {
+void vterm_input_flush(vterm_session_t *session, int vt_id) {
     if (vt_id < 0 || vt_id >= VTERM_COUNT) return;
-    xQueueReset(s_vterms[vt_id].input_queue);
+    xQueueReset(session->vterms[vt_id].input_queue);
 }
 
 // Hotkey / Input logic (Compact copy for completeness)
-static char s_esc_buf[16];
-static int s_esc_len = 0;
-static TickType_t s_esc_start = 0;
-static struct Mutex s_input_mux;
-
-static void flush_input_buffer(void) {
+static void flush_input_buffer(vterm_session_t *session) {
     // Prevents another task from preempting mid-flush, so all chars of an escape sequence are
     // added atomically. Task context only (never called from an ISR).
-    mutex_lock(&s_input_mux);
-    for (int i = 0; i < s_esc_len; i++) vterm_send_input(s_active_vt, s_esc_buf[i]);
-    s_esc_len = 0;
-    mutex_unlock(&s_input_mux);
+    mutex_lock(&session->input_mux);
+    for (int i = 0; i < session->esc_len; i++) vterm_send_input(session, session->active_vt, session->esc_buf[i]);
+    session->esc_len = 0;
+    mutex_unlock(&session->input_mux);
 }
 
 // Check if buffer matches a VT switch sequence, return VT number or -1
-static int match_vt_hotkey(void)
+static int match_vt_hotkey(vterm_session_t *session)
 {
-    if (s_esc_len < 2) return -1;
+    if (session->esc_len < 2) return -1;
     
     // Must start with ESC
-    if (s_esc_buf[0] != '\033') return -1;
+    if (session->esc_buf[0] != '\033') return -1;
     
     // ESC O <x> - F1-F4 or Ctrl+F1-F4
-    if (s_esc_len >= 3 && s_esc_buf[1] == 'O') {
-        char c = s_esc_buf[2];
+    if (session->esc_len >= 3 && session->esc_buf[1] == 'O') {
+        char c = session->esc_buf[2];
         // ESC O P/Q/R/S = F1-F4
         if (c == 'P') return 0;
         if (c == 'Q') return 1;
@@ -1459,8 +1510,8 @@ static int match_vt_hotkey(void)
         if (c == 'S') return 3;
         
         // ESC O 5 P/Q/R/S = Ctrl+F1-F4 (some terminals)
-        if (s_esc_len >= 4 && c == '5') {
-            char d = s_esc_buf[3];
+        if (session->esc_len >= 4 && c == '5') {
+            char d = session->esc_buf[3];
             if (d == 'P') return 0;
             if (d == 'Q') return 1;
             if (d == 'R') return 2;
@@ -1469,13 +1520,13 @@ static int match_vt_hotkey(void)
     }
     
     // ESC [ ... sequences
-    if (s_esc_len >= 3 && s_esc_buf[1] == '[') {
+    if (session->esc_len >= 3 && session->esc_buf[1] == '[') {
         // Null-terminate for easier parsing
-        s_esc_buf[s_esc_len] = '\0';
+        session->esc_buf[session->esc_len] = '\0';
         
         // ESC [ 1 ; 5 P/Q/R/S = Ctrl+F1-F4 (xterm)
-        if (s_esc_len == 6 && s_esc_buf[2] == '1' && s_esc_buf[3] == ';' && s_esc_buf[4] == '5') {
-            char c = s_esc_buf[5];
+        if (session->esc_len == 6 && session->esc_buf[2] == '1' && session->esc_buf[3] == ';' && session->esc_buf[4] == '5') {
+            char c = session->esc_buf[5];
             if (c == 'P') return 0;
             if (c == 'Q') return 1;
             if (c == 'R') return 2;
@@ -1484,11 +1535,11 @@ static int match_vt_hotkey(void)
         
         // ESC [ 11~ to [14~ = F1-F4 (vt style)
         // ESC [ 11;5~ to [14;5~ = Ctrl+F1-F4 (vt style with modifier)
-        if (s_esc_buf[s_esc_len - 1] == '~') {
+        if (session->esc_buf[session->esc_len - 1] == '~') {
             int num = 0;
             
             // Parse: ESC [ <num> ~ or ESC [ <num> ; <mod> ~
-            char *p = &s_esc_buf[2];
+            char *p = &session->esc_buf[2];
             while (*p >= '0' && *p <= '9') {
                 num = num * 10 + (*p - '0');
                 p++;
@@ -1507,11 +1558,11 @@ static int match_vt_hotkey(void)
         
         // ESC [ 49;5u to [52;5u = Ctrl+1-4 (CSI u / fixterms)
         // 49='1', 50='2', 51='3', 52='4'
-        if (s_esc_buf[s_esc_len - 1] == 'u') {
+        if (session->esc_buf[session->esc_len - 1] == 'u') {
             int codepoint = 0;
             int modifier = 0;
             
-            char *p = &s_esc_buf[2];
+            char *p = &session->esc_buf[2];
             while (*p >= '0' && *p <= '9') {
                 codepoint = codepoint * 10 + (*p - '0');
                 p++;
@@ -1535,26 +1586,26 @@ static int match_vt_hotkey(void)
 }
 
 // Check if we're in the middle of a potential hotkey sequence
-static int could_be_hotkey(void)
+static int could_be_hotkey(vterm_session_t *session)
 {
-    if (s_esc_len == 0) return 0;
-    if (s_esc_buf[0] != '\033') return 0;
-    if (s_esc_len == 1) return 1;  // Just ESC, wait for more
+    if (session->esc_len == 0) return 0;
+    if (session->esc_buf[0] != '\033') return 0;
+    if (session->esc_len == 1) return 1;  // Just ESC, wait for more
     
-    char c1 = s_esc_buf[1];
+    char c1 = session->esc_buf[1];
     
     // ESC O ... or ESC [ ... could be hotkeys
     if (c1 == 'O' || c1 == '[') {
         // Limit max length to avoid hanging on garbage
-        if (s_esc_len > 10) return 0;
+        if (session->esc_len > 10) return 0;
         
         // Check for terminal characters
-        if (s_esc_len >= 3) {
-            char last = s_esc_buf[s_esc_len - 1];
+        if (session->esc_len >= 3) {
+            char last = session->esc_buf[session->esc_len - 1];
             // These end a sequence
             if (last == '~' || last == 'u' || 
                 (last >= 'A' && last <= 'Z') ||
-                (c1 == 'O' && s_esc_len >= 3 && last >= 'P' && last <= 'S')) {
+                (c1 == 'O' && session->esc_len >= 3 && last >= 'P' && last <= 'S')) {
                 return 0;  // Sequence complete, should be matched by now
             }
         }
@@ -1564,48 +1615,48 @@ static int could_be_hotkey(void)
     return 0;
 }
 
-int vterm_input_feed(char c)
+int vterm_input_feed(vterm_session_t *session, char c)
 {
     // Timeout: if we're in escape state too long, flush and reset
-    if (s_esc_len > 0) {
-        if ((xTaskGetTickCount() - s_esc_start) > pdMS_TO_TICKS(20)) {
-            flush_input_buffer();
+    if (session->esc_len > 0) {
+        if ((xTaskGetTickCount() - session->esc_start) > pdMS_TO_TICKS(20)) {
+            flush_input_buffer(session);
         }
     }
     
     // Start of new escape sequence?
-    if (s_esc_len == 0 && c == '\033') {
-        s_esc_buf[s_esc_len++] = c;
-        s_esc_start = xTaskGetTickCount();
+    if (session->esc_len == 0 && c == '\033') {
+        session->esc_buf[session->esc_len++] = c;
+        session->esc_start = xTaskGetTickCount();
         return 0;  // Buffering
     }
     
     // If we're in an escape sequence, add to buffer
-    if (s_esc_len > 0) {
-        if (s_esc_len < (int)sizeof(s_esc_buf) - 1) {
-            s_esc_buf[s_esc_len++] = c;
+    if (session->esc_len > 0) {
+        if (session->esc_len < (int)sizeof(session->esc_buf) - 1) {
+            session->esc_buf[session->esc_len++] = c;
         }
         
         // Check for complete hotkey match
-        int vt = match_vt_hotkey();
+        int vt = match_vt_hotkey(session);
         if (vt >= 0) {
-            s_esc_len = 0;
-            vterm_switch(vt);
+            session->esc_len = 0;
+            vterm_switch(session, vt);
             return 1;  // Hotkey handled
         }
         
         // Could this still become a hotkey?
-        if (could_be_hotkey()) {
+        if (could_be_hotkey(session)) {
             return 0;  // Keep buffering
         }
         
         // Not a hotkey, flush as regular input
-        flush_input_buffer();
+        flush_input_buffer(session);
         return 0;
     }
     
     // Normal character, pass through
-    vterm_send_input(s_active_vt, c);
+    vterm_send_input(session, session->active_vt, c);
     return 0;
 }
 
@@ -1618,7 +1669,7 @@ int vterm_input_feed(char c)
  * this table rather than keeping its own copy. Those values are kept here so the terminal looks the
  * same as it always has; xterm's darker set is legible on a monitor but muddy on this display.
  */
-static uint16_t s_palette[16] = {
+static const uint16_t DEFAULT_PALETTE[16] = {
     0x0000,  // 0: Black
     0xA000,  // 1: Red (dark)
     0x0540,  // 2: Green (dark)
@@ -1637,22 +1688,22 @@ static uint16_t s_palette[16] = {
     0xFFFF   // 15: Bright White
 };
 
-void vterm_set_palette(const uint16_t palette[16])
+void vterm_set_palette(vterm_session_t *session, const uint16_t palette[16])
 {
     for (int i = 0; i < 16; i++) {
-        s_palette[i] = palette[i];
+        session->palette[i] = palette[i];
     }
 }
 
-const uint16_t *vterm_get_palette(void)
+const uint16_t *vterm_get_palette(vterm_session_t *session)
 {
-    return s_palette;
+    return session->palette;
 }
 
-uint16_t vterm_palette_colour(uint8_t index)
+uint16_t vterm_palette_colour(vterm_session_t *session, uint8_t index)
 {
     if (index < 16) {
-        return s_palette[index];
+        return session->palette[index];
     }
     int r, g, b;
     if (index < 232) {
@@ -1668,52 +1719,49 @@ uint16_t vterm_palette_colour(uint8_t index)
 
 // ============ Graphics Mode Integration ============
 
-static int s_graphics_mode_active = 0;
-static int s_saved_active_vt = -1;
-
-int vterm_enter_graphics_mode(void)
+int vterm_enter_graphics_mode(vterm_session_t *session)
 {
-    if (s_graphics_mode_active) {
+    if (session->graphics_mode_active) {
         return 0;  // Already in graphics mode
     }
 
     // Save current active VT index
-    s_saved_active_vt = s_active_vt;
+    session->saved_active_vt = session->active_vt;
 
 #if VTERM_COUNT > 1
     // Save active VT's IRAM buffer to its PSRAM storage
-    vterm_t *active = &s_vterms[s_active_vt];
+    vterm_t *active = &session->vterms[session->active_vt];
     xSemaphoreTake(active->mutex, portMAX_DELAY);
-    memcpy(active->storage_cells, s_iram_buffer, BUFFER_SIZE_BYTES);
+    memcpy(active->storage_cells, session->iram_buffer, BUFFER_SIZE_BYTES);
     xSemaphoreGive(active->mutex);
 #endif
     // In single VT mode, IRAM buffer stays in place (no storage to save to)
 
-    s_graphics_mode_active = 1;
+    session->graphics_mode_active = 1;
     return 0;
 }
 
-int vterm_exit_graphics_mode(void)
+int vterm_exit_graphics_mode(vterm_session_t *session)
 {
-    if (!s_graphics_mode_active) {
+    if (!session->graphics_mode_active) {
         return 0;  // Not in graphics mode
     }
 
 #if VTERM_COUNT > 1
     // Restore saved VT state from PSRAM to IRAM
-    if (s_saved_active_vt >= 0 && s_saved_active_vt < VTERM_COUNT) {
-        vterm_t *vt = &s_vterms[s_saved_active_vt];
+    if (session->saved_active_vt >= 0 && session->saved_active_vt < VTERM_COUNT) {
+        vterm_t *vt = &session->vterms[session->saved_active_vt];
         xSemaphoreTake(vt->mutex, portMAX_DELAY);
-        memcpy(s_iram_buffer, vt->storage_cells, BUFFER_SIZE_BYTES);
-        vt->cells = s_iram_buffer;
+        memcpy(session->iram_buffer, vt->storage_cells, BUFFER_SIZE_BYTES);
+        vt->cells = session->iram_buffer;
         xSemaphoreGive(vt->mutex);
 
-        s_active_vt = s_saved_active_vt;
+        session->active_vt = session->saved_active_vt;
     }
 #endif
     // In single VT mode, IRAM buffer is already in place (never moved)
 
-    s_graphics_mode_active = 0;
-    s_saved_active_vt = -1;
+    session->graphics_mode_active = 0;
+    session->saved_active_vt = -1;
     return 0;
 }

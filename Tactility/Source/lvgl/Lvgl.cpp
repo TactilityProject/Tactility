@@ -1,3 +1,4 @@
+#include <Tactility/app/launcher/Launcher.h>
 #include <Tactility/app/launcher/LauncherMode.h>
 #include <Tactility/lvgl/Lvgl.h>
 
@@ -10,8 +11,10 @@
 #include <Tactility/CpuAffinity.h>
 #include <generated_assets.h>
 #include <Tactility/TactilityConfig.h>
+#include <Tactility/lvgl/StartMenu.h>
 #include <Tactility/lvgl/SystemMenu.h>
 #include <Tactility/lvgl/TrackballInit.h>
+#include <Tactility/lvgl/WindowList.h>
 #include <Tactility/service/ServiceManifest.h>
 #include <Tactility/service/ServiceRegistration.h>
 #include <Tactility/settings/DisplaySettings.h>
@@ -28,6 +31,8 @@
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/ui_assets.h>
 #include <lvgl/fonts.h>
+#include <lvgl/svg.h>
+#include <lvgl/theme.h>
 #include <lvgl/devices/pointer.h>
 #include <lvgl/widgets/statusbar.h>
 #include <lvgl/lvgl.h>
@@ -77,6 +82,7 @@ static void onScreenCreated(lv_obj_t* root) {
     // everything, including the statusbar, regardless of which app is showing. Hidden until a
     // focused textarea shows it (see lvgl_keyboard_add_textarea()/textarea_show_keyboard()).
     lvgl_software_keyboard_construct(&softwareKeyboard, root);
+    windowListCreate();
 }
 
 // Guarded by the LVGL lock. The callbacks below run while LVGL is locked, where files must not be read.
@@ -136,6 +142,32 @@ static bool hasKeyboardBacklight() {
 static bool keyboardIdleServiceAdded = false;
 #endif // ESP_PLATFORM
 
+struct LogoImage {
+    lv_draw_buf_t* image = nullptr;
+    /** It has a single colour, for monochrome displays */
+    bool mono = false;
+};
+
+/** The icon of the start menu, which is made again when the UI starts */
+static LogoImage logo;
+
+// Runs on the rasterizer task
+static void rasterizeLogo(void*) {
+    logo.image = lvgl_svg_rasterize_variants(
+        reinterpret_cast<const char*>(asset_logo_svg), asset_logo_svg_SIZE,
+        reinterpret_cast<const char*>(asset_logo_mono_svg), asset_logo_mono_svg_SIZE,
+        lvgl_theme_is_mono(), lvgl_get_shared_icon_default_font_height(), &logo.mono
+    );
+}
+
+static void loadLogo() {
+    if (logo.image != nullptr) {
+        lv_draw_buf_destroy(logo.image);
+        logo.image = nullptr;
+    }
+    app::launcher::runOnRasterizerTask(rasterizeLogo, nullptr);
+}
+
 static void onLvglStarted() {
     lvgl_lock();
     uiStarted = lv_display_get_default() != nullptr;
@@ -174,15 +206,22 @@ static void onLvglStarted() {
     const auto launcherSettings = settings::launcher::loadOrGetDefault();
     lvgl_lock();
     systemBarsSettings = launcherSettings;
+    app::launcher::setBackground(launcherSettings.background);
     lvgl_unlock();
+    loadLogo();
     const SystemBarsConfig systemBarsConfig = {
         .show_menu = systemMenuShow,
         .show_notifications = systemMenuShowNotifications,
+        .show_start_menu = startMenuShow,
+        .start_menu_icon = reinterpret_cast<const lv_image_dsc_t*>(logo.image),
+        .start_menu_icon_recolor = logo.mono,
         .resolve_layout = resolveSystemBarsLayout,
         .resolve_alignment = resolveSystemBarsAlignment,
         .on_screen_created = onScreenCreated,
     };
     system_bars_configure(&systemBarsConfig);
+    window_manager_set_open_maximized(launcherSettings.openMaximized);
+    window_manager_set_mode(launcherSettings.stackedWindows ? WINDOW_MODE_STACKED : WINDOW_MODE_SINGLE);
     check(module_ensure_started(&lvgl_window_manager_module) == ERROR_NONE);
 
     ToolbarConfig toolbar_config = { .nav_action_callback = stopAppFromToolbar };
@@ -275,6 +314,7 @@ void start() {
 
 void applySystemBarsSettings(const settings::launcher::LauncherSettings& settings) {
     systemBarsSettings = settings;
+    app::launcher::setBackground(settings.background);
     system_bars_refresh();
 }
 

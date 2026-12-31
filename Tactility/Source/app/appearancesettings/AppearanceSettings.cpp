@@ -40,6 +40,8 @@ namespace tt::app::appearancesettings {
 
 constexpr auto* TAG = "AppearanceSettings";
 
+/** The shortest side of a display that can show several windows, in pixels */
+
 extern const ::AppManifest manifest;
 
 namespace {
@@ -48,6 +50,9 @@ constexpr size_t COLOR_COUNT = 3;
 constexpr const char* COLOR_TITLES[COLOR_COUNT] = { tr_noop("Primary color"), tr_noop("Secondary color"), tr_noop("Error color") };
 // In tint level order (see settings::appearance::getSurfaceTintChroma())
 constexpr const char* SURFACE_TINT_NAMES[settings::appearance::SURFACE_TINT_LEVEL_COUNT] = { tr_noop("Low"), tr_noop("Medium"), tr_noop("High") };
+
+// In the order of settings::launcher::Background
+constexpr const char* BACKGROUND_NAMES[settings::launcher::BACKGROUND_COUNT] = { tr_noop("None"), tr_noop("Swell"), tr_noop("Dunes"), tr_noop("Ripples"), tr_noop("Tide lines"), tr_noop("Current") };
 
 struct ColorRowWidgets {
     lv_obj_t* row = nullptr;
@@ -67,6 +72,8 @@ struct Context {
     /** Accessed with the LVGL lock held */
     settings::appearance::AppearanceSettings pendingSettings;
     settings::launcher::LauncherSettings savedSystemBars {};
+    /** The device's configuration lets the user choose how windows are shown */
+    bool windowsChoosable = false;
     /** What the chips show. Accessed with the LVGL lock held. */
     settings::launcher::LauncherSettings pendingSystemBars {};
     std::atomic<bool> applying = false;
@@ -99,7 +106,14 @@ struct Context {
     lv_obj_t* surfaceTintChips[settings::appearance::SURFACE_TINT_LEVEL_COUNT] = {};
     /** The display can only show the mono theme */
     bool isMonoDisplay = false;
-    // System bars, which are applied right away instead of with the Apply button
+    // Windows and system bars, which are applied right away instead of with the Apply button. NULL when the display has no choice.
+    lv_obj_t* fullScreenChip = nullptr;
+    lv_obj_t* floatingChip = nullptr;
+    lv_obj_t* openWindowsRow = nullptr;
+    lv_obj_t* openMaximizedChip = nullptr;
+    lv_obj_t* openFloatingChip = nullptr;
+    lv_obj_t* backgroundRow = nullptr;
+    lv_obj_t* backgroundChips[settings::launcher::BACKGROUND_COUNT] = {};
     lv_obj_t* systemBarsAutoChip = nullptr;
     lv_obj_t* systemBarsCustomChip = nullptr;
     lv_obj_t* portraitRow = nullptr;
@@ -334,6 +348,10 @@ lv_obj_t* createLabeledRow(lv_obj_t* parent, const char* text) {
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
     auto* label = lv_label_create(row);
     lv_label_set_text(label, text);
+    // The items move to the next line before the title gets narrower than its text
+    lv_obj_update_layout(label);
+    lv_obj_set_style_min_width(label, lv_obj_get_width(label), LV_STATE_DEFAULT);
+    lv_obj_set_style_max_width(label, LV_PCT(100), LV_STATE_DEFAULT);
     lv_obj_set_flex_grow(label, 1);
     // The keys move between the rows, and left and right between the row's items
     lvgl_grid_navigation_add(row);
@@ -412,6 +430,20 @@ void updateSystemBarsWidgets(Context* ctx) {
     using settings::launcher::SystemBarsLayout;
     const auto& settings = ctx->pendingSystemBars;
     const bool custom = settings.systemBarsMode == settings::launcher::SystemBarsMode::Custom;
+    if (ctx->fullScreenChip != nullptr) {
+        setChecked(ctx->fullScreenChip, !settings.stackedWindows);
+        setChecked(ctx->floatingChip, settings.stackedWindows);
+        setHidden(ctx->openWindowsRow, !settings.stackedWindows);
+        setChecked(ctx->openMaximizedChip, settings.openMaximized);
+        setChecked(ctx->openFloatingChip, !settings.openMaximized);
+    }
+    if (ctx->backgroundRow != nullptr) {
+        // The mono theme has no background
+        setHidden(ctx->backgroundRow, !settings.stackedWindows || ctx->savedSettings.monoTheme);
+        for (uint8_t i = 0; i < settings::launcher::BACKGROUND_COUNT; i++) {
+            setChecked(ctx->backgroundChips[i], static_cast<uint8_t>(settings.background) == i);
+        }
+    }
     setChecked(ctx->alignLeftChip, settings.alignment == settings::launcher::SystemBarsAlignment::Left);
     setChecked(ctx->alignRightChip, settings.alignment == settings::launcher::SystemBarsAlignment::Right);
     if (ctx->systemBarsAutoChip != nullptr) {
@@ -437,7 +469,11 @@ void onSystemBarsChipPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* chip = lv_event_get_target_obj(event);
     auto& settings = ctx->pendingSystemBars;
-    if (chip == ctx->alignLeftChip || chip == ctx->alignRightChip) {
+    if (chip == ctx->fullScreenChip || chip == ctx->floatingChip) {
+        settings.stackedWindows = chip == ctx->floatingChip;
+    } else if (chip == ctx->openMaximizedChip || chip == ctx->openFloatingChip) {
+        settings.openMaximized = chip == ctx->openMaximizedChip;
+    } else if (chip == ctx->alignLeftChip || chip == ctx->alignRightChip) {
         settings.alignment = chip == ctx->alignRightChip ? settings::launcher::SystemBarsAlignment::Right : settings::launcher::SystemBarsAlignment::Left;
     } else if (chip == ctx->systemBarsAutoChip || chip == ctx->systemBarsCustomChip) {
         settings.systemBarsMode = chip == ctx->systemBarsCustomChip ? SystemBarsMode::Custom : SystemBarsMode::Auto;
@@ -448,6 +484,41 @@ void onSystemBarsChipPressed(lv_event_t* event) {
     }
     updateSystemBarsWidgets(ctx);
     task_event_group_signal(ctx->eventGroup, ctx->systemBarsBit);
+}
+
+void onBackgroundChipPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->pendingSystemBars.background = static_cast<settings::launcher::Background>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(lv_event_get_target_obj(event))));
+    updateSystemBarsWidgets(ctx);
+    task_event_group_signal(ctx->eventGroup, ctx->systemBarsBit);
+}
+
+void createWindowsCard(lv_obj_t* parent, Context* ctx) {
+    ctx->fullScreenChip = nullptr;
+    ctx->floatingChip = nullptr;
+    ctx->openWindowsRow = nullptr;
+    ctx->openMaximizedChip = nullptr;
+    ctx->openFloatingChip = nullptr;
+    ctx->backgroundRow = nullptr;
+    // Without it, a mode from the settings file couldn't be changed back
+    if (!ctx->windowsChoosable && !ctx->pendingSystemBars.stackedWindows) {
+        return;
+    }
+    auto* card = createSection(parent, tr("Windows"));
+    auto* row = createLabeledRow(card, tr("Show apps"));
+    ctx->fullScreenChip = createChip(row, tr("Full screen"), onSystemBarsChipPressed, ctx);
+    ctx->floatingChip = createChip(row, tr("Floating"), onSystemBarsChipPressed, ctx);
+    ctx->openWindowsRow = createLabeledRow(card, tr("Open apps"));
+    ctx->openMaximizedChip = createChip(ctx->openWindowsRow, tr("Maximized"), onSystemBarsChipPressed, ctx);
+    ctx->openFloatingChip = createChip(ctx->openWindowsRow, tr("In a window"), onSystemBarsChipPressed, ctx);
+
+    if (!ctx->isMonoDisplay) {
+        ctx->backgroundRow = createLabeledRow(card, tr("Background"));
+        for (uint8_t i = 0; i < settings::launcher::BACKGROUND_COUNT; i++) {
+            ctx->backgroundChips[i] = createChip(ctx->backgroundRow, tr(BACKGROUND_NAMES[i]), onBackgroundChipPressed, ctx);
+            lv_obj_set_user_data(ctx->backgroundChips[i], reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+        }
+    }
 }
 
 void createSystemBarsCard(lv_obj_t* parent, Context* ctx) {
@@ -541,6 +612,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     if (!ctx->isMonoDisplay) {
         createColorsCard(content, ctx);
     }
+    createWindowsCard(content, ctx);
     createSystemBarsCard(content, ctx);
 
     // The fonts are changed in an app of their own
@@ -586,7 +658,7 @@ void applySystemBars(Context* ctx) {
             ctx->pendingSystemBars = ctx->savedSystemBars;
         }
         lvgl_unlock();
-        dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to save the system bars settings"));
+        dialog::alert(ctx->appInstanceId, tr("Error"), tr("The settings could not be saved."));
         return;
     }
     ctx->savedSystemBars = settings;
@@ -595,6 +667,8 @@ void applySystemBars(Context* ctx) {
         lvgl::applySystemBarsSettings(settings);
         lvgl_unlock();
     }
+    window_manager_set_open_maximized(settings.openMaximized);
+    window_manager_set_mode(settings.stackedWindows ? WINDOW_MODE_STACKED : WINDOW_MODE_SINGLE);
 }
 
 void startApply(Context* ctx) {
@@ -680,6 +754,7 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.pendingSettings = ctx.savedSettings;
     ctx.savedSystemBars = settings::launcher::loadOrGetDefault();
     ctx.pendingSystemBars = ctx.savedSystemBars;
+    ctx.windowsChoosable = settings::launcher::getWindowDefaults().choosable;
     AppManifest fontSettingsManifest {};
     ctx.hasFontSettings = app_manager_find_manifest("tactility.fontsettings", &fontSettingsManifest) == ERROR_NONE;
 
@@ -769,7 +844,7 @@ extern const ::AppManifest manifest = {
     .name = "Appearance",
     .category = APP_CATEGORY_SETTINGS,
     .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {}
 };
 

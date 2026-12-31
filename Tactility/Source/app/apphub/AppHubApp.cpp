@@ -820,7 +820,10 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_flex_flow(ctx->header, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ctx->header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     const auto spacing = lvgl_theme_lerp(LV_DPX(2), LV_DPX(8), lvgl_theme_get_spacing());
-    lv_obj_set_style_pad_hor(ctx->header, spacing, LV_STATE_DEFAULT);
+    // The buttons and tabs have a padding of their own, so the edges need less than the theme's full spacing
+    const auto edgeSpacing = ::std::min<uint8_t>(lvgl_theme_get_spacing(), 40);
+    lv_obj_set_style_pad_hor(ctx->header, lvgl_theme_lerp(LV_DPX(2), LV_DPX(8), edgeSpacing), LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(ctx->header, lvgl_theme_lerp(LV_DPX(2), LV_DPX(16), edgeSpacing), LV_STATE_DEFAULT);
     lv_obj_set_style_pad_column(ctx->header, spacing, LV_STATE_DEFAULT);
 
     // A plain button ignores left and right, so it's a grid navigation group of its own to reach the tabs with the keys
@@ -850,6 +853,7 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_clickable(ctx->updateAllSpinner, false);
     lv_obj_set_hidden(ctx->updateAllSpinner, true);
     lvgl_grid_navigation_add(actions);
+    window_manager_set_header(ctx->header, closeButton);
 
     createSearchRow(parent, ctx);
 
@@ -860,8 +864,6 @@ void createWidgets(lv_obj_t* parent, Context* ctx) {
     lv_obj_set_style_border_width(ctx->contentWrapper, 0, LV_STATE_DEFAULT);
     lv_obj_set_width(ctx->contentWrapper, LV_PCT(100));
     lv_obj_set_flex_grow(ctx->contentWrapper, 1);
-    // The header gets the same space above as the content has below it, which scales with the theme's spacing
-    lv_obj_set_style_pad_top(ctx->header, lv_obj_get_style_pad_top(ctx->contentWrapper, LV_PART_MAIN), LV_STATE_DEFAULT);
 
     ctx->restoreScrollOnNextShow = true;
     if (ctx->needsInitialRefresh) {
@@ -1005,11 +1007,12 @@ extern const ::AppManifest manifest = {
     .name = "App Hub",
     .category = APP_CATEGORY_SYSTEM,
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(appMain) },
-    .flags = 0,
+    .flags = APP_MANIFEST_FLAG_SINGLE_INSTANCE,
     .stack = {
         .depth = 10240,
         .desired_memory_capability = 0,
     },
+    .menu_category = APP_MENU_CATEGORY_SYSTEM
 };
 
 } // namespace tt::app::apphub

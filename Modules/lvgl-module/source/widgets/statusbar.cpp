@@ -80,10 +80,14 @@ struct Statusbar {
     Statusbar* next;
     // The parent of the icons, which opens the system menu
     lv_obj_t* icon_row;
-    // Pushes the action container to the bottom in the side layout. Null on circular displays.
+    // Holds the buttons of the open windows. Null on circular displays.
+    lv_obj_t* window_container;
+    // Fills the free space, and centers the window container in it. Null on circular displays.
     lv_obj_t* spacer;
     // Holds the action buttons of apps in the side layout. Null on circular displays.
     lv_obj_t* action_container;
+    // In the split layout, the bar is at the bottom of the screen and holds the action container
+    bool bottom;
     // The horizontal padding of the split layout
     int32_t split_pad_hor;
     // False until a layout was applied once, as the first one is the split layout that the bar is created with
@@ -226,9 +230,15 @@ static void onStatusbarPressed(lv_event_t* /*event*/) {
     }
 }
 
-static void onStatusbarGesture(lv_event_t* /*event*/) {
+// A swipe can also start on a button of a window
+static void onWindowButtonCreated(lv_event_t* event) {
+    lv_obj_add_event_cb(static_cast<lv_obj_t*>(lv_event_get_param(event)), onStatusbarPressed, LV_EVENT_PRESSED, nullptr);
+}
+
+static void onStatusbarGesture(lv_event_t* event) {
+    const auto* statusbar = static_cast<const Statusbar*>(lv_event_get_user_data(event));
     lv_indev_t* indev = lv_indev_active();
-    if (indev != nullptr && lv_indev_get_gesture_dir(indev) == LV_DIR_BOTTOM) {
+    if (indev != nullptr && lv_indev_get_gesture_dir(indev) == (statusbar->bottom ? LV_DIR_TOP : LV_DIR_BOTTOM)) {
         // The release must not click the pressed widget
         lv_indev_wait_release(indev);
         show_menu(statusbar_press_x);
@@ -301,14 +311,26 @@ lv_obj_t* lvgl_statusbar_create(lv_obj_t* parent) {
         lv_obj_set_style_margin_left(statusbar->time, 4, LV_STATE_DEFAULT);
         update_time(statusbar);
 
-        auto* left_spacer = lv_obj_create(obj);
-        lv_obj_set_scrollable(left_spacer, false);
-        lv_obj_set_clickable(left_spacer, false);
-        lv_obj_set_size(left_spacer, 1, 1);
-        lv_obj_set_flex_grow(left_spacer, 1);
-        lv_obj_set_style_bg_opa(left_spacer, LV_OPA_0, LV_STATE_DEFAULT);
-        lv_obj_set_style_border_opa(left_spacer, LV_OPA_0, LV_STATE_DEFAULT);
-        statusbar->spacer = left_spacer;
+        // Its size along the statusbar follows from the flex grow
+        auto* spacer = lv_obj_create(obj);
+        lv_obj_remove_style_all(spacer);
+        lv_obj_set_scrollable(spacer, false);
+        lv_obj_set_clickable(spacer, false);
+        lv_obj_set_size(spacer, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_flex_grow(spacer, 1);
+        statusbar->spacer = spacer;
+
+        auto* window_container = lv_obj_create(spacer);
+        lv_obj_remove_style_all(window_container);
+        lv_obj_set_size(window_container, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_gap(window_container, icon_padding, LV_STATE_DEFAULT);
+        lv_obj_set_flex_flow(window_container, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(window_container, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(window_container, false);
+        lv_obj_center(window_container);
+        lv_obj_set_hidden(window_container, true);
+        lv_obj_add_event_cb(window_container, onWindowButtonCreated, LV_EVENT_CHILD_CREATED, nullptr);
+        statusbar->window_container = window_container;
 
         icon_row = lvgl_focus_container_create(obj);
         lv_obj_set_style_pad_column(icon_row, icon_padding, LV_STATE_DEFAULT);
@@ -333,13 +355,14 @@ lv_obj_t* lvgl_statusbar_create(lv_obj_t* parent) {
     lv_obj_add_event_cb(icon_row, onIconRowClicked, LV_EVENT_SHORT_CLICKED, nullptr);
     lv_obj_add_event_cb(icon_row, onIconRowKey, LV_EVENT_KEY, statusbar);
 
-    // Swiping down from anywhere on the statusbar opens the system menu
+    // Swiping down from anywhere on the statusbar, or up when it's at the bottom, opens the system menu
     lv_obj_set_gesture_bubble(obj, false);
     lv_obj_add_event_cb(obj, onStatusbarPressed, LV_EVENT_PRESSED, nullptr);
-    lv_obj_add_event_cb(obj, onStatusbarGesture, LV_EVENT_GESTURE, nullptr);
+    lv_obj_add_event_cb(obj, onStatusbarGesture, LV_EVENT_GESTURE, statusbar);
     if (statusbar->action_container != nullptr) {
         lv_obj_add_event_cb(obj, onSideSizeChanged, LV_EVENT_SIZE_CHANGED, statusbar);
         lv_obj_add_event_cb(statusbar->action_container, onSideSizeChanged, LV_EVENT_SIZE_CHANGED, statusbar);
+        lv_obj_add_event_cb(statusbar->window_container, onSideSizeChanged, LV_EVENT_SIZE_CHANGED, statusbar);
     }
 
 
@@ -419,29 +442,47 @@ static int32_t count_fitting_icons(Statusbar* statusbar, int32_t available) {
     return available >= icon_size ? (available + icon_gap) / (icon_size + icon_gap) : 0;
 }
 
-// In the side strip, the time and the action buttons always show, as they are more important than the icons.
-// The icons get the height that's left.
-static void apply_side_icon_limit(Statusbar* statusbar) {
+// The height of the side strip that the status icons and the window buttons share
+static int32_t get_side_space(Statusbar* statusbar) {
     lv_obj_t* obj = &statusbar->obj;
     const int32_t gap = lv_obj_get_style_pad_row(obj, LV_PART_MAIN);
     // The time, the icons, the spacer and the actions are separated by 3 gaps, and the spacer is at least 1 pixel high
     const int32_t taken = lv_obj_get_height(statusbar->time) + lv_obj_get_style_margin_bottom(statusbar->time, LV_PART_MAIN) +
         lv_obj_get_height(statusbar->action_container) + 3 * gap + 1;
-    hide_icons_beyond(statusbar, static_cast<int>(count_fitting_icons(statusbar, lv_obj_get_content_height(obj) - taken)));
+    return lv_obj_get_content_height(obj) - taken;
 }
 
-// In the top bar, the icons get the width that the time leaves
-static void apply_split_icon_limit(Statusbar* statusbar) {
+// The width of the top bar that the status icons and the window buttons share
+static int32_t get_split_space(Statusbar* statusbar) {
     lv_obj_t* obj = &statusbar->obj;
     const int32_t gap = lv_obj_get_style_pad_column(obj, LV_PART_MAIN);
     // The time, the spacer and the icons are separated by 2 gaps, and the spacer is at least 1 pixel wide
-    const int32_t taken = lv_obj_get_width(statusbar->time) + lv_obj_get_style_margin_left(statusbar->time, LV_PART_MAIN) + 2 * gap + 1 +
-        lv_obj_get_style_margin_right(statusbar->icon_row, LV_PART_MAIN) +
+    const int32_t space = lv_obj_get_content_width(obj) - lv_obj_get_width(statusbar->time) - lv_obj_get_style_margin_left(statusbar->time, LV_PART_MAIN) -
+        lv_obj_get_style_margin_right(statusbar->time, LV_PART_MAIN) - 2 * gap - 1;
+    return statusbar->bottom ? space - lv_obj_get_width(statusbar->action_container) - gap : space;
+}
+
+// In the side strip, the time, the window buttons and the action buttons always show, as they are more important than the icons.
+// The icons get the height that's left.
+static void apply_side_icon_limit(Statusbar* statusbar) {
+    int32_t available = get_side_space(statusbar);
+    if (!lv_obj_is_hidden(statusbar->window_container)) {
+        available -= lv_obj_get_height(statusbar->window_container);
+    }
+    hide_icons_beyond(statusbar, static_cast<int>(count_fitting_icons(statusbar, available)));
+}
+
+// In the top bar, the icons get the width that the time and the window buttons leave
+static void apply_split_icon_limit(Statusbar* statusbar) {
+    int32_t taken = lv_obj_get_style_margin_right(statusbar->icon_row, LV_PART_MAIN) +
         lv_obj_get_style_pad_left(statusbar->icon_row, LV_PART_MAIN) + lv_obj_get_style_pad_right(statusbar->icon_row, LV_PART_MAIN);
+    if (!lv_obj_is_hidden(statusbar->window_container)) {
+        taken += lv_obj_get_width(statusbar->window_container);
+    }
     // The icons are in a row here, so the gap between them is the column gap
     const int32_t icon_size = static_cast<int32_t>(lvgl_get_statusbar_icon_font_height());
     const int32_t icon_gap = lv_obj_get_style_pad_column(statusbar->icon_row, LV_PART_MAIN);
-    const int32_t available = lv_obj_get_content_width(obj) - taken;
+    const int32_t available = get_split_space(statusbar) - taken;
     hide_icons_beyond(statusbar, available >= icon_size ? static_cast<int>((available + icon_gap) / (icon_size + icon_gap)) : 0);
 }
 
@@ -681,6 +722,7 @@ void lvgl_statusbar_set_side(lv_obj_t* obj, bool side) {
         lv_obj_set_flex_flow(statusbar->icon_row, LV_FLEX_FLOW_COLUMN_REVERSE);
         // The time, the icons, the spacer and then the actions
         lv_obj_move_to_index(statusbar->icon_row, 1);
+        lv_obj_set_flex_flow(statusbar->window_container, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_hidden(statusbar->action_container, false);
     } else {
         lv_obj_set_size(obj, LV_PCT(100), lvgl_statusbar_get_height());
@@ -700,14 +742,51 @@ void lvgl_statusbar_set_side(lv_obj_t* obj, bool side) {
         lv_obj_set_flex_flow(statusbar->icon_row, LV_FLEX_FLOW_ROW);
         // The time, the spacer and then the icons
         lv_obj_move_to_index(statusbar->icon_row, 2);
+        lv_obj_set_flex_flow(statusbar->window_container, LV_FLEX_FLOW_ROW);
         lv_obj_set_hidden(statusbar->action_container, true);
     }
     // Both layouts only show the icons that fit
     update_icons(statusbar);
 }
 
+void lvgl_statusbar_set_bottom(lv_obj_t* obj, bool bottom, bool reversed) {
+    auto* statusbar = reinterpret_cast<Statusbar*>(obj);
+    if (statusbar->action_container == nullptr || statusbar->side || (!bottom && !statusbar->bottom)) {
+        return;
+    }
+    statusbar->bottom = bottom;
+    lv_obj_set_state(obj, LV_STATE_USER_1, bottom);
+    lv_obj_set_hidden(statusbar->action_container, !bottom);
+    // Action buttons are as high as they are wide
+    const int32_t height = bottom ? get_action_button_width(statusbar->action_container) + 2 * 2 : lvgl_statusbar_get_height();
+    lv_obj_set_height(obj, height);
+    lv_obj_set_height(statusbar->icon_row, std::max<int32_t>(height - 2 * get_focus_ring_extent(statusbar->icon_row), 1));
+    lv_obj_set_flex_flow(obj, bottom && reversed ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_margin_right(statusbar->time, bottom ? LV_DPX(4) : 0, LV_STATE_DEFAULT);
+    // The actions, the spacer, the icons and then the time, or the other way around
+    lv_obj_move_to_index(statusbar->action_container, bottom ? 0 : -1);
+    lv_obj_move_to_index(statusbar->time, bottom ? -1 : 0);
+    update_icons(statusbar);
+}
+
 lv_obj_t* lvgl_statusbar_get_action_container(lv_obj_t* obj) {
     return reinterpret_cast<Statusbar*>(obj)->action_container;
+}
+
+lv_obj_t* lvgl_statusbar_get_window_container(lv_obj_t* obj) {
+    return reinterpret_cast<Statusbar*>(obj)->window_container;
+}
+
+lv_obj_t* lvgl_statusbar_get_icon_container(lv_obj_t* obj) {
+    return reinterpret_cast<Statusbar*>(obj)->icon_row;
+}
+
+int32_t lvgl_statusbar_get_window_space(lv_obj_t* obj) {
+    auto* statusbar = reinterpret_cast<Statusbar*>(obj);
+    if (statusbar->window_container == nullptr) {
+        return 0;
+    }
+    return statusbar->side ? get_side_space(statusbar) : get_split_space(statusbar);
 }
 
 int32_t lvgl_statusbar_get_height() {

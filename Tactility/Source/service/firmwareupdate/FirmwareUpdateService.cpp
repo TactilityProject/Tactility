@@ -4,8 +4,7 @@
 #include <Tactility/BuildInfo.h>
 #include <Tactility/i18n/Localisation.h>
 
-#include <app/manager.h>
-#include <app/start.h>
+#include <lvgl_window_manager/window_manager.h>
 #include <http/client.h>
 #include <localisation/tr.h>
 #include <notification/notification.h>
@@ -276,11 +275,7 @@ void writeSettings(Write write) {
 // region Notification
 
 void openAppTask(void* /*parameter*/) {
-    AppStartContext context;
-    AppInstanceId instance = 0;
-    if (!app_manager_is_running(SOFTWARE_APP_ID) && app_start_context_from_id(SOFTWARE_APP_ID, &context) == ERROR_NONE) {
-        app_start_with_context(&context, &instance);
-    }
+    window_manager_start_app(SOFTWARE_APP_ID);
     vTaskDelete(nullptr);
 }
 
