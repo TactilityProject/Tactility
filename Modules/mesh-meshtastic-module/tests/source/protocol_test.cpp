@@ -30,6 +30,8 @@ TEST_CASE("Meshtastic default channel matches the known LongFast values") {
     CHECK_EQ(meshtastic_channel_frequency("LongFast", 902000000, 928000000, 250000), 906875000);
     CHECK_EQ(meshtastic_channel_frequency("LongFast", 869400000, 869650000, 250000), 869525000);
     CHECK_EQ(meshtastic_channel_frequency("LongFast", 433000000, 434700000, 250000), 434375000);
+    CHECK_EQ(meshtastic_channel_frequency("MediumFast", 433000000, 434700000, 250000), 434375000);
+    CHECK_EQ(meshtastic_channel_frequency("LongSlow", 433000000, 434700000, 125000), 434562500);
 }
 
 TEST_CASE("Meshtastic PSK expansion") {

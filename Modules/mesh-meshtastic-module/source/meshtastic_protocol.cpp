@@ -53,7 +53,8 @@ int32_t meshtastic_channel_frequency(const char* name, int32_t bandStart, int32_
     for (const char* c = name; *c != '\0'; c++) {
         hash = (hash << 5) + hash + (uint8_t)*c;
     }
-    const int32_t channelCount = (bandEnd - bandStart) / bandwidth;
+    // Match Meshtastic 2.8 by rounding the band span to the nearest slot count.
+    const int32_t channelCount = (bandEnd - bandStart + bandwidth / 2) / bandwidth;
     const int32_t slot = (channelCount > 0) ? (int32_t)(hash % (uint32_t)channelCount) : 0;
     return bandStart + bandwidth / 2 + slot * bandwidth;
 }
