@@ -2,6 +2,23 @@
 
 #include <lodepng/lodepng.h>
 #include <stdio.h>
+#include <tactility/file_ops.h>
+
+struct WriteJob {
+    const char* filename;
+    const unsigned char* data;
+    size_t size;
+    bool success;
+};
+
+static void write_file(void* context) {
+    struct WriteJob* job = context;
+    FILE* file = fopen(job->filename, "wb");
+    if (file != NULL) {
+        job->success = fwrite(job->data, 1, job->size, file) == job->size;
+        job->success = fclose(file) == 0 && job->success;
+    }
+}
 
 bool lv_screenshot_save_png_file(const uint8_t* image, uint32_t w, uint32_t h, uint32_t bpp, const char* filename) {
     unsigned char* png = NULL;
@@ -19,12 +36,9 @@ bool lv_screenshot_save_png_file(const uint8_t* image, uint32_t w, uint32_t h, u
         return false;
     }
 
-    bool success = false;
-    FILE* file = fopen(filename, "wb");
-    if (file != NULL) {
-        success = fwrite(png, 1, png_size, file) == png_size;
-        success = fclose(file) == 0 && success;
-    }
+    // The stack of the caller can be in external RAM
+    struct WriteJob job = { .filename = filename, .data = png, .size = png_size, .success = false };
+    const error_t run_error = file_ops_run(write_file, &job);
     lodepng_free(png);
-    return success;
+    return run_error == ERROR_NONE && job.success;
 }
