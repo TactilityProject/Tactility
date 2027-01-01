@@ -65,6 +65,7 @@ static constexpr RadioRegionBand REGION_BANDS_IN_865[] = { { 865000000, 86700000
 static constexpr RadioRegionBand REGION_BANDS_RU_868[] = { { 868700000, 869200000, 20 } };
 static constexpr RadioRegionBand REGION_BANDS_CN_470[] = { { 470000000, 510000000, 19 } };
 static constexpr RadioRegionBand REGION_BANDS_JP_920[] = { { 920800000, 927800000, 16 } };
+static constexpr RadioRegionBand REGION_BANDS_UA_433[] = { { 433000000, 434700000, 10 } };
 
 struct RadioRegionInfo {
     const char* name;
@@ -85,6 +86,7 @@ static constexpr RadioRegionInfo REGION_INFOS[RADIO_REGION_COUNT] = {
     REGION_INFO("RU_868", REGION_BANDS_RU_868),
     REGION_INFO("CN_470", REGION_BANDS_CN_470),
     REGION_INFO("JP_920", REGION_BANDS_JP_920),
+    REGION_INFO("UA_433", REGION_BANDS_UA_433),
 };
 
 static bool is_in_any_band(enum RadioRegion region, int32_t frequency) {

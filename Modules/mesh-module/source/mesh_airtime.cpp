@@ -39,6 +39,7 @@ uint32_t mesh_airtime_duty_cycle_percent(RadioRegion region, int32_t frequency) 
         case RADIO_REGION_EU_868:
             return (frequency >= 869400000 && frequency <= 869650000) ? 10 : 1;
         case RADIO_REGION_EU_433:
+        case RADIO_REGION_UA_433:
             return 10;
         case RADIO_REGION_RU_868:
             return 1;

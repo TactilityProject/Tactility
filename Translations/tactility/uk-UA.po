@@ -420,6 +420,9 @@ msgstr "Не задано"
 msgid "Europe 433 MHz"
 msgstr "Європа 433 МГц"
 
+msgid "Ukraine 433 MHz"
+msgstr "Україна 433 МГц"
+
 msgid "Europe 868 MHz"
 msgstr "Європа 868 МГц"
 

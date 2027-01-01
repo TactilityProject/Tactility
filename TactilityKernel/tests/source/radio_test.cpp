@@ -249,4 +249,8 @@ TEST_CASE("radio region bands") {
     CHECK_EQ(radio_get_region_bands(RADIO_REGION_US_915, &bands), 1);
     CHECK_EQ(bands[0].frequency_min, 902000000);
     CHECK_EQ(std::strcmp(radio_region_to_string(RADIO_REGION_US_915), "US_915"), 0);
+    CHECK_EQ(radio_get_region_bands(RADIO_REGION_UA_433, &bands), 1);
+    CHECK_EQ(bands[0].frequency_min, 433000000);
+    CHECK_EQ(bands[0].frequency_max, 434700000);
+    CHECK_EQ(bands[0].power_max, 10);
 }
