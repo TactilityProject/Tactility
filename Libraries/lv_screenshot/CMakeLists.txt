@@ -6,6 +6,7 @@ if (DEFINED ENV{ESP_IDF_VERSION})
         INCLUDE_DIRS "Source/"
         PRIV_INCLUDE_DIRS "Private/"
         REQUIRES lvgl lodepng-module
+        PRIV_REQUIRES TactilityKernel
     )
 
 else()
@@ -26,5 +27,6 @@ else()
 
     target_link_libraries(lv_screenshot
         PUBLIC lvgl lodepng-module
+        PRIVATE TactilityKernel
     )
 endif()

@@ -4,6 +4,7 @@
 
 #include <app/manifest.h>
 
+#include <tactility/file_ops.h>
 #include <tactility/filesystem/fs.h>
 #include <tactility/freertos/freertos.h>
 #include <tactility/memory.h>
@@ -21,8 +22,14 @@ namespace {
 
 constexpr TickType_t LVGL_LOCK_TIMEOUT = pdMS_TO_TICKS(1000);
 
-/** The default path is in the temp folder, so "tt screenshot" can pull and remove it */
-bool getDefaultPath(char* out_path, size_t out_size) {
+struct DefaultPathJob {
+    char* path;
+    size_t size;
+    bool success;
+};
+
+/** The default path is in the temp folder, so "tt screenshot" can pull and remove it. Runs on the file operations task. */
+bool makeDefaultPath(char* out_path, size_t out_size) {
     char temp_path[FILE_MAX_PATH_STRING_LENGTH];
     if (paths_get_temp_path(temp_path, sizeof(temp_path)) != ERROR_NONE) {
         return false;
@@ -35,6 +42,15 @@ bool getDefaultPath(char* out_path, size_t out_size) {
     }
     const int written = snprintf(out_path, out_size, "%s/screenshot.png", temp_path);
     return written > 0 && static_cast<size_t>(written) < out_size;
+}
+
+bool getDefaultPath(char* out_path, size_t out_size) {
+    DefaultPathJob job { out_path, out_size, false };
+    const error_t error = file_ops_run([](void* context) {
+        auto* job = static_cast<DefaultPathJob*>(context);
+        job->success = makeDefaultPath(job->path, job->size);
+    }, &job);
+    return error == ERROR_NONE && job.success;
 }
 
 /**
@@ -109,8 +125,8 @@ extern const ::AppManifest manifest = {
     .category = APP_CATEGORY_SYSTEM,
     .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(main) },
     .flags = APP_MANIFEST_FLAG_HEADLESS,
-    // Stack size is LVGL stack size (9 kB) plus 1 kB.
-    .stack = { .depth = 10240, .desired_memory_capability = 0 },
+    // Drawing the screen takes about 600 bytes of stack for every level of nested widgets
+    .stack = { .depth = 16384, .desired_memory_capability = MEMORY_CAPABILITY_EXTERNAL },
 };
 
 } // namespace tt::app::screenshot
