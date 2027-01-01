@@ -1,0 +1,403 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Add by key"
+msgstr "Додати за ключем"
+
+msgid "Add channel"
+msgstr "Додати канал"
+
+msgid "Add contact"
+msgstr "Додати контакт"
+
+msgid "Add seen"
+msgstr "Додати почутого"
+
+msgid "Cancelled"
+msgstr "Скасовано"
+
+msgid "Channel key"
+msgstr "Ключ каналу"
+
+msgid "Channels"
+msgstr "Канали"
+
+msgid "Contacts"
+msgstr "Контакти"
+
+msgid "Couldn't add contact"
+msgstr "Не вдалося додати контакт"
+
+msgid "Couldn't create QR code"
+msgstr "Не вдалося створити QR-код"
+
+msgid "Couldn't create channel"
+msgstr "Не вдалося створити канал"
+
+msgid "Couldn't join channel"
+msgstr "Не вдалося приєднатися до каналу"
+
+msgid "Couldn't remove"
+msgstr "Не вдалося видалити"
+
+msgid "Create private channel"
+msgstr "Створити приватний канал"
+
+msgid "Delivered"
+msgstr "Доставлено"
+
+msgid "Enter a name for the channel."
+msgstr "Введіть назву каналу."
+
+msgid "Enter the key as hexadecimal characters, two for every byte."
+msgstr "Введіть ключ шістнадцятковими символами: по два на байт."
+
+msgid "Enter the public key as hexadecimal characters, two for every byte."
+msgstr "Введіть відкритий ключ шістнадцятковими символами: по два на байт."
+
+msgid "Hashtag channel name, e.g. #test. To join Public, delete the # first."
+msgstr "Назва каналу з #, наприклад #test. Щоб приєднатися до Public, спершу приберіть #."
+
+msgid "Invalid key"
+msgstr "Неправильний ключ"
+
+msgid "Join channel"
+msgstr "Приєднатися до каналу"
+
+msgid "Join private channel"
+msgstr "Приєднатися до приватного каналу"
+
+msgid "Join public channel"
+msgstr "Приєднатися до публічного каналу"
+
+msgid "Key of the channel in hexadecimal"
+msgstr "Ключ каналу в шістнадцятковому форматі"
+
+msgid "Leave channel"
+msgstr "Залишити канал"
+
+msgid "Load more"
+msgstr "Завантажити ще"
+
+msgid "Mesh is off"
+msgstr "Mesh вимкнено"
+
+msgid "Mesh: {}"
+msgstr "Mesh: {}"
+
+msgid "Name of the channel"
+msgstr "Назва каналу"
+
+msgid "Name of the contact"
+msgstr "Ім’я контакту"
+
+msgid "No contacts yet. Add a node that you've heard, or wait for a direct message."
+msgstr "Контактів ще немає. Додайте почутий вузол або зачекайте на особисте повідомлення."
+
+msgid "No nodes heard yet. Nodes that you hear on the mesh are listed here."
+msgstr "Вузлів ще не чути. Тут з’являться вузли, почуті в mesh-мережі."
+
+msgid "Not available"
+msgstr "Недоступно"
+
+msgid "Not delivered"
+msgstr "Не доставлено"
+
+msgid "Public key"
+msgstr "Відкритий ключ"
+
+msgid "Public key of the contact in hexadecimal"
+msgstr "Відкритий ключ контакту в шістнадцятковому форматі"
+
+msgid "Remove"
+msgstr "Видалити"
+
+msgid "Remove contact"
+msgstr "Видалити контакт"
+
+msgid "Send"
+msgstr "Надіслати"
+
+msgid "Sending..."
+msgstr "Надсилання…"
+
+msgid "Sent"
+msgstr "Надіслано"
+
+msgid "The key isn't available."
+msgstr "Ключ недоступний."
+
+msgid "The messages are kept, but new messages in this channel aren't received anymore."
+msgstr "Повідомлення збережуться, але нові повідомлення в цьому каналі більше не надходитимуть."
+
+msgid "The messages are kept."
+msgstr "Повідомлення збережуться."
+
+msgid "There are too many contacts."
+msgstr "Забагато контактів."
+
+msgid "This channel can't be left."
+msgstr "Не можна залишити цей канал."
+
+msgid "This mesh network can't share a contact as a QR code."
+msgstr "Ця mesh-мережа не може поширювати контакти як QR-код."
+
+msgid "This mesh network expects a key of a different length."
+msgstr "Ця mesh-мережа очікує ключ іншої довжини."
+
+msgid "This mesh network expects a public key of a different length."
+msgstr "Ця mesh-мережа очікує відкритий ключ іншої довжини."
+
+msgid "Turn mesh on to send messages"
+msgstr "Увімкніть mesh, щоб надсилати повідомлення"
+
+msgid "Type a message..."
+msgstr "Введіть повідомлення…"
+
+msgid "Use a channel name that starts with # or Public. This mesh network can't join a channel by name."
+msgstr "Вкажіть назву каналу з # або Public. Ця mesh-мережа не може приєднуватися до каналу за назвою."
+
+msgid "Waiting"
+msgstr "Очікування"
+
+msgid "You"
+msgstr "Ви"
+
+msgid "Heard 1 repeat"
+msgstr "Почув 1 повтор"
+
+msgid "Heard repeats"
+msgstr "Почуті повтори"
+
+msgid "Heard {} repeats"
+msgstr "Почув повторів: {}"
+
+msgid "Inspect"
+msgstr "Переглянути"
+
+msgid "Retrying {}/{}..."
+msgstr "Повторна спроба {}/{}…"
+
+msgid "Retrying..."
+msgstr "Повторна спроба…"
+
+msgid "Advert: Zero hop"
+msgstr "Оголошення: без ретрансляції"
+
+msgid "Advert: Flood routed"
+msgstr "Оголошення: широкомовне"
+
+msgid "Turn mesh on to send an advert"
+msgstr "Увімкніть mesh, щоб надіслати оголошення"
+
+msgid "This mesh network has no adverts."
+msgstr "У цій mesh-мережі немає оголошень."
+
+msgid "Couldn't send advert"
+msgstr "Не вдалося надіслати оголошення"
+
+msgid "Show QR"
+msgstr "Показати QR-код"
+
+msgid "Info"
+msgstr "Інформація"
+
+msgid "Status: {}"
+msgstr "Стан: {}"
+
+msgid "Network: {}"
+msgstr "Мережа: {}"
+
+msgid "Region: {}"
+msgstr "Регіон: {}"
+
+msgid "Radio: {} MHz, {} kHz, SF{}, CR 4/{}, {} dBm"
+msgstr "Радіо: {} МГц, {} кГц, SF{}, CR 4/{}, {} дБм"
+
+msgid "Duty cycle: unrestricted"
+msgstr "Робочий цикл: без обмежень"
+
+msgid "Duty cycle: {} s of {} s used ({}% allowed)"
+msgstr "Робочий цикл: використано {} с із {} с (дозволено {}%)"
+
+msgid "Transmitting is paused until the budget frees up"
+msgstr "Передавання призупинено до відновлення ліміту"
+
+msgid "Waiting to transmit: {}"
+msgstr "Очікує передавання: {}"
+
+msgid "Frames: {} sent, {} failed, {} received, {} unreadable"
+msgstr "Пакети: надіслано {}, помилок {}, отримано {}, нечитабельних {}"
+
+msgid "Messages: {} received, {} sent, {} failed"
+msgstr "Повідомлення: отримано {}, надіслано {}, помилок {}"
+
+msgid "Nodes heard: {}, contacts: {}"
+msgstr "Почуті вузли: {}, контакти: {}"
+
+msgid "Set path"
+msgstr "Задати маршрут"
+
+msgid "Reset path"
+msgstr "Скинути маршрут"
+
+msgid "No contacts"
+msgstr "Немає контактів"
+
+msgid "Add a contact first."
+msgstr "Спершу додайте контакт."
+
+msgid "Couldn't change path"
+msgstr "Не вдалося змінити маршрут"
+
+msgid "Repeater hashes in hexadecimal, e.g. a1,b2,c3"
+msgstr "Хеші ретрансляторів у шістнадцятковому форматі, наприклад a1,b2,c3"
+
+msgid "Invalid path"
+msgstr "Неправильний маршрут"
+
+msgid "Enter the hashes of the repeaters as hexadecimal characters, all of the same length, separated by commas."
+msgstr "Введіть хеші ретрансляторів шістнадцятковими символами однакової довжини, розділивши комами."
+
+msgid "The path is too long."
+msgstr "Маршрут задовгий."
+
+msgid "Delete message history"
+msgstr "Видалити історію повідомлень"
+
+msgid "All messages of this conversation are deleted."
+msgstr "Усі повідомлення цієї розмови видалено."
+
+msgid "Delete"
+msgstr "Видалити"
+
+msgid "Couldn't delete"
+msgstr "Не вдалося видалити"
+
+msgid "Turn mesh on to delete the messages."
+msgstr "Увімкніть mesh, щоб видалити повідомлення."
+
+msgid "Details"
+msgstr "Докладніше"
+
+msgid "{} s ago"
+msgstr "{} с тому"
+
+msgid "{} min ago"
+msgstr "{} хв тому"
+
+msgid "{} h ago"
+msgstr "{} год тому"
+
+msgid "Name: {}"
+msgstr "Назва: {}"
+
+msgid "Public key: {}"
+msgstr "Відкритий ключ: {}"
+
+msgid "Path (set by you): {}"
+msgstr "Маршрут (заданий вами): {}"
+
+msgid "Path (learned): {}"
+msgstr "Маршрут (визначений): {}"
+
+msgid "Path: none, messages are flooded"
+msgstr "Маршрут: немає, повідомлення передаються всім"
+
+msgid "Last advert heard: {}"
+msgstr "Останнє почуте оголошення: {}"
+
+msgid "Last advert heard: not since start"
+msgstr "Оголошень не чути від запуску"
+
+msgid "Last heard: {}"
+msgstr "Останній сигнал: {}"
+
+msgid "Signal: {} dBm"
+msgstr "Сигнал: {} дБм"
+
+msgid "Signal: {} dBm, {} dB"
+msgstr "Сигнал: {} дБм, {} дБ"
+
+msgid "All messages"
+msgstr "Усі повідомлення"
+
+msgid "current"
+msgstr "поточний"
+
+msgid "Mark all as read"
+msgstr "Позначити все прочитаним"
+
+msgid "Show on map"
+msgstr "Показати на мапі"
+
+msgid "Share location"
+msgstr "Поширити місце"
+
+msgid "The location isn't known yet."
+msgstr "Місце ще невідоме."
+
+msgid "Couldn't send"
+msgstr "Не вдалося надіслати"
+
+msgid "Altitude: {} m"
+msgstr "Висота: {} м"
+
+msgid "Battery: {} V"
+msgstr "Акумулятор: {} В"
+
+msgid "Battery: {}%"
+msgstr "Акумулятор: {}%"
+
+msgid "Battery: {}%, {} V"
+msgstr "Акумулятор: {}%, {} В"
+
+msgid "Channel URL"
+msgstr "URL каналу"
+
+msgid "Couldn't send the request"
+msgstr "Не вдалося надіслати запит"
+
+msgid "Couldn't share channel"
+msgstr "Не вдалося поширити канал"
+
+msgid "Humidity: {}%"
+msgstr "Вологість: {}%"
+
+msgid "Location: {}, {}"
+msgstr "Місце: {}, {}"
+
+msgid "No telemetry received yet"
+msgstr "Телеметрію ще не отримано"
+
+msgid "Other apps only accept a channel name of up to 11 characters."
+msgstr "Інші програми приймають назви каналів довжиною до 11 символів."
+
+msgid "Pressure: {} hPa"
+msgstr "Тиск: {} гПа"
+
+msgid "Received: {}"
+msgstr "Отримано: {}"
+
+msgid "Request telemetry"
+msgstr "Запросити телеметрію"
+
+msgid "Requested, waiting for an answer"
+msgstr "Запит надіслано, очікуємо відповідь"
+
+msgid "Share as QR code"
+msgstr "Поширити як QR-код"
+
+msgid "Share my location"
+msgstr "Поширити моє місце"
+
+msgid "Share my telemetry"
+msgstr "Поширити мою телеметрію"
+
+msgid "Sharing is turned off in the mesh settings"
+msgstr "Поширення вимкнено в налаштуваннях mesh"
+
+msgid "Temperature: {} °C"
+msgstr "Температура: {} °C"

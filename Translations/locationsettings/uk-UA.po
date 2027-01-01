@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "\nSource: {}"
+msgstr "\nДжерело: {}"
+
+msgid "Approximate location is accurate to a few kilometers. Location based on the IP address is never precise."
+msgstr "Приблизне місце визначається з точністю до кількох кілометрів. За IP-адресою точне місце визначити неможливо."
+
+msgid "Do you want to delete {}?"
+msgstr "Видалити {}?"
+
+msgid "GPS devices"
+msgstr "GPS-пристрої"
+
+msgid "Location"
+msgstr "Місцезнаходження"
+
+msgid "Location services are off"
+msgstr "Служби геолокації вимкнено"
+
+msgid "No devices"
+msgstr "Немає пристроїв"
+
+msgid "Precision"
+msgstr "Точність"
+
+msgid "Subscribers"
+msgstr "Підписники"
+
+msgid "Waiting for location..."
+msgstr "Очікування місця…"
+
+msgid "{} (approximate)"
+msgstr "{} (приблизно)"

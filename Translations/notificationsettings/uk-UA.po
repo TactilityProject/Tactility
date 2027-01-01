@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Notifications"
+msgstr "Сповіщення"
+
+msgid "No app has sent a notification yet."
+msgstr "Жодна програма ще не надсилала сповіщень."
+
+msgid "Turning an app off also removes its notifications."
+msgstr "Після вимкнення програми її сповіщення також буде видалено."
+
+msgid "app"
+msgstr "програма"
+
+msgid "service"
+msgstr "служба"

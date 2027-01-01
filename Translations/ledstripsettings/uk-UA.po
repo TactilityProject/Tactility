@@ -1,0 +1,79 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Alternating"
+msgstr "Почергово"
+
+msgid "Black"
+msgstr "Чорний"
+
+msgid "Blue"
+msgstr "Синій"
+
+msgid "Choose color"
+msgstr "Виберіть колір"
+
+msgid "Choose mode"
+msgstr "Виберіть режим"
+
+msgid "Choose second color"
+msgstr "Виберіть другий колір"
+
+msgid "Color"
+msgstr "Колір"
+
+msgid "Custom color"
+msgstr "Власний колір"
+
+msgid "Custom second color"
+msgstr "Власний другий колір"
+
+msgid "Cyan"
+msgstr "Бірюзовий"
+
+msgid "Gradient"
+msgstr "Градієнт"
+
+msgid "Green"
+msgstr "Зелений"
+
+msgid "LED Strip"
+msgstr "Світлодіодна стрічка"
+
+msgid "Magenta"
+msgstr "Маджента"
+
+msgid "Orange"
+msgstr "Помаранчевий"
+
+msgid "Output"
+msgstr "Вихід"
+
+msgid "Pink"
+msgstr "Рожевий"
+
+msgid "Purple"
+msgstr "Фіолетовий"
+
+msgid "Red"
+msgstr "Червоний"
+
+msgid "Red / Green / Blue"
+msgstr "Червоний / зелений / синій"
+
+msgid "Second color"
+msgstr "Другий колір"
+
+msgid "Solid"
+msgstr "Суцільний"
+
+msgid "Teal"
+msgstr "Бірюзовий"
+
+msgid "White"
+msgstr "Білий"
+
+msgid "Yellow"
+msgstr "Жовтий"

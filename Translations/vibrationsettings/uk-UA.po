@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Duration (ms)"
+msgstr "Тривалість (мс)"
+
+msgid "No vibration motor available"
+msgstr "Вібромотор недоступний"
+
+msgid "Strength"
+msgstr "Сила"
+
+msgid "Test"
+msgstr "Перевірити"
+
+msgid "Vibration"
+msgstr "Вібрація"

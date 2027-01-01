@@ -56,6 +56,7 @@ LANGUAGES = {
     "pl-PL": {"name": "Polski"},
     "pt-BR": {"name": "Português (Brasil)"},
     "tr-TR": {"name": "Türkçe"},
+    "uk-UA": {"name": "Українська"},
     "zh-CN": {
         "name": "简体中文",
         "font": "NotoSansSC.ttf",

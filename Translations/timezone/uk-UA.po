@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Detecting the time zone needs location services. You can turn them on in Settings."
+msgstr "Для визначення часового поясу потрібні служби геолокації. Увімкніть їх у Налаштуваннях."
+
+msgid "Select Time zone"
+msgstr "Вибрати часовий пояс"
+
+msgid "The detected time zone {} isn't in the list."
+msgstr "Визначеного часового поясу {} немає у списку."
+
+msgid "The time zone couldn't be detected. Check the internet connection and try again."
+msgstr "Не вдалося визначити часовий пояс. Перевірте підключення до інтернету й спробуйте ще раз."
+
+msgid "e.g. Europe/Amsterdam"
+msgstr "наприклад Europe/Amsterdam"

@@ -1,0 +1,52 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "All"
+msgstr "Усі"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Some repositories could not be updated"
+msgstr "Не вдалося оновити деякі репозиторії"
+
+msgid "Cannot reach server"
+msgstr "Не вдалося зв’язатися із сервером"
+
+msgid "Failed to load content"
+msgstr "Не вдалося завантажити вміст"
+
+msgid "Installed"
+msgstr "Встановлено"
+
+msgid "No Internet Connection"
+msgstr "Немає підключення до інтернету"
+
+msgid "No installed apps"
+msgstr "Немає встановлених програм"
+
+msgid "No updates available"
+msgstr "Немає доступних оновлень"
+
+msgid "Update failed"
+msgstr "Не вдалося оновити"
+
+msgid "Updates"
+msgstr "Оновлення"
+
+msgid "{} app failed to update: {}"
+msgstr "Не вдалося оновити програму {}: {}"
+
+msgid "{} apps failed to update: {}"
+msgstr "Не вдалося оновити програм: {}. {}"
+
+msgid "No apps found"
+msgstr "Програм не знайдено"
+
+msgid "Search apps"
+msgstr "Шукати програми"
+
+msgid "Update available"
+msgstr "Доступне оновлення"

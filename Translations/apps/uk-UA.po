@@ -1,0 +1,88 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "App Hub"
+msgstr "App Hub"
+
+msgid "Appearance"
+msgstr "Вигляд"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Development"
+msgstr "Розробка"
+
+msgid "Display"
+msgstr "Дисплей"
+
+msgid "Files"
+msgstr "Файли"
+
+msgid "Grove"
+msgstr "Grove"
+
+msgid "I2C Scanner"
+msgstr "Сканер I2C"
+
+msgid "Kernel"
+msgstr "Ядро"
+
+msgid "Keyboard"
+msgstr "Клавіатура"
+
+msgid "Language"
+msgstr "Мова"
+
+msgid "LED Strip"
+msgstr "Світлодіодна стрічка"
+
+msgid "Location"
+msgstr "Місцезнаходження"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Notes"
+msgstr "Нотатки"
+
+msgid "Notifications"
+msgstr "Сповіщення"
+
+msgid "Power"
+msgstr "Живлення"
+
+msgid "Software"
+msgstr "Програмне забезпечення"
+
+msgid "Sound"
+msgstr "Звук"
+
+msgid "Standby"
+msgstr "Очікування"
+
+msgid "System Info"
+msgstr "Відомості про систему"
+
+msgid "Terminal"
+msgstr "Термінал"
+
+msgid "Time & Date"
+msgstr "Час і дата"
+
+msgid "Touch Calibration"
+msgstr "Калібрування екрана"
+
+msgid "Trackball"
+msgstr "Трекбол"
+
+msgid "USB"
+msgstr "USB"
+
+msgid "Vibration"
+msgstr "Вібрація"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Accept once"
+msgstr "Прийняти один раз"
+
+msgid "Always accept"
+msgstr "Завжди приймати"
+
+msgid "Fingerprint"
+msgstr "Відбиток"
+
+msgid "Fingerprint: {}"
+msgstr "Відбиток: {}"
+
+msgid "Reject"
+msgstr "Відхилити"
+
+msgid "Remote access"
+msgstr "Віддалений доступ"
+
+msgid "{} at {} requests {} access."
+msgstr "{} на {} запитує доступ до {}."

@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Standby"
+msgstr "Очікування"
+
+msgid "Keep awake"
+msgstr "Не переходити в режим очікування"
+
+msgid "Wake on"
+msgstr "Пробудження від"
+
+msgid "Standby now"
+msgstr "Перейти в очікування"
+
+msgid "Standby..."
+msgstr "Перехід в очікування…"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Keyboard"
+msgstr "Клавіатура"
+
+msgid "Touch"
+msgstr "Сенсорний екран"
+
+msgid "Encoder"
+msgstr "Кодувальник"
+
+msgid "Button"
+msgstr "Кнопка"
+
+msgid "Display"
+msgstr "Дисплей"

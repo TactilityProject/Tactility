@@ -1,0 +1,445 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Amber"
+msgstr "Бурштиновий"
+
+msgid "Approximate"
+msgstr "Приблизно"
+
+msgid "Auto-connect"
+msgstr "Автопідключення"
+
+msgid "Black"
+msgstr "Чорний"
+
+msgid "Brightness"
+msgstr "Яскравість"
+
+msgid "Can't access {}"
+msgstr "Немає доступу до {}"
+
+msgid "Cancel"
+msgstr "Скасувати"
+
+msgid "Close"
+msgstr "Закрити"
+
+msgid "Confirmation"
+msgstr "Підтвердження"
+
+msgid "Connect"
+msgstr "Підключити"
+
+msgid "Custom"
+msgstr "Власне"
+
+msgid "Cyan"
+msgstr "Бірюзовий"
+
+msgid "Dark grey"
+msgstr "Темно-сірий"
+
+msgid "Disabled"
+msgstr "Вимкнено"
+
+msgid "Disconnect"
+msgstr "Від'єднати"
+
+msgid "Enabled"
+msgstr "Увімкнено"
+
+msgid "Enter to confirm"
+msgstr "Натисніть Enter для підтвердження"
+
+msgid "Error"
+msgstr "Помилка"
+
+msgid "Failed to start USB mass storage:"
+msgstr "Не вдалося запустити USB-накопичувач:"
+
+msgid "File not found"
+msgstr "Файл не знайдено"
+
+msgid "Forget"
+msgstr "Забути"
+
+msgid "Green"
+msgstr "Зелений"
+
+msgid "Grey"
+msgstr "Сірий"
+
+msgid "Insert SD card and reboot."
+msgstr "Вставте SD-картку й перезапустіть пристрій."
+
+msgid "Language"
+msgstr "Мова"
+
+msgid "Light grey"
+msgstr "Світло-сірий"
+
+msgid "Loading..."
+msgstr "Завантаження…"
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Mode"
+msgstr "Режим"
+
+msgid "Navy"
+msgstr "Темно-синій"
+
+msgid "Never"
+msgstr "Ніколи"
+
+msgid "No"
+msgstr "Ні"
+
+msgid "No networks found."
+msgstr "Мереж не знайдено."
+
+msgid "None"
+msgstr "Немає"
+
+msgid "Normal"
+msgstr "Звичайний"
+
+msgid "OK"
+msgstr "Гаразд"
+
+msgid "Only the cause is known: {}"
+msgstr "Відома лише причина: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Ой! Сталася помилка…"
+
+msgid "Open"
+msgstr "Відкрити"
+
+msgid "Power off failed."
+msgstr "Не вдалося вимкнути пристрій."
+
+msgid "Precise"
+msgstr "Точне"
+
+msgid "Press any key to continue"
+msgstr "Натисніть будь-яку клавішу, щоб продовжити"
+
+msgid "Press any key to reboot"
+msgstr "Натисніть будь-яку клавішу, щоб перезапустити"
+
+msgid "Press any key to return to the OS"
+msgstr "Натисніть будь-яку клавішу, щоб повернутися до ОС"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Радіо, автозапуск і модулі програм залишаться вимкненими до перезапуску."
+
+msgid "Restart device"
+msgstr "Перезапустити пристрій"
+
+msgid "Retry"
+msgstr "Повторити"
+
+msgid "Safe mode"
+msgstr "Безпечний режим"
+
+msgid "Select"
+msgstr "Вибрати"
+
+msgid "Select boot mode"
+msgstr "Виберіть режим запуску"
+
+msgid "Storage not found."
+msgstr "Сховище не знайдено."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Торкніться, щоб вибрати, утримуйте, щоб підтвердити"
+
+msgid "The system crashed repeatedly"
+msgstr "Система неодноразово аварійно завершувала роботу"
+
+msgid "Timeout"
+msgstr "Час очікування вичерпано"
+
+msgid "Touch the screen to continue"
+msgstr "Торкніться екрана, щоб продовжити"
+
+msgid "Touch the screen to reboot"
+msgstr "Торкніться екрана, щоб перезапустити"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Торкніться екрана, щоб повернутися до ОС"
+
+msgid "White"
+msgstr "Білий"
+
+msgid "Yes"
+msgstr "Так"
+
+msgid "Settings"
+msgstr "Налаштування"
+
+msgid "Notifications"
+msgstr "Сповіщення"
+
+msgid "Clear"
+msgstr "Очистити"
+
+msgid "No notifications"
+msgstr "Немає сповіщень"
+
+msgid "now"
+msgstr "щойно"
+
+msgid "{} crashed"
+msgstr "{} аварійно завершила роботу"
+
+msgid "{} new message"
+msgstr "{} нове повідомлення"
+
+msgid "{} new messages"
+msgstr "{} нових повідомлень"
+
+msgid "Standby"
+msgstr "Очікування"
+
+msgid "Suspend"
+msgstr "Призупинити"
+
+msgid "Reboot"
+msgstr "Перезапустити"
+
+msgid "Power off"
+msgstr "Вимкнути"
+
+msgid "Enter filename"
+msgstr "Введіть назву файла"
+
+msgid "Can't select this"
+msgstr "Не можна вибрати"
+
+msgid "Failed to open the folder"
+msgstr "Не вдалося відкрити теку"
+
+msgid "Add repository"
+msgstr "Додати репозиторій"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Команда Tactility не перевіряє програми зі сторонніх репозиторіїв. Вони можуть містити шкідливе ПЗ, яке викрадає дані або пошкоджує пристрій. Додавайте лише надійні репозиторії."
+
+msgid "Continue"
+msgstr "Продовжити"
+
+msgid "The address must start with https://"
+msgstr "Адреса має починатися з https://"
+
+msgid "The address of the repository, starting with https://"
+msgstr "Адреса репозиторію, що починається з https://"
+
+msgid "The change could not be saved."
+msgstr "Не вдалося зберегти зміни."
+
+msgid "There is no room for more repositories."
+msgstr "Немає місця для нових репозиторіїв."
+
+msgid "Third party apps"
+msgstr "Сторонні програми"
+
+msgid "The list of apps could not be updated."
+msgstr "Не вдалося оновити список програм."
+
+msgid "This repository is in the list already."
+msgstr "Цей репозиторій уже є у списку."
+
+msgid "App Hub Repositories"
+msgstr "Репозиторії App Hub"
+
+msgid "Tactility update available"
+msgstr "Доступне оновлення Tactility"
+
+msgid "Version {} is ready to install"
+msgstr "Версія {} готова до встановлення"
+
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "Встановіть версію {} через install.tactilityproject.org"
+
+msgid "Language pack"
+msgstr "Мовний пакет"
+
+msgid "Download"
+msgstr "Завантажити"
+
+msgid "Downloading..."
+msgstr "Завантаження..."
+
+msgid "Preparing fonts..."
+msgstr "Підготовка шрифтів..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Не вдалося завантажити мовний пакет."
+
+msgid "The downloaded language pack is damaged."
+msgstr "Завантажений мовний пакет пошкоджено."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Недостатньо місця: потрібно {} МБ, вільно {} МБ."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "Не вдалося підготувати шрифти для цієї мови."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "Для {} потрібен мовний пакет. Завантажити його?"
+
+msgid "{} language pack"
+msgstr "Мовний пакет {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Підключіться до Wi-Fi, щоб завантажити мовний пакет."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Завантаження мовного пакета: {}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "Мовний пакет оновлено. Торкніться, щоб перезапустити."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Не вдалося завантажити мовний пакет. Торкніться, щоб повторити."
+
+msgid "The task could not be started. Try again."
+msgstr "Не вдалося запустити завдання. Спробуйте ще раз."
+
+msgid "The language could not be saved."
+msgstr "Не вдалося зберегти мову."
+
+msgid "The Fonts app could not be opened."
+msgstr "Не вдалося відкрити програму «Шрифти»."
+
+msgid "The settings could not be saved."
+msgstr "Не вдалося зберегти налаштування."
+
+msgid "Firmware update"
+msgstr "Оновлення прошивки"
+
+msgid "The firmware was updated successfully."
+msgstr "Прошивку успішно оновлено."
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "Нова прошивка не запустилася, тому відновлено попередню."
+
+msgid "The update channel Main is now called Stable."
+msgstr "Канал оновлень Main тепер називається Stable."
+
+msgid "The update channel Beta is now called Develop."
+msgstr "Канал оновлень Beta тепер називається Develop."
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "Канал оновлень Develop тепер називається Snapshot."
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "Деякі програми не працюють із цією прошивкою. Оновіть їх у App Hub."
+
+msgid "Pairing"
+msgstr "З’єднання"
+
+msgid "Type {} on {}"
+msgstr "Введіть {} на пристрої {}"
+
+msgid "Does {} show {}?"
+msgstr "На пристрої {} показано {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Введіть код доступу, показаний на пристрої {}"
+
+msgid "Pairing with {} failed"
+msgstr "Не вдалося з’єднатися з {}"
+
+msgid "Default"
+msgstr "Типове"
+
+msgid "Palette"
+msgstr "Палітра"
+
+msgid "Hue"
+msgstr "Відтінок"
+
+msgid "Saturation"
+msgstr "Насиченість"
+
+msgid "Favourites"
+msgstr "Улюблене"
+
+msgid "Games"
+msgstr "Ігри"
+
+msgid "Network"
+msgstr "Мережа"
+
+msgid "Media"
+msgstr "Медіа"
+
+msgid "Productivity"
+msgstr "Продуктивність"
+
+msgid "Tools"
+msgstr "Інструменти"
+
+msgid "Development"
+msgstr "Розробка"
+
+msgid "Electronics"
+msgstr "Електроніка"
+
+msgid "System"
+msgstr "Система"
+
+msgid "Other"
+msgstr "Інше"
+
+msgid "No results"
+msgstr "Нічого не знайдено"
+
+msgid "Search apps and settings"
+msgstr "Шукати програми й налаштування"
+
+msgid "Connections"
+msgstr "З'єднання"
+
+msgid "Display and sound"
+msgstr "Дисплей і звук"
+
+msgid "Input"
+msgstr "Ввід"
+
+msgid "Not set"
+msgstr "Не задано"
+
+msgid "Europe 433 MHz"
+msgstr "Європа 433 МГц"
+
+msgid "Europe 868 MHz"
+msgstr "Європа 868 МГц"
+
+msgid "United States 915 MHz"
+msgstr "США 915 МГц"
+
+msgid "Australia 915 MHz"
+msgstr "Австралія 915 МГц"
+
+msgid "New Zealand 865 MHz"
+msgstr "Нова Зеландія 865 МГц"
+
+msgid "India 865 MHz"
+msgstr "Індія 865 МГц"
+
+msgid "Russia 868 MHz"
+msgstr "Росія 868 МГц"
+
+msgid "China 470 MHz"
+msgstr "Китай 470 МГц"
+
+msgid "Japan 920 MHz"
+msgstr "Японія 920 МГц"

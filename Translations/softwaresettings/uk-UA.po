@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Cancel"
+msgstr "Скасувати"
+
+msgid "Software"
+msgstr "Програмне забезпечення"
+
+msgid "App Hub Repositories"
+msgstr "Репозиторії App Hub"
+
+msgid "{} repository"
+msgstr "Репозиторій: {}"
+
+msgid "{} repositories"
+msgstr "Репозиторії: {}"
+
+msgid "{} from {}"
+msgstr "{} з {}"
+
+msgid "Couldn't check for updates."
+msgstr "Не вдалося перевірити наявність оновлень."
+
+msgid "Installing: {}%"
+msgstr "Встановлення: {}%"
+
+msgid "The update couldn't be installed."
+msgstr "Не вдалося встановити оновлення."
+
+msgid "Restart to use update"
+msgstr "Перезапустіть, щоб застосувати оновлення"
+
+msgid "Install"
+msgstr "Встановити"
+
+msgid "Update channel"
+msgstr "Канал оновлень"
+
+msgid "Stable"
+msgstr "Стабільний"
+
+msgid "Beta"
+msgstr "Бета"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "Завантажити й встановити версію {}? Не вимикайте пристрій до завершення встановлення."
+
+msgid "Install update"
+msgstr "Встановити оновлення"
+
+msgid "Update installed"
+msgstr "Оновлення встановлено"
+
+msgid "Restart now to use the new version?"
+msgstr "Перезапустити зараз, щоб перейти на нову версію?"
+
+msgid "Later"
+msgstr "Пізніше"
+
+msgid "Restart"
+msgstr "Перезапустити"
+
+msgid "Develop"
+msgstr "Розробка"
+
+msgid "Snapshot"
+msgstr "Знімок"
+
+msgid "Up to date"
+msgstr "Оновлень немає"
+
+msgid "Update available"
+msgstr "Доступне оновлення"
+
+msgid "Check"
+msgstr "Перевірити"
+
+msgid "Update"
+msgstr "Оновити"
+
+msgid "Checking..."
+msgstr "Перевірка..."
+
+msgid "Updating..."
+msgstr "Оновлення…"
+
+msgid "Version {}, built on {}"
+msgstr "Версія {}, зібрана {}"
+
+msgid "Force update"
+msgstr "Примусове оновлення"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "Завантажити й встановити найновішу збірку каналу {} навіть якщо вона старіша? Не вимикайте пристрій до завершення встановлення."
+
+msgid "Preparing update..."
+msgstr "Підготовка оновлення…"
+
+msgid "This update needs a full install with the web flasher."
+msgstr "Це оновлення потрібно встановити повністю через вебпрошивач."
+
+msgid "Incompatible update"
+msgstr "Несумісне оновлення"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "Встановіть це оновлення через install.tactilityproject.org"
+
+msgid "Not available yet"
+msgstr "Поки недоступно"
+
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "Для цього пристрою ще немає збірок цього каналу. Поки що використовуйте Develop."
+
+msgid "Restart failed"
+msgstr "Не вдалося перезапустити"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "Не вдалося перезапустити пристрій. Спробувати ще раз?"

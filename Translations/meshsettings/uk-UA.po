@@ -1,0 +1,97 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Advanced settings"
+msgstr "Додаткові налаштування"
+
+msgid "Bandwidth"
+msgstr "Ширина смуги"
+
+msgid "Coding rate"
+msgstr "Швидкість кодування"
+
+msgid "Frequency (MHz)"
+msgstr "Частота (МГц)"
+
+msgid "Mesh network"
+msgstr "Mesh-мережа"
+
+msgid "Modem preset"
+msgstr "Набір модема"
+
+msgid "Name"
+msgstr "Ім'я"
+
+msgid "Path hash size"
+msgstr "Розмір хешу маршруту"
+
+msgid "Preset"
+msgstr "Набір"
+
+msgid "Profile value"
+msgstr "Значення профілю"
+
+msgid "Radio"
+msgstr "Радіо"
+
+msgid "Region"
+msgstr "Регіон"
+
+msgid "Region scope"
+msgstr "Область регіону"
+
+msgid "Select a region to turn on the radio"
+msgstr "Виберіть регіон, щоб увімкнути радіо"
+
+msgid "Selected preset"
+msgstr "Вибраний набір"
+
+msgid "Settings not allowed in {}"
+msgstr "Налаштування заборонені в {}"
+
+msgid "Spreading factor"
+msgstr "Коефіцієнт розширення спектра"
+
+msgid "Status"
+msgstr "Стан"
+
+msgid "The name that other nodes see"
+msgstr "Назва, яку бачать інші вузли"
+
+msgid "Transmit power"
+msgstr "Потужність передавання"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "наприклад 869.618; порожньо — значення набору"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "наприклад nl, * — без значення; порожньо — значення набору"
+
+msgid "{} byte"
+msgstr "{} байт"
+
+msgid "{} bytes"
+msgstr "{} байтів"
+
+msgid "Legal warning"
+msgstr "Попередження щодо законодавства"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "Розширені налаштування радіо можуть вивести його за межі, дозволені у вашій країні чи регіоні. Ви відповідаєте за дотримання місцевих правил. Неправильні налаштування можуть спричинити перешкоди та мати юридичні наслідки."
+
+msgid "RX boosted gain"
+msgstr "Підсилення приймання"
+
+msgid "Continue"
+msgstr "Продовжити"
+
+msgid "Requires reboot"
+msgstr "Потрібен перезапуск"
+
+msgid "Share telemetry"
+msgstr "Поширювати телеметрію"
+
+msgid "With the contacts that you allow it"
+msgstr "Для контактів, яким ви це дозволите"

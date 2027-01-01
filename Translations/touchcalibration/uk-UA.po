@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Calibration Complete"
+msgstr "Калібрування завершено"
+
+msgid "Calibration Failed"
+msgstr "Помилка калібрування"
+
+msgid "Range invalid. Tap to close."
+msgstr "Неправильний діапазон. Торкніться, щоб закрити."
+
+msgid "Tap target {}/4"
+msgstr "Торкніться цілі {}/4"
+
+msgid "Touch anywhere to continue."
+msgstr "Торкніться будь-де, щоб продовжити."
+
+msgid "Touchscreen Calibration"
+msgstr "Калібрування сенсорного екрана"
+
+msgid "Unable to save settings. Tap to close."
+msgstr "Не вдалося зберегти налаштування. Торкніться, щоб закрити."

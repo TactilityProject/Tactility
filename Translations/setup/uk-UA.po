@@ -1,0 +1,70 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "Skip"
+msgstr "Пропустити"
+
+msgid "Continue"
+msgstr "Продовжити"
+
+msgid "Finish"
+msgstr "Завершити"
+
+msgid "Welcome"
+msgstr "Вітаємо"
+
+msgid "It's time to set up your {}!"
+msgstr "Час налаштувати {}!"
+
+msgid "Let's update some settings for your {}."
+msgstr "Налаштуймо параметри {}."
+
+msgid "Setup Complete"
+msgstr "Налаштування завершено"
+
+msgid "You're all set."
+msgstr "Усе готово."
+
+msgid "Wi-Fi Setup"
+msgstr "Налаштування Wi-Fi"
+
+msgid "Let's connect to a Wi-Fi access point."
+msgstr "Підключімося до точки доступу Wi-Fi."
+
+msgid "Location Services"
+msgstr "Служби геолокації"
+
+msgid "Allow apps to retrieve your location. It uses GPS and/or contacts geoiplookup.io"
+msgstr "Дозвольте програмам визначати ваше місце. Використовується GPS та/або geoiplookup.io."
+
+msgid "App location access:"
+msgstr "Доступ програм до місця:"
+
+msgid "Time Zone"
+msgstr "Часовий пояс"
+
+msgid "Time from satellite"
+msgstr "Час із супутника"
+
+msgid "Set time from satellite at boot?"
+msgstr "Встановлювати час із супутника під час запуску?"
+
+msgid "Enable Mesh?"
+msgstr "Увімкнути Mesh?"
+
+msgid "Connecting"
+msgstr "Підключення"
+
+msgid "Failed to connect"
+msgstr "Не вдалося підключитися"
+
+msgid "No Wi-Fi available."
+msgstr "Мереж Wi-Fi немає."
+
+msgid "Scanning"
+msgstr "Пошук…"

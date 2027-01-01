@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Contains {} characters: creating the fonts can take long and use a lot of memory."
+msgstr "Містить символів: {}. Створення шрифтів може тривати довго й потребувати багато пам’яті."
+
+msgid "Default"
+msgstr "Типове"
+
+msgid "Failed to create the fonts. Check that the selected files are TrueType fonts."
+msgstr "Не вдалося створити шрифти. Переконайтеся, що вибрано файли TrueType."
+
+msgid "Font size"
+msgstr "Розмір шрифту"
+
+msgid "Fonts"
+msgstr "Шрифти"
+
+msgid "Monospace font"
+msgstr "Моноширинний шрифт"
+
+msgid "Regular font"
+msgstr "Звичайний шрифт"
+
+msgid "System font"
+msgstr "Системний шрифт"
+
+msgid "Custom fonts"
+msgstr "Власні шрифти"
+
+msgid "Downloads"
+msgstr "Завантаження"
+
+msgid "In use"
+msgstr "Використовується"
+
+msgid "Download the system fonts below to change the font size."
+msgstr "Завантажте системні шрифти нижче, щоб змінити розмір."
+
+msgid "The file could not be deleted."
+msgstr "Не вдалося видалити файл."
+
+msgid "The downloaded file is damaged."
+msgstr "Завантажений файл пошкоджено."
+
+msgid "The file could not be downloaded."
+msgstr "Не вдалося завантажити файл."
