@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Connection failed"
+msgstr "Не вдалося підключитися"
+
+msgid "Network"
+msgstr "Мережа"
+
+msgid "Password"
+msgstr "Пароль"
+
+msgid "Password too long"
+msgstr "Пароль задовгий"
+
+msgid "Remember"
+msgstr "Запам’ятати"
+
+msgid "SSID too long"
+msgstr "SSID задовгий"
+
+msgid "Wi-Fi Connect"
+msgstr "Підключення до Wi-Fi"

@@ -1,0 +1,40 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Battery voltage: {} mV"
+msgstr "Напруга акумулятора: {} мВ"
+
+msgid "Charge level: {}%"
+msgstr "Рівень заряду: {}%"
+
+msgid "Charging enabled"
+msgstr "Заряджання ввімкнено"
+
+msgid "Charging: {}"
+msgstr "Заряджання: {}"
+
+msgid "Current: {} mA"
+msgstr "Струм: {} мА"
+
+msgid "Device power"
+msgstr "Живлення пристрою"
+
+msgid "Power"
+msgstr "Живлення"
+
+msgid "Power off"
+msgstr "Вимкнути"
+
+msgid "Quick charge"
+msgstr "Швидке заряджання"
+
+msgid "no"
+msgstr "ні"
+
+msgid "yes"
+msgstr "так"
+
+msgid "Power output"
+msgstr "Вихідна потужність"

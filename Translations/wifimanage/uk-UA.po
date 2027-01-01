@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "(open)"
+msgstr "(відкрита)"
+
+msgid "Connect to hidden SSID"
+msgstr "Підключитися до прихованого SSID"
+
+msgid "Connected"
+msgstr "Підключено"
+
+msgid "Networks"
+msgstr "Мережі"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"

@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "24-hour format"
+msgstr "24-годинний формат"
+
+msgid "Date format"
+msgstr "Формат дати"
+
+msgid "Satellite sync at boot"
+msgstr "Синхронізувати із супутником під час запуску"
+
+msgid "Requires location services"
+msgstr "Потрібні служби геолокації"
+
+msgid "Sets the clock once after boot"
+msgstr "Один раз налаштовує годинник після запуску"
+
+msgid "Time & Date"
+msgstr "Час і дата"
+
+msgid "Timezone"
+msgstr "Часовий пояс"
+
+msgid "not set"
+msgstr "не задано"

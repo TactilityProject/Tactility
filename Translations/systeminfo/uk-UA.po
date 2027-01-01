@@ -1,0 +1,139 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid " · largest block {}"
+msgstr " · найбільший блок {}"
+
+msgid "(unnamed)"
+msgstr "(без назви)"
+
+msgid "About"
+msgstr "Про програму"
+
+msgid "All"
+msgstr "Усі"
+
+msgid "Chip"
+msgstr "Чип"
+
+msgid "Device"
+msgstr "Пристрій"
+
+msgid "Display"
+msgstr "Дисплей"
+
+msgid "Flash"
+msgstr "Спалах"
+
+msgid "Internal"
+msgstr "Внутрішня"
+
+msgid "External"
+msgstr "Зовнішній"
+
+msgid "RAM"
+msgstr "ОЗП"
+
+msgid "Low stack first"
+msgstr "Спочатку найменший стек"
+
+msgid "Memory"
+msgstr "Пам’ять"
+
+msgid "Model"
+msgstr "Модель"
+
+msgid "Paused"
+msgstr "Призупинено"
+
+msgid "Paused tasks"
+msgstr "Призупинені завдання"
+
+msgid "Priority"
+msgstr "Пріоритет"
+
+msgid "Ready"
+msgstr "Готове"
+
+msgid "Ready to run"
+msgstr "Готове до запуску"
+
+msgid "Running"
+msgstr "Виконується"
+
+msgid "Running now"
+msgstr "Виконується зараз"
+
+msgid "SD card"
+msgstr "SD-картка"
+
+msgid "Software"
+msgstr "Програмне забезпечення"
+
+msgid "Stack minimum"
+msgstr "Мінімум стека"
+
+msgid "State"
+msgstr "Стан"
+
+msgid "Storage"
+msgstr "Сховище"
+
+msgid "Tasks"
+msgstr "Завдання"
+
+msgid "Uptime"
+msgstr "Час роботи"
+
+msgid "Vendor"
+msgstr "Виробник"
+
+msgid "Version {}"
+msgstr "Версія {}"
+
+msgid "Waiting"
+msgstr "Очікування"
+
+msgid "Waiting for something"
+msgstr "Очікування"
+
+msgid "{} d {} h"
+msgstr "{} д {} год"
+
+msgid "{} free of {}"
+msgstr "{} вільно з {}"
+
+msgid "{} h {} min"
+msgstr "{} год {} хв"
+
+msgid "{} min"
+msgstr "{} хв"
+
+msgid "{} · {} cores"
+msgstr "{} · ядер: {}"
+
+msgid "Build"
+msgstr "Збірка"
+
+msgid "Created"
+msgstr "Створено"
+
+msgid "Source"
+msgstr "Джерело"
+
+msgid "Pull request #{}"
+msgstr "Запит на злиття #{}"
+
+msgid "Local build"
+msgstr "Локальна збірка"
+
+msgid "Branch {}"
+msgstr "Гілка {}"
+
+msgid "Failed devices"
+msgstr "Пристрої з помилками"
+
+msgid "Waiting for another device"
+msgstr "Очікування іншого пристрою"

@@ -1,0 +1,46 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "Виконується інша операція. Спробуйте, коли вона завершиться."
+
+msgid "Busy"
+msgstr "Зайнято"
+
+msgid "Failed to install app"
+msgstr "Не вдалося встановити програму"
+
+msgid "Failed to uninstall app"
+msgstr "Не вдалося видалити програму"
+
+msgid "Failed to update app"
+msgstr "Не вдалося оновити програму"
+
+msgid "This app has no description yet."
+msgstr "Опису цієї програми ще немає."
+
+msgid "Update available!"
+msgstr "Доступне оновлення!"
+
+msgid "Version {}"
+msgstr "Версія {}"
+
+msgid "Failed to load the details"
+msgstr "Не вдалося завантажити подробиці"
+
+msgid "Install"
+msgstr "Встановити"
+
+msgid "Installed"
+msgstr "Встановлено"
+
+msgid "Not compatible with this device"
+msgstr "Несумісна з цим пристроєм"
+
+msgid "Uninstall"
+msgstr "Видалити"
+
+msgid "Update"
+msgstr "Оновити"

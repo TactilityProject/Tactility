@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Auto-rotate"
+msgstr "Автообертання"
+
+msgid "Display"
+msgstr "Дисплей"
+
+msgid "Orientation"
+msgstr "Орієнтація"

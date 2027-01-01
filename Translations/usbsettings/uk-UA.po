@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Reboot"
+msgstr "Перезапустити"
+
+msgid "USB drive mode"
+msgstr "Режим USB-накопичувача"
+
+msgid "USB drive mode (SD card)"
+msgstr "Режим USB-накопичувача (SD-картка)"
+
+msgid "USB drive mode (internal)"
+msgstr "Режим USB-накопичувача (внутрішній)"
+
+msgid "USB driver not supported"
+msgstr "USB-драйвер не підтримується"
+
+msgid "USB host"
+msgstr "USB-хост"
+
+msgid "USB host failed to start. Reboot the device to enable it."
+msgstr "Не вдалося запустити USB-хост. Перезапустіть пристрій, щоб увімкнути його."
+
+msgid "USB storage not available"
+msgstr "USB-сховище недоступне"

@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "1 minute"
+msgstr "1 хвилина"
+
+msgid "15 seconds"
+msgstr "15 секунд"
+
+msgid "2 minutes"
+msgstr "2 хвилини"
+
+msgid "30 seconds"
+msgstr "30 секунд"
+
+msgid "5 minutes"
+msgstr "5 хвилин"
+
+msgid "Auto backlight off"
+msgstr "Автовимкнення підсвічування"
+
+msgid "Keyboard"
+msgstr "Клавіатура"
+
+msgid "Keyboard backlight"
+msgstr "Підсвічування клавіатури"

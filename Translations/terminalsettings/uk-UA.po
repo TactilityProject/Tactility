@@ -1,0 +1,58 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Applies when the Terminal restarts"
+msgstr "Застосовується після перезапуску Термінала"
+
+msgid "Background"
+msgstr "Тло"
+
+msgid "Bar"
+msgstr "Панель"
+
+msgid "Blink"
+msgstr "Блимання"
+
+msgid "Block"
+msgstr "Блок"
+
+msgid "Colours"
+msgstr "Кольори"
+
+msgid "Cursor"
+msgstr "Курсор"
+
+msgid "Downloading the font..."
+msgstr "Завантаження шрифту…"
+
+msgid "Font size"
+msgstr "Розмір шрифту"
+
+msgid "History"
+msgstr "Історія"
+
+msgid "Off"
+msgstr "Вимкнено"
+
+msgid "Scrollback lines"
+msgstr "Рядки прокручування"
+
+msgid "Style"
+msgstr "Стиль"
+
+msgid "System"
+msgstr "Система"
+
+msgid "Terminal settings"
+msgstr "Налаштування Термінала"
+
+msgid "Text"
+msgstr "Текст"
+
+msgid "The font couldn't be downloaded. Check the internet connection."
+msgstr "Не вдалося завантажити шрифт. Перевірте підключення до інтернету."
+
+msgid "Underline"
+msgstr "Підкреслення"

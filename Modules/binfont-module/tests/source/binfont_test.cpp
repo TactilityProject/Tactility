@@ -322,7 +322,9 @@ TEST_CASE("binfont_generate includes every codepoint of the TTF without a codepo
     }
     // Not in the subset
     CHECK_FALSE(binfont_get_glyph(font, 0x0180, &glyph));
-    CHECK_FALSE(binfont_get_glyph(font, 0x0416, &glyph));
+    CHECK_FALSE(binfont_get_glyph(font, 0x0391, &glyph));
+    CHECK(binfont_get_glyph(font, 0x0416, &glyph));
+    CHECK(binfont_get_glyph(font, 0x0491, &glyph));
 
     binfont_close(font);
 }
@@ -334,7 +336,9 @@ TEST_CASE("binfont_get_ttf_codepoints lists the character map of a TTF") {
     CHECK(count > 190);
     CHECK(std::find(codepoints, codepoints + count, 0x41u) != codepoints + count);
     CHECK(std::find(codepoints, codepoints + count, 0x20ACu) != codepoints + count);
-    CHECK(std::find(codepoints, codepoints + count, 0x0416u) == codepoints + count);
+    CHECK(std::find(codepoints, codepoints + count, 0x0391u) == codepoints + count);
+    CHECK(std::find(codepoints, codepoints + count, 0x0416u) != codepoints + count);
+    CHECK(std::find(codepoints, codepoints + count, 0x0491u) != codepoints + count);
     memory_free(codepoints);
 
     CHECK_EQ(binfont_get_ttf_codepoints(BINFONT_TEST_FIXTURES_DIR "/missing.ttf", &codepoints, &count), ERROR_NOT_FOUND);

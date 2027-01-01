@@ -18,6 +18,7 @@ enum class Language {
     pl_PL,
     pt_BR,
     tr_TR,
+    uk_UA,
     count
 };
 

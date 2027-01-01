@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "\"{}\" can't be selected."
+msgstr "Не можна вибрати «{}»."
+
+msgid "\"{}\" doesn't exist."
+msgstr "«{}» не існує."
+
+msgid "Can't select"
+msgstr "Не можна вибрати"
+
+msgid "Selection too long"
+msgstr "Вибрано забагато"
+
+msgid "The paths are too long to return. Select fewer items."
+msgstr "Шляхи задовгі для повернення. Виберіть менше елементів."
+
+msgid "Enter filename"
+msgstr "Введіть назву файла"
+
+msgid "Failed to open the folder"
+msgstr "Не вдалося відкрити теку"

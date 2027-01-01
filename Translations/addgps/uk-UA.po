@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "A GPS is already configured for this bus."
+msgstr "Для цієї шини GPS уже налаштовано."
+
+msgid "Add"
+msgstr "Додати"
+
+msgid "Add GPS"
+msgstr "Додати GPS"
+
+msgid "Auto-detect"
+msgstr "Автовизначення"
+
+msgid "Baud"
+msgstr "Швидкість передавання"
+
+msgid "Bus"
+msgstr "Шина"
+
+msgid "Failed to add configuration"
+msgstr "Не вдалося додати конфігурацію"
+
+msgid "Model"
+msgstr "Модель"
+
+msgid "No bus/uart found."
+msgstr "Шину/UART не знайдено."
+
+msgid "You must select a bus/uart."
+msgstr "Виберіть шину/UART."

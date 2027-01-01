@@ -1,0 +1,13 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Powered off"
+msgstr "Вимкнено"
+
+msgid "Rebooting"
+msgstr "Перезапуск"
+
+msgid "Suspended"
+msgstr "Призупинено"

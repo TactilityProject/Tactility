@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "I2C interface not available"
+msgstr "Інтерфейс I2C недоступний"
+
+msgid "No devices found"
+msgstr "Пристроїв не знайдено"
+
+msgid "{} device found"
+msgstr "Знайдено пристроїв: {}"
+
+msgid "{} devices found"
+msgstr "Знайдено пристроїв: {}"

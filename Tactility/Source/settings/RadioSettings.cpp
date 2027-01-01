@@ -2,6 +2,7 @@
 
 #include <tactility/device.h>
 #include <tactility/radio_settings.h>
+#include <localisation/tr.h>
 
 namespace tt::settings::radio {
 
@@ -20,25 +21,25 @@ void applyRegion() {
 const char* getRegionLabel(RadioRegion region) {
     switch (region) {
         case RADIO_REGION_EU_433:
-            return "Europe 433 MHz";
+            return tr("Europe 433 MHz");
         case RADIO_REGION_EU_868:
-            return "Europe 868 MHz";
+            return tr("Europe 868 MHz");
         case RADIO_REGION_US_915:
-            return "United States 915 MHz";
+            return tr("United States 915 MHz");
         case RADIO_REGION_AU_915:
-            return "Australia 915 MHz";
+            return tr("Australia 915 MHz");
         case RADIO_REGION_NZ_865:
-            return "New Zealand 865 MHz";
+            return tr("New Zealand 865 MHz");
         case RADIO_REGION_IN_865:
-            return "India 865 MHz";
+            return tr("India 865 MHz");
         case RADIO_REGION_RU_868:
-            return "Russia 868 MHz";
+            return tr("Russia 868 MHz");
         case RADIO_REGION_CN_470:
-            return "China 470 MHz";
+            return tr("China 470 MHz");
         case RADIO_REGION_JP_920:
-            return "Japan 920 MHz";
+            return tr("Japan 920 MHz");
         default:
-            return "Not set";
+            return tr("Not set");
     }
 }
 

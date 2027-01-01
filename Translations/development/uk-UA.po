@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Available at {}\nFingerprint: {}"
+msgstr "Доступно за адресою {}\nВідбиток: {}"
+
+msgid "Development"
+msgstr "Розробка"
+
+msgid "Service disabled"
+msgstr "Службу вимкнено"
+
+msgid "Trusted"
+msgstr "Довірений"
+
+msgid "Unknown"
+msgstr "Невідомо"
+
+msgid "Waiting for IP..."
+msgstr "Очікування IP-адреси…"
+
+msgid "Waiting for connection..."
+msgstr "Очікування підключення…"

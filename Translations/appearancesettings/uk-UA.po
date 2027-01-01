@@ -1,0 +1,199 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Amber"
+msgstr "Бурштиновий"
+
+msgid "Animations"
+msgstr "Анімація"
+
+msgid "Appearance"
+msgstr "Вигляд"
+
+msgid "Auto"
+msgstr "Авто"
+
+msgid "Blue"
+msgstr "Синій"
+
+msgid "Blue grey"
+msgstr "Сіро-блакитний"
+
+msgid "Brown"
+msgstr "Коричневий"
+
+msgid "Cyan"
+msgstr "Бірюзовий"
+
+msgid "Dark"
+msgstr "Темний"
+
+msgid "Deep orange"
+msgstr "Темно-помаранчевий"
+
+msgid "Deep purple"
+msgstr "Темно-фіолетовий"
+
+msgid "Default"
+msgstr "Типове"
+
+msgid "Error color"
+msgstr "Колір помилки"
+
+msgid "Fonts"
+msgstr "Шрифти"
+
+msgid "Green"
+msgstr "Зелений"
+
+msgid "Grey"
+msgstr "Сірий"
+
+msgid "High"
+msgstr "Високий"
+
+msgid "Indigo"
+msgstr "Індиго"
+
+msgid "Landscape"
+msgstr "Альбомна"
+
+msgid "Layout"
+msgstr "Розкладка"
+
+msgid "Light"
+msgstr "Світла"
+
+msgid "Light blue"
+msgstr "Блакитний"
+
+msgid "Light green"
+msgstr "Світло-зелений"
+
+msgid "Lime"
+msgstr "Лаймовий"
+
+msgid "Low"
+msgstr "Низький"
+
+msgid "Medium"
+msgstr "Середній"
+
+msgid "Mono"
+msgstr "Моноширинний"
+
+msgid "Orange"
+msgstr "Помаранчевий"
+
+msgid "Pink"
+msgstr "Рожевий"
+
+msgid "Portrait"
+msgstr "Книжкова"
+
+msgid "Primary color"
+msgstr "Основний колір"
+
+msgid "Purple"
+msgstr "Фіолетовий"
+
+msgid "Red"
+msgstr "Червоний"
+
+msgid "Regular"
+msgstr "Звичайний"
+
+msgid "Secondary color"
+msgstr "Додатковий колір"
+
+msgid "Side"
+msgstr "Бік"
+
+msgid "Size (%)"
+msgstr "Розмір (%)"
+
+msgid "Spacing (%)"
+msgstr "Інтервал (%)"
+
+msgid "Split"
+msgstr "Розділена"
+
+msgid "Style"
+msgstr "Стиль"
+
+msgid "Surface color"
+msgstr "Колір поверхні"
+
+msgid "Surface tint"
+msgstr "Відтінок поверхні"
+
+msgid "System Bars"
+msgstr "Системні панелі"
+
+msgid "Teal"
+msgstr "Бірюзовий"
+
+msgid "Theme"
+msgstr "Тема"
+
+msgid "Theme Colors"
+msgstr "Кольори теми"
+
+msgid "Yellow"
+msgstr "Жовтий"
+
+msgid "Manage fonts"
+msgstr "Керування шрифтами"
+
+msgid "Align"
+msgstr "Вирівняти"
+
+msgid "Left"
+msgstr "Ліворуч"
+
+msgid "Right"
+msgstr "Праворуч"
+
+msgid "Windows"
+msgstr "Вікна"
+
+msgid "Show apps"
+msgstr "Показувати програми"
+
+msgid "Full screen"
+msgstr "На весь екран"
+
+msgid "Floating"
+msgstr "Плаваючий"
+
+msgid "Open apps"
+msgstr "Відкриті програми"
+
+msgid "Maximized"
+msgstr "Розгорнуте"
+
+msgid "In a window"
+msgstr "У вікні"
+
+msgid "Background"
+msgstr "Тло"
+
+msgid "None"
+msgstr "Немає"
+
+msgid "Swell"
+msgstr "Приплив"
+
+msgid "Dunes"
+msgstr "Дюни"
+
+msgid "Ripples"
+msgstr "Брижі"
+
+msgid "Tide lines"
+msgstr "Лінії припливу"
+
+msgid "Current"
+msgstr "Поточне"

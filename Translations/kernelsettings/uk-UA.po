@@ -1,0 +1,31 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Failed to start: {}"
+msgstr "Не вдалося запустити: {}"
+
+msgid "Failed to stop: {}"
+msgstr "Не вдалося зупинити: {}"
+
+msgid "Kernel"
+msgstr "Ядро"
+
+msgid "Modules"
+msgstr "Модулі"
+
+msgid "No installed modules"
+msgstr "Немає встановлених модулів"
+
+msgid "Start"
+msgstr "Запустити"
+
+msgid "Started"
+msgstr "Запущено"
+
+msgid "Stop"
+msgstr "Зупинити"
+
+msgid "Stopped"
+msgstr "Зупинено"

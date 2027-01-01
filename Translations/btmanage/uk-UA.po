@@ -1,0 +1,25 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: uk-UA\n"
+
+msgid "Available"
+msgstr "Доступно"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "No devices found."
+msgstr "Пристроїв не знайдено."
+
+msgid "Paired"
+msgstr "З’єднано"
+
+msgid "Scan"
+msgstr "Сканувати"
+
+msgid "Stop scan"
+msgstr "Зупинити пошук"
+
+msgid "Unknown ({}) {}%"
+msgstr "Невідомо ({}) {}%"
