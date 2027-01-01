@@ -3,6 +3,7 @@
 #include <lvgl/theme_private.h>
 
 #include <lvgl/lvgl.h>
+#include <lvgl/fonts.h>
 #include <lvgl_private.h>
 #include <tactility/log.h>
 
@@ -188,6 +189,9 @@ lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDispla
         config.spacing = settings.spacing;
         config.size = settings.size;
         config.animations_enabled = animations_enabled;
+        config.font_small = lvgl_get_text_font(FONT_SIZE_SMALL);
+        config.font_normal = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+        config.font_large = lvgl_get_text_font(FONT_SIZE_LARGE);
         theme = lv_theme_material_mono_init(display, &config);
     } else {
         lv_theme_material_config_t config;
@@ -200,6 +204,9 @@ lv_theme_t* lvgl_theme_init_for_display(lv_display_t* display, bool isMonoDispla
         config.color_secondary = settings.color_secondary;
         config.color_error = settings.color_error;
         config.surface_tint = settings.surface_tint;
+        config.font_small = lvgl_get_text_font(FONT_SIZE_SMALL);
+        config.font_normal = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+        config.font_large = lvgl_get_text_font(FONT_SIZE_LARGE);
         theme = lv_theme_material_init(display, &config);
         // The tones of @color-primary and @color-secondary in material.lss
         const int32_t tone = settings.is_dark ? 80 : 40;
