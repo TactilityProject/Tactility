@@ -38,6 +38,8 @@ const char* getRegionLabel(RadioRegion region) {
             return tr("China 470 MHz");
         case RADIO_REGION_JP_920:
             return tr("Japan 920 MHz");
+        case RADIO_REGION_UA_433:
+            return tr("Ukraine 433 MHz");
         default:
             return tr("Not set");
     }
@@ -54,6 +56,11 @@ RadioRegion findRegionForTimeZone(const std::string& timeZoneName) {
     };
     // Exact names before the area prefixes below, e.g. the Russian zones in Europe and Asia
     static constexpr ZoneRegion ZONES[] = {
+        { "Europe/Kyiv", RADIO_REGION_UA_433 },
+        { "Europe/Kiev", RADIO_REGION_UA_433 },
+        { "Europe/Uzhgorod", RADIO_REGION_UA_433 },
+        { "Europe/Zaporozhye", RADIO_REGION_UA_433 },
+        { "Europe/Simferopol", RADIO_REGION_UA_433 },
         { "Europe/Moscow", RADIO_REGION_RU_868 },
         { "Europe/Kaliningrad", RADIO_REGION_RU_868 },
         { "Europe/Samara", RADIO_REGION_RU_868 },

@@ -107,7 +107,7 @@ EventSubscription* remoteRx = nullptr;
 RadioRxEvent event;
 
 /** Starts the backend on the local radio, and tunes the remote radio of another node to it */
-void startMesh(Teardown& teardown, size_t preset) {
+void startMesh(Teardown& teardown, size_t preset, RadioRegion region = RADIO_REGION_EU_868) {
     // The override keeps the pointer
     static char dataPath[64];
     strcpy(dataPath, "/tmp/meshtastic_backend_test_XXXXXX");
@@ -141,7 +141,7 @@ void startMesh(Teardown& teardown, size_t preset) {
     teardown.add([] { CHECK_EQ(mesh_backend_unregister(&meshtastic_backend_api), ERROR_NONE); });
     REQUIRE_EQ(service_manager_add(&mesh_service_manifest, false), ERROR_NONE);
     teardown.add([] { CHECK_EQ(service_manager_remove(MESH_SERVICE_ID), ERROR_NONE); });
-    REQUIRE_EQ(radio_set_region(&local, RADIO_REGION_EU_868), ERROR_NONE);
+    REQUIRE_EQ(radio_set_region(&local, region), ERROR_NONE);
     teardown.add([] { radio_set_region(&local, RADIO_REGION_UNSET); });
     REQUIRE_EQ(mesh_set_preset("meshtastic", meshtastic_backend_api.presets[preset]), ERROR_NONE);
     REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
@@ -151,7 +151,7 @@ void startMesh(Teardown& teardown, size_t preset) {
 
     // Tune the other node's radio like the backend
     MeshRadioProfile profile;
-    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, preset, &profile), ERROR_NONE);
+    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, region, RADIO_MODULATION_LORA, preset, &profile), ERROR_NONE);
     REQUIRE_EQ(radio_set_modulation(&remote, profile.modulation), ERROR_NONE);
     radio_set_parameter(&remote, RADIO_PARAMETER_FREQUENCY, profile.frequency);
     radio_set_parameter(&remote, RADIO_PARAMETER_BANDWIDTH, profile.bandwidth);
@@ -167,6 +167,44 @@ void startMesh(Teardown& teardown, size_t preset) {
     // The backend announces itself after the start
     delay_millis(300);
     while (event_poll(remoteRx, nullptr, &event, sizeof(event), nullptr) == ERROR_NONE) {}
+}
+
+TEST_CASE("Meshtastic refuses a UA_433 primary slot outside the band") {
+    size_t longFast = 0;
+    while (meshtastic_backend_api.presets[longFast] != nullptr && strcmp(meshtastic_backend_api.presets[longFast], "LongFast") != 0) {
+        longFast++;
+    }
+    REQUIRE(meshtastic_backend_api.presets[longFast] != nullptr);
+
+    Teardown teardown;
+    startMesh(teardown, longFast, RADIO_REGION_UA_433);
+
+    const RadioRegionBand* bands = nullptr;
+    REQUIRE_EQ(radio_get_region_bands(RADIO_REGION_UA_433, &bands), 1);
+    MeshRadioProfile profile {};
+    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_UA_433, RADIO_MODULATION_LORA, longFast, &profile), ERROR_NONE);
+    CHECK(profile.frequency - profile.bandwidth / 2 >= bands[0].frequency_min);
+    CHECK(profile.frequency + profile.bandwidth / 2 <= bands[0].frequency_max);
+
+    const int32_t channelCount = (bands[0].frequency_max - bands[0].frequency_min + profile.bandwidth / 2) / profile.bandwidth;
+    const int32_t lastSlotFrequency = bands[0].frequency_min + profile.bandwidth / 2 + (channelCount - 1) * profile.bandwidth;
+    const int32_t customFrequency = meshtastic_channel_frequency("d", bands[0].frequency_min, bands[0].frequency_max, profile.bandwidth);
+    CHECK_EQ(customFrequency, lastSlotFrequency);
+    CHECK(customFrequency - profile.bandwidth / 2 >= bands[0].frequency_min);
+    CHECK(customFrequency + profile.bandwidth / 2 > bands[0].frequency_max);
+
+    constexpr uint8_t PRIMARY_CHANNEL_INDEX = 0;
+    constexpr uint8_t DEFAULT_PSK_INDEX = 1;
+    MeshChannel channel {};
+    channel.index = PRIMARY_CHANNEL_INDEX;
+    strcpy(channel.name, "d");
+    channel.key[0] = DEFAULT_PSK_INDEX;
+    channel.key_length = sizeof(DEFAULT_PSK_INDEX);
+    REQUIRE_EQ(mesh_set_channel(&channel), ERROR_NONE);
+
+    REQUIRE_EQ(service_manager_stop(MESH_SERVICE_ID), ERROR_NONE);
+    REQUIRE_EQ(service_manager_start(MESH_SERVICE_ID), ERROR_NONE);
+    CHECK(waitFor([] { return mesh_get_state() == MESH_STATE_ERROR; }));
 }
 
 // region Direct messages

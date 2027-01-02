@@ -26,9 +26,12 @@ TEST_CASE("Meshtastic default channel matches the known LongFast values") {
     CHECK_EQ(memcmp(key.bytes, MESHTASTIC_DEFAULT_KEY, 16), 0);
     // LongFast with the default key is channel hash 8
     CHECK_EQ(meshtastic_channel_hash("LongFast", key), 0x08);
-    // US LongFast sits at 906.875 MHz, EU_868 has a single slot
+    // US LongFast sits at 906.875 MHz, EU_868 has a single slot, UA_433 LongFast sits at 434.375 MHz
     CHECK_EQ(meshtastic_channel_frequency("LongFast", 902000000, 928000000, 250000), 906875000);
     CHECK_EQ(meshtastic_channel_frequency("LongFast", 869400000, 869650000, 250000), 869525000);
+    CHECK_EQ(meshtastic_channel_frequency("LongFast", 433000000, 434700000, 250000), 434375000);
+    CHECK_EQ(meshtastic_channel_frequency("MediumFast", 433000000, 434700000, 250000), 434375000);
+    CHECK_EQ(meshtastic_channel_frequency("LongSlow", 433000000, 434700000, 125000), 434562500);
 }
 
 TEST_CASE("Meshtastic PSK expansion") {
