@@ -206,6 +206,21 @@ TEST_CASE("a Meshtastic preset either fits the region or is refused") {
     }
 }
 
+TEST_CASE("LongMod uses the Meshtastic preset name for its frequency slot") {
+    size_t longMod = 0;
+    while (meshtastic_backend_api.presets[longMod] != nullptr && strcmp(meshtastic_backend_api.presets[longMod], "LongMod") != 0) {
+        longMod++;
+    }
+    REQUIRE(meshtastic_backend_api.presets[longMod] != nullptr);
+    CHECK_EQ(std::string(meshtastic_backend_api.presets[longMod]), "LongMod");
+
+    constexpr int32_t EU_868_FREQUENCY_START = 869400000;
+    constexpr int32_t EU_868_FREQUENCY_END = 869650000;
+    MeshRadioProfile profile {};
+    REQUIRE_EQ(meshtastic_backend_api.get_radio_profile(nullptr, RADIO_REGION_EU_868, RADIO_MODULATION_LORA, longMod, &profile), ERROR_NONE);
+    CHECK_EQ(profile.frequency, meshtastic_channel_frequency("LongMod", EU_868_FREQUENCY_START, EU_868_FREQUENCY_END, profile.bandwidth));
+}
+
 TEST_CASE("ShortTurbo is refused where its bandwidth exceeds the band") {
     size_t shortTurbo = 0;
     while (strcmp(meshtastic_backend_api.presets[shortTurbo], "ShortTurbo") != 0) {
