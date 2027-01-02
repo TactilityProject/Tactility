@@ -4,6 +4,7 @@
 #include <lvgl/devices/keyboard.h>
 #include <lvgl/devices/mouse.h>
 #include <lvgl/devices/pointer.h>
+#include <lvgl/devices/touchbar.h>
 #include <lvgl/listener_private.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/module.h>
@@ -16,6 +17,7 @@
 #include <tactility/drivers/keyboard.h>
 #include <tactility/drivers/mouse.h>
 #include <tactility/drivers/touch.h>
+#include <tactility/drivers/touchbar.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 
@@ -183,6 +185,11 @@ static void lvgl_bind_input_device(struct Device* device, lv_display_t* display)
         if (lvgl_keyboard_add(device, display, &indev) != ERROR_NONE) {
             LOG_E(TAG, "Failed to bind %s to LVGL", device->name);
         }
+    } else if (type == &TOUCHBAR_TYPE) {
+        lv_indev_t* indev;
+        if (lvgl_touchbar_add(device, display, &indev) != ERROR_NONE) {
+            LOG_E(TAG, "Failed to bind %s to LVGL", device->name);
+        }
     } else if (type == &MOUSE_TYPE) {
         lv_indev_t* indev;
         if (lvgl_mouse_add(device, display, &indev) != ERROR_NONE) {
@@ -209,6 +216,8 @@ static void lvgl_unbind_input_device(struct Device* device) {
     const struct DeviceType* type = device_get_type(device);
     if (type == &KEYBOARD_TYPE) {
         lvgl_keyboard_remove(indev);
+    } else if (type == &TOUCHBAR_TYPE) {
+        lvgl_touchbar_remove(indev);
     } else if (type == &MOUSE_TYPE) {
         lvgl_mouse_remove(indev);
     } else if (type == &TOUCH_TYPE) {
@@ -450,6 +459,19 @@ static void lvgl_bind_all(struct Device* stop_failed) {
         }
     }
 
+    struct LvglDeviceList touchbar_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE, .stop_failed = nullptr };
+    // So touchbars are special, they *are* (treated as) keyboards but they need to be treated differently.
+    device_for_each_of_type(&TOUCHBAR_TYPE, &touchbar_devices, lvgl_device_list_collect);
+    for (size_t i = 0; i < touchbar_devices.count; i++) {
+        struct Device* kernel_touchbar_device = touchbar_devices.devices[i];
+        lv_indev_t* lvgl_touchbar_device;
+        if (lvgl_touchbar_add(kernel_touchbar_device, lvgl_display, &lvgl_touchbar_device) == ERROR_NONE) {
+            LOG_I(TAG, "Bound %s to LVGL", kernel_touchbar_device->name);
+        } else {
+            LOG_E(TAG, "Failed to bind %s to LVGL", kernel_touchbar_device->name);
+        }
+    }
+
     struct LvglDeviceList mouse_devices = { .devices = {}, .count = 0, .limit = LVGL_DEVICES_MAX_PER_TYPE, .stop_failed = nullptr };
     device_for_each_of_type(&MOUSE_TYPE, &mouse_devices, lvgl_device_list_collect);
     for (size_t i = 0; i < mouse_devices.count; i++) {
@@ -465,6 +487,7 @@ static void lvgl_bind_all(struct Device* stop_failed) {
     lvgl_device_list_release(&display_devices);
     lvgl_device_list_release(&pointer_devices);
     lvgl_device_list_release(&keyboard_devices);
+    lvgl_device_list_release(&touchbar_devices);
     lvgl_device_list_release(&mouse_devices);
 }
 
@@ -497,7 +520,12 @@ static void lvgl_unbind_all() {
                 lv_indev_delete(indev);
             }
         } else if (type == LV_INDEV_TYPE_KEYPAD) {
-            lvgl_keyboard_remove(indev);
+            auto* wrapper = static_cast<LvglDeviceContext*>(lv_indev_get_driver_data(indev));
+            if (wrapper != nullptr && wrapper->device != nullptr && device_get_type(wrapper->device) == &TOUCHBAR_TYPE) {
+                lvgl_touchbar_remove(indev);
+            } else {
+                lvgl_keyboard_remove(indev);
+            }
         } else {
             lv_indev_delete(indev);
         }
@@ -698,7 +726,7 @@ static void lvgl_on_device_event(const void*, const void* data, size_t, void*) {
         lvgl_on_display_event(device, event);
         return;
     }
-    if (type != &KEYBOARD_TYPE && type != &MOUSE_TYPE && type != &TOUCH_TYPE) {
+    if (type != &KEYBOARD_TYPE && type != &TOUCHBAR_TYPE && type != &MOUSE_TYPE && type != &TOUCH_TYPE) {
         return;
     }
 
