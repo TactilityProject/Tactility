@@ -1357,9 +1357,13 @@ error_t getRadioProfile(void* context, RadioRegion region, RadioModulation modul
         // The slot that the primary channel's name selects
         const Channel* primary = (backend != nullptr) ? findChannel(backend, 0) : nullptr;
         const char* slotName = (primary != nullptr && primary->name[0] != '\0') ? primary->name : preset.name;
+        const int32_t frequency = meshtastic_channel_frequency(slotName, info.frequencyStart, info.frequencyEnd, preset.bandwidth);
+        if (frequency - preset.bandwidth / 2 < info.frequencyStart || frequency + preset.bandwidth / 2 > info.frequencyEnd) {
+            return ERROR_NOT_SUPPORTED;
+        }
         *profile = {
             .modulation = RADIO_MODULATION_LORA,
-            .frequency = meshtastic_channel_frequency(slotName, info.frequencyStart, info.frequencyEnd, preset.bandwidth),
+            .frequency = frequency,
             .bandwidth = preset.bandwidth,
             .spreading_factor = preset.spreadingFactor,
             .coding_rate = preset.codingRate,
